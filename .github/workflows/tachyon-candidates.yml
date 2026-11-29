@@ -14,6 +14,11 @@ on:
         description: Explicit official Core tag, or leave empty for latest stable Core
         required: false
         type: string
+      core_only:
+        description: Verify official Core bytes only, without a Tachyon build or promotion
+        required: false
+        type: boolean
+        default: false
       channel:
         description: Upstream release channel
         type: choice
@@ -55,6 +60,7 @@ jobs:
         shell: bash
         run: python3 tools/local-update/privacy-scan.py history bbb601ec8f672e6adec1d50ca7179107c593ac7b HEAD
       - name: Observe exact product package evidence without promotion
+        if: ${{ inputs.core_only != true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -77,6 +83,7 @@ jobs:
           printf 'Product package metadata: PASS (source %s, run %s, artifact %s)\n\nStable promotion: HOLD (package/Core/runtime/recovery qualification required)\n' "$sha" "$run" "$(jq -er .id <<< "$artifact")" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Resolve release and avoid duplicate candidates
+        if: ${{ inputs.core_only != true }}
         id: resolve
         shell: bash
         run: |
@@ -111,10 +118,21 @@ jobs:
         id: core
         shell: bash
         run: python3 tools/local-update/core-identity.py discover
+      - name: Verify official Core bytes without building Tachyon
+        if: ${{ inputs.core_only == true }}
+        env:
+          CORE_IDENTITY: ${{ steps.core.outputs.identity }}
+          CORE_IDENTITY_SHA: ${{ steps.core.outputs.identity_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/local-update/core-identity.py verify
+          cat core-verified.json
+          printf '\nOfficial Core archive and binary bytes verified; runtime and stable promotion: HOLD\n' >> "$GITHUB_STEP_SUMMARY"
 
   qualify:
     needs: discover
-    if: needs.discover.outputs.needed == 'true'
+    if: ${{ inputs.core_only != true && needs.discover.outputs.needed == 'true' }}
     permissions:
       contents: read
     uses: Joka-kun/tachyon/.github/workflows/tachyon-arm64.yml@5762a842b6c5df8e9551419d8e5bd64fad05d399
@@ -126,7 +144,7 @@ jobs:
 
   pair:
     needs: [discover, qualify]
-    if: ${{ always() && needs.discover.result == 'success' && (needs.qualify.result == 'success' || (needs.qualify.result == 'skipped' && needs.discover.outputs.needed == 'false')) }}
+    if: ${{ always() && inputs.core_only != true && needs.discover.result == 'success' && (needs.qualify.result == 'success' || (needs.qualify.result == 'skipped' && needs.discover.outputs.needed == 'false')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
