@@ -1602,14 +1602,101 @@ mod release_catalog_pagination_tests {
     }
 }
 
+// Optional TorrServer release catalog. Keep discovery identifiers out of
+// resolve_known_component until the native lifecycle is qualified.
+fn torrserver_catalog_branch(raw: &str) -> Option<&'static str> {
+    match raw.trim() {
+        "torrserver" => Some(""),
+        "torrserver-matrix" => Some("MatriX"),
+        "torrserver-silo" => Some("Silo"),
+        _ => None,
+    }
+}
+
+fn torrserver_asset_suffix(
+    arch: &str,
+    little_endian: bool,
+    keywords: &[&str],
+) -> Option<&'static str> {
+    match arch {
+        "aarch64" if little_endian => Some("arm64"),
+        "x86_64" => Some("amd64"),
+        "x86" => Some("386"),
+        "riscv64" if little_endian => Some("riscv64"),
+        "mips" => Some(if little_endian { "mipsle" } else { "mips" }),
+        "mips64" => Some(if little_endian { "mips64le" } else { "mips64" }),
+        "arm" if little_endian && keywords.contains(&"armv7") => Some("arm7"),
+        "arm" if little_endian && keywords.contains(&"armv6") => Some("arm5"),
+        _ => None,
+    }
+}
+
+fn torrserver_release_item(rel: &Value, branch: &str, suffix: &str) -> Option<Value> {
+    if rel.get("draft").and_then(Value::as_bool) != Some(false) {
+        return None;
+    }
+    let tag = rel.get("tag_name").and_then(Value::as_str)?;
+    let (family, version) = tag.split_once('.')?;
+    if !matches!(family, "MatriX" | "Silo") || (!branch.is_empty() && family != branch)
+        || version.is_empty()
+        || !version.split('.').all(|part| {
+            !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit())
+        })
+    {
+        return None;
+    }
+    let name = format!("TorrServer-linux-{suffix}");
+    let expected_url = format!(
+        "https://github.com/YouROK/TorrServer/releases/download/{tag}/{name}"
+    );
+    let mut matching = rel.get("assets")?.as_array()?.iter().filter(|asset| {
+        asset.get("name").and_then(Value::as_str) == Some(name.as_str())
+    });
+    let asset = matching.next()?;
+    if matching.next().is_some()
+        || asset.get("browser_download_url").and_then(Value::as_str) != Some(expected_url.as_str())
+        || asset.get("state").and_then(Value::as_str) != Some("uploaded")
+    {
+        return None;
+    }
+    let size = asset.get("size").and_then(Value::as_u64)?;
+    let sha256 = asset.get("digest").and_then(Value::as_str)?.strip_prefix("sha256:")?;
+    if size == 0 || sha256.len() != 64 || !sha256.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut item = map_github_release_to_item(rel)?;
+    item["compatible_asset"] = json!({
+        "name": name, "size": size, "sha256": sha256.to_ascii_lowercase(),
+        "url": expected_url, "architecture": suffix,
+    });
+    Some(item)
+}
+
 pub async fn list_releases(
     core: &Arc<CoreManager>,
     raw_comp: &str,
     count: usize,
     page: usize,
 ) -> Value {
-    let Some(canon) = resolve_known_component(raw_comp) else {
+    let torrserver_branch = torrserver_catalog_branch(raw_comp);
+    let canon = if torrserver_branch.is_some() {
+        "torrserver"
+    } else if let Some(component) = resolve_known_component(raw_comp) {
+        component
+    } else {
         return json!([]);
+    };
+    let torrserver_suffix = if torrserver_branch.is_some() {
+        match torrserver_asset_suffix(
+            std::env::consts::ARCH,
+            cfg!(target_endian = "little"),
+            &detect_arch_keywords(),
+        ) {
+            Some(suffix) => Some(suffix),
+            None => return json!({"error": "Unsupported TorrServer architecture"}),
+        }
+    } else {
+        None
     };
     ensure_runtime_dirs();
     let per_page = count.clamp(1, 30);
@@ -1626,15 +1713,27 @@ pub async fn list_releases(
             .component_update_channel
             .clone()
     };
-    let cur_ver = if canon == "tachyon" {
+    let cur_ver = if torrserver_branch.is_some() {
+        String::new()
+    } else if canon == "tachyon" {
         store::TACHYON_VERSION.to_string()
     } else {
         current_component_version(core, canon).await
     };
-    let include_prerelease = resolve_include_prerelease(&channel, &cur_ver);
+    // TorrServer branch selection is independent of Tachyon's update channel.
+    let include_prerelease = torrserver_branch.is_some()
+        || resolve_include_prerelease(&channel, &cur_ver);
     let channel_norm = normalize_update_channel(&channel);
-    let repo = component_repo(canon);
-    let repo_key = format!("{:x}", Sha256::digest(repo.as_bytes()));
+    let repo = if torrserver_branch.is_some() {
+        "YouROK/TorrServer".to_string()
+    } else {
+        component_repo(canon)
+    };
+    let repo_key = if let (Some(branch), Some(suffix)) = (torrserver_branch, torrserver_suffix) {
+        format!("{:x}", Sha256::digest(format!("{repo}:{branch}:{suffix}").as_bytes()))
+    } else {
+        format!("{:x}", Sha256::digest(repo.as_bytes()))
+    };
     let page_cache_path = |n: usize| {
         releases_cache_dir().join(format!(
             "v3_{canon}_{repo_key}_{channel_norm}_{include_prerelease}_{per_page}_{n}.json"
@@ -1676,7 +1775,13 @@ pub async fn list_releases(
                 raw_list
                     .iter()
                     .filter(|r| !r.get("draft").and_then(Value::as_bool).unwrap_or(false))
-                    .filter_map(map_github_release_to_item)
+                    .filter_map(|release| {
+                        if let (Some(branch), Some(suffix)) = (torrserver_branch, torrserver_suffix) {
+                            torrserver_release_item(release, branch, suffix)
+                        } else {
+                            map_github_release_to_item(release)
+                        }
+                    })
                     .filter(|item| release_catalog_matches(item, canon, include_prerelease)),
                 per_page,
                 &mut pending,
@@ -1716,6 +1821,12 @@ pub async fn list_releases(
     .await;
     if let Ok(Some(out)) = rest {
         return out;
+    }
+
+    // Atom and synthetic installed-version entries cannot verify optional
+    // component assets. Do not present them as installable releases.
+    if torrserver_branch.is_some() {
+        return json!({"error": "TorrServer release catalog unavailable"});
     }
 
     // Fallback without GitHub REST API rate limits: Atom feed on github.com.
@@ -4095,20 +4206,29 @@ fn interval_to_secs(spec: &str) -> i64 {
     12 * 3600
 }
 
+// Preserve the historical empty/all meaning for the two built-in
+// components only. Unknown or future optional targets must not select Core.
+fn auto_update_target_selected(targets: &[String], component: &str) -> bool {
+    let Some(canon) = resolve_known_component(component) else {
+        return false;
+    };
+    if !matches!(canon, "sing_box" | "tachyon") {
+        return false;
+    }
+    targets.is_empty()
+        || targets.iter().any(|target| {
+            target == "all" || resolve_known_component(target) == Some(canon)
+        })
+}
+
 pub(crate) fn should_notify_update_available(d: &store::RouterStoreData, comp: &str) -> bool {
     if !d.telegram.enabled || !d.telegram.notify_update_available {
         return false;
     }
-    if d.settings.component_auto_update_enabled {
-        let canon = canonical_component(comp);
-        if d.settings.component_auto_update_targets.is_empty()
-            || d.settings
-                .component_auto_update_targets
-                .iter()
-                .any(|t| t == "all" || canonical_component(t) == canon)
-        {
-            return false;
-        }
+    if d.settings.component_auto_update_enabled
+        && auto_update_target_selected(&d.settings.component_auto_update_targets, comp)
+    {
+        return false;
     }
     true
 }
@@ -4253,9 +4373,8 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
         }
     }
 
-    let wants_all = targets.is_empty() || targets.iter().any(|t| t == "all");
-    let wants_core = wants_all || targets.iter().any(|t| canonical_component(t) == "sing_box");
-    let wants_tachyon = wants_all || targets.iter().any(|t| canonical_component(t) == "tachyon");
+    let wants_core = auto_update_target_selected(&targets, "sing_box");
+    let wants_tachyon = auto_update_target_selected(&targets, "tachyon");
 
     if wants_core && is_cache_outdated(&core_cache) {
         run_component_install_and_wait(core, "sing_box").await;
@@ -4275,6 +4394,51 @@ impl Drop for ResetBoolOnDrop<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_catalog_does_not_authorize_mutations_or_other_updates() {
+        for target in ["torrserver", "torrserver-matrix", "torrserver-silo", "openwrt", "unknown"] {
+            assert_eq!(resolve_known_component(target), None);
+            let targets = vec![target.to_string()];
+            assert!(!auto_update_target_selected(&targets, "sing_box"));
+            assert!(!auto_update_target_selected(&targets, "tachyon"));
+            assert!(!auto_update_target_selected(&[], target));
+        }
+        assert!(auto_update_target_selected(&[], "tachyon-core"));
+        assert!(auto_update_target_selected(&["all".to_string()], "tachyon"));
+        assert!(auto_update_target_selected(&["core".to_string()], "sing_box"));
+        assert!(!auto_update_target_selected(&["core".to_string()], "tachyon"));
+    }
+
+    #[test]
+    fn torrserver_catalog_requires_exact_abi_branch_and_published_digest() {
+        assert_eq!(torrserver_asset_suffix("aarch64", true, &[]), Some("arm64"));
+        assert_eq!(torrserver_asset_suffix("mips64", true, &[]), Some("mips64le"));
+        assert_eq!(torrserver_asset_suffix("mips", false, &[]), Some("mips"));
+        assert_eq!(torrserver_asset_suffix("arm", true, &["armv7"]), Some("arm7"));
+        assert_eq!(torrserver_asset_suffix("arm", true, &[]), None);
+        assert_eq!(torrserver_asset_suffix("powerpc", true, &[]), None);
+        assert_eq!(torrserver_catalog_branch("torrserver-silo"), Some("Silo"));
+        assert_eq!(torrserver_catalog_branch("openwrt"), None);
+        let mut release = json!({
+            "tag_name": "Silo.3", "draft": false, "prerelease": false,
+            "assets": [{
+                "name": "TorrServer-linux-arm64", "size": 42, "state": "uploaded",
+                "digest": format!("sha256:{}", "a".repeat(64)),
+                "browser_download_url": "https://github.com/YouROK/TorrServer/releases/download/Silo.3/TorrServer-linux-arm64"
+            }]
+        });
+        let item = torrserver_release_item(&release, "Silo", "arm64").unwrap();
+        assert_eq!(item["compatible_asset"]["architecture"], "arm64");
+        assert_eq!(item["compatible_asset"]["size"], 42);
+        assert!(torrserver_release_item(&release, "MatriX", "arm64").is_none());
+        assert!(torrserver_release_item(&release, "Silo", "arm7").is_none());
+        release["assets"][0]["digest"] = json!(null);
+        assert!(torrserver_release_item(&release, "Silo", "arm64").is_none());
+        release["assets"][0]["digest"] = json!(format!("sha256:{}", "a".repeat(64)));
+        release["assets"][0]["name"] = json!("TorrServer-linux-arm64.AppImage");
+        assert!(torrserver_release_item(&release, "Silo", "arm64").is_none());
+    }
 
     #[test]
     fn test_version_comparison_and_status() {
