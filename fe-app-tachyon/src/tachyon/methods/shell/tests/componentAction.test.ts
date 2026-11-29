@@ -61,6 +61,12 @@ describe('TachyonShellMethods.componentAction', () => {
       candidate_version: '25.12.6',
       update_available: true,
       catalog_scope: 'stable_series',
+      memory_observation: {
+        image_size_bytes: 4096,
+        available_memory_bytes: 2048,
+        image_exceeds_available_ram: true,
+        native_handoff_verified: false,
+      },
       experimental: true,
       check_mode: 'manual',
       installable: false,
@@ -73,6 +79,22 @@ describe('TachyonShellMethods.componentAction', () => {
     });
     await expect(TachyonShellMethods.openWrtFirmwareCatalog()).resolves.toEqual(
       { success: true, data: entry },
+    );
+    mocks.executeShellCommand.mockResolvedValueOnce({
+      stdout: JSON.stringify([
+        {
+          ...entry,
+          memory_observation: {
+            ...entry.memory_observation,
+            native_handoff_verified: true,
+          },
+        },
+      ]),
+      stderr: '',
+      code: 0,
+    });
+    await expect(TachyonShellMethods.openWrtFirmwareCatalog()).resolves.toEqual(
+      { success: false, reason: 'catalog_unavailable' },
     );
     mocks.executeShellCommand.mockResolvedValueOnce({
       stdout: JSON.stringify([{ ...entry, update_available: false }]),

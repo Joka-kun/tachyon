@@ -1969,7 +1969,9 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
       E(
         'div',
         {},
-        data.update_available ? `${current} → ${candidate}` : candidate || data.tag,
+        data.update_available
+          ? `${current} → ${candidate}`
+          : candidate || data.tag,
       ),
       E(
         'div',
@@ -1981,6 +1983,27 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
             : _('No newer compatible image in this catalogue'),
       ),
     );
+    const memory = data.memory_observation;
+    if (memory) {
+      const mib = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MiB`;
+      details.push(
+        E('div', {}, `${_('Firmware image size')}: ${mib(memory.image_size_bytes)}`),
+        E(
+          'div',
+          {},
+          memory.available_memory_bytes === null
+            ? _('Available RAM could not be measured')
+            : `${_('Available RAM')}: ${mib(memory.available_memory_bytes)}`,
+        ),
+        E(
+          'div',
+          {},
+          memory.image_exceeds_available_ram === true
+            ? _('Insufficient RAM even for the firmware image alone')
+            : _('Native upgrade memory requirements are not yet verified'),
+        ),
+      );
+    }
   } else if (result && !result.success) {
     details.push(E('div', {}, firmwareCatalogReason(result.reason)));
   }

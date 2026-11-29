@@ -1315,6 +1315,12 @@ export namespace Tachyon {
       | 'stable_series';
     installed_version?: string;
     candidate_version?: string;
+    memory_observation?: {
+      image_size_bytes: number;
+      available_memory_bytes: number | null;
+      image_exceeds_available_ram: boolean | null;
+      native_handoff_verified: false;
+    };
     experimental: true;
     check_mode: 'manual';
     installable: false;

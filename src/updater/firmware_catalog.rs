@@ -251,6 +251,32 @@ fn metadata_directory(version: &str, target: &str) -> Option<String> {
     ))
 }
 
+// Linux reports MemAvailable in KiB. Missing, malformed or contradictory
+// observations are unknown, not zero or proof of a safe native handoff.
+fn available_memory_bytes(meminfo: &str) -> Option<u64> {
+    let field = |key: &str| {
+        let mut values = meminfo.lines().filter_map(|line| line.strip_prefix(key));
+        let mut fields = values.next()?.split_whitespace();
+        let kib = fields.next()?.parse::<u64>().ok()?;
+        if fields.next() != Some("kB") || fields.next().is_some() || values.next().is_some() {
+            return None;
+        }
+        kib.checked_mul(1024)
+    };
+    let total = field("MemTotal:")?;
+    let available = field("MemAvailable:")?;
+    (total > 0 && available <= total).then_some(available)
+}
+
+fn memory_observation(image_size: u64, available: Option<u64>) -> Value {
+    json!({
+        "image_size_bytes": image_size,
+        "available_memory_bytes": available,
+        "image_exceeds_available_ram": available.map(|bytes| image_size >= bytes),
+        "native_handoff_verified": false,
+    })
+}
+
 fn unavailable(reason: &str) -> Value {
     json!({
         "error": "Compatible OpenWrt image metadata unavailable",
@@ -396,6 +422,9 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
     if !identity_still_current(&identity, read_running_identity()) {
         return unavailable("identity_unavailable");
     }
+    let available = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|raw| available_memory_bytes(&raw));
     json!([{
         "tag": image.revision,
         "name": image.revision,
@@ -412,6 +441,7 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
         "check_mode": "manual",
         "installable": false,
         "install_block_reason": "native_upgrade_not_qualified",
+        "memory_observation": memory_observation(image.size, available),
         "compatible_image": {
             "profile": image.profile,
             "board": identity.board,
@@ -532,6 +562,29 @@ mod tests {
             None
         );
         assert_eq!(root_filesystem("/dev/root /rom squashfs ro 0 0"), None);
+    }
+
+    #[test]
+    fn firmware_memory_observation_is_not_install_authorization() {
+        let meminfo = "MemTotal: 256000 kB\nMemAvailable: 100000 kB\n";
+        assert_eq!(available_memory_bytes(meminfo), Some(102400000));
+        for invalid in [
+            "",
+            "MemTotal: 100 kB\n",
+            "MemTotal: 100 kB\nMemAvailable: 101 kB",
+            "MemTotal: 100 kB\nMemAvailable: 10 MB",
+            "MemTotal: 100 kB\nMemAvailable: 10 kB\nMemAvailable: 20 kB",
+            "MemTotal: 18446744073709551615 kB\nMemAvailable: 1 kB",
+        ] {
+            assert_eq!(available_memory_bytes(invalid), None);
+        }
+        let unknown = memory_observation(1024, None);
+        assert!(unknown["image_exceeds_available_ram"].is_null());
+        for (available, exceeds) in [(0, true), (1024, true), (1025, false)] {
+            let observation = memory_observation(1024, Some(available));
+            assert_eq!(observation["image_exceeds_available_ram"], exceeds);
+            assert_eq!(observation["native_handoff_verified"], false);
+        }
     }
 
     #[test]

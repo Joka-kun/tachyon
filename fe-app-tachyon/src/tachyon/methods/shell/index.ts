@@ -923,6 +923,19 @@ export const TachyonShellMethods = {
         response.stdout,
       );
       const entry = parsed?.length === 1 ? parsed[0] : undefined;
+      const memory = entry?.memory_observation;
+      const validMemory =
+        memory === undefined ||
+        (memory !== null &&
+          Number.isSafeInteger(memory.image_size_bytes) &&
+          memory.image_size_bytes > 0 &&
+          memory.native_handoff_verified === false &&
+          (memory.available_memory_bytes === null
+            ? memory.image_exceeds_available_ram === null
+            : Number.isSafeInteger(memory.available_memory_bytes) &&
+              memory.available_memory_bytes >= 0 &&
+              memory.image_exceeds_available_ram ===
+                (memory.image_size_bytes >= memory.available_memory_bytes)));
       if (
         (response.code ?? 0) === 0 &&
         entry &&
@@ -941,6 +954,7 @@ export const TachyonShellMethods = {
         entry.experimental === true &&
         entry.check_mode === 'manual' &&
         entry.installable === false &&
+        validMemory &&
         entry.install_block_reason === 'native_upgrade_not_qualified'
       ) {
         return { success: true, data: entry };
