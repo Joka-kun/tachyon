@@ -932,8 +932,7 @@ export const TachyonShellMethods = {
         (typeof tmpfs === 'number' &&
           Number.isSafeInteger(tmpfs) &&
           tmpfs >= 0 &&
-          tmpfsExceeded ===
-            ((memory?.image_size_bytes ?? 0) >= tmpfs));
+          tmpfsExceeded === (memory?.image_size_bytes ?? 0) >= tmpfs);
       const validMemory =
         memory === undefined ||
         (memory !== null &&

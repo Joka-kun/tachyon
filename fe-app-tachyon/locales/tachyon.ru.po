@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 12:21+0000\n"
-"PO-Revision-Date: 2026-11-29 12:21+0000\n"
+"POT-Creation-Date: 2026-11-29 12:36+0000\n"
+"PO-Revision-Date: 2026-11-29 12:36+0000\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
 "Language: ru\n"
@@ -1310,6 +1310,9 @@ msgstr "Доступно"
 msgid "Available"
 msgstr "Доступно"
 
+msgid "Available /tmp capacity could not be measured"
+msgstr ""
+
 msgid "Available RAM"
 msgstr ""
 
@@ -1321,6 +1324,9 @@ msgstr "Доступные действия"
 
 msgid "Available memory:"
 msgstr "Доступно памяти:"
+
+msgid "Available space on /tmp"
+msgstr ""
 
 msgid "Average"
 msgstr "Среднее"
@@ -5734,6 +5740,9 @@ msgstr "Установка обновления"
 
 msgid "Instant SBP transfer without fees"
 msgstr "Мгновенный перевод по СБП без комиссии"
+
+msgid "Insufficient /tmp space even for the firmware image alone"
+msgstr ""
 
 msgid "Insufficient RAM even for the firmware image alone"
 msgstr ""

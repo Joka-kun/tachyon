@@ -2019,7 +2019,11 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
         );
         if (memory.image_exceeds_tmpfs_capacity === true) {
           details.push(
-            E('div', {}, _('Insufficient /tmp space even for the firmware image alone')),
+            E(
+              'div',
+              {},
+              _('Insufficient /tmp space even for the firmware image alone'),
+            ),
           );
         }
       }
