@@ -11305,19 +11305,7 @@ async fn execute_cli_part_components(
                 }
                 job_payload
             } else if method != "component_action"
-                || matches!(
-                    act,
-                    "check_update"
-                        | "install"
-                        | "reinstall"
-                        | "install_version"
-                        | "install_tachyon_core"
-                        | "install_stable"
-                        | "install_extended"
-                        | "install_extended_compressed"
-                        | "install_tiny"
-                        | "install_lx"
-                )
+                || crate::updater::is_legacy_async_release_action(act)
             {
                 Box::pin(crate::updater::start_component_action(
                     core, comp, act, variant,

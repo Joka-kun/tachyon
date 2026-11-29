@@ -1647,6 +1647,25 @@ fn torrserver_catalog_branch(raw: &str) -> Option<&'static str> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReleaseCatalog {
+    Managed(&'static str),
+    OpenWrt,
+    TorrServer(&'static str),
+}
+
+// Catalogue discovery is deliberately broader than mutation admission.
+// Keep the existing spelling/alias semantics for both kinds of target.
+fn resolve_release_catalog(raw: &str) -> Option<ReleaseCatalog> {
+    if raw == "openwrt" {
+        Some(ReleaseCatalog::OpenWrt)
+    } else if let Some(branch) = torrserver_catalog_branch(raw) {
+        Some(ReleaseCatalog::TorrServer(branch))
+    } else {
+        resolve_known_component(raw).map(ReleaseCatalog::Managed)
+    }
+}
+
 fn torrserver_asset_suffix(
     arch: &str,
     little_endian: bool,
@@ -1719,16 +1738,13 @@ pub async fn list_releases(
     count: usize,
     page: usize,
 ) -> Value {
-    if raw_comp == "openwrt" {
-        return firmware_catalog::list_current_channel(core, page).await;
-    }
-    let torrserver_branch = torrserver_catalog_branch(raw_comp);
-    let canon = if torrserver_branch.is_some() {
-        "torrserver"
-    } else if let Some(component) = resolve_known_component(raw_comp) {
-        component
-    } else {
-        return json!([]);
+    let (canon, torrserver_branch) = match resolve_release_catalog(raw_comp) {
+        Some(ReleaseCatalog::OpenWrt) => {
+            return firmware_catalog::list_current_channel(core, page).await;
+        }
+        Some(ReleaseCatalog::TorrServer(branch)) => ("torrserver", Some(branch)),
+        Some(ReleaseCatalog::Managed(component)) => (component, None),
+        None => return json!([]),
     };
     let torrserver_suffix = if torrserver_branch.is_some() {
         match torrserver_asset_suffix(
@@ -3504,6 +3520,27 @@ async fn install_tachyon_release(
     ok
 }
 
+// The same release-action set is used by the legacy synchronous CLI
+// entry point and the asynchronous updater. Other actions stay on the
+// existing component-specific path; this is not mutation admission.
+fn is_core_release_install_action(action: &str) -> bool {
+    matches!(
+        action,
+        "install"
+            | "reinstall"
+            | "install_tachyon_core"
+            | "install_stable"
+            | "install_extended"
+            | "install_extended_compressed"
+            | "install_tiny"
+            | "install_lx"
+    )
+}
+
+pub(crate) fn is_legacy_async_release_action(action: &str) -> bool {
+    matches!(action, "check_update" | "install_version") || is_core_release_install_action(action)
+}
+
 async fn run_component_job(
     core: Arc<CoreManager>,
     job_id: String,
@@ -3513,17 +3550,9 @@ async fn run_component_job(
 ) {
     let result = match (canon.as_str(), action.as_str()) {
         (_, "check_update" | "check") => perform_check_update(&core, &canon, Some(&job_id)).await,
-        (
-            "sing_box",
-            "install"
-            | "reinstall"
-            | "install_tachyon_core"
-            | "install_stable"
-            | "install_extended"
-            | "install_extended_compressed"
-            | "install_tiny"
-            | "install_lx",
-        ) => install_core_binary_release(&core, &job_id, &action, None).await,
+        ("sing_box", act) if is_core_release_install_action(act) => {
+            install_core_binary_release(&core, &job_id, &action, None).await
+        }
         ("sing_box", "install_version") => {
             install_core_binary_release(&core, &job_id, &action, arg.as_deref()).await
         }
@@ -4417,6 +4446,57 @@ impl Drop for ResetBoolOnDrop<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_catalog_routes_managed_and_read_only_targets_separately() {
+        for (raw, expected) in [
+            ("tachyon", ReleaseCatalog::Managed("tachyon")),
+            ("luci-app-tachyon", ReleaseCatalog::Managed("tachyon")),
+            (" CORE ", ReleaseCatalog::Managed("sing_box")),
+            ("rulesets", ReleaseCatalog::Managed("lists")),
+            ("subs", ReleaseCatalog::Managed("subscriptions")),
+            ("openwrt", ReleaseCatalog::OpenWrt),
+            ("torrserver", ReleaseCatalog::TorrServer("")),
+            (" torrserver-matrix ", ReleaseCatalog::TorrServer("MatriX")),
+            ("torrserver-silo", ReleaseCatalog::TorrServer("Silo")),
+        ] {
+            assert_eq!(resolve_release_catalog(raw), Some(expected), "{raw}");
+            match expected {
+                ReleaseCatalog::Managed(component) => {
+                    assert_eq!(resolve_known_component(raw), Some(component));
+                }
+                _ => assert_eq!(resolve_known_component(raw), None),
+            }
+        }
+        for raw in ["", "unknown", "torrserver_direct", "OpenWrt", " openwrt ", "TorrServer"] {
+            assert_eq!(resolve_release_catalog(raw), None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn legacy_async_release_actions_preserve_existing_dispatch() {
+        for action in [
+            "install",
+            "reinstall",
+            "install_tachyon_core",
+            "install_stable",
+            "install_extended",
+            "install_extended_compressed",
+            "install_tiny",
+            "install_lx",
+        ] {
+            assert!(is_core_release_install_action(action), "{action}");
+            assert!(is_legacy_async_release_action(action), "{action}");
+        }
+        for action in ["check_update", "install_version"] {
+            assert!(!is_core_release_install_action(action), "{action}");
+            assert!(is_legacy_async_release_action(action), "{action}");
+        }
+        for action in ["check", "update", "rollback", "remove", "restart", "", " install "] {
+            assert!(!is_core_release_install_action(action), "{action}");
+            assert!(!is_legacy_async_release_action(action), "{action}");
+        }
+    }
 
     #[test]
     fn optional_catalog_does_not_authorize_mutations_or_other_updates() {
