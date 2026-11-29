@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 12:01+0000\n"
-"PO-Revision-Date: 2026-11-29 12:01+0000\n"
+"POT-Creation-Date: 2026-11-29 12:21+0000\n"
+"PO-Revision-Date: 2026-11-29 12:21+0000\n"
 "Last-Translator: Tachyon <dushnilin@gmail.com>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
@@ -1870,11 +1870,11 @@ msgstr ""
 msgid "Available"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1996
+#: src/tachyon/tabs/updates/initController.ts:2000
 msgid "Available RAM"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1995
+#: src/tachyon/tabs/updates/initController.ts:1999
 msgid "Available RAM could not be measured"
 msgstr ""
 
@@ -2657,7 +2657,7 @@ msgid "Check timeout after which the server is considered dead"
 msgstr ""
 
 #: src/tachyon/tabs/updates/cardDefinitions.ts:95
-#: src/tachyon/tabs/updates/initController.ts:2029
+#: src/tachyon/tabs/updates/initController.ts:2033
 msgid "Check update"
 msgstr ""
 
@@ -6802,7 +6802,7 @@ msgstr ""
 msgid "Firewall status unavailable"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1990
+#: src/tachyon/tabs/updates/initController.ts:1993
 msgid "Firmware image size"
 msgstr ""
 
@@ -8316,7 +8316,7 @@ msgstr ""
 msgid "Instant SBP transfer without fees"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:2002
+#: src/tachyon/tabs/updates/initController.ts:2006
 msgid "Insufficient RAM even for the firmware image alone"
 msgstr ""
 
@@ -10258,7 +10258,7 @@ msgstr ""
 msgid "Native packet desynchronization inside Tachyon Core"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:2003
+#: src/tachyon/tabs/updates/initController.ts:2007
 msgid "Native upgrade memory requirements are not yet verified"
 msgstr ""
 
