@@ -9,45 +9,50 @@ describe('updates component focus after rerender', () => {
   it('restores a retained local control without an id', () => {
     const control: Control = { id: '' };
     const findById = vi.fn(() => null);
-    expect(resolveUpdatesFocus(control, () => true, findById)).toBe(control);
+    const result = resolveUpdatesFocus(control, () => true, findById);
+    expect(result).toBe(control);
     expect(findById).not.toHaveBeenCalled();
   });
 
-  it('prefers the retained element over another element with the same id', () => {
+  it('prefers retained identity over a duplicate id', () => {
     const control = { id: 'check' };
     const findById = vi.fn(() => ({ id: 'check' }));
-    expect(resolveUpdatesFocus(control, () => true, findById)).toBe(control);
+    const result = resolveUpdatesFocus(control, () => true, findById);
+    expect(result).toBe(control);
     expect(findById).not.toHaveBeenCalled();
   });
 
-  it('resolves a replaced native control by id inside the container', () => {
+  it('resolves a replaced native control inside the container', () => {
     const previous = { id: 'check' };
     const next = { id: 'check' };
-    expect(
-      resolveUpdatesFocus(previous, (element) => element === next, () => next),
-    ).toBe(next);
+    const contains = (element: Control) => element === next;
+    const result = resolveUpdatesFocus(previous, contains, () => next);
+    expect(result).toBe(next);
   });
 
   it('does not move focus outside the component container', () => {
     const previous = { id: 'check' };
-    expect(resolveUpdatesFocus(previous, () => false, () => previous)).toBeNull();
+    const result = resolveUpdatesFocus(previous, () => false, () => previous);
+    expect(result).toBeNull();
   });
 
   it('does not look up a detached control without an id', () => {
     const findById = vi.fn(() => null);
-    expect(resolveUpdatesFocus({ id: '' }, () => false, findById)).toBeNull();
+    const result = resolveUpdatesFocus({ id: '' }, () => false, findById);
+    expect(result).toBeNull();
     expect(findById).not.toHaveBeenCalled();
   });
 
   it('returns null when the native control was removed', () => {
-    expect(
-      resolveUpdatesFocus({ id: 'removed' }, () => false, () => null),
-    ).toBeNull();
+    const removed = { id: 'removed' };
+    const result = resolveUpdatesFocus(removed, () => false, () => null);
+    expect(result).toBeNull();
   });
 
   it('does not change focus when no control was active', () => {
     const findById = vi.fn(() => null);
-    expect(resolveUpdatesFocus<Control>(null, () => false, findById)).toBeNull();
+    const result = resolveUpdatesFocus<Control>(null, () => false, findById);
+    expect(result).toBeNull();
     expect(findById).not.toHaveBeenCalled();
   });
 });
