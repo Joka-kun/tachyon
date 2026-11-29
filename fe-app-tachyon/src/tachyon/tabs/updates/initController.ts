@@ -911,7 +911,9 @@ function getComponentCards(): ComponentCard[] {
     tachyonCoreInstalled,
   );
 
-  const coreReinstall = tachyonCoreInstalled && getCoreReinstallAction(systemInfo.tachyon_core_version);
+  const coreReinstall =
+    tachyonCoreInstalled &&
+    getCoreReinstallAction(systemInfo.tachyon_core_version);
   if (coreReinstall) tachyonCoreActions.push(coreReinstall);
 
   const tachyonCoreBackup = getComponentBackupVersion('tachyon-core');
@@ -1001,12 +1003,17 @@ async function loadVersionPickerReleases(
   state.releases = [];
   renderUpdatesComponents();
   try {
-    const response = await TachyonShellMethods.componentListReleases(component, 5, page);
+    const response = await TachyonShellMethods.componentListReleases(
+      component,
+      5,
+      page,
+    );
     if (!current()) return;
     if (!response.success) {
       state.error = response.error || _('No versions found');
     } else if (!response.data || response.data.length === 0) {
-      state.error = page > 1 ? _('No more versions found') : _('No versions found');
+      state.error =
+        page > 1 ? _('No more versions found') : _('No versions found');
     } else {
       state.releases = response.data;
       versionPickerReleasesCache[cacheKey] = response.data;
@@ -1760,7 +1767,9 @@ function renderComponentCard(card: ComponentCard) {
   const primaryButtons = primaryActions.map((action) => {
     const loading = updatesActions[action.key].loading;
     const isUpdateOrInstall =
-      action.action === 'install' || action.action === 'reinstall' || action.isReinstall === true;
+      action.action === 'install' ||
+      action.action === 'reinstall' ||
+      action.isReinstall === true;
 
     return renderButton({
       classNames: isUpdateOrInstall ? ['cbi-button-save'] : [],

@@ -88,7 +88,9 @@ describe('updates cardDefinitions helpers', () => {
 
   it('reinstalls only the exact installed Core release', () => {
     expect(getCoreReinstallAction('0.6.6')).toMatchObject({
-      action: 'install_version', targetVersion: 'v0.6.6', isReinstall: true,
+      action: 'install_version',
+      targetVersion: 'v0.6.6',
+      isReinstall: true,
       key: 'tachyonCoreInstall',
     });
     expect(getCoreReinstallAction('v0.6.6')?.targetVersion).toBe('v0.6.6');

@@ -132,7 +132,9 @@ export function getInstallAction(
 
 // Use the explicit installed tag: the backend's unqualified reinstall may
 // otherwise resolve the latest release instead of the installed one.
-export function getCoreReinstallAction(version?: string): ComponentActionButton | undefined {
+export function getCoreReinstallAction(
+  version?: string,
+): ComponentActionButton | undefined {
   const tag = (version || '').trim().replace(/^v/i, '');
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) return undefined;
   return {

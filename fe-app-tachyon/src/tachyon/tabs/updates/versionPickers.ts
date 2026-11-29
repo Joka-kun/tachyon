@@ -11,7 +11,10 @@ export interface VersionPickerState {
 // Each open picker owns its own request generation; closing/reopening
 // invalidates even a response for the same component and page.
 export class VersionPickers {
-  private readonly states = new Map<Tachyon.ComponentName, VersionPickerState>();
+  private readonly states = new Map<
+    Tachyon.ComponentName,
+    VersionPickerState
+  >();
 
   get(component: Tachyon.ComponentName) {
     return this.states.get(component);
@@ -19,7 +22,11 @@ export class VersionPickers {
 
   open(component: Tachyon.ComponentName) {
     const state: VersionPickerState = {
-      page: 1, loading: false, error: null, releases: [], request: 0,
+      page: 1,
+      loading: false,
+      error: null,
+      releases: [],
+      request: 0,
     };
     this.states.set(component, state);
     return state;
@@ -41,7 +48,8 @@ export class VersionPickers {
     state.error = null;
     return {
       state,
-      current: () => this.get(component) === state && state.request === generation,
+      current: () =>
+        this.get(component) === state && state.request === generation,
     };
   }
 }
