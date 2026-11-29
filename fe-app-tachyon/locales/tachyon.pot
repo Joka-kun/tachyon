@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 11:21+0000\n"
-"PO-Revision-Date: 2026-11-29 11:21+0000\n"
+"POT-Creation-Date: 2026-11-29 12:01+0000\n"
+"PO-Revision-Date: 2026-11-29 12:01+0000\n"
 "Last-Translator: Tachyon <dushnilin@gmail.com>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
@@ -357,7 +357,7 @@ msgstr ""
 msgid "AI synthesis failed"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1637
+#: src/tachyon/methods/shell/index.ts:1656
 msgid "AI synthesis timed out waiting for LLM response"
 msgstr ""
 
@@ -1870,6 +1870,14 @@ msgstr ""
 msgid "Available"
 msgstr ""
 
+#: src/tachyon/tabs/updates/initController.ts:1996
+msgid "Available RAM"
+msgstr ""
+
+#: src/tachyon/tabs/updates/initController.ts:1995
+msgid "Available RAM could not be measured"
+msgstr ""
+
 #: src/tachyon/tabs/diagnostic/partials/renderRouteExplainModal.ts:99
 msgid "Available actions"
 msgstr ""
@@ -2649,7 +2657,7 @@ msgid "Check timeout after which the server is considered dead"
 msgstr ""
 
 #: src/tachyon/tabs/updates/cardDefinitions.ts:95
-#: src/tachyon/tabs/updates/initController.ts:2003
+#: src/tachyon/tabs/updates/initController.ts:2029
 msgid "Check update"
 msgstr ""
 
@@ -3245,11 +3253,11 @@ msgstr ""
 msgid "Compact Pipeline View"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1922
+#: src/tachyon/tabs/updates/initController.ts:1924
 msgid "Compatible OpenWrt image metadata unavailable"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1975
+#: src/tachyon/tabs/updates/initController.ts:1980
 msgid "Compatible image metadata found"
 msgstr ""
 
@@ -3257,7 +3265,7 @@ msgstr ""
 msgid "Completed"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1160
+#: src/tachyon/methods/shell/index.ts:1179
 msgid "Component action timed out"
 msgstr ""
 
@@ -3369,7 +3377,7 @@ msgstr ""
 msgid "Configuration History & Rollback"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2003
+#: src/tachyon/methods/shell/index.ts:2022
 msgid "Configuration applied"
 msgstr ""
 
@@ -5935,7 +5943,7 @@ msgstr ""
 msgid "Expecting: %s"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1951
+#: src/tachyon/tabs/updates/initController.ts:1953
 msgid "Experimental firmware update integration"
 msgstr ""
 
@@ -6113,7 +6121,7 @@ msgstr ""
 msgid "Failed queries count as 5000 ms in statistics. All times are measured from the router."
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1997
+#: src/tachyon/methods/shell/index.ts:2016
 msgid "Failed to apply DNS configuration"
 msgstr ""
 
@@ -6131,7 +6139,7 @@ msgstr ""
 msgid "Failed to apply fix"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1521
+#: src/tachyon/methods/shell/index.ts:1540
 #: src/tachyon/tabs/diagnostic/partials/renderStrategyFuzzerModal.ts:2776
 msgid "Failed to apply strategy"
 msgstr ""
@@ -6140,7 +6148,7 @@ msgstr ""
 msgid "Failed to apply transfer code"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1850
+#: src/tachyon/methods/shell/index.ts:1869
 msgid "Failed to auto-apply strategy"
 msgstr ""
 
@@ -6150,7 +6158,7 @@ msgstr ""
 msgid "Failed to change language"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1895
+#: src/tachyon/methods/shell/index.ts:1914
 msgid "Failed to clear fuzzer history"
 msgstr ""
 
@@ -6193,7 +6201,7 @@ msgstr ""
 msgid "Failed to delete snapshot"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1822
+#: src/tachyon/methods/shell/index.ts:1841
 msgid "Failed to detect DPI type"
 msgstr ""
 
@@ -6210,8 +6218,8 @@ msgstr ""
 msgid "Failed to execute"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2068
-#: src/tachyon/methods/shell/index.ts:2094
+#: src/tachyon/methods/shell/index.ts:2087
+#: src/tachyon/methods/shell/index.ts:2113
 msgid "Failed to execute IP and DNS leak check"
 msgstr ""
 
@@ -6245,23 +6253,23 @@ msgstr ""
 msgid "Failed to generate transfer code"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1949
+#: src/tachyon/methods/shell/index.ts:1968
 msgid "Failed to get DNS benchmark status"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1872
+#: src/tachyon/methods/shell/index.ts:1891
 msgid "Failed to get fuzzer history"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1726
+#: src/tachyon/methods/shell/index.ts:1745
 msgid "Failed to get fuzzer patterns"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1464
+#: src/tachyon/methods/shell/index.ts:1483
 msgid "Failed to get fuzzer status"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1568
+#: src/tachyon/methods/shell/index.ts:1587
 msgid "Failed to get fuzzer strategies"
 msgstr ""
 
@@ -6273,7 +6281,7 @@ msgstr ""
 msgid "Failed to import theme file"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:974
+#: src/tachyon/methods/shell/index.ts:993
 msgid "Failed to install version"
 msgstr ""
 
@@ -6343,7 +6351,7 @@ msgstr ""
 msgid "Failed to reorder sections: UCI API unavailable"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1801
+#: src/tachyon/methods/shell/index.ts:1820
 msgid "Failed to reset fuzzer patterns"
 msgstr ""
 
@@ -6381,7 +6389,7 @@ msgstr ""
 msgid "Failed to save configuration:"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1759
+#: src/tachyon/methods/shell/index.ts:1778
 msgid "Failed to save fuzzer patterns"
 msgstr ""
 
@@ -6398,7 +6406,7 @@ msgid "Failed to save snapshot"
 msgstr ""
 
 #: src/tachyon/connectionWizard.ts:5729
-#: src/tachyon/methods/shell/index.ts:1925
+#: src/tachyon/methods/shell/index.ts:1944
 msgid "Failed to start DNS benchmark"
 msgstr ""
 
@@ -6412,7 +6420,7 @@ msgstr ""
 msgid "Failed to start bot"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1443
+#: src/tachyon/methods/shell/index.ts:1462
 msgid "Failed to start fuzzer"
 msgstr ""
 
@@ -6425,7 +6433,7 @@ msgstr ""
 msgid "Failed to start watchdog"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1969
+#: src/tachyon/methods/shell/index.ts:1988
 msgid "Failed to stop DNS benchmark"
 msgstr ""
 
@@ -6434,7 +6442,7 @@ msgstr ""
 msgid "Failed to stop bot"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1479
+#: src/tachyon/methods/shell/index.ts:1498
 msgid "Failed to stop fuzzer"
 msgstr ""
 
@@ -6446,8 +6454,8 @@ msgstr ""
 msgid "Failed to switch proxy"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1632
-#: src/tachyon/methods/shell/index.ts:1695
+#: src/tachyon/methods/shell/index.ts:1651
+#: src/tachyon/methods/shell/index.ts:1714
 msgid "Failed to synthesize AI strategies"
 msgstr ""
 
@@ -6792,6 +6800,10 @@ msgstr ""
 
 #: src/tachyon/tabs/diagnostic/checks/runInboundsCheck.ts:149
 msgid "Firewall status unavailable"
+msgstr ""
+
+#: src/tachyon/tabs/updates/initController.ts:1990
+msgid "Firmware image size"
 msgstr ""
 
 #: src/views/settings.ts:2787
@@ -7552,7 +7564,7 @@ msgstr ""
 msgid "History"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1900
+#: src/tachyon/methods/shell/index.ts:1919
 #: src/tachyon/tabs/diagnostic/partials/renderStrategyFuzzerModal.ts:1574
 msgid "History cleared"
 msgstr ""
@@ -7700,7 +7712,7 @@ msgstr ""
 msgid "IP addresses pinged through the primary WAN interface to verify internet connectivity (default: 77.88.8.8, 1.1.1.1, 8.8.8.8)."
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2076
+#: src/tachyon/methods/shell/index.ts:2095
 msgid "IP and DNS leak check timed out"
 msgstr ""
 
@@ -8271,15 +8283,19 @@ msgstr ""
 msgid "Install another build:"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1956
+#: src/tachyon/tabs/updates/initController.ts:1958
 msgid "Installation is blocked until native recovery and upgrade validation pass."
+msgstr ""
+
+#: src/tachyon/tabs/updates/initController.ts:1917
+msgid "Installed OpenWrt series is not supported by this catalogue"
 msgstr ""
 
 #: src/tachyon/tabs/updates/initController.ts:1665
 msgid "Installed build → Available build"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1977
+#: src/tachyon/tabs/updates/initController.ts:1982
 msgid "Installed stable release only; newer releases not checked"
 msgstr ""
 
@@ -8298,6 +8314,10 @@ msgstr ""
 
 #: src/tachyon/tabs/diagnostic/partials/renderSupportModal.ts:285
 msgid "Instant SBP transfer without fees"
+msgstr ""
+
+#: src/tachyon/tabs/updates/initController.ts:2002
+msgid "Insufficient RAM even for the firmware image alone"
 msgstr ""
 
 #: src/views/settings.ts:5608
@@ -10238,6 +10258,10 @@ msgstr ""
 msgid "Native packet desynchronization inside Tachyon Core"
 msgstr ""
 
+#: src/tachyon/tabs/updates/initController.ts:2003
+msgid "Native upgrade memory requirements are not yet verified"
+msgstr ""
+
 #: src/tachyon/appShell.ts:3400
 msgid "Need expert knobs? Advanced Mode →"
 msgstr ""
@@ -10436,7 +10460,7 @@ msgstr ""
 msgid "No closed connections"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1917
+#: src/tachyon/tabs/updates/initController.ts:1919
 msgid "No compatible OpenWrt image was found"
 msgstr ""
 
@@ -10522,7 +10546,7 @@ msgstr ""
 msgid "No more versions found"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1978
+#: src/tachyon/tabs/updates/initController.ts:1983
 msgid "No newer compatible image in this catalogue"
 msgstr ""
 
@@ -11113,7 +11137,7 @@ msgstr ""
 msgid "OpenWrt device identity is unsupported or incomplete"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1920
+#: src/tachyon/tabs/updates/initController.ts:1922
 msgid "OpenWrt image revision cannot be verified"
 msgstr ""
 
@@ -11603,11 +11627,11 @@ msgstr ""
 msgid "Patterns reset to defaults!"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1791
+#: src/tachyon/methods/shell/index.ts:1810
 msgid "Patterns reset to factory defaults"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1753
+#: src/tachyon/methods/shell/index.ts:1772
 msgid "Patterns saved successfully"
 msgstr ""
 
@@ -14184,7 +14208,7 @@ msgstr ""
 msgid "Select a preset text color or enter any HEX/CSS color (leave empty for automatic palette)"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1496
+#: src/tachyon/methods/shell/index.ts:1515
 msgid "Select a routing section or outbound source"
 msgstr ""
 
@@ -15626,8 +15650,8 @@ msgstr ""
 msgid "Subscription settings saved. Use Save & Apply to activate them."
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1277
-#: src/tachyon/methods/shell/index.ts:1297
+#: src/tachyon/methods/shell/index.ts:1296
+#: src/tachyon/methods/shell/index.ts:1316
 msgid "Subscription update failed"
 msgstr ""
 
@@ -16210,7 +16234,7 @@ msgstr ""
 msgid "Tachyon Settings"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1097
+#: src/tachyon/methods/shell/index.ts:1116
 #: src/tachyon/tabs/updates/initController.ts:480
 msgid "Tachyon has been installed"
 msgstr ""
@@ -16235,7 +16259,7 @@ msgstr ""
 msgid "Tachyon stopped"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:1145
+#: src/tachyon/methods/shell/index.ts:1164
 msgid "Tachyon update did not complete within the timeout"
 msgstr ""
 

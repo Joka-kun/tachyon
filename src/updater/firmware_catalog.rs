@@ -385,8 +385,8 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
                 .ok_or("unsupported_stable_series")?
                 .to_string()
         };
-        let directory = metadata_directory(&candidate_version, target)
-            .ok_or("unsupported_identity")?;
+        let directory =
+            metadata_directory(&candidate_version, target).ok_or("unsupported_identity")?;
         let url = format!("{directory}/profiles.json");
         let metadata = fetch_metadata(core, &url, proxy.as_deref()).await?;
         Ok::<_, &'static str>((candidate_version, directory, metadata))
@@ -603,8 +603,14 @@ mod tests {
         }
         versions["stable_version"] = json!("25.12.10");
         assert_eq!(select_stable_version(&versions, "25.12.5"), None);
-        versions["versions_list"].as_array_mut().unwrap().push(json!("25.12.10"));
-        assert_eq!(select_stable_version(&versions, "25.12.9"), Some("25.12.10"));
+        versions["versions_list"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("25.12.10"));
+        assert_eq!(
+            select_stable_version(&versions, "25.12.9"),
+            Some("25.12.10")
+        );
         versions["oldstable_version"] = json!("25.12.6");
         assert_eq!(select_stable_version(&versions, "25.12.5"), None);
     }

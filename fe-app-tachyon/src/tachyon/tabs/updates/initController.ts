@@ -1987,7 +1987,11 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
     if (memory) {
       const mib = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MiB`;
       details.push(
-        E('div', {}, `${_('Firmware image size')}: ${mib(memory.image_size_bytes)}`),
+        E(
+          'div',
+          {},
+          `${_('Firmware image size')}: ${mib(memory.image_size_bytes)}`,
+        ),
         E(
           'div',
           {},

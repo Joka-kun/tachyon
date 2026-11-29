@@ -935,7 +935,7 @@ export const TachyonShellMethods = {
             : Number.isSafeInteger(memory.available_memory_bytes) &&
               memory.available_memory_bytes >= 0 &&
               memory.image_exceeds_available_ram ===
-                (memory.image_size_bytes >= memory.available_memory_bytes)));
+                memory.image_size_bytes >= memory.available_memory_bytes));
       if (
         (response.code ?? 0) === 0 &&
         entry &&

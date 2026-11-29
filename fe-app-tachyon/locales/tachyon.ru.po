@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 11:21+0000\n"
-"PO-Revision-Date: 2026-11-29 11:21+0000\n"
+"POT-Creation-Date: 2026-11-29 12:01+0000\n"
+"PO-Revision-Date: 2026-11-29 12:01+0000\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
 "Language: ru\n"
@@ -1309,6 +1309,12 @@ msgstr "Доступно"
 
 msgid "Available"
 msgstr "Доступно"
+
+msgid "Available RAM"
+msgstr ""
+
+msgid "Available RAM could not be measured"
+msgstr ""
 
 msgid "Available actions"
 msgstr "Доступные действия"
@@ -4667,6 +4673,9 @@ msgstr "Порт в firewall для WAN"
 msgid "Firewall status unavailable"
 msgstr "Статус файрвола недоступен"
 
+msgid "Firmware image size"
+msgstr ""
+
 msgid "First priority section in Auto mode"
 msgstr "Приоритетная секция #1 в режиме Авто"
 
@@ -5705,6 +5714,9 @@ msgstr "Установить другую сборку:"
 msgid "Installation is blocked until native recovery and upgrade validation pass."
 msgstr ""
 
+msgid "Installed OpenWrt series is not supported by this catalogue"
+msgstr ""
+
 msgid "Installed build → Available build"
 msgstr "Установленная сборка → Доступная сборка"
 
@@ -5722,6 +5734,9 @@ msgstr "Установка обновления"
 
 msgid "Instant SBP transfer without fees"
 msgstr "Мгновенный перевод по СБП без комиссии"
+
+msgid "Insufficient RAM even for the firmware image alone"
+msgstr ""
 
 msgid "Intercept All LAN DNS"
 msgstr "Перехватывать весь DNS из LAN"
@@ -7069,6 +7084,9 @@ msgstr "Обычный интернет восстановлен. Tachyon ост
 
 msgid "Native packet desynchronization inside Tachyon Core"
 msgstr "Нативная десинхронизация пакетов в ядре Tachyon Core (без прокси)"
+
+msgid "Native upgrade memory requirements are not yet verified"
+msgstr ""
 
 msgid "Need expert knobs? Advanced Mode →"
 msgstr "Нужны тонкие параметры? Расширенный режим →"
