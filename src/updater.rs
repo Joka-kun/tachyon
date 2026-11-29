@@ -4265,7 +4265,9 @@ async fn component_auto_update_allowed_now(core: &Arc<CoreManager>, comp: &str) 
     {
         return None;
     }
-    if settings.component_auto_update_mode.eq_ignore_ascii_case("scheduled")
+    if settings
+        .component_auto_update_mode
+        .eq_ignore_ascii_case("scheduled")
         && !is_within_update_window(
             &local_hhmm_now(),
             &settings.component_auto_update_window_start,
@@ -4390,13 +4392,8 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
         let Some(ttl) = component_auto_update_allowed_now(core, comp).await else {
             continue;
         };
-        if read_fresh_available_update(
-            path,
-            &component_repo(comp),
-            store::unix_now_secs(),
-            ttl,
-        )
-        .is_some()
+        if read_fresh_available_update(path, &component_repo(comp), store::unix_now_secs(), ttl)
+            .is_some()
         {
             run_component_install_and_wait(core, comp).await;
         }
