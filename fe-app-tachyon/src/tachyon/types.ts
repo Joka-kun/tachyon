@@ -1309,7 +1309,12 @@ export namespace Tachyon {
     tag: string;
     installed_revision: string;
     update_available: boolean;
-    catalog_scope: 'current_snapshot' | 'installed_stable_release';
+    catalog_scope:
+      | 'current_snapshot'
+      | 'installed_stable_release'
+      | 'stable_series';
+    installed_version?: string;
+    candidate_version?: string;
     experimental: true;
     check_mode: 'manual';
     installable: false;

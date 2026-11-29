@@ -932,7 +932,12 @@ export const TachyonShellMethods = {
         (entry.catalog_scope === 'current_snapshot' ||
           (entry.catalog_scope === 'installed_stable_release' &&
             !entry.update_available &&
-            entry.tag === entry.installed_revision)) &&
+            entry.tag === entry.installed_revision) ||
+          (entry.catalog_scope === 'stable_series' &&
+            typeof entry.installed_version === 'string' &&
+            typeof entry.candidate_version === 'string' &&
+            entry.update_available ===
+              (entry.installed_version !== entry.candidate_version))) &&
         entry.experimental === true &&
         entry.check_mode === 'manual' &&
         entry.installable === false &&

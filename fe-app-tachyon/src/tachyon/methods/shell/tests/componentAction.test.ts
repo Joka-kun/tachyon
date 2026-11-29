@@ -53,6 +53,37 @@ describe('TachyonShellMethods.componentAction', () => {
     });
   });
 
+  it('accepts stable series metadata without authorizing installation', async () => {
+    const entry = {
+      tag: 'r38616-8bd00e04f3',
+      installed_revision: 'r38526-1234567',
+      installed_version: '25.12.5',
+      candidate_version: '25.12.6',
+      update_available: true,
+      catalog_scope: 'stable_series',
+      experimental: true,
+      check_mode: 'manual',
+      installable: false,
+      install_block_reason: 'native_upgrade_not_qualified',
+    };
+    mocks.executeShellCommand.mockResolvedValueOnce({
+      stdout: JSON.stringify([entry]),
+      stderr: '',
+      code: 0,
+    });
+    await expect(TachyonShellMethods.openWrtFirmwareCatalog()).resolves.toEqual(
+      { success: true, data: entry },
+    );
+    mocks.executeShellCommand.mockResolvedValueOnce({
+      stdout: JSON.stringify([{ ...entry, update_available: false }]),
+      stderr: '',
+      code: 0,
+    });
+    await expect(TachyonShellMethods.openWrtFirmwareCatalog()).resolves.toEqual(
+      { success: false, reason: 'catalog_unavailable' },
+    );
+  });
+
   it('preserves catalogue failure reasons and rejects unsafe or legacy payloads', async () => {
     mocks.executeShellCommand.mockResolvedValueOnce({
       stdout: JSON.stringify({ reason: 'no_compatible_image' }),

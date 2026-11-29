@@ -1913,6 +1913,8 @@ function firmwareCatalogReason(reason: string): string {
       return _('OpenWrt device identity is unsupported or incomplete');
     case 'catalog_busy':
       return _('Another firmware catalogue check is running');
+    case 'unsupported_stable_series':
+      return _('Installed OpenWrt series is not supported by this catalogue');
     case 'no_compatible_image':
       return _('No compatible OpenWrt image was found');
     case 'revision_invalid':
@@ -1960,13 +1962,14 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
   ];
   if (result?.success) {
     const data = result.data;
+    const stable = data.catalog_scope === 'stable_series';
+    const current = stable ? data.installed_version : data.installed_revision;
+    const candidate = stable ? data.candidate_version : data.tag;
     details.push(
       E(
         'div',
         {},
-        data.update_available
-          ? `${data.installed_revision} → ${data.tag}`
-          : data.tag,
+        data.update_available ? `${current} → ${candidate}` : candidate || data.tag,
       ),
       E(
         'div',

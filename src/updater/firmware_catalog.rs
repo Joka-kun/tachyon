@@ -172,6 +172,70 @@ fn root_filesystem(mounts: &str) -> Option<&'static str> {
     }
 }
 
+fn stable_version_parts(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.split('.');
+    let parse = |part: &str| {
+        if part.is_empty()
+            || (part.len() > 1 && part.starts_with('0'))
+            || !part.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        part.parse::<u64>().ok()
+    };
+    let value = (
+        parse(parts.next()?)?,
+        parse(parts.next()?)?,
+        parse(parts.next()?)?,
+    );
+    if parts.next().is_some() || value.0 == 0 {
+        return None;
+    }
+    Some(value)
+}
+
+// Only the currently advertised stable and oldstable series are eligible.
+// Do not guess support from historical versions or jump between series.
+fn select_stable_version<'a>(metadata: &'a Value, installed: &str) -> Option<&'a str> {
+    let (major, minor, patch) = stable_version_parts(installed)?;
+    let versions = metadata.get("versions_list")?.as_array()?;
+    let mut selected = None;
+    for key in ["stable_version", "oldstable_version"] {
+        let Some(version) = metadata.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        let Some((a, b, c)) = stable_version_parts(version) else {
+            continue;
+        };
+        if (a, b) != (major, minor) {
+            continue;
+        }
+        if selected.is_some()
+            || c < patch
+            || !versions.iter().any(|entry| entry.as_str() == Some(version))
+        {
+            return None;
+        }
+        selected = Some(version);
+    }
+    selected
+}
+
+async fn fetch_metadata(
+    core: &Arc<CoreManager>,
+    url: &str,
+    proxy: Option<&str>,
+) -> Result<Value, &'static str> {
+    let bytes = core
+        .curl_fetch_with_doh_fallback(url, false, 10, proxy)
+        .await
+        .map_err(|_| "catalog_fetch_failed")?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err("catalog_too_large");
+    }
+    serde_json::from_slice::<Value>(&bytes).map_err(|_| "catalog_invalid")
+}
+
 fn metadata_directory(version: &str, target: &str) -> Option<String> {
     if !valid_target(target) || !safe_segment(version) {
         return None;
@@ -179,15 +243,7 @@ fn metadata_directory(version: &str, target: &str) -> Option<String> {
     let base = if version == "SNAPSHOT" {
         "snapshots".to_string()
     } else {
-        // This is the exact installed stable release, not an assumption
-        // about which newer stable release is eligible for this board.
-        if !version
-            .split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-            || version.split('.').count() != 3
-        {
-            return None;
-        }
+        stable_version_parts(version)?;
         format!("releases/{version}")
     };
     Some(format!(
@@ -284,39 +340,54 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
     let version = identity.version.as_str();
     let installed = identity.revision.as_str();
     let filesystem = identity.filesystem;
-    let (Some(directory), Some(installed_number)) = (
-        metadata_directory(version, target),
-        revision_number(installed),
-    ) else {
+    let Some(installed_number) = revision_number(installed) else {
         return unavailable("unsupported_identity");
     };
-    let url = format!("{directory}/profiles.json");
     let proxy = super::resolve_component_proxy(core).await;
-    let Ok(Ok(bytes)) = tokio::time::timeout(
-        Duration::from_secs(12),
-        core.curl_fetch_with_doh_fallback(&url, false, 10, proxy.as_deref()),
-    )
-    .await
-    else {
-        return unavailable("catalog_fetch_failed");
+    // One deadline for both metadata requests. Never fetch firmware bytes.
+    let response = tokio::time::timeout(Duration::from_secs(12), async {
+        let candidate_version = if version == "SNAPSHOT" {
+            version.to_string()
+        } else {
+            let versions = fetch_metadata(
+                core,
+                "https://downloads.openwrt.org/.versions.json",
+                proxy.as_deref(),
+            )
+            .await?;
+            select_stable_version(&versions, version)
+                .ok_or("unsupported_stable_series")?
+                .to_string()
+        };
+        let directory = metadata_directory(&candidate_version, target)
+            .ok_or("unsupported_identity")?;
+        let url = format!("{directory}/profiles.json");
+        let metadata = fetch_metadata(core, &url, proxy.as_deref()).await?;
+        Ok::<_, &'static str>((candidate_version, directory, metadata))
+    })
+    .await;
+    let (candidate_version, directory, metadata) = match response {
+        Ok(Ok(value)) => value,
+        Ok(Err(reason)) => return unavailable(reason),
+        Err(_) => return unavailable("catalog_fetch_failed"),
     };
-    if bytes.len() > 16 * 1024 * 1024 {
-        return unavailable("catalog_too_large");
-    }
-    let Ok(metadata) = serde_json::from_slice::<Value>(&bytes) else {
-        return unavailable("catalog_invalid");
-    };
-    let Some(image) = select_image(&metadata, &identity.board, target, version, filesystem) else {
+    let Some(image) = select_image(
+        &metadata,
+        &identity.board,
+        target,
+        &candidate_version,
+        filesystem,
+    ) else {
         return unavailable("no_compatible_image");
     };
     let Some(candidate_number) = revision_number(image.revision) else {
         return unavailable("revision_invalid");
     };
-    // A lower revision or an equal revision with a different hash is not
-    // a verified upgrade. Stable cross-release discovery is not yet enabled.
+    let newer_stable = version != "SNAPSHOT" && candidate_version != version;
     if candidate_number < installed_number
         || (candidate_number == installed_number && image.revision != installed)
-        || (version != "SNAPSHOT" && image.revision != installed)
+        || (version != "SNAPSHOT" && !newer_stable && image.revision != installed)
+        || (newer_stable && candidate_number <= installed_number)
     {
         return unavailable("revision_mismatch");
     }
@@ -332,8 +403,10 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
         "html_url": directory,
         "prerelease": version == "SNAPSHOT",
         "installed_revision": installed,
-        "update_available": version == "SNAPSHOT" && candidate_number > installed_number,
-        "catalog_scope": if version == "SNAPSHOT" { "current_snapshot" } else { "installed_stable_release" },
+        "installed_version": version,
+        "candidate_version": candidate_version,
+        "update_available": (version == "SNAPSHOT" && candidate_number > installed_number) || newer_stable,
+        "catalog_scope": if version == "SNAPSHOT" { "current_snapshot" } else { "stable_series" },
         "metadata_checked_at": crate::store::unix_now_secs(),
         "experimental": true,
         "check_mode": "manual",
@@ -459,6 +532,28 @@ mod tests {
             None
         );
         assert_eq!(root_filesystem("/dev/root /rom squashfs ro 0 0"), None);
+    }
+
+    #[test]
+    fn stable_series_uses_only_advertised_supported_versions() {
+        let mut versions = json!({
+            "stable_version": "25.12.6",
+            "oldstable_version": "24.10.8",
+            "upcoming_version": "26.01.0-rc1",
+            "versions_list": ["25.12.6", "25.12.5", "24.10.8", "23.05.6", "26.01.0-rc1"]
+        });
+        assert_eq!(select_stable_version(&versions, "25.12.5"), Some("25.12.6"));
+        assert_eq!(select_stable_version(&versions, "25.12.6"), Some("25.12.6"));
+        assert_eq!(select_stable_version(&versions, "24.10.1"), Some("24.10.8"));
+        for installed in ["25.12.7", "23.05.6", "26.01.0", "25.12.0-rc1", "025.12.5"] {
+            assert_eq!(select_stable_version(&versions, installed), None);
+        }
+        versions["stable_version"] = json!("25.12.10");
+        assert_eq!(select_stable_version(&versions, "25.12.5"), None);
+        versions["versions_list"].as_array_mut().unwrap().push(json!("25.12.10"));
+        assert_eq!(select_stable_version(&versions, "25.12.9"), Some("25.12.10"));
+        versions["oldstable_version"] = json!("25.12.6");
+        assert_eq!(select_stable_version(&versions, "25.12.5"), None);
     }
 
     #[test]
