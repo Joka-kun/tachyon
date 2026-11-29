@@ -1319,6 +1319,8 @@ export namespace Tachyon {
       image_size_bytes: number;
       available_memory_bytes: number | null;
       image_exceeds_available_ram: boolean | null;
+      tmpfs_available_bytes?: number | null;
+      image_exceeds_tmpfs_capacity?: boolean | null;
       native_handoff_verified: false;
     };
     experimental: true;

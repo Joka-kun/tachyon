@@ -65,6 +65,8 @@ describe('TachyonShellMethods.componentAction', () => {
         image_size_bytes: 4096,
         available_memory_bytes: 2048,
         image_exceeds_available_ram: true,
+        tmpfs_available_bytes: 8192,
+        image_exceeds_tmpfs_capacity: false,
         native_handoff_verified: false,
       },
       experimental: true,
@@ -87,6 +89,22 @@ describe('TachyonShellMethods.componentAction', () => {
           memory_observation: {
             ...entry.memory_observation,
             native_handoff_verified: true,
+          },
+        },
+      ]),
+      stderr: '',
+      code: 0,
+    });
+    await expect(TachyonShellMethods.openWrtFirmwareCatalog()).resolves.toEqual(
+      { success: false, reason: 'catalog_unavailable' },
+    );
+    mocks.executeShellCommand.mockResolvedValueOnce({
+      stdout: JSON.stringify([
+        {
+          ...entry,
+          memory_observation: {
+            ...entry.memory_observation,
+            image_exceeds_tmpfs_capacity: true,
           },
         },
       ]),

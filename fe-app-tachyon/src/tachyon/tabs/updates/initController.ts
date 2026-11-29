@@ -2007,6 +2007,22 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
             : _('Native upgrade memory requirements are not yet verified'),
         ),
       );
+      if (memory.tmpfs_available_bytes !== undefined) {
+        details.push(
+          E(
+            'div',
+            {},
+            memory.tmpfs_available_bytes === null
+              ? _('Available /tmp capacity could not be measured')
+              : `${_('Available space on /tmp')}: ${mib(memory.tmpfs_available_bytes)}`,
+          ),
+        );
+        if (memory.image_exceeds_tmpfs_capacity === true) {
+          details.push(
+            E('div', {}, _('Insufficient /tmp space even for the firmware image alone')),
+          );
+        }
+      }
     }
   } else if (result && !result.success) {
     details.push(E('div', {}, firmwareCatalogReason(result.reason)));

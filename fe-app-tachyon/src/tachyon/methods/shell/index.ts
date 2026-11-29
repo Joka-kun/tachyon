@@ -924,6 +924,16 @@ export const TachyonShellMethods = {
       );
       const entry = parsed?.length === 1 ? parsed[0] : undefined;
       const memory = entry?.memory_observation;
+      const tmpfs = memory?.tmpfs_available_bytes;
+      const tmpfsExceeded = memory?.image_exceeds_tmpfs_capacity;
+      const validTmpfs =
+        (tmpfs === undefined && tmpfsExceeded === undefined) ||
+        (tmpfs === null && tmpfsExceeded === null) ||
+        (typeof tmpfs === 'number' &&
+          Number.isSafeInteger(tmpfs) &&
+          tmpfs >= 0 &&
+          tmpfsExceeded ===
+            ((memory?.image_size_bytes ?? 0) >= tmpfs));
       const validMemory =
         memory === undefined ||
         (memory !== null &&
@@ -955,6 +965,7 @@ export const TachyonShellMethods = {
         entry.check_mode === 'manual' &&
         entry.installable === false &&
         validMemory &&
+        validTmpfs &&
         entry.install_block_reason === 'native_upgrade_not_qualified'
       ) {
         return { success: true, data: entry };

@@ -268,11 +268,69 @@ fn available_memory_bytes(meminfo: &str) -> Option<u64> {
     (total > 0 && available <= total).then_some(available)
 }
 
-fn memory_observation(image_size: u64, available: Option<u64>) -> Value {
+// Accept only a single POSIX df record for the exact native tmpfs mount.
+fn tmpfs_available_bytes(output: &str) -> Option<u64> {
+    let mut lines = output.lines().filter(|line| !line.trim().is_empty());
+    let header = lines.next()?;
+    if !header.starts_with("Filesystem") || !header.contains("1024-blocks") {
+        return None;
+    }
+    let mut fields = lines.next()?.split_whitespace();
+    fields.next()?;
+    let total = fields.next()?.parse::<u64>().ok()?;
+    let used = fields.next()?.parse::<u64>().ok()?;
+    let available = fields.next()?.parse::<u64>().ok()?;
+    let percentage = fields.next()?.strip_suffix('%')?.parse::<u64>().ok()?;
+    if fields.next()? != "/tmp"
+        || fields.next().is_some()
+        || lines.next().is_some()
+        || total == 0
+        || used > total
+        || available > total
+        || percentage > 100
+    {
+        return None;
+    }
+    available.checked_mul(1024)
+}
+
+async fn observe_native_tmpfs() -> Option<u64> {
+    let path = std::path::Path::new("/tmp");
+    if std::fs::canonicalize(path).ok()?.as_path() != path {
+        return None;
+    }
+    let before = crate::platform::detect_storage_info(path);
+    if before.fs_type != "tmpfs" || before.mount_point != "/tmp" {
+        return None;
+    }
+    let output = tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::process::Command::new("/bin/df")
+            .args(["-Pk", "/tmp"])
+            .env("LC_ALL", "C")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !output.status.success() || crate::platform::detect_storage_info(path) != before {
+        return None;
+    }
+    tmpfs_available_bytes(std::str::from_utf8(&output.stdout).ok()?)
+}
+
+fn memory_observation(
+    image_size: u64,
+    available: Option<u64>,
+    tmpfs_available: Option<u64>,
+) -> Value {
     json!({
         "image_size_bytes": image_size,
         "available_memory_bytes": available,
         "image_exceeds_available_ram": available.map(|bytes| image_size >= bytes),
+        "tmpfs_available_bytes": tmpfs_available,
+        "image_exceeds_tmpfs_capacity": tmpfs_available.map(|bytes| image_size >= bytes),
         "native_handoff_verified": false,
     })
 }
@@ -417,14 +475,15 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
     {
         return unavailable("revision_mismatch");
     }
-    // A catalogue response must not outlive the exact running device identity
-    // observed before the external metadata request. This is not a flash permit.
-    if !identity_still_current(&identity, read_running_identity()) {
-        return unavailable("identity_unavailable");
-    }
+    let tmpfs_available = observe_native_tmpfs().await;
     let available = std::fs::read_to_string("/proc/meminfo")
         .ok()
         .and_then(|raw| available_memory_bytes(&raw));
+    // Recheck identity after all network and local observations.
+    // These measurements are not a flash permit.
+    if !identity_still_current(&identity, read_running_identity()) {
+        return unavailable("identity_unavailable");
+    }
     json!([{
         "tag": image.revision,
         "name": image.revision,
@@ -441,7 +500,7 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
         "check_mode": "manual",
         "installable": false,
         "install_block_reason": "native_upgrade_not_qualified",
-        "memory_observation": memory_observation(image.size, available),
+        "memory_observation": memory_observation(image.size, available, tmpfs_available),
         "compatible_image": {
             "profile": image.profile,
             "board": identity.board,
@@ -578,13 +637,47 @@ mod tests {
         ] {
             assert_eq!(available_memory_bytes(invalid), None);
         }
-        let unknown = memory_observation(1024, None);
+        let unknown = memory_observation(1024, None, None);
         assert!(unknown["image_exceeds_available_ram"].is_null());
+        assert!(unknown["image_exceeds_tmpfs_capacity"].is_null());
         for (available, exceeds) in [(0, true), (1024, true), (1025, false)] {
-            let observation = memory_observation(1024, Some(available));
+            let observation = memory_observation(1024, Some(available), Some(available));
             assert_eq!(observation["image_exceeds_available_ram"], exceeds);
+            assert_eq!(observation["image_exceeds_tmpfs_capacity"], exceeds);
             assert_eq!(observation["native_handoff_verified"], false);
         }
+        let mixed = memory_observation(1024, Some(2048), Some(512));
+        assert_eq!(mixed["image_exceeds_available_ram"], false);
+        assert_eq!(mixed["image_exceeds_tmpfs_capacity"], true);
+        assert_eq!(mixed["native_handoff_verified"], false);
+    }
+
+    #[test]
+    fn native_tmpfs_capacity_requires_exact_unambiguous_df_record() {
+        let header = "Filesystem 1024-blocks Used Available Capacity Mounted on";
+        let record = |row: &str| format!("{header}\n{row}\n");
+        assert_eq!(
+            tmpfs_available_bytes(&record("tmpfs 1024 256 768 25% /tmp")),
+            Some(786432)
+        );
+        assert_eq!(
+            tmpfs_available_bytes(&record("tmpfs 1024 1024 0 100% /tmp")),
+            Some(0)
+        );
+        for row in [
+            "tmpfs 1024 256 768 25% /",
+            "tmpfs 1024 256 768 25% /tmp/other",
+            "tmpfs 1024 256 1025 25% /tmp",
+            "tmpfs 1024 1025 0 100% /tmp",
+            "tmpfs 1024 256 -1 25% /tmp",
+            "tmpfs 0 0 0 0% /tmp",
+            "tmpfs 1024 256 768 101% /tmp",
+            "tmpfs 18446744073709551615 0 18446744073709551615 0% /tmp",
+            "tmpfs 1024 256 768 25% /tmp\nother 1024 0 1024 0% /tmp",
+        ] {
+            assert_eq!(tmpfs_available_bytes(&record(row)), None);
+        }
+        assert_eq!(tmpfs_available_bytes(""), None);
     }
 
     #[test]
