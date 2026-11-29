@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 09:49+0000\n"
-"PO-Revision-Date: 2026-11-29 09:49+0000\n"
+"POT-Creation-Date: 2026-11-29 10:38+0000\n"
+"PO-Revision-Date: 2026-11-29 10:38+0000\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
 "Language: ru\n"
@@ -2225,6 +2225,12 @@ msgstr "Списки сервисов сообщества"
 msgid "Compact Pipeline View"
 msgstr "Компактный конвейер"
 
+msgid "Compatible OpenWrt image metadata unavailable"
+msgstr ""
+
+msgid "Compatible image metadata found"
+msgstr ""
+
 msgid "Completed"
 msgstr "Завершено"
 
@@ -4058,6 +4064,9 @@ msgstr "Ожидался IPv6 CIDR (например, fc00::/18)"
 msgid "Expecting: %s"
 msgstr "Ожидалось: %s"
 
+msgid "Experimental firmware update integration"
+msgstr ""
+
 msgid "Expires"
 msgstr "Истекает"
 
@@ -5690,6 +5699,9 @@ msgstr "Установить"
 msgid "Install another build:"
 msgstr "Установить другую сборку:"
 
+msgid "Installation is blocked until native recovery and upgrade validation pass."
+msgstr ""
+
 msgid "Installed build → Available build"
 msgstr "Установленная сборка → Доступная сборка"
 
@@ -7193,6 +7205,9 @@ msgstr "Цели для проверки не найдены в конфигур
 msgid "No closed connections"
 msgstr "Нет закрытых подключений"
 
+msgid "No compatible OpenWrt image was found"
+msgstr ""
+
 msgid "No configured WAN DNS address was observed in the proxy probe. Resolver ownership does not verify DNS encryption."
 msgstr "В пробе через прокси не обнаружен настроенный DNS на WAN. Принадлежность резолвера не подтверждает шифрование DNS."
 
@@ -7252,6 +7267,9 @@ msgstr "По запросу ничего не найдено"
 
 msgid "No more versions found"
 msgstr "Других версий не найдено"
+
+msgid "No newer compatible image in this catalogue"
+msgstr ""
 
 msgid "No options available"
 msgstr "Нет доступных вариантов"
@@ -7633,6 +7651,12 @@ msgstr "Конфигурация OpenVPN загружена из %s."
 
 msgid "OpenVPN configuration loaded successfully!"
 msgstr "Конфигурация OpenVPN успешно загружена!"
+
+msgid "OpenWrt device identity is unsupported or incomplete"
+msgstr ""
+
+msgid "OpenWrt image revision cannot be verified"
+msgstr ""
 
 msgid "Operation completed successfully!"
 msgstr "Операция успешно завершена!"
