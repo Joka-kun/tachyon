@@ -119,6 +119,8 @@ fn root_filesystem(mounts: &str) -> Option<&'static str> {
     // over the writable overlay's filesystem; do not infer from /overlay.
     let mut root = None;
     let mut rom = None;
+    let mut root_seen = false;
+    let mut rom_seen = false;
     for line in mounts.lines() {
         let mut fields = line.split_whitespace();
         let _device = fields.next();
@@ -135,10 +137,21 @@ fn root_filesystem(mounts: &str) -> Option<&'static str> {
             _ => None,
         };
         match mount {
-            "/" => root = known,
-            "/rom" => rom = known,
+            "/" if root_seen => return None,
+            "/rom" if rom_seen => return None,
+            "/" => {
+                root_seen = true;
+                root = known;
+            }
+            "/rom" => {
+                rom_seen = true;
+                rom = known;
+            }
             _ => {}
         }
+    }
+    if !root_seen {
+        return None;
     }
     match (rom, root) {
         (Some(a), Some(b)) if a != b => None,
@@ -180,6 +193,66 @@ fn unavailable(reason: &str) -> Value {
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct RunningIdentity {
+    board: String,
+    target: String,
+    version: String,
+    revision: String,
+    filesystem: &'static str,
+}
+
+fn parse_running_identity(
+    release: &str,
+    board: &str,
+    mounts: &str,
+) -> Result<RunningIdentity, &'static str> {
+    if release_value(release, "DISTRIB_ID") != Some("OpenWrt") {
+        return Err("unsupported_distribution");
+    }
+    let (Some(target), Some(version), Some(revision), Some(filesystem)) = (
+        release_value(release, "DISTRIB_TARGET"),
+        release_value(release, "DISTRIB_RELEASE"),
+        release_value(release, "DISTRIB_REVISION"),
+        root_filesystem(mounts),
+    ) else {
+        return Err("identity_unavailable");
+    };
+    let board = board.trim();
+    if board.is_empty()
+        || !board
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b',' | b'-' | b'_' | b'.' | b'+'))
+        || metadata_directory(version, target).is_none()
+        || revision_number(revision).is_none()
+    {
+        return Err("unsupported_identity");
+    }
+    Ok(RunningIdentity {
+        board: board.to_string(),
+        target: target.to_string(),
+        version: version.to_string(),
+        revision: revision.to_string(),
+        filesystem,
+    })
+}
+
+fn read_running_identity() -> Result<RunningIdentity, &'static str> {
+    let release = std::fs::read_to_string("/etc/openwrt_release")
+        .map_err(|_| "identity_unavailable")?;
+    let board =
+        std::fs::read_to_string("/tmp/sysinfo/board_name").map_err(|_| "identity_unavailable")?;
+    let mounts = std::fs::read_to_string("/proc/mounts").map_err(|_| "identity_unavailable")?;
+    parse_running_identity(&release, &board, &mounts)
+}
+
+fn identity_still_current(
+    original: &RunningIdentity,
+    observed: Result<RunningIdentity, &'static str>,
+) -> bool {
+    observed.as_ref() == Ok(original)
+}
+
 pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -> Value {
     if !crate::platform::detect_platform().is_openwrt() {
         return unavailable("unsupported_platform");
@@ -187,26 +260,14 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
     if page > 1 {
         return json!([]);
     }
-    let Ok(release) = std::fs::read_to_string("/etc/openwrt_release") else {
-        return unavailable("identity_unavailable");
+    let identity = match read_running_identity() {
+        Ok(identity) => identity,
+        Err(reason) => return unavailable(reason),
     };
-    let Ok(board) = std::fs::read_to_string("/tmp/sysinfo/board_name") else {
-        return unavailable("identity_unavailable");
-    };
-    let Ok(mounts) = std::fs::read_to_string("/proc/mounts") else {
-        return unavailable("identity_unavailable");
-    };
-    if release_value(&release, "DISTRIB_ID") != Some("OpenWrt") {
-        return unavailable("unsupported_distribution");
-    }
-    let (Some(target), Some(version), Some(installed), Some(filesystem)) = (
-        release_value(&release, "DISTRIB_TARGET"),
-        release_value(&release, "DISTRIB_RELEASE"),
-        release_value(&release, "DISTRIB_REVISION"),
-        root_filesystem(&mounts),
-    ) else {
-        return unavailable("identity_unavailable");
-    };
+    let target = identity.target.as_str();
+    let version = identity.version.as_str();
+    let installed = identity.revision.as_str();
+    let filesystem = identity.filesystem;
     let (Some(directory), Some(installed_number)) = (
         metadata_directory(version, target),
         revision_number(installed),
@@ -229,7 +290,7 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
     let Ok(metadata) = serde_json::from_slice::<Value>(&bytes) else {
         return unavailable("catalog_invalid");
     };
-    let Some(image) = select_image(&metadata, board.trim(), target, version, filesystem) else {
+    let Some(image) = select_image(&metadata, &identity.board, target, version, filesystem) else {
         return unavailable("no_compatible_image");
     };
     let Some(candidate_number) = revision_number(image.revision) else {
@@ -242,6 +303,11 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
         || (version != "SNAPSHOT" && image.revision != installed)
     {
         return unavailable("revision_mismatch");
+    }
+    // A catalogue response must not outlive the exact running device identity
+    // observed before the external metadata request. This is not a flash permit.
+    if !identity_still_current(&identity, read_running_identity()) {
+        return unavailable("identity_unavailable");
     }
     json!([{
         "tag": image.revision,
@@ -259,7 +325,7 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
         "install_block_reason": "native_upgrade_not_qualified",
         "compatible_image": {
             "profile": image.profile,
-            "board": board.trim(),
+            "board": identity.board,
             "target": target,
             "version": image.version,
             "filesystem": filesystem,
@@ -304,6 +370,55 @@ mod tests {
         assert_eq!(response["check_mode"], "manual");
         assert_eq!(response["installable"], false);
         assert!(response.get("compatible_image").is_none());
+    }
+
+    #[test]
+    fn identity_change_during_catalogue_check_invalidates_result() {
+        let release = "DISTRIB_ID='OpenWrt'\nDISTRIB_TARGET='test/generic'\nDISTRIB_RELEASE='SNAPSHOT'\nDISTRIB_REVISION='r38526-1234567'";
+        let mounts = "/dev/root / ext4 rw 0 0";
+        let original = parse_running_identity(release, "vendor,board", mounts).unwrap();
+        assert!(identity_still_current(
+            &original,
+            parse_running_identity(release, "vendor,board", mounts),
+        ));
+        assert!(!identity_still_current(
+            &original,
+            parse_running_identity(release, "vendor,other", mounts),
+        ));
+        assert!(!identity_still_current(
+            &original,
+            parse_running_identity(
+                &release.replace("r38526-1234567", "r38527-1234568"),
+                "vendor,board",
+                mounts,
+            ),
+        ));
+        assert!(!identity_still_current(
+            &original,
+            parse_running_identity(
+                release,
+                "vendor,board",
+                "/dev/root / squashfs ro 0 0",
+            ),
+        ));
+        assert!(!identity_still_current(&original, Err("identity_unavailable")));
+        assert!(parse_running_identity(release, "", mounts).is_err());
+        assert!(parse_running_identity(release, "vendor,board\nother", mounts).is_err());
+    }
+
+    #[test]
+    fn ambiguous_mounts_are_not_accepted_as_firmware_identity() {
+        assert_eq!(
+            root_filesystem("/dev/root / ext4 rw 0 0\noverlay / overlay rw 0 0"),
+            None
+        );
+        assert_eq!(
+            root_filesystem(
+                "/dev/root /rom squashfs ro 0 0\n/dev/other /rom squashfs ro 0 0\noverlay / overlay rw 0 0"
+            ),
+            None
+        );
+        assert_eq!(root_filesystem("/dev/root /rom squashfs ro 0 0"), None);
     }
 
     #[test]
