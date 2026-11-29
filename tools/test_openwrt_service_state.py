@@ -10,7 +10,7 @@ import tempfile
 from build_openwrt_pkg import build_apk, build_ipk
 
 
-def check_service_actions(hook, scratch, *, upgrade_env, enabled, expected):
+def check_service_actions(hook, scratch, *, upgrade_env, enabled, running, legacy, expected):
     subprocess.run(["/bin/sh", "-n"], input=hook, text=True, check=True)
 
     # Execute only the service block against a fake filesystem and init command.
@@ -22,7 +22,11 @@ def check_service_actions(hook, scratch, *, upgrade_env, enabled, expected):
     fake_init = scratch / "tachyon-init"
     fake_init.write_text(
         '#!/bin/sh\nprintf "%s\\n" "$1" >> "$TRACE_FILE"\n'
-        'if [ "$1" = enabled ]; then [ "$SERVICE_ENABLED" = 1 ]; fi\n',
+        'case "$1" in\n'
+        '  enabled) [ "$SERVICE_ENABLED" = 1 ] ;;\n'
+        '  running) [ "$SERVICE_RUNNING" = 1 ] ;;\n'
+        '  *) exit 0 ;;\n'
+        'esac\n',
         encoding="utf-8",
     )
     fake_init.chmod(0o755)
@@ -33,13 +37,15 @@ def check_service_actions(hook, scratch, *, upgrade_env, enabled, expected):
     service = service.replace("/proc/[0-9]*", '"$EMPTY_PROC"/[0-9]*')
     subprocess.run(
         ["/bin/sh"],
-        input=header + "killall() { :; }\n" + service,
+        input=header + 'killall() { :; }\n_is_v1="$LEGACY_MIGRATION"\n' + service,
         text=True,
         check=True,
         timeout=10,
         env={
             "PKG_UPGRADE": upgrade_env,
             "SERVICE_ENABLED": "1" if enabled else "0",
+            "SERVICE_RUNNING": "1" if running else "0",
+            "LEGACY_MIGRATION": "1" if legacy else "0",
             "TRACE_FILE": str(trace),
             "FAKE_INIT": str(fake_init),
             "EMPTY_PROC": str(scratch),
@@ -70,15 +76,25 @@ def main():
 
         for hook in (apk_install, ipk_postinst):
             check_service_actions(
-                hook, scratch, upgrade_env="0", enabled=False, expected=["enable", "stop", "start"]
+                hook, scratch, upgrade_env="0", enabled=False,
+                running=False, legacy=False, expected=["enable", "stop", "start"]
             )
         for hook, upgrade_env in ((apk_upgrade, "0"), (ipk_postinst, "1")):
-            check_service_actions(
-                hook, scratch, upgrade_env=upgrade_env, enabled=False, expected=["enabled"]
-            )
-            check_service_actions(
-                hook, scratch, upgrade_env=upgrade_env, enabled=True, expected=["enabled", "stop", "start"]
-            )
+            for enabled in (False, True):
+                for running in (False, True):
+                    check_service_actions(
+                        hook, scratch, upgrade_env=upgrade_env, enabled=enabled,
+                        running=running, legacy=False,
+                        expected=["running", "stop", "start"] if running else ["running"],
+                    )
+            # Preserve the existing legacy migration policy: it has already
+            # stopped the old service, so consult enablement, not running.
+            for enabled in (False, True):
+                check_service_actions(
+                    hook, scratch, upgrade_env=upgrade_env, enabled=enabled,
+                    running=False, legacy=True,
+                    expected=["enabled", "stop", "start"] if enabled else ["enabled"],
+                )
     print("OpenWrt APK and IPK install/upgrade service actions passed")
 
 

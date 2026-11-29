@@ -276,7 +276,15 @@ done
 chmod 755 /usr/bin/tachyon /etc/init.d/tachyon /www/cgi-bin/tachyon-sub 2>/dev/null || true
 if [ -x /etc/init.d/tachyon ]; then
     if [ "${PKG_UPGRADE:-}" = "1" ]; then
-        /etc/init.d/tachyon enabled >/dev/null 2>&1 || exit 0
+        if [ "$_is_v1" -eq 1 ]; then
+            # Legacy migration stops old services before replacing them.
+            /etc/init.d/tachyon enabled >/dev/null 2>&1 || exit 0
+        else
+            # Boot enablement and the current procd state are independent.
+            # Do not start a manually stopped service or leave a running
+            # disabled service on the old executable after a normal upgrade.
+            /etc/init.d/tachyon running >/dev/null 2>&1 || exit 0
+        fi
     else
         /etc/init.d/tachyon enable >/dev/null 2>&1 || true
     fi
