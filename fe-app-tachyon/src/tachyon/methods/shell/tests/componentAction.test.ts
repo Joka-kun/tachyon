@@ -41,9 +41,9 @@ describe('TachyonShellMethods.componentAction', () => {
       stderr: '',
       code: 0,
     });
-    await expect(
-      TachyonShellMethods.openWrtFirmwareCatalog(),
-    ).resolves.toEqual({ success: true, data: entry });
+    await expect(TachyonShellMethods.openWrtFirmwareCatalog()).resolves.toEqual(
+      { success: true, data: entry },
+    );
     expect(mocks.executeShellCommand).toHaveBeenCalledTimes(1);
     expect(mocks.executeShellCommand).toHaveBeenCalledWith({
       command: '/usr/bin/tachyon',
@@ -58,17 +58,17 @@ describe('TachyonShellMethods.componentAction', () => {
       stderr: '',
       code: 0,
     });
-    await expect(
-      TachyonShellMethods.openWrtFirmwareCatalog(),
-    ).resolves.toEqual({ success: false, reason: 'no_compatible_image' });
+    await expect(TachyonShellMethods.openWrtFirmwareCatalog()).resolves.toEqual(
+      { success: false, reason: 'no_compatible_image' },
+    );
     mocks.executeShellCommand.mockResolvedValueOnce({
       stdout: JSON.stringify([{ tag: 'unknown', installable: true }]),
       stderr: '',
       code: 0,
     });
-    await expect(
-      TachyonShellMethods.openWrtFirmwareCatalog(),
-    ).resolves.toEqual({ success: false, reason: 'catalog_unavailable' });
+    await expect(TachyonShellMethods.openWrtFirmwareCatalog()).resolves.toEqual(
+      { success: false, reason: 'catalog_unavailable' },
+    );
   });
 
   it('does not fail Tachyon self-update when status polling disappears after package replacement', async () => {

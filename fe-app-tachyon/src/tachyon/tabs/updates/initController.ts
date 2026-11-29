@@ -1950,7 +1950,9 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
     E(
       'div',
       {},
-      _('Installation is blocked until native recovery and upgrade validation pass.'),
+      _(
+        'Installation is blocked until native recovery and upgrade validation pass.',
+      ),
     ),
   ];
   if (result?.success) {
@@ -2041,7 +2043,11 @@ function renderUpdatesComponents() {
       !localCards.some((card) => card.id === 'tachyon-openwrt-card')
         ? [renderOpenWrtFirmwareCatalogCard()]
         : [];
-    container.replaceChildren(...allCards, ...nativeFirmwareCards, ...localCards);
+    container.replaceChildren(
+      ...allCards,
+      ...nativeFirmwareCards,
+      ...localCards,
+    );
 
     const nextFocusEl = resolveUpdatesFocus(
       activeEl,
