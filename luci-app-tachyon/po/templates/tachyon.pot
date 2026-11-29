@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 04:44+0300\n"
-"PO-Revision-Date: 2026-11-29 04:44+0300\n"
+"POT-Creation-Date: 2026-11-29 05:11+0000\n"
+"PO-Revision-Date: 2026-11-29 05:11+0000\n"
 "Last-Translator: Tachyon <dushnilin@gmail.com>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
@@ -1342,8 +1342,8 @@ msgstr ""
 msgid "Anonymized support report copied to clipboard"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:210
-#: src/tachyon/tabs/updates/initController.ts:775
+#: src/tachyon/tabs/updates/initController.ts:211
+#: src/tachyon/tabs/updates/initController.ts:776
 msgid "Another component action is already running"
 msgstr ""
 
@@ -2611,7 +2611,7 @@ msgstr ""
 msgid "Check all"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:388
+#: src/tachyon/tabs/updates/initController.ts:389
 #: src/tachyon/tabs/updates/partials/renderUpdateProgressModal.ts:375
 msgid "Check completed!"
 msgstr ""
@@ -3106,7 +3106,7 @@ msgstr ""
 #: src/tachyon/tabs/diagnostic/partials/renderSupportModal.ts:456
 #: src/tachyon/tabs/monitoring/initController.ts:1170
 #: src/tachyon/tabs/monitoring/initController.ts:1225
-#: src/tachyon/tabs/updates/initController.ts:1313
+#: src/tachyon/tabs/updates/initController.ts:1314
 #: src/tachyon/tabs/updates/partials/renderUpdateProgressModal.ts:496
 #: src/tachyon/tabs/updates/partials/renderUpdateProgressModal.ts:560
 #: src/tachyon/themes/themeControls.ts:510
@@ -3622,7 +3622,7 @@ msgid "Copied!"
 msgstr ""
 
 #: src/partials/modal/renderModal.ts:272
-#: src/tachyon/tabs/updates/initController.ts:1295
+#: src/tachyon/tabs/updates/initController.ts:1296
 #: src/views/server.ts:3806
 #: src/views/server.ts:3875
 #: src/views/server.ts:7800
@@ -3659,7 +3659,7 @@ msgstr ""
 msgid "Copy a compact transfer code to move routes or the entire configuration to another router."
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1822
+#: src/tachyon/tabs/updates/initController.ts:1823
 msgid "Copy address"
 msgstr ""
 
@@ -3994,7 +3994,7 @@ msgstr ""
 msgid "Custom strategy added!"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1397
+#: src/tachyon/tabs/updates/initController.ts:1398
 msgid "Custom tag (e.g. v1.2.3)"
 msgstr ""
 
@@ -6178,10 +6178,10 @@ msgstr ""
 
 #: src/tachyon/methods/shell/index.ts:200
 #: src/tachyon/methods/shell/index.ts:207
-#: src/tachyon/tabs/updates/initController.ts:527
 #: src/tachyon/tabs/updates/initController.ts:528
-#: src/tachyon/tabs/updates/initController.ts:610
-#: src/tachyon/tabs/updates/initController.ts:828
+#: src/tachyon/tabs/updates/initController.ts:529
+#: src/tachyon/tabs/updates/initController.ts:611
+#: src/tachyon/tabs/updates/initController.ts:829
 msgid "Failed to execute"
 msgstr ""
 
@@ -6264,8 +6264,8 @@ msgstr ""
 msgid "Failed to load history"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1343
-#: src/tachyon/tabs/updates/initController.ts:1349
+#: src/tachyon/tabs/updates/initController.ts:1344
+#: src/tachyon/tabs/updates/initController.ts:1350
 msgid "Failed to load release description."
 msgstr ""
 
@@ -6273,7 +6273,7 @@ msgstr ""
 msgid "Failed to load snapshots"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1040
+#: src/tachyon/tabs/updates/initController.ts:1041
 msgid "Failed to load versions"
 msgstr ""
 
@@ -7496,7 +7496,7 @@ msgstr ""
 msgid "Hide values"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1835
+#: src/tachyon/tabs/updates/initController.ts:1836
 msgid "Hide versions"
 msgstr ""
 
@@ -8235,22 +8235,22 @@ msgstr ""
 
 #: src/tachyon/languageSelector.ts:151
 #: src/tachyon/tabs/updates/cardDefinitions.ts:108
-#: src/tachyon/tabs/updates/initController.ts:1063
-#: src/tachyon/tabs/updates/initController.ts:1407
-#: src/tachyon/tabs/updates/initController.ts:1491
+#: src/tachyon/tabs/updates/initController.ts:1064
+#: src/tachyon/tabs/updates/initController.ts:1408
+#: src/tachyon/tabs/updates/initController.ts:1492
 #: src/tachyon/tabs/updates/partials/renderUpdateProgressModal.ts:485
 msgid "Install"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1870
+#: src/tachyon/tabs/updates/initController.ts:1871
 msgid "Install another build:"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1684
+#: src/tachyon/tabs/updates/initController.ts:1685
 msgid "Installed build → Available build"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1692
+#: src/tachyon/tabs/updates/initController.ts:1693
 #: src/tachyon/tabs/updates/notifications.ts:48
 msgid "Installed version is newer than release"
 msgstr ""
@@ -9191,11 +9191,11 @@ msgstr ""
 msgid "Latency test failed"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1264
+#: src/tachyon/tabs/updates/initController.ts:1265
 msgid "Latest release"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1690
+#: src/tachyon/tabs/updates/initController.ts:1691
 #: src/tachyon/tabs/updates/notifications.ts:51
 msgid "Latest version is installed"
 msgstr ""
@@ -9461,7 +9461,7 @@ msgstr ""
 msgid "Loading connections"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1287
+#: src/tachyon/tabs/updates/initController.ts:1288
 msgid "Loading release description..."
 msgstr ""
 
@@ -9478,14 +9478,14 @@ msgstr ""
 msgid "Loading stability metrics..."
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1439
+#: src/tachyon/tabs/updates/initController.ts:1440
 msgid "Loading versions..."
 msgstr ""
 
 #: src/tachyon/panelAuthCard.ts:314
 #: src/tachyon/tabs/updates/cardDefinitions.ts:114
-#: src/tachyon/tabs/updates/initController.ts:1635
-#: src/tachyon/tabs/updates/initController.ts:935
+#: src/tachyon/tabs/updates/initController.ts:1636
+#: src/tachyon/tabs/updates/initController.ts:936
 #: src/tachyon/tabs/updates/notifications.ts:35
 msgid "Loading..."
 msgstr ""
@@ -10269,7 +10269,7 @@ msgstr ""
 msgid "New version %s is available for %s"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1527
+#: src/tachyon/tabs/updates/initController.ts:1528
 msgid "Next"
 msgstr ""
 
@@ -10481,7 +10481,7 @@ msgstr ""
 msgid "No matching items found"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1026
+#: src/tachyon/tabs/updates/initController.ts:1027
 msgid "No more versions found"
 msgstr ""
 
@@ -10501,7 +10501,7 @@ msgstr ""
 msgid "No public firewall port required"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1129
+#: src/tachyon/tabs/updates/initController.ts:1130
 msgid "No release description available."
 msgstr ""
 
@@ -10567,9 +10567,9 @@ msgstr ""
 msgid "No tested servers recorded yet. Click \"Probe All Servers\" to evaluate node latency and reliability."
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1022
-#: src/tachyon/tabs/updates/initController.ts:1026
-#: src/tachyon/tabs/updates/initController.ts:1451
+#: src/tachyon/tabs/updates/initController.ts:1023
+#: src/tachyon/tabs/updates/initController.ts:1027
+#: src/tachyon/tabs/updates/initController.ts:1452
 msgid "No versions found"
 msgstr ""
 
@@ -10686,7 +10686,7 @@ msgstr ""
 #: src/tachyon/helpers/coreVersion.ts:28
 #: src/tachyon/helpers/coreVersion.ts:36
 #: src/tachyon/tabs/updates/cardDefinitions.ts:113
-#: src/tachyon/tabs/updates/initController.ts:1634
+#: src/tachyon/tabs/updates/initController.ts:1635
 #: src/tachyon/tabs/updates/notifications.ts:34
 msgid "Not installed"
 msgstr ""
@@ -11386,7 +11386,7 @@ msgstr ""
 msgid "Padding"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1524
+#: src/tachyon/tabs/updates/initController.ts:1525
 msgid "Page"
 msgstr ""
 
@@ -12041,7 +12041,7 @@ msgstr ""
 msgid "Preview:"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1512
+#: src/tachyon/tabs/updates/initController.ts:1513
 msgid "Previous"
 msgstr ""
 
@@ -12697,7 +12697,7 @@ msgstr ""
 msgid "Rebuild firewall rules"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1678
+#: src/tachyon/tabs/updates/initController.ts:1679
 msgid "Rebuilt release"
 msgstr ""
 
@@ -12819,7 +12819,7 @@ msgstr ""
 msgid "Regular expression must not contain spaces or commas"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:891
+#: src/tachyon/tabs/updates/initController.ts:892
 msgid "Reinstall"
 msgstr ""
 
@@ -16157,7 +16157,7 @@ msgid "Tachyon Settings"
 msgstr ""
 
 #: src/tachyon/methods/shell/index.ts:1054
-#: src/tachyon/tabs/updates/initController.ts:480
+#: src/tachyon/tabs/updates/initController.ts:481
 msgid "Tachyon has been installed"
 msgstr ""
 
@@ -16185,7 +16185,7 @@ msgstr ""
 msgid "Tachyon update did not complete within the timeout"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:479
+#: src/tachyon/tabs/updates/initController.ts:480
 msgid "Tachyon updated to"
 msgstr ""
 
@@ -16864,7 +16864,7 @@ msgstr ""
 msgid "Transfer code copied to clipboard"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:793
+#: src/tachyon/tabs/updates/initController.ts:794
 msgid "Transient connection error"
 msgstr ""
 
@@ -17398,11 +17398,11 @@ msgstr ""
 msgid "Update is available"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1666
+#: src/tachyon/tabs/updates/initController.ts:1667
 msgid "Update is available for current release"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1624
+#: src/tachyon/tabs/updates/initController.ts:1625
 msgid "Update is available:"
 msgstr ""
 
@@ -17925,7 +17925,7 @@ msgstr ""
 msgid "Verifying router and service readiness..."
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1835
+#: src/tachyon/tabs/updates/initController.ts:1836
 msgid "Versions"
 msgstr ""
 
@@ -18204,12 +18204,12 @@ msgstr ""
 msgid "What Tachyon should do when this section matches"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1292
-#: src/tachyon/tabs/updates/initController.ts:1326
-#: src/tachyon/tabs/updates/initController.ts:1367
+#: src/tachyon/tabs/updates/initController.ts:1293
+#: src/tachyon/tabs/updates/initController.ts:1327
 #: src/tachyon/tabs/updates/initController.ts:1368
-#: src/tachyon/tabs/updates/initController.ts:1641
-#: src/tachyon/tabs/updates/initController.ts:1713
+#: src/tachyon/tabs/updates/initController.ts:1369
+#: src/tachyon/tabs/updates/initController.ts:1642
+#: src/tachyon/tabs/updates/initController.ts:1714
 msgid "What's new?"
 msgstr ""
 
@@ -18798,7 +18798,7 @@ msgstr ""
 msgid "pkts"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1477
+#: src/tachyon/tabs/updates/initController.ts:1478
 msgid "pre-release"
 msgstr ""
 
