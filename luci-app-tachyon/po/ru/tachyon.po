@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 10:38+0000\n"
-"PO-Revision-Date: 2026-11-29 10:38+0000\n"
+"POT-Creation-Date: 2026-11-29 11:21+0000\n"
+"PO-Revision-Date: 2026-11-29 11:21+0000\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
 "Language: ru\n"
@@ -940,6 +940,9 @@ msgstr "Анонимизированный отчет скопирован в б
 
 msgid "Another component action is already running"
 msgstr "Другое действие уже выполняется"
+
+msgid "Another firmware catalogue check is running"
+msgstr ""
 
 msgid "Anti-Bypass (DoH)"
 msgstr "Защита от обхода (DoH)"
@@ -5704,6 +5707,9 @@ msgstr ""
 
 msgid "Installed build → Available build"
 msgstr "Установленная сборка → Доступная сборка"
+
+msgid "Installed stable release only; newer releases not checked"
+msgstr ""
 
 msgid "Installed version is newer than release"
 msgstr "Установлена версия новее релиза"

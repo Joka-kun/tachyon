@@ -142,9 +142,13 @@ describe('updates cardDefinitions helpers', () => {
     expect(getTachyonRepositoryUrl('https://github.com/example/product')).toBe(
       'https://github.com/example/product',
     );
-    expect(getTachyonRepositoryUrl(undefined)).toBe(COMPONENT_REPO_URLS.tachyon);
+    expect(getTachyonRepositoryUrl(undefined)).toBe(
+      COMPONENT_REPO_URLS.tachyon,
+    );
     expect(getTachyonRepositoryUrl('')).toBeUndefined();
-    expect(getTachyonRepositoryUrl('https://example.com/product')).toBeUndefined();
+    expect(
+      getTachyonRepositoryUrl('https://example.com/product'),
+    ).toBeUndefined();
   });
 
   it('provides known GitHub / repo URLs', () => {
