@@ -27,6 +27,8 @@ jobs:
   rust:
     name: Rust Check, Test & Pure-Rust Audit
     runs-on: ubuntu-latest
+    env:
+      TACHYON_BUILD_RELEASE_REPO: ${{ github.repository }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -225,6 +227,7 @@ jobs:
           TACHYON_BUILD_STD: "0"
           TACHYON_CARGO_EXTRA_ARGS: "--locked"
           TACHYON_BUILD_COMMIT: ${{ github.sha }}
+          TACHYON_BUILD_RELEASE_REPO: ${{ github.repository }}
           SKIP_FE_BUILD: "1"
         shell: bash
         run: |
@@ -256,6 +259,7 @@ jobs:
           printf 'status=CANDIDATE_NOT_DEPLOYABLE\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
           printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$(sha256sum "$bin" | cut -d' ' -f1)" >> "$out/build-info.txt"
           printf 'package_version=%s\n' "$PRODUCT_PACKAGE_VERSION" >> "$out/build-info.txt"
+          printf 'build_release_repo=%s\n' "$GITHUB_REPOSITORY" >> "$out/build-info.txt"
           rustc -Vv > "$out/toolchain.txt"
           cd "$out"
           sha256sum tachyon-*.apk tachyon-*.ipk build-info.txt elf.txt program-headers.txt toolchain.txt > SHA256SUMS

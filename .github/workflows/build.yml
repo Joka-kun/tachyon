@@ -253,6 +253,7 @@ jobs:
           TACHYON_BUILD_STD: '1'
           TACHYON_BUILD_VERSION: '${{ needs.prepare.outputs.version }}'
           TACHYON_BUILD_COMMIT: '${{ github.sha }}'
+          TACHYON_BUILD_RELEASE_REPO: '${{ github.repository }}'
           TACHYON_TARGETS: '${{ matrix.target }}:${{ matrix.arch }}'
         run: bash build.sh "${{ needs.prepare.outputs.version }}" dist/release-final
 

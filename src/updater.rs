@@ -32,6 +32,10 @@ fn releases_cache_dir() -> PathBuf {
 fn list_status_path() -> PathBuf {
     store::runtime_state_dir().join("list-update-status.json")
 }
+const DEFAULT_TACHYON_RELEASE_REPO: &str = match option_env!("TACHYON_BUILD_RELEASE_REPO") {
+    Some(repo) => repo,
+    None => "Dushnilin/tachyon",
+};
 const TACHYON_CORE_REPO: &str = "Dushnilin/tachyon-core";
 const TACHYON_LISTS_REPO: &str = "Dushnilin/tachyon-lists";
 const RELEASES_CACHE_TTL_SECS: i64 = 300;
@@ -76,7 +80,7 @@ pub fn tachyon_release_repo() -> String {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Dushnilin/tachyon".to_string())
+        .unwrap_or_else(|| DEFAULT_TACHYON_RELEASE_REPO.to_string())
 }
 
 pub fn component_repo(comp: &str) -> String {
@@ -1213,12 +1217,22 @@ fn append_job_log(job_id: &str, phase: Option<&str>, line: &str) {
 }
 
 fn write_component_check_cache(comp: &str, result: &Value) {
+    let Some(mut record) = result.as_object().cloned() else {
+        return;
+    };
     ensure_runtime_dirs();
     let canon = canonical_component(comp);
     let path = check_cache_dir().join(format!("{canon}.json"));
-    if let Ok(raw) = serde_json::to_string_pretty(result) {
+    record.insert("release_repo".to_string(), json!(component_repo(canon)));
+    if let Ok(raw) = serde_json::to_string_pretty(&record) {
         let _ = std::fs::write(path, raw);
     }
+}
+
+fn read_bound_check_cache(path: &Path, expected_repo: &str) -> Option<Value> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let value = serde_json::from_str::<Value>(&raw).ok()?;
+    (value.get("release_repo").and_then(Value::as_str) == Some(expected_repo)).then_some(value)
 }
 
 pub fn read_component_check_cache() -> Value {
@@ -1226,9 +1240,7 @@ pub fn read_component_check_cache() -> Value {
     let dir = check_cache_dir();
     for name in ["tachyon", "sing_box"] {
         let path = dir.join(format!("{name}.json"));
-        if let Ok(raw) = std::fs::read_to_string(&path)
-            && let Ok(mut val) = serde_json::from_str::<Value>(&raw)
-        {
+        if let Some(mut val) = read_bound_check_cache(&path, &component_repo(name)) {
             if name == "sing_box"
                 && let Some(obj) = val.as_object_mut()
             {
@@ -4246,19 +4258,15 @@ pub(crate) fn should_notify_update_available(d: &store::RouterStoreData, comp: &
     true
 }
 
-fn is_check_cache_stale(cache_path: &Path, now: i64, ttl: i64) -> bool {
-    std::fs::read_to_string(cache_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+fn is_check_cache_stale(cache_path: &Path, repo: &str, now: i64, ttl: i64) -> bool {
+    read_bound_check_cache(cache_path, repo)
         .and_then(|v| v.get("updated_at").and_then(Value::as_i64))
         .map(|ts| now.saturating_sub(ts) >= ttl)
         .unwrap_or(true)
 }
 
-fn is_cache_outdated(cache_path: &Path) -> bool {
-    std::fs::read_to_string(cache_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+fn is_cache_outdated(cache_path: &Path, repo: &str) -> bool {
+    read_bound_check_cache(cache_path, repo)
         .and_then(|v| v.get("status").and_then(Value::as_str).map(str::to_string))
         .is_some_and(|s| is_update_available_status(&s))
 }
@@ -4321,8 +4329,10 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
     let cdir = check_cache_dir();
     let core_cache = cdir.join("sing_box.json");
     let tachyon_cache = cdir.join("tachyon.json");
-    let core_stale = is_check_cache_stale(&core_cache, now, check_ttl);
-    let tachyon_stale = is_check_cache_stale(&tachyon_cache, now, check_ttl);
+    let core_repo = component_repo("sing_box");
+    let tachyon_repo = component_repo("tachyon");
+    let core_stale = is_check_cache_stale(&core_cache, &core_repo, now, check_ttl);
+    let tachyon_stale = is_check_cache_stale(&tachyon_cache, &tachyon_repo, now, check_ttl);
 
     if core_stale || tachyon_stale {
         if core_stale {
@@ -4338,8 +4348,7 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
                 continue;
             }
             let cpath = cdir.join(format!("{comp}.json"));
-            if let Ok(raw) = std::fs::read_to_string(&cpath)
-                && let Ok(v) = serde_json::from_str::<Value>(&raw)
+            if let Some(v) = read_bound_check_cache(&cpath, &component_repo(comp))
                 && let Some(st) = v.get("status").and_then(Value::as_str)
                 && is_update_available_status(st)
             {
@@ -4389,10 +4398,10 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
     let wants_core = auto_update_target_selected(&targets, "sing_box");
     let wants_tachyon = auto_update_target_selected(&targets, "tachyon");
 
-    if wants_core && is_cache_outdated(&core_cache) {
+    if wants_core && is_cache_outdated(&core_cache, &core_repo) {
         run_component_install_and_wait(core, "sing_box").await;
     }
-    if wants_tachyon && is_cache_outdated(&tachyon_cache) {
+    if wants_tachyon && is_cache_outdated(&tachyon_cache, &tachyon_repo) {
         run_component_install_and_wait(core, "tachyon").await;
     }
 }
@@ -4619,7 +4628,7 @@ mod tests {
             .filter(|s| !s.trim().is_empty())
             .is_none()
         {
-            assert_eq!(tachyon_release_repo(), "Dushnilin/tachyon");
+            assert_eq!(tachyon_release_repo(), DEFAULT_TACHYON_RELEASE_REPO);
         }
 
         let assets = vec![
@@ -5303,16 +5312,33 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
 
         let p_same = base.join("same.json");
-        std::fs::write(&p_same, r#"{"status":"outdated_same_release"}"#).unwrap();
-        assert!(is_cache_outdated(&p_same));
+        std::fs::write(
+            &p_same,
+            r#"{"status":"outdated_same_release","release_repo":"example/product","updated_at":100}"#,
+        )
+        .unwrap();
+        assert!(is_cache_outdated(&p_same, "example/product"));
+        assert!(!is_cache_outdated(&p_same, "example/upstream"));
+        assert!(!is_check_cache_stale(&p_same, "example/product", 110, 30));
+        assert!(is_check_cache_stale(&p_same, "example/upstream", 110, 30));
 
         let p_outdated = base.join("outdated.json");
         std::fs::write(&p_outdated, r#"{"status":"outdated"}"#).unwrap();
-        assert!(is_cache_outdated(&p_outdated));
+        assert!(!is_cache_outdated(&p_outdated, "example/product"));
+        std::fs::write(
+            &p_outdated,
+            r#"{"status":"outdated","release_repo":"example/product"}"#,
+        )
+        .unwrap();
+        assert!(is_cache_outdated(&p_outdated, "example/product"));
 
         let p_latest = base.join("latest.json");
-        std::fs::write(&p_latest, r#"{"status":"latest"}"#).unwrap();
-        assert!(!is_cache_outdated(&p_latest));
+        std::fs::write(
+            &p_latest,
+            r#"{"status":"latest","release_repo":"example/product"}"#,
+        )
+        .unwrap();
+        assert!(!is_cache_outdated(&p_latest, "example/product"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

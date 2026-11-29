@@ -12,6 +12,27 @@ fn valid_hex_sha(raw: &str) -> Option<String> {
 
 fn main() {
     println!("cargo:rerun-if-env-changed=TACHYON_BUILD_COMMIT");
+    println!("cargo:rerun-if-env-changed=TACHYON_BUILD_RELEASE_REPO");
+    if let Some(raw) = std::env::var_os("TACHYON_BUILD_RELEASE_REPO") {
+        let repo = raw
+            .to_str()
+            .expect("TACHYON_BUILD_RELEASE_REPO must be UTF-8")
+            .trim();
+        let valid_segment = |part: &str| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        };
+        assert!(
+            repo.split_once('/')
+                .is_some_and(|(owner, name)| valid_segment(owner) && valid_segment(name)),
+            "TACHYON_BUILD_RELEASE_REPO must be an owner/repository identifier"
+        );
+        println!("cargo:rustc-env=TACHYON_BUILD_RELEASE_REPO={repo}");
+    }
 
     let git_dir = Path::new(".git");
     if git_dir.is_dir() {
