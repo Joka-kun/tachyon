@@ -2,11 +2,21 @@
 //! Unknown or ambiguous identities fail closed; no firmware bytes are fetched.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::core_mgr::CoreManager;
+
+static CATALOG_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+fn try_begin_check(in_flight: &AtomicBool) -> Option<super::ResetBoolOnDrop<'_>> {
+    in_flight
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .ok()?;
+    Some(super::ResetBoolOnDrop(in_flight))
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct FirmwareImage<'a> {
@@ -120,6 +130,7 @@ fn root_filesystem(mounts: &str) -> Option<&'static str> {
     let mut root = None;
     let mut rom = None;
     let mut root_seen = false;
+    let mut root_is_overlay = false;
     let mut rom_seen = false;
     for line in mounts.lines() {
         let mut fields = line.split_whitespace();
@@ -141,6 +152,7 @@ fn root_filesystem(mounts: &str) -> Option<&'static str> {
             "/rom" if rom_seen => return None,
             "/" => {
                 root_seen = true;
+                root_is_overlay = matches!(fs, "overlay" | "overlayfs");
                 root = known;
             }
             "/rom" => {
@@ -150,7 +162,7 @@ fn root_filesystem(mounts: &str) -> Option<&'static str> {
             _ => {}
         }
     }
-    if !root_seen {
+    if !root_seen || (root.is_none() && !root_is_overlay) || (rom_seen && rom.is_none()) {
         return None;
     }
     match (rom, root) {
@@ -260,6 +272,10 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
     if page > 1 {
         return json!([]);
     }
+    // Scope the guard to the existing daemon; release it on every return or cancellation.
+    let Some(_guard) = try_begin_check(&CATALOG_IN_FLIGHT) else {
+        return unavailable("catalog_busy");
+    };
     let identity = match read_running_identity() {
         Ok(identity) => identity,
         Err(reason) => return unavailable(reason),
@@ -370,6 +386,31 @@ mod tests {
         assert_eq!(response["check_mode"], "manual");
         assert_eq!(response["installable"], false);
         assert!(response.get("compatible_image").is_none());
+    }
+
+    #[test]
+    fn only_one_catalogue_check_per_daemon_and_guard_releases() {
+        let in_flight = AtomicBool::new(false);
+        let guard = try_begin_check(&in_flight).unwrap();
+        assert!(try_begin_check(&in_flight).is_none());
+        drop(guard);
+        assert!(try_begin_check(&in_flight).is_some());
+        assert!(!in_flight.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn unknown_root_or_rom_does_not_inherit_valid_firmware_identity() {
+        for mounts in [
+            "/dev/root /rom squashfs ro 0 0\ntmpfs / tmpfs rw 0 0",
+            "/dev/root / ext4 rw 0 0\ntmpfs /rom tmpfs rw 0 0",
+            "/dev/root /rom squashfs ro 0 0\nother / unknown rw 0 0",
+        ] {
+            assert_eq!(root_filesystem(mounts), None);
+        }
+        assert_eq!(
+            root_filesystem("/dev/root /rom squashfs ro 0 0\noverlay / overlayfs rw 0 0"),
+            Some("squashfs")
+        );
     }
 
     #[test]
