@@ -32,7 +32,9 @@ describe('updates component focus after rerender', () => {
 
   it('does not move focus outside the component container', () => {
     const previous = { id: 'check' };
-    const result = resolveUpdatesFocus(previous, () => false, () => previous);
+    const outside = () => false;
+    const find = () => previous;
+    const result = resolveUpdatesFocus(previous, outside, find);
     expect(result).toBeNull();
   });
 
@@ -45,7 +47,9 @@ describe('updates component focus after rerender', () => {
 
   it('returns null when the native control was removed', () => {
     const removed = { id: 'removed' };
-    const result = resolveUpdatesFocus(removed, () => false, () => null);
+    const outside = () => false;
+    const find = () => null;
+    const result = resolveUpdatesFocus(removed, outside, find);
     expect(result).toBeNull();
   });
 
