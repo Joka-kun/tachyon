@@ -28,6 +28,7 @@ import {
 import { getReleaseForNotes } from './releaseNotes';
 import { VersionPickers } from './versionPickers';
 import { CatalogCheck } from './catalogCheck';
+import { renderCatalogCard } from './partials/renderCatalogCard';
 import { getCoreReinstallAction } from './cardDefinitions';
 import { describeSameReleaseBuild } from './sameReleaseBuild';
 import { TachyonShellMethods } from '../../methods';
@@ -2023,32 +2024,16 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
     details.push(E('div', {}, firmwareCatalogReason(result.reason)));
   }
 
-  return E(
-    'div',
-    {
-      id: 'tachyon-openwrt-native-catalog',
-      class: 'tachyon_updates-page__component',
-    },
-    [
-      E('div', { class: 'tachyon_updates-page__component__header-main' }, [
-        E('b', { class: 'tachyon_updates-page__component__title' }, 'OpenWrt'),
-        E(
-          'span',
-          { class: 'tachyon_updates-page__component__header-version' },
-          systemInfo.openwrt_version,
-        ),
-      ]),
-      E('div', { class: 'tachyon_updates-page__component__details' }, details),
-      E('div', { class: 'tachyon_updates-page__component__actions' }, [
-        renderButton({
-          text: _('Check update'),
-          loading: firmwareCatalog.loading,
-          disabled: firmwareCatalog.loading || isAnyActionLoading(),
-          onClick: () => void checkOpenWrtFirmwareCatalog(),
-        }),
-      ]),
-    ],
-  );
+  return renderCatalogCard({
+    id: 'tachyon-openwrt-native-catalog',
+    title: 'OpenWrt',
+    version: systemInfo.openwrt_version,
+    details,
+    actionText: _('Check update'),
+    loading: firmwareCatalog.loading,
+    disabled: isAnyActionLoading(),
+    onCheck: () => void checkOpenWrtFirmwareCatalog(),
+  });
 }
 
 // Optional native preview, with the installed local-service card taking
@@ -2088,31 +2073,15 @@ function renderTorrServerCatalogCard(): HTMLElement {
   } else if (result && !result.success) {
     details.push(E('div', {}, _('Failed to fetch releases')));
   }
-  return E(
-    'div',
-    {
-      id: 'tachyon-torrserver-native-catalog',
-      class: 'tachyon_updates-page__component',
-    },
-    [
-      E('div', { class: 'tachyon_updates-page__component__header-main' }, [
-        E(
-          'b',
-          { class: 'tachyon_updates-page__component__title' },
-          'TorrServer',
-        ),
-      ]),
-      E('div', { class: 'tachyon_updates-page__component__details' }, details),
-      E('div', { class: 'tachyon_updates-page__component__actions' }, [
-        renderButton({
-          text: _('Check releases'),
-          loading: torrServerCatalog.loading,
-          disabled: torrServerCatalog.loading || isAnyActionLoading(),
-          onClick: () => void checkTorrServerCatalog(),
-        }),
-      ]),
-    ],
-  );
+  return renderCatalogCard({
+    id: 'tachyon-torrserver-native-catalog',
+    title: 'TorrServer',
+    details,
+    actionText: _('Check releases'),
+    loading: torrServerCatalog.loading,
+    disabled: isAnyActionLoading(),
+    onCheck: () => void checkTorrServerCatalog(),
+  });
 }
 
 function renderUpdatesComponents() {
