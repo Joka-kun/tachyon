@@ -286,7 +286,7 @@ fn tmpfs_available_bytes(output: &str) -> Option<u64> {
         || lines.next().is_some()
         || total == 0
         || used > total
-        || available > total
+        || available > total - used
         || percentage > 100
     {
         return None;
@@ -314,7 +314,10 @@ async fn observe_native_tmpfs() -> Option<u64> {
     .await
     .ok()?
     .ok()?;
-    if !output.status.success() || crate::platform::detect_storage_info(path) != before {
+    if !output.status.success()
+        || std::fs::canonicalize(path).ok()?.as_path() != path
+        || crate::platform::detect_storage_info(path) != before
+    {
         return None;
     }
     tmpfs_available_bytes(std::str::from_utf8(&output.stdout).ok()?)
@@ -668,6 +671,7 @@ mod tests {
             "tmpfs 1024 256 768 25% /",
             "tmpfs 1024 256 768 25% /tmp/other",
             "tmpfs 1024 256 1025 25% /tmp",
+            "tmpfs 1024 256 900 25% /tmp",
             "tmpfs 1024 1025 0 100% /tmp",
             "tmpfs 1024 256 -1 25% /tmp",
             "tmpfs 0 0 0 0% /tmp",
