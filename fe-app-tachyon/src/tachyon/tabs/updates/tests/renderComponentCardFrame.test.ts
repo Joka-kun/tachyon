@@ -117,9 +117,7 @@ describe('shared native update card frame', () => {
     const [header, footer] = card.children as TestNode[];
     expect(card.children).toHaveLength(2);
     expect(header.children).toHaveLength(1);
-    expect(footer.attrs.class).toBe(
-      'tachyon_updates-page__component__actions',
-    );
+    expect(footer.attrs.class).toBe('tachyon_updates-page__component__actions');
   });
 
   it('shares stable identity, action styling and lock state across managed cards', () => {
@@ -139,8 +137,13 @@ describe('shared native update card frame', () => {
       onClick,
       disabled: true,
     });
-    const row = renderComponentCardActionRow([first, blocked]) as unknown as TestNode;
-    expect(row.attrs.class).toBe('tachyon_updates-page__component__actions-main');
+    const row = renderComponentCardActionRow([
+      first,
+      blocked,
+    ]) as unknown as TestNode;
+    expect(row.attrs.class).toBe(
+      'tachyon_updates-page__component__actions-main',
+    );
     expect(row.children).toEqual([first, blocked]);
   });
 
@@ -148,13 +151,16 @@ describe('shared native update card frame', () => {
     [false, false, false],
     [true, false, true],
     [false, true, true],
-  ])('passes independent loading and disabled state', (loading, disabled, expected) => {
-    const { onCheck } = render('card', loading, disabled);
-    expect(renderButton).toHaveBeenLastCalledWith({
-      text: 'Check',
-      loading,
-      disabled: expected,
-      onClick: onCheck,
-    });
-  });
+  ])(
+    'passes independent loading and disabled state',
+    (loading, disabled, expected) => {
+      const { onCheck } = render('card', loading, disabled);
+      expect(renderButton).toHaveBeenLastCalledWith({
+        text: 'Check',
+        loading,
+        disabled: expected,
+        onClick: onCheck,
+      });
+    },
+  );
 });

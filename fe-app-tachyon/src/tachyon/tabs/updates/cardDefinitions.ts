@@ -186,7 +186,13 @@ export function getInstalledUpdateActions({
   const actions = [getCheckAction(component, checkKey)];
   if (hasUpdate) {
     actions.push(
-      getInstallAction(component, installKey, true, currentVersion, latestVersion),
+      getInstallAction(
+        component,
+        installKey,
+        true,
+        currentVersion,
+        latestVersion,
+      ),
     );
   }
   return actions;

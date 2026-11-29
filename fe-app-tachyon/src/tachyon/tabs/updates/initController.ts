@@ -870,7 +870,9 @@ function getManagedUpdateActions(
     installKey,
     installed,
     hasUpdate: installed && shouldShowInstallAfterCheck(component),
-    currentVersion: installed ? getComponentCurrentVersion(component) : undefined,
+    currentVersion: installed
+      ? getComponentCurrentVersion(component)
+      : undefined,
     latestVersion: installed ? getLatestVersion(component) : undefined,
   });
 }
@@ -2049,7 +2051,10 @@ function renderUpdatesComponents() {
     const nativeCards =
       systemInfo.platform_info?.platform === 'openwrt'
         ? optionalCatalogCards
-            .filter(({ legacyId }) => !localCards.some((card) => card.id === legacyId))
+            .filter(
+              ({ legacyId }) =>
+                !localCards.some((card) => card.id === legacyId),
+            )
             .map(({ render }) => render())
         : [];
     container.replaceChildren(...allCards, ...nativeCards, ...localCards);

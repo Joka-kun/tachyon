@@ -150,7 +150,9 @@ describe('updates cardDefinitions helpers', () => {
     expect(getInstalledUpdateActions(options)[1].text).toBe(
       'Update (0.6.8 → 0.6.9)',
     );
-    expect(getInstalledUpdateActions({ ...options, installed: false })).toEqual([]);
+    expect(getInstalledUpdateActions({ ...options, installed: false })).toEqual(
+      [],
+    );
   });
 
   it('uses the backend release repository and rejects an invalid link', () => {
