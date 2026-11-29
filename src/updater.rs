@@ -4468,7 +4468,14 @@ mod tests {
                 _ => assert_eq!(resolve_known_component(raw), None),
             }
         }
-        for raw in ["", "unknown", "torrserver_direct", "OpenWrt", " openwrt ", "TorrServer"] {
+        for raw in [
+            "",
+            "unknown",
+            "torrserver_direct",
+            "OpenWrt",
+            " openwrt ",
+            "TorrServer",
+        ] {
             assert_eq!(resolve_release_catalog(raw), None, "{raw}");
         }
     }
@@ -4492,7 +4499,15 @@ mod tests {
             assert!(!is_core_release_install_action(action), "{action}");
             assert!(is_legacy_async_release_action(action), "{action}");
         }
-        for action in ["check", "update", "rollback", "remove", "restart", "", " install "] {
+        for action in [
+            "check",
+            "update",
+            "rollback",
+            "remove",
+            "restart",
+            "",
+            " install ",
+        ] {
             assert!(!is_core_release_install_action(action), "{action}");
             assert!(!is_legacy_async_release_action(action), "{action}");
         }
