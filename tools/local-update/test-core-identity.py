@@ -13,14 +13,14 @@ core = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(core)
 
 
-def archive(machine=183, duplicate=False, link=False):
+def archive(machine=183, duplicate=False, link=False, name='./tachyon-core-aarch64-v1.2.3'):
     blob = io.BytesIO()
     binary = bytearray(64)
     binary[:6] = b'\x7fELF\x02\x01'
     binary[18:20] = machine.to_bytes(2, 'little')
     with tarfile.open(fileobj=blob, mode='w:gz') as tar:
         for _ in range(2 if duplicate else 1):
-            info = tarfile.TarInfo('tachyon-core')
+            info = tarfile.TarInfo(name)
             if link:
                 info.type = tarfile.SYMTYPE
                 info.linkname = 'other'
@@ -95,6 +95,16 @@ class CoreIdentityTests(unittest.TestCase):
     def test_verified_binary(self):
         actual = core.verify_archive(self.blob, self.expected)
         self.assertEqual(actual, {'binary_sha256': hashlib.sha256(self.binary).hexdigest(), 'binary_bytes': len(self.binary)})
+
+    def test_exact_unprefixed_member(self):
+        blob, binary = archive(name='tachyon-core-aarch64-v1.2.3')
+        self.assertEqual(core.verify_archive(blob, self.with_bytes(blob))['binary_sha256'], hashlib.sha256(binary).hexdigest())
+
+    def test_wrong_member_names_rejected(self):
+        for name in ('tachyon-core', 'tachyon-core-aarch64-v9.9.9', 'nested/tachyon-core-aarch64-v1.2.3', 'tachyon-core-x86_64-v1.2.3'):
+            blob, _ = archive(name=name)
+            with self.subTest(name=name), self.assertRaisesRegex(core.VerificationHold, 'Core binary missing'):
+                core.verify_archive(blob, self.with_bytes(blob))
 
     def test_wrong_digest_or_size(self):
         for expected in ({**self.expected, 'archive_sha256': 'c' * 64}, {**self.expected, 'archive_bytes': 1}):

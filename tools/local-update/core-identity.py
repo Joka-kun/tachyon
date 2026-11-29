@@ -21,9 +21,13 @@ MAX_ARCHIVE = 16 * 1024 * 1024
 MAX_EXPANDED = 64 * 1024 * 1024
 
 
+class VerificationHold(ValueError):
+    """Fixed diagnostic messages from local checks, never remote response content."""
+
+
 def require(ok, message):
     if not ok:
-        raise ValueError(message)
+        raise VerificationHold(message)
 
 
 def fingerprint(identity):
@@ -90,6 +94,8 @@ def observe(requested=''):
 
 def verify_archive(blob, expected):
     require(len(blob) == expected['archive_bytes'] and hashlib.sha256(blob).hexdigest() == expected['archive_sha256'], 'archive bytes mismatch')
+    expected_name = f"tachyon-core-aarch64-{expected['tag']}"
+    require(expected['asset_name'] == expected_name + '.tar.gz', 'archive name mismatch')
     selected = None
     expanded = 0
     count = 0
@@ -101,7 +107,7 @@ def verify_archive(blob, expected):
             count += 1
             expanded += member.size
             require(count <= 256 and 0 <= expanded <= MAX_EXPANDED, 'archive inventory exceeds bounds')
-            if member.name.rsplit('/', 1)[-1] != 'tachyon-core':
+            if member.name not in (expected_name, './' + expected_name):
                 continue
             require(selected is None and member.isfile() and 64 <= member.size <= MAX_EXPANDED, 'invalid or duplicate Core binary')
             stream = archive.extractfile(member)
@@ -141,8 +147,13 @@ def main():
     elif mode == 'verify':
         current = json.loads(os.environ['CORE_IDENTITY'])
         require(fingerprint(current) == os.environ['CORE_IDENTITY_SHA'], 'identity fingerprint mismatch')
+        print('CORE_VERIFY: check release identity', flush=True)
         recheck(current)
-        binary = verify_archive(fetch_archive(current), current)
+        print('CORE_VERIFY: download official archive', flush=True)
+        blob = fetch_archive(current)
+        print('CORE_VERIFY: check archive and expected ELF member', flush=True)
+        binary = verify_archive(blob, current)
+        print('CORE_VERIFY: recheck release identity', flush=True)
         recheck(current)
         result = {**current, **binary, 'identity_sha256': fingerprint(current), 'distribution': 'official_upstream_only', 'byte_verification': 'PASS'}
         Path('core-verified.json').write_text(json.dumps(result, indent=2) + '\n')
@@ -153,6 +164,9 @@ def main():
 if __name__ == '__main__':
     try:
         main()
+    except VerificationHold as error:
+        print('CORE_IDENTITY_HOLD:', str(error))
+        raise SystemExit(78)
     except (ValueError, KeyError, TypeError, IndexError, OSError, tarfile.TarError, EOFError, subprocess.SubprocessError) as error:
         print('CORE_IDENTITY_HOLD:', type(error).__name__)
         raise SystemExit(78)
