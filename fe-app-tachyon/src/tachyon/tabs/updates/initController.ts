@@ -27,6 +27,7 @@ import {
 } from './checkResultLifecycle';
 import { getReleaseForNotes } from './releaseNotes';
 import { VersionPickers } from './versionPickers';
+import { CatalogCheck } from './catalogCheck';
 import { getCoreReinstallAction } from './cardDefinitions';
 import { describeSameReleaseBuild } from './sameReleaseBuild';
 import { TachyonShellMethods } from '../../methods';
@@ -1901,8 +1902,8 @@ function isComponentCardVisible(
 
 // Native read-only preview. No automatic checks, installer action, or
 // firmware bytes. The legacy RC5 local card takes precedence during migration.
-let firmwareCatalogResult: Tachyon.OpenWrtFirmwareCatalogResult | null = null;
-let firmwareCatalogLoading = false;
+const firmwareCatalog =
+  new CatalogCheck<Tachyon.OpenWrtFirmwareCatalogResult>();
 
 function firmwareCatalogReason(reason: string): string {
   switch (reason) {
@@ -1925,27 +1926,17 @@ function firmwareCatalogReason(reason: string): string {
   }
 }
 
-async function checkOpenWrtFirmwareCatalog() {
-  if (firmwareCatalogLoading) return;
-  firmwareCatalogLoading = true;
-  firmwareCatalogResult = null;
-  renderUpdatesComponents();
-  try {
-    firmwareCatalogResult = await TachyonShellMethods.openWrtFirmwareCatalog();
-  } catch {
-    firmwareCatalogResult = {
-      success: false,
-      reason: 'catalog_unavailable',
-    };
-  } finally {
-    firmwareCatalogLoading = false;
-    renderUpdatesComponents();
-  }
+function checkOpenWrtFirmwareCatalog() {
+  return firmwareCatalog.run(
+    () => TachyonShellMethods.openWrtFirmwareCatalog(),
+    { success: false, reason: 'catalog_unavailable' },
+    renderUpdatesComponents,
+  );
 }
 
 function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
   const systemInfo = store.get().diagnosticsSystemInfo;
-  const result = firmwareCatalogResult;
+  const result = firmwareCatalog.result;
   const details: Node[] = [
     E(
       'div',
@@ -2051,8 +2042,8 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
       E('div', { class: 'tachyon_updates-page__component__actions' }, [
         renderButton({
           text: _('Check update'),
-          loading: firmwareCatalogLoading,
-          disabled: firmwareCatalogLoading || isAnyActionLoading(),
+          loading: firmwareCatalog.loading,
+          disabled: firmwareCatalog.loading || isAnyActionLoading(),
           onClick: () => void checkOpenWrtFirmwareCatalog(),
         }),
       ]),
@@ -2062,26 +2053,18 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
 
 // Optional native preview, with the installed local-service card taking
 // precedence during migration. No implicit installation or presence claim.
-let torrServerCatalogLoading = false;
-let torrServerCatalogResult: Tachyon.TorrServerCatalogResult | null = null;
+const torrServerCatalog = new CatalogCheck<Tachyon.TorrServerCatalogResult>();
 
-async function checkTorrServerCatalog() {
-  if (torrServerCatalogLoading) return;
-  torrServerCatalogLoading = true;
-  torrServerCatalogResult = null;
-  renderUpdatesComponents();
-  try {
-    torrServerCatalogResult = await TachyonShellMethods.torrServerCatalog();
-  } catch {
-    torrServerCatalogResult = { success: false };
-  } finally {
-    torrServerCatalogLoading = false;
-    renderUpdatesComponents();
-  }
+function checkTorrServerCatalog() {
+  return torrServerCatalog.run(
+    () => TachyonShellMethods.torrServerCatalog(),
+    { success: false },
+    renderUpdatesComponents,
+  );
 }
 
 function renderTorrServerCatalogCard(): HTMLElement {
-  const result = torrServerCatalogResult;
+  const result = torrServerCatalog.result;
   const details: Node[] = [
     E('div', {}, _('Optional component')),
     E(
@@ -2123,8 +2106,8 @@ function renderTorrServerCatalogCard(): HTMLElement {
       E('div', { class: 'tachyon_updates-page__component__actions' }, [
         renderButton({
           text: _('Check releases'),
-          loading: torrServerCatalogLoading,
-          disabled: torrServerCatalogLoading || isAnyActionLoading(),
+          loading: torrServerCatalog.loading,
+          disabled: torrServerCatalog.loading || isAnyActionLoading(),
           onClick: () => void checkTorrServerCatalog(),
         }),
       ]),
@@ -2296,6 +2279,8 @@ function onPageUnmount() {
   updatesMounted = false;
   updatesMountId += 1;
   versionPickers.clear();
+  firmwareCatalog.invalidatePending();
+  torrServerCatalog.invalidatePending();
   stopComponentActionStateWatcher();
   store.unsubscribe(onStoreUpdate);
 }
