@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 18:07+0300\n"
-"PO-Revision-Date: 2026-11-29 18:07+0300\n"
+"POT-Creation-Date: 2026-11-29 16:09+0000\n"
+"PO-Revision-Date: 2026-11-29 16:09+0000\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
 "Language: ru\n"
@@ -941,6 +941,9 @@ msgstr "Анонимизированный отчет скопирован в б
 msgid "Another component action is already running"
 msgstr "Другое действие уже выполняется"
 
+msgid "Another firmware catalogue check is running"
+msgstr ""
+
 msgid "Anti-Bypass (DoH)"
 msgstr "Защита от обхода (DoH)"
 
@@ -1307,11 +1310,23 @@ msgstr "Доступно"
 msgid "Available"
 msgstr "Доступно"
 
+msgid "Available /tmp capacity could not be measured"
+msgstr ""
+
+msgid "Available RAM"
+msgstr ""
+
+msgid "Available RAM could not be measured"
+msgstr ""
+
 msgid "Available actions"
 msgstr "Доступные действия"
 
 msgid "Available memory:"
 msgstr "Доступно памяти:"
+
+msgid "Available space on /tmp"
+msgstr ""
 
 msgid "Average"
 msgstr "Среднее"
@@ -1838,6 +1853,9 @@ msgstr "Интервал проверки"
 msgid "Check mode:"
 msgstr "Режим проверки:"
 
+msgid "Check releases"
+msgstr ""
+
 msgid "Check timeout after which the server is considered dead"
 msgstr "Таймаут проверки, после которого сервер считается недоступным"
 
@@ -2224,6 +2242,12 @@ msgstr "Списки сервисов сообщества"
 
 msgid "Compact Pipeline View"
 msgstr "Компактный конвейер"
+
+msgid "Compatible OpenWrt image metadata unavailable"
+msgstr ""
+
+msgid "Compatible image metadata found"
+msgstr ""
 
 msgid "Completed"
 msgstr "Завершено"
@@ -4061,6 +4085,9 @@ msgstr "Ожидался IPv6 CIDR (например, fc00::/18)"
 msgid "Expecting: %s"
 msgstr "Ожидалось: %s"
 
+msgid "Experimental firmware update integration"
+msgstr ""
+
 msgid "Expires"
 msgstr "Истекает"
 
@@ -4657,6 +4684,9 @@ msgstr "Порт в firewall для WAN"
 
 msgid "Firewall status unavailable"
 msgstr "Статус файрвола недоступен"
+
+msgid "Firmware image size"
+msgstr ""
 
 msgid "First priority section in Auto mode"
 msgstr "Приоритетная секция #1 в режиме Авто"
@@ -5693,8 +5723,20 @@ msgstr "Установить"
 msgid "Install another build:"
 msgstr "Установить другую сборку:"
 
+msgid "Installation and removal require native lifecycle validation"
+msgstr ""
+
+msgid "Installation is blocked until native recovery and upgrade validation pass."
+msgstr ""
+
+msgid "Installed OpenWrt series is not supported by this catalogue"
+msgstr ""
+
 msgid "Installed build → Available build"
 msgstr "Установленная сборка → Доступная сборка"
+
+msgid "Installed stable release only; newer releases not checked"
+msgstr ""
 
 msgid "Installed version is newer than release"
 msgstr "Установлена версия новее релиза"
@@ -5707,6 +5749,12 @@ msgstr "Установка обновления"
 
 msgid "Instant SBP transfer without fees"
 msgstr "Мгновенный перевод по СБП без комиссии"
+
+msgid "Insufficient /tmp space even for the firmware image alone"
+msgstr ""
+
+msgid "Insufficient RAM even for the firmware image alone"
+msgstr ""
 
 msgid "Intercept All LAN DNS"
 msgstr "Перехватывать весь DNS из LAN"
@@ -7055,6 +7103,9 @@ msgstr "Обычный интернет восстановлен. Tachyon ост
 msgid "Native packet desynchronization inside Tachyon Core"
 msgstr "Нативная десинхронизация пакетов в ядре Tachyon Core (без прокси)"
 
+msgid "Native upgrade memory requirements are not yet verified"
+msgstr ""
+
 msgid "Need expert knobs? Advanced Mode →"
 msgstr "Нужны тонкие параметры? Расширенный режим →"
 
@@ -7196,6 +7247,12 @@ msgstr "Цели для проверки не найдены в конфигур
 msgid "No closed connections"
 msgstr "Нет закрытых подключений"
 
+msgid "No compatible OpenWrt image was found"
+msgstr ""
+
+msgid "No compatible releases found"
+msgstr ""
+
 msgid "No configured WAN DNS address was observed in the proxy probe. Resolver ownership does not verify DNS encryption."
 msgstr "В пробе через прокси не обнаружен настроенный DNS на WAN. Принадлежность резолвера не подтверждает шифрование DNS."
 
@@ -7255,6 +7312,9 @@ msgstr "По запросу ничего не найдено"
 
 msgid "No more versions found"
 msgstr "Других версий не найдено"
+
+msgid "No newer compatible image in this catalogue"
+msgstr ""
 
 msgid "No options available"
 msgstr "Нет доступных вариантов"
@@ -7637,6 +7697,12 @@ msgstr "Конфигурация OpenVPN загружена из %s."
 msgid "OpenVPN configuration loaded successfully!"
 msgstr "Конфигурация OpenVPN успешно загружена!"
 
+msgid "OpenWrt device identity is unsupported or incomplete"
+msgstr ""
+
+msgid "OpenWrt image revision cannot be verified"
+msgstr ""
+
 msgid "Operation completed successfully!"
 msgstr "Операция успешно завершена!"
 
@@ -7684,6 +7750,9 @@ msgstr "Дополнительные URL для одновременной пр�
 
 msgid "Optional boolean expression combining Condition IDs with AND / OR / NOT, e.g. baned_domains AND my_devices."
 msgstr "Необязательное булево выражение, объединяющее ID условий через AND / OR / NOT, например: baned_domains AND my_devices."
+
+msgid "Optional component"
+msgstr ""
 
 msgid "Optional context (e.g. \"Rostelecom, YouTube 4K buffering is slow\")..."
 msgstr "Дополнительный контекст (напр. \"Ростелеком, долго грузится YouTube 4K\")..."
