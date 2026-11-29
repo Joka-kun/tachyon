@@ -4227,17 +4227,64 @@ pub(crate) fn should_notify_update_available(d: &store::RouterStoreData, comp: &
     true
 }
 
-fn is_check_cache_stale(cache_path: &Path, repo: &str, now: i64, ttl: i64) -> bool {
-    read_bound_check_cache(cache_path, repo)
-        .and_then(|v| v.get("updated_at").and_then(Value::as_i64))
-        .map(|ts| ts > now || now.saturating_sub(ts) >= ttl)
-        .unwrap_or(true)
+fn check_record_is_fresh(record: &Value, now: i64, ttl: i64) -> bool {
+    record
+        .get("updated_at")
+        .and_then(Value::as_i64)
+        .is_some_and(|ts| ts > 0 && ts <= now && now.saturating_sub(ts) < ttl)
 }
 
-fn is_cache_outdated(cache_path: &Path, repo: &str) -> bool {
-    read_bound_check_cache(cache_path, repo)
-        .and_then(|v| v.get("status").and_then(Value::as_str).map(str::to_string))
-        .is_some_and(|s| is_update_available_status(&s))
+fn is_check_cache_stale(cache_path: &Path, repo: &str, now: i64, ttl: i64) -> bool {
+    !read_bound_check_cache(cache_path, repo)
+        .is_some_and(|record| check_record_is_fresh(&record, now, ttl))
+}
+
+// Read once: a newer writer must not change the verdict between freshness
+// and update-availability checks. Failed checks can retain a retry cooldown,
+// but never qualify a notification or automatic installation.
+fn read_fresh_available_update(cache_path: &Path, repo: &str, now: i64, ttl: i64) -> Option<Value> {
+    let record = read_bound_check_cache(cache_path, repo)?;
+    if check_record_is_fresh(&record, now, ttl)
+        && record.get("success").and_then(Value::as_bool) == Some(true)
+        && record
+            .get("status")
+            .and_then(Value::as_str)
+            .is_some_and(is_update_available_status)
+    {
+        Some(record)
+    } else {
+        None
+    }
+}
+
+async fn component_auto_update_allowed_now(core: &Arc<CoreManager>, comp: &str) -> Option<i64> {
+    let d = core.state.data.read().await;
+    let settings = &d.settings;
+    if !settings.component_auto_update_enabled
+        || !auto_update_target_selected(&settings.component_auto_update_targets, comp)
+    {
+        return None;
+    }
+    if settings.component_auto_update_mode.eq_ignore_ascii_case("scheduled")
+        && !is_within_update_window(
+            &local_hhmm_now(),
+            &settings.component_auto_update_window_start,
+            &settings.component_auto_update_window_end,
+        )
+    {
+        return None;
+    }
+    let max_conns = settings.component_auto_update_max_connections;
+    let max_clients = settings.component_auto_update_max_clients;
+    let ttl = interval_to_secs(&settings.component_update_check_interval);
+    drop(d);
+    if max_conns > 0 || max_clients > 0 {
+        let (conns, clients) = read_conntrack_load();
+        if (max_conns > 0 && conns > max_conns) || (max_clients > 0 && clients > max_clients) {
+            return None;
+        }
+    }
+    Some(ttl)
 }
 
 async fn run_component_install_and_wait(core: &Arc<CoreManager>, comp: &str) {
@@ -4264,28 +4311,12 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
     }
     let _guard = ResetBoolOnDrop(&AUTO_UPDATE_IN_FLIGHT);
 
-    let (
-        check_enabled,
-        check_interval,
-        auto_enabled,
-        auto_mode,
-        win_start,
-        win_end,
-        max_conns,
-        max_clients,
-        targets,
-    ) = {
+    let (check_enabled, check_interval, auto_enabled) = {
         let d = core.state.data.read().await;
         (
             d.settings.component_update_check_enabled,
             d.settings.component_update_check_interval.clone(),
             d.settings.component_auto_update_enabled,
-            d.settings.component_auto_update_mode.clone(),
-            d.settings.component_auto_update_window_start.clone(),
-            d.settings.component_auto_update_window_end.clone(),
-            d.settings.component_auto_update_max_connections,
-            d.settings.component_auto_update_max_clients,
-            d.settings.component_auto_update_targets.clone(),
         )
     };
 
@@ -4317,9 +4348,12 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
                 continue;
             }
             let cpath = cdir.join(format!("{comp}.json"));
-            if let Some(v) = read_bound_check_cache(&cpath, &component_repo(comp))
-                && let Some(st) = v.get("status").and_then(Value::as_str)
-                && is_update_available_status(st)
+            if let Some(v) = read_fresh_available_update(
+                &cpath,
+                &component_repo(comp),
+                store::unix_now_secs(),
+                interval_to_secs(&d_snap.settings.component_update_check_interval),
+            ) && let Some(st) = v.get("status").and_then(Value::as_str)
             {
                 let cur = v
                     .get("current_version")
@@ -4350,34 +4384,22 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
         return;
     }
 
-    if auto_mode.eq_ignore_ascii_case("scheduled") {
-        let hhmm = local_hhmm_now();
-        if !is_within_update_window(&hhmm, &win_start, &win_end) {
-            return;
+    // Re-read policy and the clock after network checks and before each
+    // existing built-in update. A previous component job may have taken time.
+    for (comp, path) in [("sing_box", &core_cache), ("tachyon", &tachyon_cache)] {
+        let Some(ttl) = component_auto_update_allowed_now(core, comp).await else {
+            continue;
+        };
+        if read_fresh_available_update(
+            path,
+            &component_repo(comp),
+            store::unix_now_secs(),
+            ttl,
+        )
+        .is_some()
+        {
+            run_component_install_and_wait(core, comp).await;
         }
-    }
-
-    if max_conns > 0 || max_clients > 0 {
-        let (conns, clients) = read_conntrack_load();
-        if (max_conns > 0 && conns > max_conns) || (max_clients > 0 && clients > max_clients) {
-            return;
-        }
-    }
-
-    let wants_core = auto_update_target_selected(&targets, "sing_box");
-    let wants_tachyon = auto_update_target_selected(&targets, "tachyon");
-
-    if wants_core
-        && !is_check_cache_stale(&core_cache, &core_repo, now, check_ttl)
-        && is_cache_outdated(&core_cache, &core_repo)
-    {
-        run_component_install_and_wait(core, "sing_box").await;
-    }
-    if wants_tachyon
-        && !is_check_cache_stale(&tachyon_cache, &tachyon_repo, now, check_ttl)
-        && is_cache_outdated(&tachyon_cache, &tachyon_repo)
-    {
-        run_component_install_and_wait(core, "tachyon").await;
     }
 }
 
@@ -5278,44 +5300,56 @@ mod tests {
     }
 
     #[test]
-    fn test_is_cache_outdated_recognizes_same_release() {
+    fn test_fresh_available_update_requires_success_origin_and_time() {
         let uniq = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let base = std::env::temp_dir().join(format!("tachyon_cache_outdated_{uniq}"));
         std::fs::create_dir_all(&base).unwrap();
+        let path = base.join("check.json");
+        let mut record = json!({
+            "success": true,
+            "status": "outdated_same_release",
+            "release_repo": "example/product",
+            "updated_at": 100
+        });
+        let write = |v: &Value| std::fs::write(&path, v.to_string()).unwrap();
+        let available = |repo, now| read_fresh_available_update(&path, repo, now, 30).is_some();
+        write(&record);
+        assert!(available("example/product", 110));
+        assert!(available("example/product", 100));
+        assert!(!available("example/upstream", 110));
+        assert!(!available("example/product", 99));
+        assert!(!available("example/product", 130));
+        assert!(!is_check_cache_stale(&path, "example/product", 110, 30));
+        assert!(is_check_cache_stale(&path, "example/upstream", 110, 30));
+        assert!(is_check_cache_stale(&path, "example/product", 99, 30));
+        assert!(is_check_cache_stale(&path, "example/product", 130, 30));
 
-        let p_same = base.join("same.json");
-        std::fs::write(
-            &p_same,
-            r#"{"status":"outdated_same_release","release_repo":"example/product","updated_at":100}"#,
-        )
-        .unwrap();
-        assert!(is_cache_outdated(&p_same, "example/product"));
-        assert!(!is_cache_outdated(&p_same, "example/upstream"));
-        assert!(!is_check_cache_stale(&p_same, "example/product", 110, 30));
-        assert!(is_check_cache_stale(&p_same, "example/upstream", 110, 30));
-        assert!(is_check_cache_stale(&p_same, "example/product", 99, 30));
-        assert!(is_check_cache_stale(&p_same, "example/product", 130, 30));
+        record["success"] = json!(false);
+        write(&record);
+        assert!(!available("example/product", 110));
+        assert!(!is_check_cache_stale(&path, "example/product", 110, 30));
 
-        let p_outdated = base.join("outdated.json");
-        std::fs::write(&p_outdated, r#"{"status":"outdated"}"#).unwrap();
-        assert!(!is_cache_outdated(&p_outdated, "example/product"));
-        std::fs::write(
-            &p_outdated,
-            r#"{"status":"outdated","release_repo":"example/product"}"#,
-        )
-        .unwrap();
-        assert!(is_cache_outdated(&p_outdated, "example/product"));
-
-        let p_latest = base.join("latest.json");
-        std::fs::write(
-            &p_latest,
-            r#"{"status":"latest","release_repo":"example/product"}"#,
-        )
-        .unwrap();
-        assert!(!is_cache_outdated(&p_latest, "example/product"));
+        record["success"] = json!(true);
+        record["status"] = json!("outdated");
+        write(&record);
+        assert!(available("example/product", 110));
+        record["status"] = json!("latest");
+        write(&record);
+        assert!(!available("example/product", 110));
+        record["status"] = json!("outdated");
+        record["updated_at"] = json!(0);
+        write(&record);
+        assert!(!available("example/product", 1));
+        record["updated_at"] = json!(null);
+        write(&record);
+        assert!(!available("example/product", 110));
+        record["updated_at"] = json!(100);
+        record["release_repo"] = json!(null);
+        write(&record);
+        assert!(!available("example/product", 110));
 
         let _ = std::fs::remove_dir_all(&base);
     }
