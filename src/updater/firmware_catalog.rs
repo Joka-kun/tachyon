@@ -238,8 +238,8 @@ fn parse_running_identity(
 }
 
 fn read_running_identity() -> Result<RunningIdentity, &'static str> {
-    let release = std::fs::read_to_string("/etc/openwrt_release")
-        .map_err(|_| "identity_unavailable")?;
+    let release =
+        std::fs::read_to_string("/etc/openwrt_release").map_err(|_| "identity_unavailable")?;
     let board =
         std::fs::read_to_string("/tmp/sysinfo/board_name").map_err(|_| "identity_unavailable")?;
     let mounts = std::fs::read_to_string("/proc/mounts").map_err(|_| "identity_unavailable")?;
@@ -395,13 +395,12 @@ mod tests {
         ));
         assert!(!identity_still_current(
             &original,
-            parse_running_identity(
-                release,
-                "vendor,board",
-                "/dev/root / squashfs ro 0 0",
-            ),
+            parse_running_identity(release, "vendor,board", "/dev/root / squashfs ro 0 0",),
         ));
-        assert!(!identity_still_current(&original, Err("identity_unavailable")));
+        assert!(!identity_still_current(
+            &original,
+            Err("identity_unavailable")
+        ));
         assert!(parse_running_identity(release, "", mounts).is_err());
         assert!(parse_running_identity(release, "vendor,board\nother", mounts).is_err());
     }
