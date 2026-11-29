@@ -1304,6 +1304,24 @@ export namespace Tachyon {
     body?: string;
   }
 
+  // Optional release discovery does not grant component mutation authority.
+  export interface TorrServerCatalogEntry {
+    tag: string;
+    compatible_asset: {
+      architecture: string;
+      size: number;
+      sha256: string;
+      name: string;
+      url: string;
+    };
+    installable: false;
+    check_mode: 'manual';
+  }
+
+  export type TorrServerCatalogResult =
+    | { success: true; data: TorrServerCatalogEntry[] }
+    | { success: false };
+
   // Read-only firmware discovery is deliberately not a ComponentName/action.
   export interface OpenWrtFirmwareCatalogEntry {
     tag: string;

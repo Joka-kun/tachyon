@@ -908,6 +908,46 @@ export const TachyonShellMethods = {
       data: parsed,
     } as Tachyon.MethodSuccessResponse<Tachyon.ComponentRelease[]>;
   },
+  torrServerCatalog: async (): Promise<Tachyon.TorrServerCatalogResult> => {
+    const response = await executeShellCommand({
+      command: '/usr/bin/tachyon',
+      args: [Tachyon.AvailableMethods.COMPONENT_LIST_RELEASES, 'torrserver', '5'],
+      timeout: 25_000,
+    });
+    const parsed = parseJsonArrayOutput<Tachyon.TorrServerCatalogEntry>(
+      response.stdout,
+    );
+    const valid =
+      (response.code ?? 0) === 0 &&
+      Array.isArray(parsed) &&
+      parsed.length <= 5 &&
+      parsed.every((entry) => {
+        const asset = entry?.compatible_asset;
+        if (
+          typeof entry?.tag !== 'string' ||
+          !/^(MatriX|Silo)\.[0-9]+(?:\.[0-9]+)*$/.test(entry.tag) ||
+          entry.installable !== false ||
+          entry.check_mode !== 'manual' ||
+          !asset ||
+          !/^(arm64|amd64|386|riscv64|mips|mipsle|mips64|mips64le|arm7|arm5)$/.test(asset.architecture) ||
+          asset.name !== `TorrServer-linux-${asset.architecture}` ||
+          !Number.isSafeInteger(asset.size) ||
+          asset.size <= 0 ||
+          typeof asset.sha256 !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(asset.sha256)
+        ) {
+          return false;
+        }
+        return (
+          asset.url ===
+          `https://github.com/YouROK/TorrServer/releases/download/${entry.tag}/${asset.name}`
+        );
+      });
+    if (!valid || !parsed || new Set(parsed.map((entry) => entry.tag)).size !== parsed.length) {
+      return { success: false };
+    }
+    return { success: true, data: parsed };
+  },
   openWrtFirmwareCatalog:
     async (): Promise<Tachyon.OpenWrtFirmwareCatalogResult> => {
       const response = await executeShellCommand({

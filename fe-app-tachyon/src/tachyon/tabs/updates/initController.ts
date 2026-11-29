@@ -2060,6 +2060,68 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
   );
 }
 
+// Optional native preview, with the installed local-service card taking
+// precedence during migration. No implicit installation or presence claim.
+let torrServerCatalogLoading = false;
+let torrServerCatalogResult: Tachyon.TorrServerCatalogResult | null = null;
+
+async function checkTorrServerCatalog() {
+  if (torrServerCatalogLoading) return;
+  torrServerCatalogLoading = true;
+  torrServerCatalogResult = null;
+  renderUpdatesComponents();
+  try {
+    torrServerCatalogResult = await TachyonShellMethods.torrServerCatalog();
+  } catch {
+    torrServerCatalogResult = { success: false };
+  } finally {
+    torrServerCatalogLoading = false;
+    renderUpdatesComponents();
+  }
+}
+
+function renderTorrServerCatalogCard(): HTMLElement {
+  const result = torrServerCatalogResult;
+  const details: Node[] = [
+    E('div', {}, _('Optional component')),
+    E('div', {}, _('Installation and removal require native lifecycle validation')),
+  ];
+  if (result?.success) {
+    if (result.data.length === 0) {
+      details.push(E('div', {}, _('No compatible releases found')));
+    } else {
+      for (const entry of result.data) {
+        const asset = entry.compatible_asset;
+        const size = (asset.size / 1048576).toFixed(1);
+        details.push(E('div', {}, `${entry.tag} · ${asset.architecture} · ${size} MiB`));
+      }
+    }
+  } else if (result && !result.success) {
+    details.push(E('div', {}, _('Failed to fetch releases')));
+  }
+  return E(
+    'div',
+    {
+      id: 'tachyon-torrserver-native-catalog',
+      class: 'tachyon_updates-page__component',
+    },
+    [
+      E('div', { class: 'tachyon_updates-page__component__header-main' }, [
+        E('b', { class: 'tachyon_updates-page__component__title' }, 'TorrServer'),
+      ]),
+      E('div', { class: 'tachyon_updates-page__component__details' }, details),
+      E('div', { class: 'tachyon_updates-page__component__actions' }, [
+        renderButton({
+          text: _('Check releases'),
+          loading: torrServerCatalogLoading,
+          disabled: torrServerCatalogLoading || isAnyActionLoading(),
+          onClick: () => void checkTorrServerCatalog(),
+        }),
+      ]),
+    ],
+  );
+}
+
 function renderUpdatesComponents() {
   const container = document.getElementById('tachyon_updates-components');
 
@@ -2098,9 +2160,15 @@ function renderUpdatesComponents() {
       !localCards.some((card) => card.id === 'tachyon-openwrt-card')
         ? [renderOpenWrtFirmwareCatalogCard()]
         : [];
+    const nativeTorrServerCards =
+      systemInfo.platform_info?.platform === 'openwrt' &&
+      !localCards.some((card) => card.id === 'tachyon-torrserver-card')
+        ? [renderTorrServerCatalogCard()]
+        : [];
     container.replaceChildren(
       ...allCards,
       ...nativeFirmwareCards,
+      ...nativeTorrServerCards,
       ...localCards,
     );
 

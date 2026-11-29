@@ -1708,6 +1708,8 @@ fn torrserver_release_item(rel: &Value, branch: &str, suffix: &str) -> Option<Va
         "name": name, "size": size, "sha256": sha256.to_ascii_lowercase(),
         "url": expected_url, "architecture": suffix,
     });
+    item["installable"] = json!(false);
+    item["check_mode"] = json!("manual");
     Some(item)
 }
 
@@ -1779,9 +1781,10 @@ pub async fn list_releases(
     } else {
         format!("{:x}", Sha256::digest(repo.as_bytes()))
     };
+    let cache_version = if torrserver_branch.is_some() { "v4" } else { "v3" };
     let page_cache_path = |n: usize| {
         releases_cache_dir().join(format!(
-            "v3_{canon}_{repo_key}_{channel_norm}_{include_prerelease}_{per_page}_{n}.json"
+            "{cache_version}_{canon}_{repo_key}_{channel_norm}_{include_prerelease}_{per_page}_{n}.json"
         ))
     };
     let cache_path = page_cache_path(page);
@@ -4465,6 +4468,8 @@ mod tests {
         let item = torrserver_release_item(&release, "Silo", "arm64").unwrap();
         assert_eq!(item["compatible_asset"]["architecture"], "arm64");
         assert_eq!(item["compatible_asset"]["size"], 42);
+        assert_eq!(item["installable"], false);
+        assert_eq!(item["check_mode"], "manual");
         assert!(torrserver_release_item(&release, "MatriX", "arm64").is_none());
         assert!(torrserver_release_item(&release, "Silo", "arm7").is_none());
         release["assets"][0]["digest"] = json!(null);

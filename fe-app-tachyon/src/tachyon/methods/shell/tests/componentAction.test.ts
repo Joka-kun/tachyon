@@ -26,6 +26,53 @@ describe('TachyonShellMethods.componentAction', () => {
     vi.unstubAllGlobals();
   });
 
+  it('reads only compatible TorrServer release metadata using the fixed catalogue action', async () => {
+    const entry = {
+      tag: 'Silo.3',
+      compatible_asset: {
+        architecture: 'arm64',
+        size: 4096,
+        sha256: 'a'.repeat(64),
+        name: 'TorrServer-linux-arm64',
+        url: 'https://github.com/YouROK/TorrServer/releases/download/Silo.3/TorrServer-linux-arm64',
+      },
+      installable: false,
+      check_mode: 'manual',
+    };
+    mocks.executeShellCommand.mockResolvedValueOnce({
+      stdout: JSON.stringify([entry]),
+      stderr: '',
+      code: 0,
+    });
+    await expect(TachyonShellMethods.torrServerCatalog()).resolves.toEqual(
+      { success: true, data: [entry] },
+    );
+    expect(mocks.executeShellCommand).toHaveBeenCalledTimes(1);
+    expect(mocks.executeShellCommand).toHaveBeenCalledWith({
+      command: '/usr/bin/tachyon',
+      args: ['component_list_releases', 'torrserver', '5'],
+      timeout: 25000,
+    });
+    for (const invalid of [
+      [{ ...entry, installable: true }],
+      [{ ...entry, compatible_asset: { ...entry.compatible_asset, sha256: '' } }],
+      [{ ...entry, compatible_asset: { ...entry.compatible_asset, url: 'https://example.com' } }],
+      [entry, entry],
+      [null],
+    ]) {
+      mocks.executeShellCommand.mockResolvedValueOnce({
+        stdout: JSON.stringify(invalid), stderr: '', code: 0,
+      });
+      await expect(TachyonShellMethods.torrServerCatalog()).resolves.toEqual(
+        { success: false },
+      );
+    }
+    mocks.executeShellCommand.mockResolvedValueOnce({ stdout: '[]', stderr: '', code: 0 });
+    await expect(TachyonShellMethods.torrServerCatalog()).resolves.toEqual(
+      { success: true, data: [] },
+    );
+  });
+
   it('reads the firmware catalogue without any firmware mutation command', async () => {
     const entry = {
       tag: 'r38616-8bd00e04f3',
