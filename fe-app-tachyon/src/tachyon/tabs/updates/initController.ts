@@ -61,6 +61,7 @@ import {
   type UpdateStatus,
 } from './notifications';
 import { computeSystemInfoMutation } from './mutations';
+import { resolveUpdatesFocus } from './componentFocus';
 import {
   COMPONENT_REPO_URLS,
   getCheckAction,
@@ -1938,7 +1939,6 @@ function renderUpdatesComponents() {
       container.contains(document.activeElement)
         ? document.activeElement
         : null;
-    const activeId = activeEl?.id || '';
     const selectionStart =
       activeEl instanceof HTMLInputElement ? activeEl.selectionStart : null;
     const selectionEnd =
@@ -1952,20 +1952,22 @@ function renderUpdatesComponents() {
 
     container.replaceChildren(...allCards, ...localCards);
 
-    if (activeId) {
-      const nextFocusEl = document.getElementById(activeId);
-      if (nextFocusEl instanceof HTMLElement) {
-        nextFocusEl.focus({ preventScroll: true });
-        if (
-          nextFocusEl instanceof HTMLInputElement &&
-          selectionStart !== null &&
-          selectionEnd !== null
-        ) {
-          try {
-            nextFocusEl.setSelectionRange(selectionStart, selectionEnd);
-          } catch {
-            // ignore unsupported input types
-          }
+    const nextFocusEl = resolveUpdatesFocus(
+      activeEl,
+      (element) => container.contains(element),
+      (id) => document.getElementById(id),
+    );
+    if (nextFocusEl instanceof HTMLElement) {
+      nextFocusEl.focus({ preventScroll: true });
+      if (
+        nextFocusEl instanceof HTMLInputElement &&
+        selectionStart !== null &&
+        selectionEnd !== null
+      ) {
+        try {
+          nextFocusEl.setSelectionRange(selectionStart, selectionEnd);
+        } catch {
+          // ignore unsupported input types
         }
       }
     }
