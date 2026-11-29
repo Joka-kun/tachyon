@@ -156,9 +156,10 @@ fn metadata_directory(version: &str, target: &str) -> Option<String> {
     } else {
         // This is the exact installed stable release, not an assumption
         // about which newer stable release is eligible for this board.
-        if !version.split('.').all(|part| {
-            !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())
-        }) || version.split('.').count() != 3
+        if !version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            || version.split('.').count() != 3
         {
             return None;
         }
@@ -200,9 +201,10 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
     ) else {
         return unavailable();
     };
-    let (Some(directory), Some(installed_number)) =
-        (metadata_directory(version, target), revision_number(installed))
-    else {
+    let (Some(directory), Some(installed_number)) = (
+        metadata_directory(version, target),
+        revision_number(installed),
+    ) else {
         return unavailable();
     };
     let url = format!("{directory}/profiles.json");
@@ -288,9 +290,24 @@ mod tests {
     #[test]
     fn exact_identity_is_not_board_specific() {
         for (board, target, version, filesystem) in [
-            ("netcraze,nc-1012", "mediatek/filogic", "SNAPSHOT", "squashfs"),
-            ("bananapi,bpi-r3", "mediatek/filogic", "SNAPSHOT", "squashfs"),
-            ("tplink,archer-c7-v5", "ath79/generic", "25.12.6", "squashfs"),
+            (
+                "netcraze,nc-1012",
+                "mediatek/filogic",
+                "SNAPSHOT",
+                "squashfs",
+            ),
+            (
+                "bananapi,bpi-r3",
+                "mediatek/filogic",
+                "SNAPSHOT",
+                "squashfs",
+            ),
+            (
+                "tplink,archer-c7-v5",
+                "ath79/generic",
+                "25.12.6",
+                "squashfs",
+            ),
         ] {
             let metadata = fixture(board, target, version, filesystem);
             let image = select_image(&metadata, board, target, version, filesystem).unwrap();
@@ -317,7 +334,14 @@ mod tests {
     fn rejects_ambiguous_profiles_images_and_missing_digest() {
         let original = fixture("vendor,board", "test/generic", "SNAPSHOT", "squashfs");
         let select = |value: &Value| {
-            select_image(value, "vendor,board", "test/generic", "SNAPSHOT", "squashfs").is_some()
+            select_image(
+                value,
+                "vendor,board",
+                "test/generic",
+                "SNAPSHOT",
+                "squashfs",
+            )
+            .is_some()
         };
         let mut metadata = original.clone();
         let profile = metadata["profiles"]["example_profile"].clone();
@@ -341,7 +365,9 @@ mod tests {
     #[test]
     fn native_identity_uses_root_not_overlay_and_rejects_bad_paths() {
         assert_eq!(
-            root_filesystem("/dev/root /rom squashfs ro 0 0\n/dev/overlay /overlay ext4 rw 0 0\noverlay / overlay rw 0 0"),
+            root_filesystem(
+                "/dev/root /rom squashfs ro 0 0\n/dev/overlay /overlay ext4 rw 0 0\noverlay / overlay rw 0 0"
+            ),
             Some("squashfs")
         );
         assert_eq!(root_filesystem("/dev/root / ext4 rw 0 0"), Some("ext4"));
