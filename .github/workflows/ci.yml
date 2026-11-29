@@ -124,8 +124,10 @@ jobs:
       - name: Actualize locales and run frontend CI
         working-directory: fe-app-tachyon
         run: |
+          # Extract source references only after the final source formatting.
+          npm run ci:prepare
           npm run locales:actualize
-          npm run ci
+          npm run ci:verify
 
       # Product source qualification generates assets without writing to Git.
       # The strict committed-assets check below remains mandatory.
