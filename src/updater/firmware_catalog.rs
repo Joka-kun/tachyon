@@ -170,28 +170,34 @@ fn metadata_directory(version: &str, target: &str) -> Option<String> {
     ))
 }
 
-fn unavailable() -> Value {
-    json!({"error": "Compatible OpenWrt image metadata unavailable"})
+fn unavailable(reason: &str) -> Value {
+    json!({
+        "error": "Compatible OpenWrt image metadata unavailable",
+        "reason": reason,
+        "experimental": true,
+        "check_mode": "manual",
+        "installable": false,
+    })
 }
 
 pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -> Value {
     if !crate::platform::detect_platform().is_openwrt() {
-        return unavailable();
+        return unavailable("unsupported_platform");
     }
     if page > 1 {
         return json!([]);
     }
     let Ok(release) = std::fs::read_to_string("/etc/openwrt_release") else {
-        return unavailable();
+        return unavailable("identity_unavailable");
     };
     let Ok(board) = std::fs::read_to_string("/tmp/sysinfo/board_name") else {
-        return unavailable();
+        return unavailable("identity_unavailable");
     };
     let Ok(mounts) = std::fs::read_to_string("/proc/mounts") else {
-        return unavailable();
+        return unavailable("identity_unavailable");
     };
     if release_value(&release, "DISTRIB_ID") != Some("OpenWrt") {
-        return unavailable();
+        return unavailable("unsupported_distribution");
     }
     let (Some(target), Some(version), Some(installed), Some(filesystem)) = (
         release_value(&release, "DISTRIB_TARGET"),
@@ -199,13 +205,13 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
         release_value(&release, "DISTRIB_REVISION"),
         root_filesystem(&mounts),
     ) else {
-        return unavailable();
+        return unavailable("identity_unavailable");
     };
     let (Some(directory), Some(installed_number)) = (
         metadata_directory(version, target),
         revision_number(installed),
     ) else {
-        return unavailable();
+        return unavailable("unsupported_identity");
     };
     let url = format!("{directory}/profiles.json");
     let proxy = super::resolve_component_proxy(core).await;
@@ -215,19 +221,19 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
     )
     .await
     else {
-        return unavailable();
+        return unavailable("catalog_fetch_failed");
     };
     if bytes.len() > 16 * 1024 * 1024 {
-        return unavailable();
+        return unavailable("catalog_too_large");
     }
     let Ok(metadata) = serde_json::from_slice::<Value>(&bytes) else {
-        return unavailable();
+        return unavailable("catalog_invalid");
     };
     let Some(image) = select_image(&metadata, board.trim(), target, version, filesystem) else {
-        return unavailable();
+        return unavailable("no_compatible_image");
     };
     let Some(candidate_number) = revision_number(image.revision) else {
-        return unavailable();
+        return unavailable("revision_invalid");
     };
     // A lower revision or an equal revision with a different hash is not
     // a verified upgrade. Stable cross-release discovery is not yet enabled.
@@ -235,7 +241,7 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
         || (candidate_number == installed_number && image.revision != installed)
         || (version != "SNAPSHOT" && image.revision != installed)
     {
-        return unavailable();
+        return unavailable("revision_mismatch");
     }
     json!([{
         "tag": image.revision,
@@ -247,7 +253,10 @@ pub(super) async fn list_current_channel(core: &Arc<CoreManager>, page: usize) -
         "update_available": version == "SNAPSHOT" && candidate_number > installed_number,
         "catalog_scope": if version == "SNAPSHOT" { "current_snapshot" } else { "installed_stable_release" },
         "metadata_checked_at": crate::store::unix_now_secs(),
+        "experimental": true,
+        "check_mode": "manual",
         "installable": false,
+        "install_block_reason": "native_upgrade_not_qualified",
         "compatible_image": {
             "profile": image.profile,
             "board": board.trim(),
@@ -285,6 +294,16 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[test]
+    fn unavailable_catalog_cannot_be_treated_as_an_installable_image() {
+        let response = unavailable("no_compatible_image");
+        assert_eq!(response["reason"], "no_compatible_image");
+        assert_eq!(response["experimental"], true);
+        assert_eq!(response["check_mode"], "manual");
+        assert_eq!(response["installable"], false);
+        assert!(response.get("compatible_image").is_none());
     }
 
     #[test]

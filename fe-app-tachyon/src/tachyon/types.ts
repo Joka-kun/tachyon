@@ -1303,6 +1303,21 @@ export namespace Tachyon {
     body?: string;
   }
 
+  // Read-only firmware discovery is deliberately not a ComponentName/action.
+  export interface OpenWrtFirmwareCatalogEntry {
+    tag: string;
+    installed_revision: string;
+    update_available: boolean;
+    experimental: true;
+    check_mode: 'manual';
+    installable: false;
+    install_block_reason: 'native_upgrade_not_qualified';
+  }
+
+  export type OpenWrtFirmwareCatalogResult =
+    | { success: true; data: OpenWrtFirmwareCatalogEntry }
+    | { success: false; reason: string };
+
   export type ComponentActionStartResult = UiActionStartResult;
 
   export type SubscriptionUpdateStartResult = UiActionStartResult;

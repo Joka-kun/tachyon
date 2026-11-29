@@ -26,6 +26,51 @@ describe('TachyonShellMethods.componentAction', () => {
     vi.unstubAllGlobals();
   });
 
+  it('reads the firmware catalogue without any firmware mutation command', async () => {
+    const entry = {
+      tag: 'r38616-8bd00e04f3',
+      installed_revision: 'r38526-1234567',
+      update_available: true,
+      experimental: true,
+      check_mode: 'manual',
+      installable: false,
+      install_block_reason: 'native_upgrade_not_qualified',
+    };
+    mocks.executeShellCommand.mockResolvedValue({
+      stdout: JSON.stringify([entry]),
+      stderr: '',
+      code: 0,
+    });
+    await expect(
+      TachyonShellMethods.openWrtFirmwareCatalog(),
+    ).resolves.toEqual({ success: true, data: entry });
+    expect(mocks.executeShellCommand).toHaveBeenCalledTimes(1);
+    expect(mocks.executeShellCommand).toHaveBeenCalledWith({
+      command: '/usr/bin/tachyon',
+      args: ['component_list_releases', 'openwrt', '1'],
+      timeout: 25000,
+    });
+  });
+
+  it('preserves catalogue failure reasons and rejects unsafe or legacy payloads', async () => {
+    mocks.executeShellCommand.mockResolvedValueOnce({
+      stdout: JSON.stringify({ reason: 'no_compatible_image' }),
+      stderr: '',
+      code: 0,
+    });
+    await expect(
+      TachyonShellMethods.openWrtFirmwareCatalog(),
+    ).resolves.toEqual({ success: false, reason: 'no_compatible_image' });
+    mocks.executeShellCommand.mockResolvedValueOnce({
+      stdout: JSON.stringify([{ tag: 'unknown', installable: true }]),
+      stderr: '',
+      code: 0,
+    });
+    await expect(
+      TachyonShellMethods.openWrtFirmwareCatalog(),
+    ).resolves.toEqual({ success: false, reason: 'catalog_unavailable' });
+  });
+
   it('does not fail Tachyon self-update when status polling disappears after package replacement', async () => {
     let showVersionCalls = 0;
     mocks.fsRead.mockRejectedValue(new Error('Access denied'));

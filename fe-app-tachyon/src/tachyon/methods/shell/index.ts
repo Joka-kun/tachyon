@@ -908,6 +908,36 @@ export const TachyonShellMethods = {
       data: parsed,
     } as Tachyon.MethodSuccessResponse<Tachyon.ComponentRelease[]>;
   },
+  openWrtFirmwareCatalog: async (): Promise<Tachyon.OpenWrtFirmwareCatalogResult> => {
+    const response = await executeShellCommand({
+      command: '/usr/bin/tachyon',
+      args: [Tachyon.AvailableMethods.COMPONENT_LIST_RELEASES, 'openwrt', '1'],
+      timeout: 25_000,
+    });
+    const parsed = parseJsonArrayOutput<Tachyon.OpenWrtFirmwareCatalogEntry>(
+      response.stdout,
+    );
+    const entry = parsed?.length === 1 ? parsed[0] : undefined;
+    if (
+      (response.code ?? 0) === 0 &&
+      entry &&
+      typeof entry.tag === 'string' &&
+      typeof entry.installed_revision === 'string' &&
+      typeof entry.update_available === 'boolean' &&
+      entry.experimental === true &&
+      entry.check_mode === 'manual' &&
+      entry.installable === false &&
+      entry.install_block_reason === 'native_upgrade_not_qualified'
+    ) {
+      return { success: true, data: entry };
+    }
+    const error = parseJsonObjectOutput<{ reason?: unknown }>(response.stdout);
+    return {
+      success: false,
+      reason:
+        typeof error?.reason === 'string' ? error.reason : 'catalog_unavailable',
+    };
+  },
   componentInstallVersion: async (
     component: Tachyon.ComponentName,
     tag: string,

@@ -1898,6 +1898,111 @@ function isComponentCardVisible(
   return String(val) === '1' || val === 1;
 }
 
+// Native read-only preview. No automatic checks, installer action, or
+// firmware bytes. The legacy RC5 local card takes precedence during migration.
+let firmwareCatalogResult: Tachyon.OpenWrtFirmwareCatalogResult | null = null;
+let firmwareCatalogLoading = false;
+
+function firmwareCatalogReason(reason: string): string {
+  switch (reason) {
+    case 'unsupported_platform':
+    case 'unsupported_distribution':
+    case 'unsupported_identity':
+    case 'identity_unavailable':
+      return _('OpenWrt device identity is unsupported or incomplete');
+    case 'no_compatible_image':
+      return _('No compatible OpenWrt image was found');
+    case 'revision_invalid':
+    case 'revision_mismatch':
+      return _('OpenWrt image revision cannot be verified');
+    default:
+      return _('Compatible OpenWrt image metadata unavailable');
+  }
+}
+
+async function checkOpenWrtFirmwareCatalog() {
+  if (firmwareCatalogLoading) return;
+  firmwareCatalogLoading = true;
+  firmwareCatalogResult = null;
+  renderUpdatesComponents();
+  try {
+    firmwareCatalogResult = await TachyonShellMethods.openWrtFirmwareCatalog();
+  } catch {
+    firmwareCatalogResult = {
+      success: false,
+      reason: 'catalog_unavailable',
+    };
+  } finally {
+    firmwareCatalogLoading = false;
+    renderUpdatesComponents();
+  }
+}
+
+function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
+  const systemInfo = store.get().diagnosticsSystemInfo;
+  const result = firmwareCatalogResult;
+  const details: Node[] = [
+    E(
+      'div',
+      { class: 'tachyon_updates-page__component__info-label' },
+      _('Experimental firmware update integration'),
+    ),
+    E(
+      'div',
+      {},
+      _('Installation is blocked until native recovery and upgrade validation pass.'),
+    ),
+  ];
+  if (result?.success) {
+    const data = result.data;
+    details.push(
+      E(
+        'div',
+        {},
+        data.update_available
+          ? `${data.installed_revision} → ${data.tag}`
+          : data.tag,
+      ),
+      E(
+        'div',
+        {},
+        data.update_available
+          ? _('Compatible image metadata found')
+          : _('No newer compatible image in this catalogue'),
+      ),
+    );
+  } else if (result && !result.success) {
+    details.push(E('div', {}, firmwareCatalogReason(result.reason)));
+  }
+
+  return E(
+    'div',
+    {
+      id: 'tachyon-openwrt-native-catalog',
+      class: 'tachyon_updates-page__component',
+    },
+    [
+      E('div', { class: 'tachyon_updates-page__component__header-main' }, [
+        E('b', { class: 'tachyon_updates-page__component__title' }, 'OpenWrt'),
+        E(
+          'span',
+          { class: 'tachyon_updates-page__component__header-version' },
+          systemInfo.openwrt_version,
+        ),
+      ]),
+      E('div', { class: 'tachyon_updates-page__component__details' }, details),
+      E('div', { class: 'tachyon_updates-page__component__actions' }, [
+        renderButton({
+          text: _('Check update'),
+          loading: firmwareCatalogLoading,
+          disabled: firmwareCatalogLoading || isAnyActionLoading(),
+          onClick: () => void checkOpenWrtFirmwareCatalog(),
+        }),
+      ]),
+    ],
+  );
+}
+
 function renderUpdatesComponents() {
   const container = document.getElementById('tachyon_updates-components');
 
@@ -1931,7 +2036,12 @@ function renderUpdatesComponents() {
       .map((id) => document.getElementById(id))
       .filter((card): card is HTMLElement => card?.parentElement === container);
 
-    container.replaceChildren(...allCards, ...localCards);
+    const nativeFirmwareCards =
+      systemInfo.platform_info?.platform === 'openwrt' &&
+      !localCards.some((card) => card.id === 'tachyon-openwrt-card')
+        ? [renderOpenWrtFirmwareCatalogCard()]
+        : [];
+    container.replaceChildren(...allCards, ...nativeFirmwareCards, ...localCards);
 
     const nextFocusEl = resolveUpdatesFocus(
       activeEl,
