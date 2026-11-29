@@ -138,6 +138,21 @@ describe('updates cardDefinitions helpers', () => {
     ]);
   });
 
+  it('preserves update version labels and omits actions for absent components', () => {
+    const options = {
+      component: 'tachyon-core' as const,
+      checkKey: 'tachyonCoreCheck' as const,
+      installKey: 'tachyonCoreInstall' as const,
+      hasUpdate: true,
+      currentVersion: '0.6.8',
+      latestVersion: '0.6.9',
+    };
+    expect(getInstalledUpdateActions(options)[1].text).toBe(
+      'Update (0.6.8 → 0.6.9)',
+    );
+    expect(getInstalledUpdateActions({ ...options, installed: false })).toEqual([]);
+  });
+
   it('uses the backend release repository and rejects an invalid link', () => {
     expect(getTachyonRepositoryUrl('https://github.com/example/product')).toBe(
       'https://github.com/example/product',

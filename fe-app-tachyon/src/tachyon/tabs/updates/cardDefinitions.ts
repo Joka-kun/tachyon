@@ -168,12 +168,16 @@ export function getInstalledUpdateActions({
   installKey,
   installed = true,
   hasUpdate = false,
+  currentVersion,
+  latestVersion,
 }: {
   component: Tachyon.ComponentName;
   checkKey: UpdatesActionKey;
   installKey: UpdatesActionKey;
   installed?: boolean;
   hasUpdate?: boolean;
+  currentVersion?: string;
+  latestVersion?: string;
 }): ComponentActionButton[] {
   if (!installed) {
     return [];
@@ -181,7 +185,9 @@ export function getInstalledUpdateActions({
 
   const actions = [getCheckAction(component, checkKey)];
   if (hasUpdate) {
-    actions.push(getInstallAction(component, installKey, true));
+    actions.push(
+      getInstallAction(component, installKey, true, currentVersion, latestVersion),
+    );
   }
   return actions;
 }

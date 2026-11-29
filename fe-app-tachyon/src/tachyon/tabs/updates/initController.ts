@@ -30,6 +30,8 @@ import { VersionPickers } from './versionPickers';
 import { CatalogCheck } from './catalogCheck';
 import {
   renderCatalogCard,
+  renderComponentCardAction,
+  renderComponentCardActionRow,
   renderComponentCardFrame,
 } from './partials/renderComponentCardFrame';
 import { getCoreReinstallAction } from './cardDefinitions';
@@ -71,7 +73,7 @@ import { computeSystemInfoMutation } from './mutations';
 import { resolveUpdatesFocus } from './componentFocus';
 import {
   COMPONENT_REPO_URLS,
-  getCheckAction,
+  getInstalledUpdateActions,
   getComponentBackupVersion as getComponentBackupVersionHelper,
   getComponentCardTitle,
   getComponentCurrentVersion as getComponentCurrentVersionHelper,
@@ -856,25 +858,21 @@ function getComponentInstallAction(
   return getInstallAction(component, key, isInstalled, currVer, latestVer);
 }
 
-function getInstalledUpdateActions(
+function getManagedUpdateActions(
   component: Tachyon.ComponentName,
   checkKey: UpdatesActionKey,
   installKey: UpdatesActionKey,
   installed = true,
 ) {
-  if (!installed) {
-    return [];
-  }
-
-  const actions = [getCheckAction(component, checkKey)];
-  if (shouldShowInstallAfterCheck(component)) {
-    const currVer = getComponentCurrentVersion(component);
-    const latestVer = getLatestVersion(component);
-    actions.push(
-      getInstallAction(component, installKey, true, currVer, latestVer),
-    );
-  }
-  return actions;
+  return getInstalledUpdateActions({
+    component,
+    checkKey,
+    installKey,
+    installed,
+    hasUpdate: installed && shouldShowInstallAfterCheck(component),
+    currentVersion: installed ? getComponentCurrentVersion(component) : undefined,
+    latestVersion: installed ? getLatestVersion(component) : undefined,
+  });
 }
 
 function getComponentBackupVersion(component: Tachyon.ComponentName): string {
@@ -890,7 +888,7 @@ function getComponentCards(): ComponentCard[] {
   const tachyonCoreInstalled = !isNotInstalled(systemInfo.tachyon_core_version);
 
   const tachyonActions = [
-    ...getInstalledUpdateActions('tachyon', 'tachyonCheck', 'tachyonInstall'),
+    ...getManagedUpdateActions('tachyon', 'tachyonCheck', 'tachyonInstall'),
     {
       key: 'tachyonReinstall' as const,
       text: _('Reinstall'),
@@ -910,7 +908,7 @@ function getComponentCards(): ComponentCard[] {
       getRollbackAction('tachyon', 'tachyonRollback', tachyonBackup),
     );
   }
-  const tachyonCoreActions = getInstalledUpdateActions(
+  const tachyonCoreActions = getManagedUpdateActions(
     'tachyon-core',
     'tachyonCoreCheck',
     'tachyonCoreInstall',
@@ -1722,46 +1720,49 @@ function renderComponentCard(card: ComponentCard) {
 
   const actionElements: Node[] = [];
 
+  const renderAction = (
+    action: ComponentActionButton,
+    classNames: string[] = [],
+  ) =>
+    renderComponentCardAction({
+      id: [
+        'tachyon-component',
+        action.component,
+        action.action,
+        action.targetVersion,
+        action.isReinstall ? 'reinstall' : undefined,
+      ]
+        .filter(Boolean)
+        .join('-'),
+      classNames,
+      text: action.text,
+      icon: action.icon,
+      loading: updatesActions[action.key].loading,
+      disabled: action.disabled,
+      blocked: systemInfoLoading || anyActionLoading,
+      onClick: () => void handleComponentAction(action),
+    });
+
   const primaryButtons = primaryActions.map((action) => {
-    const loading = updatesActions[action.key].loading;
     const isUpdateOrInstall =
       action.action === 'install' ||
       action.action === 'reinstall' ||
       action.isReinstall === true;
-
-    return renderButton({
-      classNames: isUpdateOrInstall ? ['cbi-button-save'] : [],
-      text: action.text,
-      icon: action.icon,
-      loading,
-      disabled:
-        action.disabled || systemInfoLoading || (anyActionLoading && !loading),
-      onClick: () => void handleComponentAction(action),
-    });
+    return renderAction(action, isUpdateOrInstall ? ['cbi-button-save'] : []);
   });
-
-  const dangerButtons = dangerActions.map((action) => {
-    const loading = updatesActions[action.key].loading;
-
-    return renderButton({
-      classNames: ['cbi-button-remove'],
-      text: action.text,
-      icon: action.icon,
-      loading,
-      disabled:
-        action.disabled || systemInfoLoading || (anyActionLoading && !loading),
-      onClick: () => void handleComponentAction(action),
-    });
-  });
+  const dangerButtons = dangerActions.map((action) =>
+    renderAction(action, ['cbi-button-remove']),
+  );
 
   const mainRowButtons: Node[] = [...primaryButtons, ...dangerButtons];
 
   if (card.copyValue) {
     mainRowButtons.push(
-      renderButton({
+      renderComponentCardAction({
+        id: `tachyon-component-${card.component}-copy`,
         text: _('Copy address'),
         icon: renderCopyIcon24,
-        disabled: anyActionLoading,
+        blocked: anyActionLoading,
         onClick: () => copyToClipboard(card.copyValue || ''),
       }),
     );
@@ -1771,36 +1772,22 @@ function renderComponentCard(card: ComponentCard) {
   const isPickerOpen = Boolean(card.supportsVersions && picker);
   if (card.supportsVersions) {
     mainRowButtons.push(
-      renderButton({
+      renderComponentCardAction({
+        id: `tachyon-component-${card.component}-versions`,
         text: isPickerOpen ? _('Hide versions') : _('Versions'),
         loading: isPickerOpen && Boolean(picker?.loading),
-        disabled: systemInfoLoading || anyActionLoading,
+        blocked: systemInfoLoading || anyActionLoading,
         onClick: () => void toggleVersionPicker(card.component),
       }),
     );
   }
 
   if (mainRowButtons.length > 0) {
-    actionElements.push(
-      E(
-        'div',
-        { class: 'tachyon_updates-page__component__actions-main' },
-        mainRowButtons,
-      ),
-    );
+    actionElements.push(renderComponentCardActionRow(mainRowButtons));
   }
 
   if (variantActions.length > 0) {
-    const variantButtons = variantActions.map((action) => {
-      const loading = updatesActions[action.key].loading;
-      return renderButton({
-        text: action.text,
-        icon: action.icon,
-        loading,
-        disabled: systemInfoLoading || (anyActionLoading && !loading),
-        onClick: () => void handleComponentAction(action),
-      });
-    });
+    const variantButtons = variantActions.map((action) => renderAction(action));
 
     actionElements.push(
       E('div', { class: 'tachyon_updates-page__component__variants' }, [
@@ -1831,23 +1818,6 @@ function renderComponentCard(card: ComponentCard) {
     details: detailsChildren,
     actions: actionElements,
   });
-}
-
-function isComponentCardVisible(
-  card: ComponentCard,
-  systemInfo: Record<string, unknown>,
-): boolean {
-  const component = card.component;
-  if (component === 'tachyon' || component === 'tachyon-core') {
-    return true;
-  }
-
-  const optKey = `show_component_${component}`;
-  const val = systemInfo[optKey];
-  if (val === undefined || val === null || val === '') {
-    return true;
-  }
-  return String(val) === '1' || val === 1;
 }
 
 // Native read-only preview. No automatic checks, installer action, or
@@ -2033,6 +2003,19 @@ function renderTorrServerCatalogCard(): HTMLElement {
   });
 }
 
+const optionalCatalogCards = [
+  {
+    legacyId: 'tachyon-openwrt-card',
+    render: renderOpenWrtFirmwareCatalogCard,
+    state: firmwareCatalog,
+  },
+  {
+    legacyId: 'tachyon-torrserver-card',
+    render: renderTorrServerCatalogCard,
+    state: torrServerCatalog,
+  },
+];
+
 function renderUpdatesComponents() {
   const container = document.getElementById('tachyon_updates-components');
 
@@ -2042,11 +2025,7 @@ function renderUpdatesComponents() {
 
   const systemInfo = store.get().diagnosticsSystemInfo;
 
-  const visibleCards = getComponentCards().filter((card) =>
-    isComponentCardVisible(card, systemInfo),
-  );
-
-  const allCards = visibleCards.map((card) => renderComponentCard(card));
+  const allCards = getComponentCards().map(renderComponentCard);
 
   return preserveScrollForPage(() => {
     const activeEl =
@@ -2062,26 +2041,18 @@ function renderUpdatesComponents() {
 
     // Preserve the installed local-service cards while native component state
     // refreshes. They keep the same grid, focus and theme as native cards.
-    const localCards = ['tachyon-torrserver-card', 'tachyon-openwrt-card']
-      .map((id) => document.getElementById(id))
+    const localCards = [...optionalCatalogCards]
+      .reverse()
+      .map(({ legacyId }) => document.getElementById(legacyId))
       .filter((card): card is HTMLElement => card?.parentElement === container);
 
-    const nativeFirmwareCards =
-      systemInfo.platform_info?.platform === 'openwrt' &&
-      !localCards.some((card) => card.id === 'tachyon-openwrt-card')
-        ? [renderOpenWrtFirmwareCatalogCard()]
+    const nativeCards =
+      systemInfo.platform_info?.platform === 'openwrt'
+        ? optionalCatalogCards
+            .filter(({ legacyId }) => !localCards.some((card) => card.id === legacyId))
+            .map(({ render }) => render())
         : [];
-    const nativeTorrServerCards =
-      systemInfo.platform_info?.platform === 'openwrt' &&
-      !localCards.some((card) => card.id === 'tachyon-torrserver-card')
-        ? [renderTorrServerCatalogCard()]
-        : [];
-    container.replaceChildren(
-      ...allCards,
-      ...nativeFirmwareCards,
-      ...nativeTorrServerCards,
-      ...localCards,
-    );
+    container.replaceChildren(...allCards, ...nativeCards, ...localCards);
 
     const nextFocusEl = resolveUpdatesFocus(
       activeEl,
@@ -2197,8 +2168,7 @@ function onPageUnmount() {
   updatesMounted = false;
   updatesMountId += 1;
   versionPickers.clear();
-  firmwareCatalog.invalidatePending();
-  torrServerCatalog.invalidatePending();
+  optionalCatalogCards.forEach(({ state }) => state.invalidatePending());
   stopComponentActionStateWatcher();
   store.unsubscribe(onStoreUpdate);
 }

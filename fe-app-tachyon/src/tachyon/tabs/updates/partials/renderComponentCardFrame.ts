@@ -63,6 +63,32 @@ export function renderComponentCardFrame({
   return E('div', { id, class: 'tachyon_updates-page__component' }, children);
 }
 
+type ComponentCardActionProps = Parameters<typeof renderButton>[0] & {
+  id: string;
+  blocked?: boolean;
+};
+
+export function renderComponentCardAction({
+  id,
+  blocked,
+  ...props
+}: ComponentCardActionProps) {
+  const button = renderButton({
+    ...props,
+    disabled: Boolean(props.disabled || props.loading || blocked),
+  });
+  button.id = id;
+  return button;
+}
+
+export function renderComponentCardActionRow(actions: Node[]) {
+  return E(
+    'div',
+    { class: 'tachyon_updates-page__component__actions-main' },
+    actions,
+  );
+}
+
 interface CatalogCardProps {
   id: string;
   title: string;
@@ -85,24 +111,18 @@ export function renderCatalogCard({
   disabled,
   onCheck,
 }: CatalogCardProps): HTMLElement {
-  const button = renderButton({
+  const button = renderComponentCardAction({
+    id: `${id}-check`,
     text: actionText,
     loading,
-    disabled: loading || disabled,
+    blocked: disabled,
     onClick: onCheck,
   });
-  button.id = `${id}-check`;
   return renderComponentCardFrame({
     id,
     title,
     version,
     details,
-    actions: [
-      E(
-        'div',
-        { class: 'tachyon_updates-page__component__actions-main' },
-        [button],
-      ),
-    ],
+    actions: [renderComponentCardActionRow([button])],
   });
 }

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   renderCatalogCard,
+  renderComponentCardAction,
+  renderComponentCardActionRow,
   renderComponentCardFrame,
 } from '../partials/renderComponentCardFrame';
 
@@ -118,6 +120,28 @@ describe('shared native update card frame', () => {
     expect(footer.attrs.class).toBe(
       'tachyon_updates-page__component__actions',
     );
+  });
+
+  it('shares stable identity, action styling and lock state across managed cards', () => {
+    const onClick = vi.fn();
+    const props = {
+      id: 'tachyon-component-tachyon-install',
+      text: 'Install',
+      classNames: ['cbi-button-save'],
+      onClick,
+    };
+    const first = renderComponentCardAction(props);
+    const blocked = renderComponentCardAction({ ...props, blocked: true });
+    expect(first.id).toBe(blocked.id);
+    expect(renderButton).toHaveBeenLastCalledWith({
+      text: 'Install',
+      classNames: ['cbi-button-save'],
+      onClick,
+      disabled: true,
+    });
+    const row = renderComponentCardActionRow([first, blocked]) as unknown as TestNode;
+    expect(row.attrs.class).toBe('tachyon_updates-page__component__actions-main');
+    expect(row.children).toEqual([first, blocked]);
   });
 
   it.each([
