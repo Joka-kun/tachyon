@@ -911,7 +911,11 @@ export const TachyonShellMethods = {
   torrServerCatalog: async (): Promise<Tachyon.TorrServerCatalogResult> => {
     const response = await executeShellCommand({
       command: '/usr/bin/tachyon',
-      args: [Tachyon.AvailableMethods.COMPONENT_LIST_RELEASES, 'torrserver', '5'],
+      args: [
+        Tachyon.AvailableMethods.COMPONENT_LIST_RELEASES,
+        'torrserver',
+        '5',
+      ],
       timeout: 25_000,
     });
     const parsed = parseJsonArrayOutput<Tachyon.TorrServerCatalogEntry>(
@@ -929,7 +933,9 @@ export const TachyonShellMethods = {
           entry.installable !== false ||
           entry.check_mode !== 'manual' ||
           !asset ||
-          !/^(arm64|amd64|386|riscv64|mips|mipsle|mips64|mips64le|arm7|arm5)$/.test(asset.architecture) ||
+          !/^(arm64|amd64|386|riscv64|mips|mipsle|mips64|mips64le|arm7|arm5)$/.test(
+            asset.architecture,
+          ) ||
           asset.name !== `TorrServer-linux-${asset.architecture}` ||
           !Number.isSafeInteger(asset.size) ||
           asset.size <= 0 ||
@@ -943,7 +949,11 @@ export const TachyonShellMethods = {
           `https://github.com/YouROK/TorrServer/releases/download/${entry.tag}/${asset.name}`
         );
       });
-    if (!valid || !parsed || new Set(parsed.map((entry) => entry.tag)).size !== parsed.length) {
+    if (
+      !valid ||
+      !parsed ||
+      new Set(parsed.map((entry) => entry.tag)).size !== parsed.length
+    ) {
       return { success: false };
     }
     return { success: true, data: parsed };

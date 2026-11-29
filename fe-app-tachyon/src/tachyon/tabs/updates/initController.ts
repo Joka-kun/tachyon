@@ -2084,7 +2084,11 @@ function renderTorrServerCatalogCard(): HTMLElement {
   const result = torrServerCatalogResult;
   const details: Node[] = [
     E('div', {}, _('Optional component')),
-    E('div', {}, _('Installation and removal require native lifecycle validation')),
+    E(
+      'div',
+      {},
+      _('Installation and removal require native lifecycle validation'),
+    ),
   ];
   if (result?.success) {
     if (result.data.length === 0) {
@@ -2093,7 +2097,9 @@ function renderTorrServerCatalogCard(): HTMLElement {
       for (const entry of result.data) {
         const asset = entry.compatible_asset;
         const size = (asset.size / 1048576).toFixed(1);
-        details.push(E('div', {}, `${entry.tag} · ${asset.architecture} · ${size} MiB`));
+        details.push(
+          E('div', {}, `${entry.tag} · ${asset.architecture} · ${size} MiB`),
+        );
       }
     }
   } else if (result && !result.success) {
@@ -2107,7 +2113,11 @@ function renderTorrServerCatalogCard(): HTMLElement {
     },
     [
       E('div', { class: 'tachyon_updates-page__component__header-main' }, [
-        E('b', { class: 'tachyon_updates-page__component__title' }, 'TorrServer'),
+        E(
+          'b',
+          { class: 'tachyon_updates-page__component__title' },
+          'TorrServer',
+        ),
       ]),
       E('div', { class: 'tachyon_updates-page__component__details' }, details),
       E('div', { class: 'tachyon_updates-page__component__actions' }, [

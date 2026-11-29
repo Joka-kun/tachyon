@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 12:36+0000\n"
-"PO-Revision-Date: 2026-11-29 12:36+0000\n"
+"POT-Creation-Date: 2026-11-29 13:18+0000\n"
+"PO-Revision-Date: 2026-11-29 13:18+0000\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
 "Language: ru\n"
@@ -1852,6 +1852,9 @@ msgstr "Интервал проверки"
 
 msgid "Check mode:"
 msgstr "Режим проверки:"
+
+msgid "Check releases"
+msgstr ""
 
 msgid "Check timeout after which the server is considered dead"
 msgstr "Таймаут проверки, после которого сервер считается недоступным"
@@ -5717,6 +5720,9 @@ msgstr "Установить"
 msgid "Install another build:"
 msgstr "Установить другую сборку:"
 
+msgid "Installation and removal require native lifecycle validation"
+msgstr ""
+
 msgid "Installation is blocked until native recovery and upgrade validation pass."
 msgstr ""
 
@@ -7241,6 +7247,9 @@ msgstr "Нет закрытых подключений"
 msgid "No compatible OpenWrt image was found"
 msgstr ""
 
+msgid "No compatible releases found"
+msgstr ""
+
 msgid "No configured WAN DNS address was observed in the proxy probe. Resolver ownership does not verify DNS encryption."
 msgstr "В пробе через прокси не обнаружен настроенный DNS на WAN. Принадлежность резолвера не подтверждает шифрование DNS."
 
@@ -7738,6 +7747,9 @@ msgstr "Дополнительные URL для одновременной пр�
 
 msgid "Optional boolean expression combining Condition IDs with AND / OR / NOT, e.g. baned_domains AND my_devices."
 msgstr "Необязательное булево выражение, объединяющее ID условий через AND / OR / NOT, например: baned_domains AND my_devices."
+
+msgid "Optional component"
+msgstr ""
 
 msgid "Optional context (e.g. \"Rostelecom, YouTube 4K buffering is slow\")..."
 msgstr "Дополнительный контекст (напр. \"Ростелеком, долго грузится YouTube 4K\")..."

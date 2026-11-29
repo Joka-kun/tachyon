@@ -1781,7 +1781,11 @@ pub async fn list_releases(
     } else {
         format!("{:x}", Sha256::digest(repo.as_bytes()))
     };
-    let cache_version = if torrserver_branch.is_some() { "v4" } else { "v3" };
+    let cache_version = if torrserver_branch.is_some() {
+        "v4"
+    } else {
+        "v3"
+    };
     let page_cache_path = |n: usize| {
         releases_cache_dir().join(format!(
             "{cache_version}_{canon}_{repo_key}_{channel_norm}_{include_prerelease}_{per_page}_{n}.json"

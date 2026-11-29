@@ -44,9 +44,10 @@ describe('TachyonShellMethods.componentAction', () => {
       stderr: '',
       code: 0,
     });
-    await expect(TachyonShellMethods.torrServerCatalog()).resolves.toEqual(
-      { success: true, data: [entry] },
-    );
+    await expect(TachyonShellMethods.torrServerCatalog()).resolves.toEqual({
+      success: true,
+      data: [entry],
+    });
     expect(mocks.executeShellCommand).toHaveBeenCalledTimes(1);
     expect(mocks.executeShellCommand).toHaveBeenCalledWith({
       command: '/usr/bin/tachyon',
@@ -55,22 +56,42 @@ describe('TachyonShellMethods.componentAction', () => {
     });
     for (const invalid of [
       [{ ...entry, installable: true }],
-      [{ ...entry, compatible_asset: { ...entry.compatible_asset, sha256: '' } }],
-      [{ ...entry, compatible_asset: { ...entry.compatible_asset, url: 'https://example.com' } }],
+      [
+        {
+          ...entry,
+          compatible_asset: { ...entry.compatible_asset, sha256: '' },
+        },
+      ],
+      [
+        {
+          ...entry,
+          compatible_asset: {
+            ...entry.compatible_asset,
+            url: 'https://example.com',
+          },
+        },
+      ],
       [entry, entry],
       [null],
     ]) {
       mocks.executeShellCommand.mockResolvedValueOnce({
-        stdout: JSON.stringify(invalid), stderr: '', code: 0,
+        stdout: JSON.stringify(invalid),
+        stderr: '',
+        code: 0,
       });
-      await expect(TachyonShellMethods.torrServerCatalog()).resolves.toEqual(
-        { success: false },
-      );
+      await expect(TachyonShellMethods.torrServerCatalog()).resolves.toEqual({
+        success: false,
+      });
     }
-    mocks.executeShellCommand.mockResolvedValueOnce({ stdout: '[]', stderr: '', code: 0 });
-    await expect(TachyonShellMethods.torrServerCatalog()).resolves.toEqual(
-      { success: true, data: [] },
-    );
+    mocks.executeShellCommand.mockResolvedValueOnce({
+      stdout: '[]',
+      stderr: '',
+      code: 0,
+    });
+    await expect(TachyonShellMethods.torrServerCatalog()).resolves.toEqual({
+      success: true,
+      data: [],
+    });
   });
 
   it('reads the firmware catalogue without any firmware mutation command', async () => {
