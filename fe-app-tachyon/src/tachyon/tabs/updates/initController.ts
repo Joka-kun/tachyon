@@ -28,7 +28,10 @@ import {
 import { getReleaseForNotes } from './releaseNotes';
 import { VersionPickers } from './versionPickers';
 import { CatalogCheck } from './catalogCheck';
-import { renderCatalogCard } from './partials/renderCatalogCard';
+import {
+  renderCatalogCard,
+  renderComponentCardFrame,
+} from './partials/renderComponentCardFrame';
 import { getCoreReinstallAction } from './cardDefinitions';
 import { describeSameReleaseBuild } from './sameReleaseBuild';
 import { TachyonShellMethods } from '../../methods';
@@ -1529,23 +1532,6 @@ function renderComponentCard(card: ComponentCard) {
   const checkResult = getVisibleCheckResult(card.component);
   const canShowWhatsNew = Boolean(card.supportsVersions || card.repoUrl);
 
-  const headerMainChildren: Node[] = [
-    E('b', { class: 'tachyon_updates-page__component__title' }, card.title),
-  ];
-  if (card.badgeNode) {
-    headerMainChildren.push(card.badgeNode);
-  }
-  headerMainChildren.push(
-    E(
-      'span',
-      {
-        class: 'tachyon_updates-page__component__header-version',
-        title: card.version,
-      },
-      card.version,
-    ),
-  );
-
   const headerToolsChildren: Node[] = [];
   if (card.repoUrl) {
     headerToolsChildren.push(
@@ -1574,28 +1560,6 @@ function renderComponentCard(card: ComponentCard) {
       }),
     );
   }
-
-  const headerChildren: Node[] = [
-    E(
-      'div',
-      { class: 'tachyon_updates-page__component__header-main' },
-      headerMainChildren,
-    ),
-  ];
-  if (headerToolsChildren.length > 0) {
-    headerChildren.push(
-      E(
-        'div',
-        { class: 'tachyon_updates-page__component__header-tools' },
-        headerToolsChildren,
-      ),
-    );
-  }
-  const header = E(
-    'div',
-    { class: 'tachyon_updates-page__component__header' },
-    headerChildren,
-  );
 
   const detailsChildren: Node[] = [];
 
@@ -1742,15 +1706,6 @@ function renderComponentCard(card: ComponentCard) {
     }
   }
 
-  const detailsContainer =
-    detailsChildren.length > 0
-      ? E(
-          'div',
-          { class: 'tachyon_updates-page__component__details' },
-          detailsChildren,
-        )
-      : null;
-
   const primaryActions: ComponentActionButton[] = [];
   const dangerActions: ComponentActionButton[] = [];
   const variantActions: ComponentActionButton[] = [];
@@ -1867,21 +1822,15 @@ function renderComponentCard(card: ComponentCard) {
     actionElements.push(renderVersionPickerDropdown(card.component));
   }
 
-  const actionsContainer = E(
-    'div',
-    {
-      class: 'tachyon_updates-page__component__actions',
-    },
-    actionElements,
-  );
-
-  const cardChildren: Node[] = [header];
-  if (detailsContainer) {
-    cardChildren.push(detailsContainer);
-  }
-  cardChildren.push(actionsContainer);
-
-  return E('div', { class: 'tachyon_updates-page__component' }, cardChildren);
+  return renderComponentCardFrame({
+    id: `tachyon-component-${card.component}`,
+    title: card.title,
+    version: card.version,
+    badge: card.badgeNode,
+    headerTools: headerToolsChildren,
+    details: detailsChildren,
+    actions: actionElements,
+  });
 }
 
 function isComponentCardVisible(

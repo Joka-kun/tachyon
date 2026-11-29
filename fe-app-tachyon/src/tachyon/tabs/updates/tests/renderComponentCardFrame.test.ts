@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderCatalogCard } from '../partials/renderCatalogCard';
+import {
+  renderCatalogCard,
+  renderComponentCardFrame,
+} from '../partials/renderComponentCardFrame';
 
 const renderButton = vi.hoisted(() => vi.fn());
 
@@ -12,7 +15,7 @@ interface TestNode {
   children: TestNode[] | string;
 }
 
-describe('native catalogue card frame', () => {
+describe('shared native update card frame', () => {
   beforeEach(() => {
     vi.stubGlobal(
       'E',
@@ -53,8 +56,10 @@ describe('native catalogue card frame', () => {
       onCheck,
     }) as unknown as TestNode;
     const [header, body, actions] = root.children as TestNode[];
-    const [button] = actions.children as TestNode[];
-    return { root, header, body, button, onCheck, details };
+    const [main] = header.children as TestNode[];
+    const [actionRow] = actions.children as TestNode[];
+    const [button] = actionRow.children as TestNode[];
+    return { root, header: main, body, button, onCheck, details };
   }
 
   it('uses the same frame and independent stable action ids', () => {
@@ -69,6 +74,50 @@ describe('native catalogue card frame', () => {
     expect(openwrt.header.children).toHaveLength(2);
     expect(torrserver.header.children).toHaveLength(1);
     expect(openwrt.body.children).toBe(openwrt.details);
+  });
+
+  it.each(['tachyon', 'tachyon-core'])(
+    'preserves version, badge, tools and supplied action rows for %s',
+    (component) => {
+      const badge = E('span', {}, 'badge');
+      const tool = E('a', {}, 'release');
+      const details = [E('div', {}, 'details')];
+      const actions = [E('div', {}, 'actions'), E('div', {}, 'versions')];
+      const card = renderComponentCardFrame({
+        id: component,
+        title: component,
+        version: '2.0',
+        badge,
+        headerTools: [tool],
+        details,
+        actions,
+      }) as unknown as TestNode;
+      const [header, body, footer] = card.children as TestNode[];
+      const [main, tools] = header.children as TestNode[];
+      const nodes = main.children as TestNode[];
+      expect(card.attrs.id).toBe(component);
+      expect(card.attrs.class).toBe(render('openwrt').root.attrs.class);
+      expect(nodes[1]).toBe(badge);
+      expect(nodes[2].attrs.title).toBe('2.0');
+      expect(tools.children).toEqual([tool]);
+      expect(body.children).toBe(details);
+      expect(footer.children).toBe(actions);
+    },
+  );
+
+  it('omits empty optional sections without losing the action container', () => {
+    const card = renderComponentCardFrame({
+      id: 'core',
+      title: 'Core',
+      details: [],
+      actions: [],
+    }) as unknown as TestNode;
+    const [header, footer] = card.children as TestNode[];
+    expect(card.children).toHaveLength(2);
+    expect(header.children).toHaveLength(1);
+    expect(footer.attrs.class).toBe(
+      'tachyon_updates-page__component__actions',
+    );
   });
 
   it.each([
