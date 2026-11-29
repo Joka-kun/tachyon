@@ -1637,21 +1637,23 @@ fn torrserver_release_item(rel: &Value, branch: &str, suffix: &str) -> Option<Va
     }
     let tag = rel.get("tag_name").and_then(Value::as_str)?;
     let (family, version) = tag.split_once('.')?;
-    if !matches!(family, "MatriX" | "Silo") || (!branch.is_empty() && family != branch)
+    if !matches!(family, "MatriX" | "Silo")
+        || (!branch.is_empty() && family != branch)
         || version.is_empty()
-        || !version.split('.').all(|part| {
-            !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit())
-        })
+        || !version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
     {
         return None;
     }
     let name = format!("TorrServer-linux-{suffix}");
-    let expected_url = format!(
-        "https://github.com/YouROK/TorrServer/releases/download/{tag}/{name}"
-    );
-    let mut matching = rel.get("assets")?.as_array()?.iter().filter(|asset| {
-        asset.get("name").and_then(Value::as_str) == Some(name.as_str())
-    });
+    let expected_url =
+        format!("https://github.com/YouROK/TorrServer/releases/download/{tag}/{name}");
+    let mut matching = rel
+        .get("assets")?
+        .as_array()?
+        .iter()
+        .filter(|asset| asset.get("name").and_then(Value::as_str) == Some(name.as_str()));
     let asset = matching.next()?;
     if matching.next().is_some()
         || asset.get("browser_download_url").and_then(Value::as_str) != Some(expected_url.as_str())
@@ -1660,7 +1662,10 @@ fn torrserver_release_item(rel: &Value, branch: &str, suffix: &str) -> Option<Va
         return None;
     }
     let size = asset.get("size").and_then(Value::as_u64)?;
-    let sha256 = asset.get("digest").and_then(Value::as_str)?.strip_prefix("sha256:")?;
+    let sha256 = asset
+        .get("digest")
+        .and_then(Value::as_str)?
+        .strip_prefix("sha256:")?;
     if size == 0 || sha256.len() != 64 || !sha256.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
@@ -1721,8 +1726,8 @@ pub async fn list_releases(
         current_component_version(core, canon).await
     };
     // TorrServer branch selection is independent of Tachyon's update channel.
-    let include_prerelease = torrserver_branch.is_some()
-        || resolve_include_prerelease(&channel, &cur_ver);
+    let include_prerelease =
+        torrserver_branch.is_some() || resolve_include_prerelease(&channel, &cur_ver);
     let channel_norm = normalize_update_channel(&channel);
     let repo = if torrserver_branch.is_some() {
         "YouROK/TorrServer".to_string()
@@ -1730,7 +1735,10 @@ pub async fn list_releases(
         component_repo(canon)
     };
     let repo_key = if let (Some(branch), Some(suffix)) = (torrserver_branch, torrserver_suffix) {
-        format!("{:x}", Sha256::digest(format!("{repo}:{branch}:{suffix}").as_bytes()))
+        format!(
+            "{:x}",
+            Sha256::digest(format!("{repo}:{branch}:{suffix}").as_bytes())
+        )
     } else {
         format!("{:x}", Sha256::digest(repo.as_bytes()))
     };
@@ -4216,9 +4224,9 @@ fn auto_update_target_selected(targets: &[String], component: &str) -> bool {
         return false;
     }
     targets.is_empty()
-        || targets.iter().any(|target| {
-            target == "all" || resolve_known_component(target) == Some(canon)
-        })
+        || targets
+            .iter()
+            .any(|target| target == "all" || resolve_known_component(target) == Some(canon))
 }
 
 pub(crate) fn should_notify_update_available(d: &store::RouterStoreData, comp: &str) -> bool {
@@ -4397,7 +4405,13 @@ mod tests {
 
     #[test]
     fn optional_catalog_does_not_authorize_mutations_or_other_updates() {
-        for target in ["torrserver", "torrserver-matrix", "torrserver-silo", "openwrt", "unknown"] {
+        for target in [
+            "torrserver",
+            "torrserver-matrix",
+            "torrserver-silo",
+            "openwrt",
+            "unknown",
+        ] {
             assert_eq!(resolve_known_component(target), None);
             let targets = vec![target.to_string()];
             assert!(!auto_update_target_selected(&targets, "sing_box"));
@@ -4406,16 +4420,28 @@ mod tests {
         }
         assert!(auto_update_target_selected(&[], "tachyon-core"));
         assert!(auto_update_target_selected(&["all".to_string()], "tachyon"));
-        assert!(auto_update_target_selected(&["core".to_string()], "sing_box"));
-        assert!(!auto_update_target_selected(&["core".to_string()], "tachyon"));
+        assert!(auto_update_target_selected(
+            &["core".to_string()],
+            "sing_box"
+        ));
+        assert!(!auto_update_target_selected(
+            &["core".to_string()],
+            "tachyon"
+        ));
     }
 
     #[test]
     fn torrserver_catalog_requires_exact_abi_branch_and_published_digest() {
         assert_eq!(torrserver_asset_suffix("aarch64", true, &[]), Some("arm64"));
-        assert_eq!(torrserver_asset_suffix("mips64", true, &[]), Some("mips64le"));
+        assert_eq!(
+            torrserver_asset_suffix("mips64", true, &[]),
+            Some("mips64le")
+        );
         assert_eq!(torrserver_asset_suffix("mips", false, &[]), Some("mips"));
-        assert_eq!(torrserver_asset_suffix("arm", true, &["armv7"]), Some("arm7"));
+        assert_eq!(
+            torrserver_asset_suffix("arm", true, &["armv7"]),
+            Some("arm7")
+        );
         assert_eq!(torrserver_asset_suffix("arm", true, &[]), None);
         assert_eq!(torrserver_asset_suffix("powerpc", true, &[]), None);
         assert_eq!(torrserver_catalog_branch("torrserver-silo"), Some("Silo"));
