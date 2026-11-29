@@ -36,10 +36,8 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       commit: ${{ steps.resolve.outputs.commit }}
       needed: ${{ steps.resolve.outputs.needed }}
-      core_tag: ${{ steps.core.outputs.tag }}
-      core_digest: ${{ steps.core.outputs.digest }}
-      core_bytes: ${{ steps.core.outputs.bytes }}
-      core_url: ${{ steps.core.outputs.url }}
+      core_identity: ${{ steps.core.outputs.identity }}
+      core_identity_sha: ${{ steps.core.outputs.identity_sha }}
     env:
       ADAPTER_COMMIT: 5762a842b6c5df8e9551419d8e5bd64fad05d399
       REQUESTED_TAG: ${{ inputs.upstream_tag }}
@@ -107,41 +105,12 @@ jobs:
           printf 'tag=%s\ncommit=%s\nneeded=%s\n' "$tag" "$commit" "$needed" >> "$GITHUB_OUTPUT"
           printf 'Resolved %s at %s; build needed: %s\n' "$tag" "$commit" "$needed"
 
+      - name: Test official Core identity contract
+        run: python3 tools/local-update/test-core-identity.py
       - name: Resolve official Core without republishing its binary
         id: core
         shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -z "$REQUESTED_CORE" ]]; then
-            gh api repos/Dushnilin/tachyon-core/releases/latest > core-release.json
-          else
-            [[ "$REQUESTED_CORE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 78
-            gh api "repos/Dushnilin/tachyon-core/releases/tags/$REQUESTED_CORE" > core-release.json
-          fi
-          python3 - <<'PY'
-          import json, os, re
-          from pathlib import Path
-          release = json.loads(Path("core-release.json").read_text())
-          tag = release["tag_name"]
-          assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", tag)
-          assert release["draft"] is False
-          requested = os.environ.get("REQUESTED_CORE", "")
-          assert tag == requested if requested else release["prerelease"] is False
-          name = f"tachyon-core-aarch64-{tag}.tar.gz"
-          url = f"https://github.com/Dushnilin/tachyon-core/releases/download/{tag}/{name}"
-          assets = [a for a in release["assets"] if a["name"] == name]
-          assert len(assets) == 1
-          asset = assets[0]
-          assert asset["state"] == "uploaded"
-          assert asset["browser_download_url"] == url
-          digest = asset["digest"]
-          assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
-          size = asset["size"]
-          assert type(size) is int and 0 < size <= 16777216
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print(f"tag={tag}", f"digest={digest[7:]}", f"bytes={size}", f"url={url}", sep="\n", file=out)
-          print("Official Core metadata verified:", tag, digest, size)
-          PY
+        run: python3 tools/local-update/core-identity.py discover
 
   qualify:
     needs: discover
@@ -165,10 +134,8 @@ jobs:
       TACHYON_TAG: ${{ needs.discover.outputs.tag }}
       TACHYON_COMMIT: ${{ needs.discover.outputs.commit }}
       ADAPTER_COMMIT: 5762a842b6c5df8e9551419d8e5bd64fad05d399
-      CORE_TAG: ${{ needs.discover.outputs.core_tag }}
-      CORE_SHA: ${{ needs.discover.outputs.core_digest }}
-      CORE_BYTES: ${{ needs.discover.outputs.core_bytes }}
-      CORE_URL: ${{ needs.discover.outputs.core_url }}
+      CORE_IDENTITY: ${{ needs.discover.outputs.core_identity }}
+      CORE_IDENTITY_SHA: ${{ needs.discover.outputs.core_identity_sha }}
     steps:
       - name: Checkout own reviewed files
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -181,6 +148,7 @@ jobs:
           set -euo pipefail
           name="tachyon-arm64-candidate-$TACHYON_COMMIT-$ADAPTER_COMMIT"
           gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="$name" --paginate | jq -s --arg n "$name" 'map(.artifacts[]) | map(select(.name == $n and .expired == false)) | sort_by(.id) | last' > artifact.json
+          python3 tools/local-update/core-identity.py verify
           python3 - <<'PY'
           import json, os, re
           from pathlib import Path
@@ -188,12 +156,14 @@ jobs:
           assert a and type(a["id"]) is int
           assert re.fullmatch(r"sha256:[0-9a-f]{64}", a["digest"])
           e = os.environ
+          core = json.loads(Path("core-verified.json").read_text())
+          assert core["identity_sha256"] == e["CORE_IDENTITY_SHA"] and core["byte_verification"] == "PASS"
           result = {
-              "schema": 1,
+              "schema": 2,
               "status": "CANDIDATE_PAIR_METADATA_ONLY",
               "architecture": "aarch64-musl",
               "tachyon": {"tag": e["TACHYON_TAG"], "source_commit": e["TACHYON_COMMIT"], "adapter_commit": e["ADAPTER_COMMIT"], "artifact_id": a["id"], "artifact_zip_sha256": a["digest"][7:]},
-              "core": {"tag": e["CORE_TAG"], "archive_url": e["CORE_URL"], "archive_sha256": e["CORE_SHA"], "archive_bytes": int(e["CORE_BYTES"]), "distribution": "official_upstream_only"},
+              "core": core,
               "router_compatibility": "HOLD",
               "stable_promotion": "HOLD",
           }
@@ -205,7 +175,7 @@ jobs:
       - name: Upload pair metadata only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: pair-${{ env.TACHYON_COMMIT }}-${{ env.ADAPTER_COMMIT }}-${{ env.CORE_SHA }}
+          name: pair-${{ env.TACHYON_COMMIT }}-${{ env.ADAPTER_COMMIT }}-${{ env.CORE_IDENTITY_SHA }}
           path: candidate-pair.json
           if-no-files-found: error
           retention-days: 14
