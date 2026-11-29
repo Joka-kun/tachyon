@@ -31,6 +31,7 @@ describe('TachyonShellMethods.componentAction', () => {
       tag: 'r38616-8bd00e04f3',
       installed_revision: 'r38526-1234567',
       update_available: true,
+      catalog_scope: 'current_snapshot',
       experimental: true,
       check_mode: 'manual',
       installable: false,

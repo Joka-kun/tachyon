@@ -243,6 +243,7 @@ export interface StoreType {
     tachyon_core_fptn?: number;
     tachyon_core_tailscale: number;
     tachyon_core_cert_pin?: number;
+    tachyon_repo_url?: string;
     tachyon_core_repo_url?: string;
     tachyon_core_backup_version?: string;
     tachyon_core_backup_time?: number;

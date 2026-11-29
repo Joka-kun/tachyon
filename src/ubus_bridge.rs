@@ -5023,6 +5023,10 @@ async fn build_pure_rust_system_info(state: &Arc<AppState>) -> Value {
         );
         obj.insert("tachyon_version".to_string(), json!(tachyon_ver));
         obj.insert(
+            "tachyon_repo_url".to_string(),
+            json!(crate::updater::tachyon_release_repo_url()),
+        );
+        obj.insert(
             "tachyon_commit_sha".to_string(),
             json!(crate::store::TACHYON_COMMIT_SHA),
         );
@@ -18084,6 +18088,10 @@ mod tests {
 
         let sys_info = build_pure_rust_system_info(&state).await;
         assert_eq!(sys_info["tachyon_core_version"], "0.5.9");
+        assert_eq!(
+            sys_info["tachyon_repo_url"],
+            crate::updater::tachyon_release_repo_url()
+        );
         assert_eq!(sys_info["sing_box_version"], "0.5.9");
         assert_eq!(
             sys_info["tachyon_core_repo_url"],

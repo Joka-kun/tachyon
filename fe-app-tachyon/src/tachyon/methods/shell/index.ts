@@ -929,6 +929,10 @@ export const TachyonShellMethods = {
         typeof entry.tag === 'string' &&
         typeof entry.installed_revision === 'string' &&
         typeof entry.update_available === 'boolean' &&
+        (entry.catalog_scope === 'current_snapshot' ||
+          (entry.catalog_scope === 'installed_stable_release' &&
+            !entry.update_available &&
+            entry.tag === entry.installed_revision)) &&
         entry.experimental === true &&
         entry.check_mode === 'manual' &&
         entry.installable === false &&

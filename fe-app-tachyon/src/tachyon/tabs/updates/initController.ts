@@ -73,6 +73,7 @@ import {
   getComponentInstallKey,
   getInstallAction,
   getRollbackAction,
+  getTachyonRepositoryUrl,
   type ComponentActionButton,
   type ComponentCard,
 } from './cardDefinitions';
@@ -952,7 +953,7 @@ function getComponentCards(): ComponentCard[] {
           ),
       latestVersion: getLatestVersion('tachyon'),
       releaseUrl: getGitHubReleaseUrl('tachyon'),
-      repoUrl: COMPONENT_REPO_URLS.tachyon,
+      repoUrl: getTachyonRepositoryUrl(systemInfo.tachyon_repo_url),
       actions: tachyonActions,
       supportsVersions: true,
     },
@@ -1910,6 +1911,8 @@ function firmwareCatalogReason(reason: string): string {
     case 'unsupported_identity':
     case 'identity_unavailable':
       return _('OpenWrt device identity is unsupported or incomplete');
+    case 'catalog_busy':
+      return _('Another firmware catalogue check is running');
     case 'no_compatible_image':
       return _('No compatible OpenWrt image was found');
     case 'revision_invalid':
@@ -1970,7 +1973,9 @@ function renderOpenWrtFirmwareCatalogCard(): HTMLElement {
         {},
         data.update_available
           ? _('Compatible image metadata found')
-          : _('No newer compatible image in this catalogue'),
+          : data.catalog_scope === 'installed_stable_release'
+            ? _('Installed stable release only; newer releases not checked')
+            : _('No newer compatible image in this catalogue'),
       ),
     );
   } else if (result && !result.success) {

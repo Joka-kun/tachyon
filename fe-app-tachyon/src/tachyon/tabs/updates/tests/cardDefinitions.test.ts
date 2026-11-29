@@ -16,6 +16,7 @@ import {
   getInstallAction,
   getRollbackAction,
   getCoreReinstallAction,
+  getTachyonRepositoryUrl,
 } from '../cardDefinitions';
 import type { StoreType } from '../../../services/store.service';
 
@@ -135,6 +136,15 @@ describe('updates cardDefinitions helpers', () => {
       'check_update',
       'install',
     ]);
+  });
+
+  it('uses the backend release repository and rejects an invalid link', () => {
+    expect(getTachyonRepositoryUrl('https://github.com/example/product')).toBe(
+      'https://github.com/example/product',
+    );
+    expect(getTachyonRepositoryUrl(undefined)).toBe(COMPONENT_REPO_URLS.tachyon);
+    expect(getTachyonRepositoryUrl('')).toBeUndefined();
+    expect(getTachyonRepositoryUrl('https://example.com/product')).toBeUndefined();
   });
 
   it('provides known GitHub / repo URLs', () => {

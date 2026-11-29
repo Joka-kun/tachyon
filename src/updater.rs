@@ -83,6 +83,26 @@ pub fn tachyon_release_repo() -> String {
         .unwrap_or_else(|| DEFAULT_TACHYON_RELEASE_REPO.to_string())
 }
 
+pub fn tachyon_release_repo_url() -> String {
+    let repo = tachyon_release_repo();
+    let valid_segment = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    if repo
+        .split_once('/')
+        .is_some_and(|(owner, name)| valid_segment(owner) && valid_segment(name))
+    {
+        format!("https://github.com/{repo}")
+    } else {
+        String::new()
+    }
+}
+
 pub fn component_repo(comp: &str) -> String {
     match canonical_component(comp) {
         "tachyon" => tachyon_release_repo(),
@@ -1765,7 +1785,6 @@ pub async fn list_releases(
         ))
     };
     let cache_path = page_cache_path(page);
-    let now = store::unix_now_secs();
     if let Ok(meta) = std::fs::metadata(&cache_path)
         && let Ok(mod_t) = meta.modified()
         && let Ok(age) = SystemTime::now().duration_since(mod_t)
@@ -1879,31 +1898,8 @@ pub async fn list_releases(
         return json!({"error": "release catalog page unavailable"});
     }
 
-    // Fallback: return local build entry so dropdown never crashes UI when offline/private repo.
-    let cur = current_component_version(core, canon).await;
-    let disp = component_display_name(canon);
-    let fallback_tag = if cur.starts_with('v') {
-        cur.clone()
-    } else {
-        format!("v{cur}")
-    };
-    let _ = now;
-    json!([
-        {
-            "tag": fallback_tag,
-            "version": cur.trim_start_matches(['v', 'V']),
-            "name": format!("{disp} v{}", cur.trim_start_matches(['v', 'V'])),
-            "published": "",
-            "published_at": "",
-            "prerelease": false,
-            "release_url": format!("https://github.com/{repo}/releases"),
-            "body": if canon == "tachyon" {
-                "Локальная pure-Rust сборка Tachyon (репозиторий релизов недоступен или не опубликован)."
-            } else {
-                "Список релизов временно недоступен; отображается текущая установленная версия."
-            }
-        }
-    ])
+    // A locally installed binary is not evidence that a downloadable release exists.
+    json!({"error": "release catalog unavailable"})
 }
 
 pub fn pick_best_release(
@@ -2172,57 +2168,30 @@ async fn perform_check_update(core: &Arc<CoreManager>, canon: &str, job_id: Opti
             payload
         }
         Err(e) => {
-            if canon == "tachyon" {
-                let (local_sha, local_fp) = resolve_local_build_identity(core, canon, &current);
-                let msg = format!(
-                    "{disp}: установлена локальная сборка {current} (внешний репозиторий {repo} не опубликован)"
-                );
-                if let Some(jid) = job_id {
-                    append_job_log(jid, Some("completed"), &format!("[OK] {msg}"));
-                }
-                let mut payload = json!({
-                    "success": true,
-                    "running": false,
-                    "completed": true,
-                    "kind": "component",
-                    "job_id": job_id.unwrap_or(""),
-                    "component": canon,
-                    "action": "check_update",
-                    "message": msg,
-                    "current_version": current,
-                    "latest_version": current,
-                    "release_url": format!("https://github.com/{repo}"),
-                    "release_notes": "",
-                    "changed": false,
-                    "status": "latest",
-                    "exit_code": 0,
-                    "updated_at": now,
-                });
-                attach_build_metadata(&mut payload, &local_sha, "", &local_fp, "");
-                write_component_check_cache(canon, &payload);
-                payload
-            } else {
-                let err_msg = format!("Не удалось проверить обновления для {disp}: {e}");
-                if let Some(jid) = job_id {
-                    append_job_log(jid, Some("failed"), &format!("[ERR] {err_msg}"));
-                }
-                json!({
-                    "success": false,
-                    "running": false,
-                    "completed": true,
-                    "kind": "component",
-                    "job_id": job_id.unwrap_or(""),
-                    "component": canon,
-                    "action": "check_update",
-                    "message": err_msg,
-                    "current_version": current,
-                    "latest_version": current,
-                    "changed": false,
-                    "status": "",
-                    "exit_code": 1,
-                    "updated_at": now,
-                })
+            let err_msg = format!("Не удалось проверить обновления для {disp}: {e}");
+            if let Some(jid) = job_id {
+                append_job_log(jid, Some("failed"), &format!("[ERR] {err_msg}"));
             }
+            let payload = json!({
+                "success": false,
+                "running": false,
+                "completed": true,
+                "kind": "component",
+                "job_id": job_id.unwrap_or(""),
+                "component": canon,
+                "action": "check_update",
+                "message": err_msg,
+                "current_version": current,
+                "latest_version": "",
+                "changed": false,
+                "status": "",
+                "exit_code": 1,
+                "updated_at": now,
+            });
+            // Do not retain an outdated verdict as permission to auto-install
+            // after the current check failed.
+            write_component_check_cache(canon, &payload);
+            payload
         }
     }
 }
@@ -4261,7 +4230,7 @@ pub(crate) fn should_notify_update_available(d: &store::RouterStoreData, comp: &
 fn is_check_cache_stale(cache_path: &Path, repo: &str, now: i64, ttl: i64) -> bool {
     read_bound_check_cache(cache_path, repo)
         .and_then(|v| v.get("updated_at").and_then(Value::as_i64))
-        .map(|ts| now.saturating_sub(ts) >= ttl)
+        .map(|ts| ts > now || now.saturating_sub(ts) >= ttl)
         .unwrap_or(true)
 }
 
@@ -4398,10 +4367,16 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
     let wants_core = auto_update_target_selected(&targets, "sing_box");
     let wants_tachyon = auto_update_target_selected(&targets, "tachyon");
 
-    if wants_core && is_cache_outdated(&core_cache, &core_repo) {
+    if wants_core
+        && !is_check_cache_stale(&core_cache, &core_repo, now, check_ttl)
+        && is_cache_outdated(&core_cache, &core_repo)
+    {
         run_component_install_and_wait(core, "sing_box").await;
     }
-    if wants_tachyon && is_cache_outdated(&tachyon_cache, &tachyon_repo) {
+    if wants_tachyon
+        && !is_check_cache_stale(&tachyon_cache, &tachyon_repo, now, check_ttl)
+        && is_cache_outdated(&tachyon_cache, &tachyon_repo)
+    {
         run_component_install_and_wait(core, "tachyon").await;
     }
 }
@@ -5321,6 +5296,8 @@ mod tests {
         assert!(!is_cache_outdated(&p_same, "example/upstream"));
         assert!(!is_check_cache_stale(&p_same, "example/product", 110, 30));
         assert!(is_check_cache_stale(&p_same, "example/upstream", 110, 30));
+        assert!(is_check_cache_stale(&p_same, "example/product", 99, 30));
+        assert!(is_check_cache_stale(&p_same, "example/product", 130, 30));
 
         let p_outdated = base.join("outdated.json");
         std::fs::write(&p_outdated, r#"{"status":"outdated"}"#).unwrap();

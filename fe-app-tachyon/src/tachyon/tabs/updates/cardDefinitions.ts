@@ -190,3 +190,14 @@ export const COMPONENT_REPO_URLS: Record<Tachyon.ComponentName, string> = {
   tachyon: 'https://github.com/Dushnilin/tachyon',
   'tachyon-core': 'https://github.com/Dushnilin/tachyon-core',
 };
+
+export function getTachyonRepositoryUrl(
+  url: string | undefined,
+): string | undefined {
+  if (url === undefined) return COMPONENT_REPO_URLS.tachyon;
+  return /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(
+    url,
+  )
+    ? url
+    : undefined;
+}

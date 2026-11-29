@@ -1099,6 +1099,7 @@ export namespace Tachyon {
     tachyon_core_fptn?: 0 | 1;
     tachyon_core_tailscale: 0 | 1;
     tachyon_core_cert_pin?: 0 | 1;
+    tachyon_repo_url?: string;
     tachyon_core_repo_url?: string;
     active_engine?: string;
     fptn_supported?: 0 | 1;
@@ -1308,6 +1309,7 @@ export namespace Tachyon {
     tag: string;
     installed_revision: string;
     update_available: boolean;
+    catalog_scope: 'current_snapshot' | 'installed_stable_release';
     experimental: true;
     check_mode: 'manual';
     installable: false;
