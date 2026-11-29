@@ -119,9 +119,6 @@ const followedComponentJobs = new Set<string>();
 const handledComponentJobs = new Set<string>();
 
 const versionPickers = new VersionPickers();
-const versionPickerReleasesCache: Partial<
-  Record<string, Tachyon.ComponentRelease[]>
-> = {};
 
 for (const savedJob of loadHandledJobsFromSession()) {
   handledComponentJobs.add(savedJob);
@@ -995,43 +992,17 @@ async function loadVersionPickerReleases(
   component: Tachyon.ComponentName,
   page: number,
 ) {
-  const request = versionPickers.begin(component, page);
-  if (!request) return;
-  const { state, current } = request;
-  const cacheKey = `${component}:${page}`;
-  if (versionPickerReleasesCache[cacheKey]) {
-    state.releases = versionPickerReleasesCache[cacheKey]!;
-    state.loading = false;
-    renderUpdatesComponents();
-    return;
-  }
-  state.loading = true;
-  state.releases = [];
-  renderUpdatesComponents();
-  try {
-    const response = await TachyonShellMethods.componentListReleases(
-      component,
-      5,
-      page,
-    );
-    if (!current()) return;
-    if (!response.success) {
-      state.error = response.error || _('No versions found');
-    } else if (!response.data || response.data.length === 0) {
-      state.error =
-        page > 1 ? _('No more versions found') : _('No versions found');
-    } else {
-      state.releases = response.data;
-      versionPickerReleasesCache[cacheKey] = response.data;
-    }
-  } catch {
-    if (current()) state.error = _('Failed to load versions');
-  } finally {
-    if (current()) {
-      state.loading = false;
-      renderUpdatesComponents();
-    }
-  }
+  await versionPickers.load(
+    component,
+    page,
+    () => TachyonShellMethods.componentListReleases(component, 5, page),
+    {
+      unavailable: _('No versions found'),
+      empty: page > 1 ? _('No more versions found') : _('No versions found'),
+      failed: _('Failed to load versions'),
+    },
+    renderUpdatesComponents,
+  );
 }
 
 async function handleInstallVersion(

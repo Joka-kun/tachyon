@@ -40,6 +40,41 @@ export class VersionPickers {
     this.states.clear();
   }
 
+  // The backend owns release caching and channel selection. Do not retain
+  // a second, unbounded cache in the browser across requests or mounts.
+  async load(
+    component: Tachyon.ComponentName,
+    page: number,
+    fetchPage: () => Promise<Tachyon.MethodResponse<Tachyon.ComponentRelease[]>>,
+    messages: { unavailable: string; empty: string; failed: string },
+    changed: () => void,
+  ) {
+    const request = this.begin(component, page);
+    if (!request) return;
+    const { state, current } = request;
+    state.loading = true;
+    state.releases = [];
+    changed();
+    try {
+      const response = await fetchPage();
+      if (!current()) return;
+      if (!response.success) {
+        state.error = response.error || messages.unavailable;
+      } else if (!response.data || response.data.length === 0) {
+        state.error = messages.empty;
+      } else {
+        state.releases = response.data;
+      }
+    } catch {
+      if (current()) state.error = messages.failed;
+    } finally {
+      if (current()) {
+        state.loading = false;
+        changed();
+      }
+    }
+  }
+
   begin(component: Tachyon.ComponentName, page: number) {
     const state = this.get(component);
     if (!state || !Number.isSafeInteger(page) || page < 1) return undefined;
