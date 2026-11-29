@@ -1,5 +1,5 @@
 import fs from 'fs/promises';
-import { getGitUser } from './locales-utils.js';
+import { getGitUser, parseLocaleCalls } from './locales-utils.js';
 
 const inputFile = 'locales/calls.json';
 const outputFile = 'locales/tachyon.pot';
@@ -54,7 +54,7 @@ function generateEntry(item) {
 async function generatePot() {
     const gitUser = getGitUser();
     const raw = await fs.readFile(inputFile, 'utf8');
-    const entries = JSON.parse(raw);
+    const entries = parseLocaleCalls(raw);
 
     const header = getPotHeader(gitUser);
     const body = entries.map(generateEntry).join('\n');
@@ -64,4 +64,4 @@ async function generatePot() {
     console.log(`✅ POT-файл успешно создан: ${outputFile}`);
 }
 
-generatePot().catch(console.error);
+await generatePot();

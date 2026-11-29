@@ -1,5 +1,5 @@
 import fs from 'fs/promises';
-import { getGitUser } from './locales-utils.js';
+import { getGitUser, parseLocaleCalls } from './locales-utils.js';
 
 const lang = process.argv[2];
 if (!lang) {
@@ -104,10 +104,13 @@ function isCorruptedTranslation(msgid, msgstr) {
 async function generatePo() {
     const [callsRaw, oldPoRaw] = await Promise.all([
         fs.readFile(callsPath, 'utf8'),
-        fs.readFile(poPath, 'utf8').catch(() => ''),
+        fs.readFile(poPath, 'utf8').catch(err => {
+            if (err.code === 'ENOENT') return '';
+            throw err;
+        }),
     ]);
 
-    const calls = JSON.parse(callsRaw);
+    const calls = parseLocaleCalls(callsRaw);
     const oldTranslations = parsePo(oldPoRaw);
 
     const callKeys = new Set(calls.map(({ key }) => key));
