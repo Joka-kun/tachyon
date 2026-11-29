@@ -67,8 +67,9 @@ describe('independent component version pickers', () => {
     const changed = vi.fn();
     const state = pickers.open('tachyon-core');
     const load = (
-      fetchPage: () =>
-        Promise<Tachyon.MethodResponse<Tachyon.ComponentRelease[]>>,
+      fetchPage: () => Promise<
+        Tachyon.MethodResponse<Tachyon.ComponentRelease[]>
+      >,
     ) => pickers.load('tachyon-core', 1, fetchPage, messages, changed);
     await load(async () => ({ success: false, error: 'offline' }));
     expect(state.error).toBe('offline');

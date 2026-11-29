@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 21:55+0000\n"
-"PO-Revision-Date: 2026-11-29 21:55+0000\n"
+"POT-Creation-Date: 2026-11-29 23:13+0000\n"
+"PO-Revision-Date: 2026-11-29 23:13+0000\n"
 "Last-Translator: Tachyon <dushnilin@gmail.com>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
@@ -1342,12 +1342,12 @@ msgstr ""
 msgid "Anonymized support report copied to clipboard"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:217
-#: src/tachyon/tabs/updates/initController.ts:782
+#: src/tachyon/tabs/updates/initController.ts:214
+#: src/tachyon/tabs/updates/initController.ts:779
 msgid "Another component action is already running"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1838
+#: src/tachyon/tabs/updates/initController.ts:1809
 msgid "Another firmware catalogue check is running"
 msgstr ""
 
@@ -1870,15 +1870,15 @@ msgstr ""
 msgid "Available"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1929
+#: src/tachyon/tabs/updates/initController.ts:1900
 msgid "Available /tmp capacity could not be measured"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1913
+#: src/tachyon/tabs/updates/initController.ts:1884
 msgid "Available RAM"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1912
+#: src/tachyon/tabs/updates/initController.ts:1883
 msgid "Available RAM could not be measured"
 msgstr ""
 
@@ -1890,7 +1890,7 @@ msgstr ""
 msgid "Available memory:"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1930
+#: src/tachyon/tabs/updates/initController.ts:1901
 msgid "Available space on /tmp"
 msgstr ""
 
@@ -2639,7 +2639,7 @@ msgstr ""
 msgid "Check all"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:395
+#: src/tachyon/tabs/updates/initController.ts:392
 #: src/tachyon/tabs/updates/partials/renderUpdateProgressModal.ts:375
 msgid "Check completed!"
 msgstr ""
@@ -2660,7 +2660,7 @@ msgstr ""
 msgid "Check mode:"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:2001
+#: src/tachyon/tabs/updates/initController.ts:1972
 msgid "Check releases"
 msgstr ""
 
@@ -2669,7 +2669,7 @@ msgid "Check timeout after which the server is considered dead"
 msgstr ""
 
 #: src/tachyon/tabs/updates/cardDefinitions.ts:95
-#: src/tachyon/tabs/updates/initController.ts:1953
+#: src/tachyon/tabs/updates/initController.ts:1924
 msgid "Check update"
 msgstr ""
 
@@ -3139,7 +3139,7 @@ msgstr ""
 #: src/tachyon/tabs/diagnostic/partials/renderSupportModal.ts:456
 #: src/tachyon/tabs/monitoring/initController.ts:1170
 #: src/tachyon/tabs/monitoring/initController.ts:1225
-#: src/tachyon/tabs/updates/initController.ts:1297
+#: src/tachyon/tabs/updates/initController.ts:1268
 #: src/tachyon/tabs/updates/partials/renderUpdateProgressModal.ts:496
 #: src/tachyon/tabs/updates/partials/renderUpdateProgressModal.ts:560
 #: src/tachyon/themes/themeControls.ts:510
@@ -3265,11 +3265,11 @@ msgstr ""
 msgid "Compact Pipeline View"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1847
+#: src/tachyon/tabs/updates/initController.ts:1818
 msgid "Compatible OpenWrt image metadata unavailable"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1893
+#: src/tachyon/tabs/updates/initController.ts:1864
 msgid "Compatible image metadata found"
 msgstr ""
 
@@ -3663,7 +3663,7 @@ msgid "Copied!"
 msgstr ""
 
 #: src/partials/modal/renderModal.ts:272
-#: src/tachyon/tabs/updates/initController.ts:1279
+#: src/tachyon/tabs/updates/initController.ts:1250
 #: src/views/server.ts:3806
 #: src/views/server.ts:3875
 #: src/views/server.ts:7800
@@ -3700,7 +3700,7 @@ msgstr ""
 msgid "Copy a compact transfer code to move routes or the entire configuration to another router."
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1765
+#: src/tachyon/tabs/updates/initController.ts:1736
 msgid "Copy address"
 msgstr ""
 
@@ -4035,7 +4035,7 @@ msgstr ""
 msgid "Custom strategy added!"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1383
+#: src/tachyon/tabs/updates/initController.ts:1354
 msgid "Custom tag (e.g. v1.2.3)"
 msgstr ""
 
@@ -5960,7 +5960,7 @@ msgstr ""
 msgid "Expecting: %s"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1866
+#: src/tachyon/tabs/updates/initController.ts:1837
 msgid "Experimental firmware update integration"
 msgstr ""
 
@@ -6228,10 +6228,10 @@ msgstr ""
 
 #: src/tachyon/methods/shell/index.ts:200
 #: src/tachyon/methods/shell/index.ts:207
-#: src/tachyon/tabs/updates/initController.ts:534
-#: src/tachyon/tabs/updates/initController.ts:535
-#: src/tachyon/tabs/updates/initController.ts:617
-#: src/tachyon/tabs/updates/initController.ts:835
+#: src/tachyon/tabs/updates/initController.ts:531
+#: src/tachyon/tabs/updates/initController.ts:532
+#: src/tachyon/tabs/updates/initController.ts:614
+#: src/tachyon/tabs/updates/initController.ts:832
 msgid "Failed to execute"
 msgstr ""
 
@@ -6245,7 +6245,7 @@ msgid "Failed to export snapshot"
 msgstr ""
 
 #: src/tachyon/methods/shell/index.ts:902
-#: src/tachyon/tabs/updates/initController.ts:1995
+#: src/tachyon/tabs/updates/initController.ts:1966
 msgid "Failed to fetch releases"
 msgstr ""
 
@@ -6315,8 +6315,8 @@ msgstr ""
 msgid "Failed to load history"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1327
-#: src/tachyon/tabs/updates/initController.ts:1333
+#: src/tachyon/tabs/updates/initController.ts:1298
+#: src/tachyon/tabs/updates/initController.ts:1304
 msgid "Failed to load release description."
 msgstr ""
 
@@ -6324,7 +6324,7 @@ msgstr ""
 msgid "Failed to load snapshots"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1028
+#: src/tachyon/tabs/updates/initController.ts:1002
 msgid "Failed to load versions"
 msgstr ""
 
@@ -6820,7 +6820,7 @@ msgstr ""
 msgid "Firewall status unavailable"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1906
+#: src/tachyon/tabs/updates/initController.ts:1877
 msgid "Firmware image size"
 msgstr ""
 
@@ -7551,7 +7551,7 @@ msgstr ""
 msgid "Hide values"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1779
+#: src/tachyon/tabs/updates/initController.ts:1750
 msgid "Hide versions"
 msgstr ""
 
@@ -8286,38 +8286,38 @@ msgstr ""
 
 #: src/tachyon/languageSelector.ts:151
 #: src/tachyon/tabs/updates/cardDefinitions.ts:109
-#: src/tachyon/tabs/updates/initController.ts:1047
-#: src/tachyon/tabs/updates/initController.ts:1393
-#: src/tachyon/tabs/updates/initController.ts:1477
+#: src/tachyon/tabs/updates/initController.ts:1018
+#: src/tachyon/tabs/updates/initController.ts:1364
+#: src/tachyon/tabs/updates/initController.ts:1448
 #: src/tachyon/tabs/updates/partials/renderUpdateProgressModal.ts:485
 msgid "Install"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1799
+#: src/tachyon/tabs/updates/initController.ts:1770
 msgid "Install another build:"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1979
+#: src/tachyon/tabs/updates/initController.ts:1950
 msgid "Installation and removal require native lifecycle validation"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1871
+#: src/tachyon/tabs/updates/initController.ts:1842
 msgid "Installation is blocked until native recovery and upgrade validation pass."
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1840
+#: src/tachyon/tabs/updates/initController.ts:1811
 msgid "Installed OpenWrt series is not supported by this catalogue"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1631
+#: src/tachyon/tabs/updates/initController.ts:1602
 msgid "Installed build → Available build"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1895
+#: src/tachyon/tabs/updates/initController.ts:1866
 msgid "Installed stable release only; newer releases not checked"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1639
+#: src/tachyon/tabs/updates/initController.ts:1610
 #: src/tachyon/tabs/updates/notifications.ts:48
 msgid "Installed version is newer than release"
 msgstr ""
@@ -8334,11 +8334,11 @@ msgstr ""
 msgid "Instant SBP transfer without fees"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1938
+#: src/tachyon/tabs/updates/initController.ts:1909
 msgid "Insufficient /tmp space even for the firmware image alone"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1919
+#: src/tachyon/tabs/updates/initController.ts:1890
 msgid "Insufficient RAM even for the firmware image alone"
 msgstr ""
 
@@ -9266,11 +9266,11 @@ msgstr ""
 msgid "Latency test failed"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1248
+#: src/tachyon/tabs/updates/initController.ts:1219
 msgid "Latest release"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1637
+#: src/tachyon/tabs/updates/initController.ts:1608
 #: src/tachyon/tabs/updates/notifications.ts:51
 msgid "Latest version is installed"
 msgstr ""
@@ -9536,7 +9536,7 @@ msgstr ""
 msgid "Loading connections"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1271
+#: src/tachyon/tabs/updates/initController.ts:1242
 msgid "Loading release description..."
 msgstr ""
 
@@ -9553,14 +9553,14 @@ msgstr ""
 msgid "Loading stability metrics..."
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1425
+#: src/tachyon/tabs/updates/initController.ts:1396
 msgid "Loading versions..."
 msgstr ""
 
 #: src/tachyon/panelAuthCard.ts:314
 #: src/tachyon/tabs/updates/cardDefinitions.ts:115
-#: src/tachyon/tabs/updates/initController.ts:1582
-#: src/tachyon/tabs/updates/initController.ts:945
+#: src/tachyon/tabs/updates/initController.ts:1553
+#: src/tachyon/tabs/updates/initController.ts:942
 #: src/tachyon/tabs/updates/notifications.ts:35
 msgid "Loading..."
 msgstr ""
@@ -10280,7 +10280,7 @@ msgstr ""
 msgid "Native packet desynchronization inside Tachyon Core"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1920
+#: src/tachyon/tabs/updates/initController.ts:1891
 msgid "Native upgrade memory requirements are not yet verified"
 msgstr ""
 
@@ -10348,7 +10348,7 @@ msgstr ""
 msgid "New version %s is available for %s"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1513
+#: src/tachyon/tabs/updates/initController.ts:1484
 msgid "Next"
 msgstr ""
 
@@ -10482,11 +10482,11 @@ msgstr ""
 msgid "No closed connections"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1842
+#: src/tachyon/tabs/updates/initController.ts:1813
 msgid "No compatible OpenWrt image was found"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1984
+#: src/tachyon/tabs/updates/initController.ts:1955
 msgid "No compatible releases found"
 msgstr ""
 
@@ -10568,11 +10568,11 @@ msgstr ""
 msgid "No matching items found"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1022
+#: src/tachyon/tabs/updates/initController.ts:1001
 msgid "No more versions found"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1896
+#: src/tachyon/tabs/updates/initController.ts:1867
 msgid "No newer compatible image in this catalogue"
 msgstr ""
 
@@ -10592,7 +10592,7 @@ msgstr ""
 msgid "No public firewall port required"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1113
+#: src/tachyon/tabs/updates/initController.ts:1084
 msgid "No release description available."
 msgstr ""
 
@@ -10658,9 +10658,9 @@ msgstr ""
 msgid "No tested servers recorded yet. Click \"Probe All Servers\" to evaluate node latency and reliability."
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1019
-#: src/tachyon/tabs/updates/initController.ts:1022
-#: src/tachyon/tabs/updates/initController.ts:1437
+#: src/tachyon/tabs/updates/initController.ts:1000
+#: src/tachyon/tabs/updates/initController.ts:1001
+#: src/tachyon/tabs/updates/initController.ts:1408
 msgid "No versions found"
 msgstr ""
 
@@ -10777,7 +10777,7 @@ msgstr ""
 #: src/tachyon/helpers/coreVersion.ts:28
 #: src/tachyon/helpers/coreVersion.ts:36
 #: src/tachyon/tabs/updates/cardDefinitions.ts:114
-#: src/tachyon/tabs/updates/initController.ts:1581
+#: src/tachyon/tabs/updates/initController.ts:1552
 #: src/tachyon/tabs/updates/notifications.ts:34
 msgid "Not installed"
 msgstr ""
@@ -11159,11 +11159,11 @@ msgstr ""
 msgid "OpenVPN configuration loaded successfully!"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1836
+#: src/tachyon/tabs/updates/initController.ts:1807
 msgid "OpenWrt device identity is unsupported or incomplete"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1845
+#: src/tachyon/tabs/updates/initController.ts:1816
 msgid "OpenWrt image revision cannot be verified"
 msgstr ""
 
@@ -11234,7 +11234,7 @@ msgstr ""
 msgid "Optional boolean expression combining Condition IDs with AND / OR / NOT, e.g. baned_domains AND my_devices."
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1975
+#: src/tachyon/tabs/updates/initController.ts:1946
 msgid "Optional component"
 msgstr ""
 
@@ -11489,7 +11489,7 @@ msgstr ""
 msgid "Padding"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1510
+#: src/tachyon/tabs/updates/initController.ts:1481
 msgid "Page"
 msgstr ""
 
@@ -12144,7 +12144,7 @@ msgstr ""
 msgid "Preview:"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1498
+#: src/tachyon/tabs/updates/initController.ts:1469
 msgid "Previous"
 msgstr ""
 
@@ -12800,7 +12800,7 @@ msgstr ""
 msgid "Rebuild firewall rules"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1625
+#: src/tachyon/tabs/updates/initController.ts:1596
 msgid "Rebuilt release"
 msgstr ""
 
@@ -12923,7 +12923,7 @@ msgid "Regular expression must not contain spaces or commas"
 msgstr ""
 
 #: src/tachyon/tabs/updates/cardDefinitions.ts:142
-#: src/tachyon/tabs/updates/initController.ts:896
+#: src/tachyon/tabs/updates/initController.ts:893
 msgid "Reinstall"
 msgstr ""
 
@@ -16265,7 +16265,7 @@ msgid "Tachyon Settings"
 msgstr ""
 
 #: src/tachyon/methods/shell/index.ts:1176
-#: src/tachyon/tabs/updates/initController.ts:487
+#: src/tachyon/tabs/updates/initController.ts:484
 msgid "Tachyon has been installed"
 msgstr ""
 
@@ -16293,7 +16293,7 @@ msgstr ""
 msgid "Tachyon update did not complete within the timeout"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:486
+#: src/tachyon/tabs/updates/initController.ts:483
 msgid "Tachyon updated to"
 msgstr ""
 
@@ -16980,7 +16980,7 @@ msgstr ""
 msgid "Transfer code copied to clipboard"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:800
+#: src/tachyon/tabs/updates/initController.ts:797
 msgid "Transient connection error"
 msgstr ""
 
@@ -17515,11 +17515,11 @@ msgstr ""
 msgid "Update is available"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1613
+#: src/tachyon/tabs/updates/initController.ts:1584
 msgid "Update is available for current release"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1571
+#: src/tachyon/tabs/updates/initController.ts:1542
 msgid "Update is available:"
 msgstr ""
 
@@ -18042,7 +18042,7 @@ msgstr ""
 msgid "Verifying router and service readiness..."
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1779
+#: src/tachyon/tabs/updates/initController.ts:1750
 msgid "Versions"
 msgstr ""
 
@@ -18321,12 +18321,12 @@ msgstr ""
 msgid "What Tachyon should do when this section matches"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1276
-#: src/tachyon/tabs/updates/initController.ts:1310
-#: src/tachyon/tabs/updates/initController.ts:1351
-#: src/tachyon/tabs/updates/initController.ts:1352
-#: src/tachyon/tabs/updates/initController.ts:1588
-#: src/tachyon/tabs/updates/initController.ts:1660
+#: src/tachyon/tabs/updates/initController.ts:1247
+#: src/tachyon/tabs/updates/initController.ts:1281
+#: src/tachyon/tabs/updates/initController.ts:1322
+#: src/tachyon/tabs/updates/initController.ts:1323
+#: src/tachyon/tabs/updates/initController.ts:1559
+#: src/tachyon/tabs/updates/initController.ts:1631
 msgid "What's new?"
 msgstr ""
 
@@ -18919,7 +18919,7 @@ msgstr ""
 msgid "pkts"
 msgstr ""
 
-#: src/tachyon/tabs/updates/initController.ts:1463
+#: src/tachyon/tabs/updates/initController.ts:1434
 msgid "pre-release"
 msgstr ""
 

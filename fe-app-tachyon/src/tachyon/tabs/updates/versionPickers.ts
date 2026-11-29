@@ -45,7 +45,9 @@ export class VersionPickers {
   async load(
     component: Tachyon.ComponentName,
     page: number,
-    fetchPage: () => Promise<Tachyon.MethodResponse<Tachyon.ComponentRelease[]>>,
+    fetchPage: () => Promise<
+      Tachyon.MethodResponse<Tachyon.ComponentRelease[]>
+    >,
     messages: { unavailable: string; empty: string; failed: string },
     changed: () => void,
   ) {
