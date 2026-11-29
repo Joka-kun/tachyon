@@ -26,6 +26,8 @@ import {
   shouldResetCheckResultsOnMount,
 } from './checkResultLifecycle';
 import { getReleaseForNotes } from './releaseNotes';
+import { VersionPickers } from './versionPickers';
+import { getCoreReinstallAction } from './cardDefinitions';
 import { describeSameReleaseBuild } from './sameReleaseBuild';
 import { TachyonShellMethods } from '../../methods';
 import {
@@ -108,11 +110,7 @@ let componentActionStateRefreshPromise: Promise<void> | null = null;
 const followedComponentJobs = new Set<string>();
 const handledComponentJobs = new Set<string>();
 
-let activeVersionPickerComponent: Tachyon.ComponentName | null = null;
-let versionPickerPage = 1;
-let versionPickerLoading = false;
-let versionPickerError: string | null = null;
-let versionPickerReleases: Tachyon.ComponentRelease[] = [];
+const versionPickers = new VersionPickers();
 const versionPickerReleasesCache: Partial<
   Record<string, Tachyon.ComponentRelease[]>
 > = {};
@@ -913,6 +911,9 @@ function getComponentCards(): ComponentCard[] {
     tachyonCoreInstalled,
   );
 
+  const coreReinstall = tachyonCoreInstalled && getCoreReinstallAction(systemInfo.tachyon_core_version);
+  if (coreReinstall) tachyonCoreActions.push(coreReinstall);
+
   const tachyonCoreBackup = getComponentBackupVersion('tachyon-core');
   if (
     tachyonCoreBackup &&
@@ -973,16 +974,12 @@ function getComponentCards(): ComponentCard[] {
 }
 
 async function toggleVersionPicker(component: Tachyon.ComponentName) {
-  if (activeVersionPickerComponent === component) {
-    activeVersionPickerComponent = null;
-    versionPickerLoading = false;
-    versionPickerError = null;
+  if (versionPickers.get(component)) {
+    versionPickers.close(component);
     renderUpdatesComponents();
     return;
   }
-
-  activeVersionPickerComponent = component;
-  versionPickerPage = 1;
+  versionPickers.open(component);
   await loadVersionPickerReleases(component, 1);
 }
 
@@ -990,62 +987,35 @@ async function loadVersionPickerReleases(
   component: Tachyon.ComponentName,
   page: number,
 ) {
+  const request = versionPickers.begin(component, page);
+  if (!request) return;
+  const { state, current } = request;
   const cacheKey = `${component}:${page}`;
-  versionPickerError = null;
-  versionPickerPage = page;
-
   if (versionPickerReleasesCache[cacheKey]) {
-    versionPickerReleases = versionPickerReleasesCache[cacheKey]!;
-    versionPickerLoading = false;
+    state.releases = versionPickerReleasesCache[cacheKey]!;
+    state.loading = false;
     renderUpdatesComponents();
     return;
   }
-
-  versionPickerLoading = true;
-  versionPickerReleases = [];
+  state.loading = true;
+  state.releases = [];
   renderUpdatesComponents();
-
   try {
-    const response = await TachyonShellMethods.componentListReleases(
-      component,
-      5,
-      page,
-    );
-
-    if (
-      activeVersionPickerComponent !== component ||
-      versionPickerPage !== page
-    ) {
-      return;
-    }
-
+    const response = await TachyonShellMethods.componentListReleases(component, 5, page);
+    if (!current()) return;
     if (!response.success) {
-      versionPickerError = response.error || _('No versions found');
-      versionPickerReleases = [];
+      state.error = response.error || _('No versions found');
     } else if (!response.data || response.data.length === 0) {
-      versionPickerError =
-        page > 1 ? _('No more versions found') : _('No versions found');
-      versionPickerReleases = [];
+      state.error = page > 1 ? _('No more versions found') : _('No versions found');
     } else {
-      versionPickerReleases = response.data;
+      state.releases = response.data;
       versionPickerReleasesCache[cacheKey] = response.data;
-      versionPickerError = null;
     }
-  } catch (_error) {
-    if (
-      activeVersionPickerComponent !== component ||
-      versionPickerPage !== page
-    ) {
-      return;
-    }
-    versionPickerError = _('Failed to load versions');
-    versionPickerReleases = [];
+  } catch {
+    if (current()) state.error = _('Failed to load versions');
   } finally {
-    if (
-      activeVersionPickerComponent === component &&
-      versionPickerPage === page
-    ) {
-      versionPickerLoading = false;
+    if (current()) {
+      state.loading = false;
       renderUpdatesComponents();
     }
   }
@@ -1055,7 +1025,7 @@ async function handleInstallVersion(
   component: Tachyon.ComponentName,
   tag: string,
 ) {
-  activeVersionPickerComponent = null;
+  versionPickers.close(component);
   renderUpdatesComponents();
 
   const key = getComponentInstallKey(component);
@@ -1390,6 +1360,8 @@ function renderVersionPickerDropdown(
   component: Tachyon.ComponentName,
 ): HTMLElement {
   const container = E('div', { class: 'tachyon-version-picker' });
+  const picker = versionPickers.get(component);
+  if (!picker) return container;
 
   // Custom version manual tag input row
   const customInput = E('input', {
@@ -1432,7 +1404,7 @@ function renderVersionPickerDropdown(
   ]);
   container.appendChild(customRow);
 
-  if (versionPickerLoading) {
+  if (picker.loading) {
     container.appendChild(
       E(
         'div',
@@ -1440,11 +1412,11 @@ function renderVersionPickerDropdown(
         _('Loading versions...'),
       ),
     );
-  } else if (versionPickerError) {
+  } else if (picker.error) {
     container.appendChild(
-      E('div', { class: 'tachyon-version-picker__error' }, versionPickerError),
+      E('div', { class: 'tachyon-version-picker__error' }, picker.error),
     );
-  } else if (versionPickerReleases.length === 0) {
+  } else if (picker.releases.length === 0) {
     container.appendChild(
       E(
         'div',
@@ -1454,7 +1426,7 @@ function renderVersionPickerDropdown(
     );
   } else {
     const list = E('div', { class: 'tachyon-version-picker__list' });
-    for (const release of versionPickerReleases) {
+    for (const release of picker.releases) {
       const children: Node[] = [
         E('span', { class: 'tachyon-version-picker__tag' }, release.tag),
       ];
@@ -1504,7 +1476,7 @@ function renderVersionPickerDropdown(
   }
 
   // Pagination bar
-  const hasReleasesOrNext = versionPickerReleases.length >= 5;
+  const hasReleasesOrNext = picker.releases.length >= 5;
   const paginationRow = E(
     'div',
     { class: 'tachyon-version-picker__pagination' },
@@ -1512,24 +1484,24 @@ function renderVersionPickerDropdown(
       renderButton({
         text: '← ' + _('Previous'),
         loading: false,
-        disabled: versionPickerLoading || versionPickerPage <= 1,
+        disabled: picker.loading || picker.page <= 1,
         onClick: () => {
-          if (versionPickerPage > 1) {
-            void loadVersionPickerReleases(component, versionPickerPage - 1);
+          if (picker.page > 1) {
+            void loadVersionPickerReleases(component, picker.page - 1);
           }
         },
       }),
       E(
         'span',
         { class: 'tachyon-version-picker__page-num' },
-        `${_('Page')} ${versionPickerPage}`,
+        `${_('Page')} ${picker.page}`,
       ),
       renderButton({
         text: _('Next') + ' →',
         loading: false,
-        disabled: versionPickerLoading || !hasReleasesOrNext,
+        disabled: picker.loading || !hasReleasesOrNext,
         onClick: () => {
-          void loadVersionPickerReleases(component, versionPickerPage + 1);
+          void loadVersionPickerReleases(component, picker.page + 1);
         },
       }),
     ],
@@ -1776,7 +1748,7 @@ function renderComponentCard(card: ComponentCard) {
   card.actions.forEach((action) => {
     if (action.action === 'remove') {
       dangerActions.push(action);
-    } else if (action.action.startsWith('install_')) {
+    } else if (action.action.startsWith('install_') && !action.isReinstall) {
       variantActions.push(action);
     } else {
       primaryActions.push(action);
@@ -1788,7 +1760,7 @@ function renderComponentCard(card: ComponentCard) {
   const primaryButtons = primaryActions.map((action) => {
     const loading = updatesActions[action.key].loading;
     const isUpdateOrInstall =
-      action.action === 'install' || action.action === 'reinstall';
+      action.action === 'install' || action.action === 'reinstall' || action.isReinstall === true;
 
     return renderButton({
       classNames: isUpdateOrInstall ? ['cbi-button-save'] : [],
@@ -1828,13 +1800,13 @@ function renderComponentCard(card: ComponentCard) {
     );
   }
 
-  const isPickerOpen =
-    card.supportsVersions && activeVersionPickerComponent === card.component;
+  const picker = versionPickers.get(card.component);
+  const isPickerOpen = Boolean(card.supportsVersions && picker);
   if (card.supportsVersions) {
     mainRowButtons.push(
       renderButton({
         text: isPickerOpen ? _('Hide versions') : _('Versions'),
-        loading: isPickerOpen && versionPickerLoading,
+        loading: isPickerOpen && Boolean(picker?.loading),
         disabled: systemInfoLoading || anyActionLoading,
         onClick: () => void toggleVersionPicker(card.component),
       }),
@@ -2065,7 +2037,7 @@ async function onPageMount() {
 function onPageUnmount() {
   updatesMounted = false;
   updatesMountId += 1;
-  activeVersionPickerComponent = null;
+  versionPickers.clear();
   stopComponentActionStateWatcher();
   store.unsubscribe(onStoreUpdate);
 }

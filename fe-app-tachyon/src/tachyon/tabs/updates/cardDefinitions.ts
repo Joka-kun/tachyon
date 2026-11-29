@@ -14,6 +14,7 @@ export interface ComponentActionButton {
   component: Tachyon.ComponentName;
   action: Tachyon.ComponentAction;
   targetVersion?: string;
+  isReinstall?: boolean;
   disabled?: boolean;
 }
 
@@ -126,6 +127,22 @@ export function getInstallAction(
     icon: installed ? renderRotateCcwIcon24 : renderDownloadIcon24,
     component,
     action: 'install',
+  };
+}
+
+// Use the explicit installed tag: the backend's unqualified reinstall may
+// otherwise resolve the latest release instead of the installed one.
+export function getCoreReinstallAction(version?: string): ComponentActionButton | undefined {
+  const tag = (version || '').trim().replace(/^v/i, '');
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) return undefined;
+  return {
+    key: 'tachyonCoreInstall',
+    text: _('Reinstall'),
+    icon: renderRotateCcwIcon24,
+    component: 'tachyon-core',
+    action: 'install_version',
+    targetVersion: 'v' + tag,
+    isReinstall: true,
   };
 }
 

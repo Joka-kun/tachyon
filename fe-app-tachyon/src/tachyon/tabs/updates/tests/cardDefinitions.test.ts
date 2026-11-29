@@ -15,6 +15,7 @@ import {
   getInstalledUpdateActions,
   getInstallAction,
   getRollbackAction,
+  getCoreReinstallAction,
 } from '../cardDefinitions';
 import type { StoreType } from '../../../services/store.service';
 
@@ -83,6 +84,16 @@ describe('updates cardDefinitions helpers', () => {
       '1.7.0',
     );
     expect(installWithVersions.text).toBe('Update (1.6.2 → 1.7.0)');
+  });
+
+  it('reinstalls only the exact installed Core release', () => {
+    expect(getCoreReinstallAction('0.6.6')).toMatchObject({
+      action: 'install_version', targetVersion: 'v0.6.6', isReinstall: true,
+      key: 'tachyonCoreInstall',
+    });
+    expect(getCoreReinstallAction('v0.6.6')?.targetVersion).toBe('v0.6.6');
+    expect(getCoreReinstallAction('not installed')).toBeUndefined();
+    expect(getCoreReinstallAction()).toBeUndefined();
   });
 
   it('creates rollback action with or without backup version label', () => {

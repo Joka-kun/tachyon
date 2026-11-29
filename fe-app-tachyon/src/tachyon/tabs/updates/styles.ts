@@ -241,7 +241,7 @@ export const styles = `
     display: flex;
     flex-direction: column;
     gap: 8px;
-    margin-top: auto;
+    margin-top: 0;
     padding-top: 2px;
 }
 
