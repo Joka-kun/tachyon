@@ -227,7 +227,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash ./build.sh 2.0.0-ci "$RUNNER_TEMP/product-arm64-build"
+          package_version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          bash ./build.sh "$package_version" "$RUNNER_TEMP/product-arm64-build"
+          printf 'PRODUCT_PACKAGE_VERSION=%s\n' "$package_version" >> "$GITHUB_ENV"
           git diff --exit-code
           cd "$RUNNER_TEMP/product-arm64-build"
           sha256sum -c SHA256SUMS
@@ -246,10 +248,12 @@ jobs:
             echo DYNAMIC_BINARY_HOLD
             exit 1
           fi
-          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.apk" "$out/"
-          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.ipk" "$out/"
+          : "${PRODUCT_PACKAGE_VERSION:?Missing qualified package version}"
+          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v${PRODUCT_PACKAGE_VERSION}.apk" "$out/"
+          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v${PRODUCT_PACKAGE_VERSION}.ipk" "$out/"
           printf 'status=CANDIDATE_NOT_DEPLOYABLE\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
           printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$(sha256sum "$bin" | cut -d' ' -f1)" >> "$out/build-info.txt"
+          printf 'package_version=%s\n' "$PRODUCT_PACKAGE_VERSION" >> "$out/build-info.txt"
           rustc -Vv > "$out/toolchain.txt"
           cd "$out"
           sha256sum tachyon-*.apk tachyon-*.ipk build-info.txt elf.txt program-headers.txt toolchain.txt > SHA256SUMS
