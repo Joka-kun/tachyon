@@ -67,12 +67,27 @@ def main():
         build_ipk(ipk, *package_args)
 
         with tarfile.open(apk, "r:gz") as archive:
-            apk_install = archive.extractfile(".post-install").read().decode()
-            apk_upgrade = archive.extractfile(".post-upgrade").read().decode()
+            apk_preinstall = archive.extractfile(".pre-install").read()
+            apk_preupgrade = archive.extractfile(".pre-upgrade").read()
+            apk_install = archive.extractfile(".post-install").read()
+            apk_upgrade = archive.extractfile(".post-upgrade").read()
         with tarfile.open(ipk, "r:gz") as archive:
             control = io.BytesIO(archive.extractfile("./control.tar.gz").read())
         with tarfile.open(fileobj=control, mode="r:gz") as archive:
-            ipk_postinst = archive.extractfile("./postinst").read().decode()
+            ipk_preinst = archive.extractfile("./preinst").read()
+            ipk_postinst = archive.extractfile("./postinst").read()
+
+        # Package formats must not drift in common lifecycle behavior.
+        # APK explicitly sets the upgrade flag that opkg supplies.
+        assert apk_preinstall == apk_preupgrade == ipk_preinst
+        assert apk_install == ipk_postinst
+        assert ipk_postinst.startswith(b"#!/bin/sh\n")
+        assert apk_upgrade == (
+            b"#!/bin/sh\nexport PKG_UPGRADE=1\n" + ipk_postinst[len(b"#!/bin/sh\n"):]
+        )
+        apk_install, apk_upgrade, ipk_postinst = (
+            hook.decode() for hook in (apk_install, apk_upgrade, ipk_postinst)
+        )
 
         for hook in (apk_install, ipk_postinst):
             check_service_actions(

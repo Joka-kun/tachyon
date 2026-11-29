@@ -545,6 +545,14 @@ def _format_apk_version(ver_clean: str) -> str:
     return f"{base}_pre{num}-r1"
 
 
+def _common_install_hooks() -> tuple[bytes, bytes]:
+    """Serialize the installation hooks shared by APK and IPK."""
+    return (
+        PREINST_SCRIPT.replace("\r\n", "\n").encode("utf-8"),
+        POSTINST_SCRIPT.replace("\r\n", "\n").encode("utf-8"),
+    )
+
+
 def build_ipk(
     out_path: str,
     ver_clean: str,
@@ -575,8 +583,7 @@ def build_ipk(
         f"Installed-Size: {installed_size}\n"
         f"Description: Pure-Rust routing orchestrator and web panel for OpenWrt ({arch_label})\n"
     ).encode("utf-8")
-    preinst_bytes = PREINST_SCRIPT.replace("\r\n", "\n").encode("utf-8")
-    postinst_bytes = POSTINST_SCRIPT.replace("\r\n", "\n").encode("utf-8")
+    preinst_bytes, postinst_bytes = _common_install_hooks()
     prerm_bytes = PRERM_SCRIPT.replace("\r\n", "\n").encode("utf-8")
 
     ctrl_buf = io.BytesIO()
@@ -637,8 +644,7 @@ def build_apk(
         f"replaces = luci-i18n-tachyon-ru\n"
         f"datahash = {data_hash}\n"
     ).encode("utf-8")
-    preinst_bytes = PREINST_SCRIPT.replace("\r\n", "\n").encode("utf-8")
-    postinst_bytes = POSTINST_SCRIPT.replace("\r\n", "\n").encode("utf-8")
+    preinst_bytes, postinst_bytes = _common_install_hooks()
     apk_prerm_bytes = APK_PRE_DEINSTALL_SCRIPT.replace("\r\n", "\n").encode("utf-8")
     # Match the OpenWrt build system's upgrade hook and opkg's environment.
     post_upgrade_bytes = postinst_bytes.replace(
