@@ -15,6 +15,8 @@ use crate::crypto_gen;
 use crate::snapshots;
 use crate::store;
 
+mod firmware_catalog;
+
 fn action_dir() -> PathBuf {
     store::runtime_state_dir().join("component-actions")
 }
@@ -1683,6 +1685,9 @@ pub async fn list_releases(
     count: usize,
     page: usize,
 ) -> Value {
+    if raw_comp == "openwrt" {
+        return firmware_catalog::list_current_channel(core, page).await;
+    }
     let torrserver_branch = torrserver_catalog_branch(raw_comp);
     let canon = if torrserver_branch.is_some() {
         "torrserver"
