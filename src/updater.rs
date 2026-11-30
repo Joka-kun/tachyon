@@ -83,19 +83,19 @@ pub fn tachyon_release_repo() -> String {
         .unwrap_or_else(|| DEFAULT_TACHYON_RELEASE_REPO.to_string())
 }
 
+fn safe_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 pub fn tachyon_release_repo_url() -> String {
     let repo = tachyon_release_repo();
-    let valid_segment = |part: &str| {
-        !part.is_empty()
-            && part != "."
-            && part != ".."
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    };
     if repo
         .split_once('/')
-        .is_some_and(|(owner, name)| valid_segment(owner) && valid_segment(name))
+        .is_some_and(|(owner, name)| safe_segment(owner) && safe_segment(name))
     {
         format!("https://github.com/{repo}")
     } else {
@@ -1764,26 +1764,29 @@ pub async fn list_releases(
     let Some(offset) = (page - 1).checked_mul(per_page) else {
         return json!([]);
     };
-    let channel = {
-        core.state
+    // TorrServer has its own release families, not Tachyon update channels.
+    // Use one cache identity per family/ABI and skip unrelated store reads.
+    let (channel_norm, include_prerelease) = if torrserver_branch.is_some() {
+        ("independent", true)
+    } else {
+        let channel = core
+            .state
             .data
             .read()
             .await
             .settings
             .component_update_channel
-            .clone()
+            .clone();
+        let cur_ver = if canon == "tachyon" {
+            store::TACHYON_VERSION.to_string()
+        } else {
+            current_component_version(core, canon).await
+        };
+        (
+            normalize_update_channel(&channel),
+            resolve_include_prerelease(&channel, &cur_ver),
+        )
     };
-    let cur_ver = if torrserver_branch.is_some() {
-        String::new()
-    } else if canon == "tachyon" {
-        store::TACHYON_VERSION.to_string()
-    } else {
-        current_component_version(core, canon).await
-    };
-    // TorrServer branch selection is independent of Tachyon's update channel.
-    let include_prerelease =
-        torrserver_branch.is_some() || resolve_include_prerelease(&channel, &cur_ver);
-    let channel_norm = normalize_update_channel(&channel);
     let repo = if torrserver_branch.is_some() {
         "YouROK/TorrServer".to_string()
     } else {
@@ -4446,6 +4449,16 @@ impl Drop for ResetBoolOnDrop<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_and_firmware_path_segments_share_the_same_validation() {
+        for valid in ["Tachyon", "openwrt-25.12.6", "aarch64_generic"] {
+            assert!(safe_segment(valid), "{valid}");
+        }
+        for invalid in ["", ".", "..", "a/b", "a b", "a%2fb", "a?b", "a#b"] {
+            assert!(!safe_segment(invalid), "{invalid}");
+        }
+    }
 
     #[test]
     fn release_catalog_routes_managed_and_read_only_targets_separately() {

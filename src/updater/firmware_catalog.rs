@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::safe_segment;
 use crate::core_mgr::CoreManager;
 
 static CATALOG_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -26,14 +27,6 @@ struct FirmwareImage<'a> {
     filename: &'a str,
     sha256: &'a str,
     size: u64,
-}
-
-fn safe_segment(s: &str) -> bool {
-    !s.is_empty()
-        && s != "."
-        && s != ".."
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 fn valid_target(target: &str) -> bool {
