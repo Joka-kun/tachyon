@@ -681,18 +681,20 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
 }
 
 /// Exact in-process state used to construct an optimistic candidate.
-/// Generation detects revision changes; serialized equality also catches
-/// direct writers which did not bump the generation.
+/// Generation detects revision changes; compact serialized bytes also catch
+/// direct writers which did not bump the generation. A different map iteration
+/// order is conservatively treated as a conflict, never as an accepted change.
+/// No JSON DOM, extra dependency, hash collision or disk snapshot is needed.
 pub(crate) struct ExpectedStore {
     generation: u64,
-    data: Value,
+    data: Vec<u8>,
 }
 
 impl ExpectedStore {
     pub(crate) fn capture(state: &AppState, data: &RouterStoreData) -> anyhow::Result<Self> {
         Ok(Self {
             generation: state.store_generation(),
-            data: serde_json::to_value(data)?,
+            data: serde_json::to_vec(data)?,
         })
     }
 
@@ -701,7 +703,7 @@ impl ExpectedStore {
         state: &AppState,
         data: &RouterStoreData,
     ) -> anyhow::Result<()> {
-        if self.generation != state.store_generation() || self.data != serde_json::to_value(data)? {
+        if self.generation != state.store_generation() || self.data != serde_json::to_vec(data)? {
             anyhow::bail!("Transaction conflict: store changed while preparing candidate");
         }
         Ok(())
@@ -873,6 +875,47 @@ pub async fn commit_transaction(
 mod tests {
     use super::*;
     use crate::store::{InboundServer, OutboundSource};
+
+    #[tokio::test]
+    async fn test_compact_expected_store_rejects_nested_unversioned_changes() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_compact_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(tmp_dir.join("store.json")).unwrap();
+        let mut current = state.data.write().await;
+        for i in 0..64 {
+            current.device_registry.insert(
+                format!("fixture-{i}"),
+                crate::store::DeviceMeta {
+                    custom_name: format!("device-{i}"),
+                    ..Default::default()
+                },
+            );
+        }
+        let expected = ExpectedStore::capture(&state, &current).unwrap();
+        assert_eq!(expected.data, serde_json::to_vec(&*current).unwrap());
+        expected.ensure_current(&state, &current).unwrap();
+
+        // Test a nested map edit without relying on generation or a hash.
+        current
+            .device_registry
+            .get_mut("fixture-17")
+            .unwrap()
+            .custom_name = "edited".into();
+        assert!(expected.ensure_current(&state, &current).is_err());
+        assert_eq!(state.store_generation(), expected.generation);
+
+        // Restoring the same value in the same map restores the byte identity.
+        current
+            .device_registry
+            .get_mut("fixture-17")
+            .unwrap()
+            .custom_name = "device-17".into();
+        expected.ensure_current(&state, &current).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
 
     #[tokio::test]
     async fn test_optimistic_transaction_rejects_stale_store_without_publishing() {
