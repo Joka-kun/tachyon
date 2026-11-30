@@ -5155,9 +5155,7 @@ impl CoreManager {
                         .find(|src| src.id == id)
                         .is_some_and(|src| subscription_is_due(src, last_attempt, unix_now_secs()))
             };
-            if still_due
-                && let Ok(cnt) = self.refresh_subscription_source_locked(&id).await
-            {
+            if still_due && let Ok(cnt) = self.refresh_subscription_source_locked(&id).await {
                 total_updated += cnt;
             }
         }
@@ -7652,11 +7650,8 @@ fn subscription_is_due(src: &crate::store::OutboundSource, last_attempt: i64, no
         return false;
     }
     let base_interval = parse_subscription_interval_secs(&src.subscription_update_interval);
-    let jitter_offset = compute_subscription_jitter_offset(
-        base_interval,
-        &src.subscription_update_jitter,
-        &src.id,
-    );
+    let jitter_offset =
+        compute_subscription_jitter_offset(base_interval, &src.subscription_update_jitter, &src.id);
     let interval_secs = (base_interval as i64 + jitter_offset).max(300);
     let effective_last = src.last_updated_unix.max(last_attempt);
     let interval_secs = if src.cached_nodes.is_empty() {
@@ -9143,6 +9138,22 @@ mod core_mgr_tests {
         ));
         let state = AppState::load_or_create(dir.join("store.json")).unwrap();
         let mgr = CoreManager::new(state);
+        {
+            let mut data = mgr.state.data.write().await;
+            data.outbound_sources = vec![crate::store::OutboundSource {
+                id: "due".into(),
+                source_type: "subscription".into(),
+                enabled: true,
+                subscription_update_enabled: true,
+                subscription_urls: vec!["https://example.invalid/sub".into()],
+                ..Default::default()
+            }];
+            assert!(subscription_is_due(
+                &data.outbound_sources[0],
+                0,
+                unix_now_secs()
+            ));
+        }
         let guard = mgr.sub_refresh_lock.lock().await;
         let result = tokio::time::timeout(
             Duration::from_secs(1),
