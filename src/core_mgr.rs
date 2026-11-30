@@ -4693,6 +4693,11 @@ impl CoreManager {
     /// Syncs both via `tachyon-core` `/providers/proxies` and HTTP headers (`Subscription-Userinfo`).
     pub async fn refresh_subscription_source(&self, source_id: &str) -> anyhow::Result<usize> {
         let _sub_guard = self.sub_refresh_lock.lock().await;
+        self.refresh_subscription_source_locked(source_id).await
+    }
+
+    // Callers hold sub_refresh_lock; scheduled refreshes recheck due state under it.
+    async fn refresh_subscription_source_locked(&self, source_id: &str) -> anyhow::Result<usize> {
         let snapshot = self.state.data.read().await.clone();
         let target_ids = resolve_subscription_target_ids(&snapshot, source_id);
         let now = unix_now_secs();
@@ -5084,50 +5089,75 @@ impl CoreManager {
     }
 
     pub async fn refresh_due_subscriptions(&self, target: Option<&str>) -> anyhow::Result<usize> {
-        let candidate = self.state.data.read().await.clone();
+        self.refresh_due_subscriptions_inner(target, false).await
+    }
+
+    async fn refresh_due_subscriptions_inner(
+        &self,
+        target: Option<&str>,
+        background: bool,
+    ) -> anyhow::Result<usize> {
+        // The periodic caller must not queue behind a refresh already in flight.
+        if background && self.sub_refresh_lock.try_lock().is_err() {
+            return Ok(0);
+        }
         let last_attempts = self.sub_last_attempt.lock().await.clone();
+        let candidate = self.state.data.read().await;
         let target_ids = target
             .map(|t| t.trim())
             .filter(|t| !t.is_empty())
             .and_then(|t| resolve_subscription_target_ids(&candidate, t));
         let now = unix_now_secs();
-        let mut due_ids: Vec<String> = Vec::new();
+        let mut due_ids = Vec::new();
         for src in &candidate.outbound_sources {
-            if !src.enabled
-                || src.source_type != "subscription"
-                || src.subscription_urls.is_empty()
-                || !src.subscription_update_enabled
-            {
-                continue;
-            }
             if let Some(ref ids) = target_ids
                 && !ids.contains(&src.id)
             {
                 continue;
             }
-            let base_interval = parse_subscription_interval_secs(&src.subscription_update_interval);
-            let jitter_offset = compute_subscription_jitter_offset(
-                base_interval,
-                &src.subscription_update_jitter,
-                &src.id,
-            );
-            let interval_secs = (base_interval as i64 + jitter_offset).max(300);
             let last_attempt = last_attempts.get(&src.id).copied().unwrap_or(0);
-            let effective_last = src.last_updated_unix.max(last_attempt);
-            let is_due = if src.cached_nodes.is_empty() {
-                effective_last <= 0 || now.saturating_sub(effective_last) >= interval_secs.min(900)
-            } else {
-                effective_last <= 0 || now.saturating_sub(effective_last) >= interval_secs
-            };
-            if is_due {
+            if subscription_is_due(src, last_attempt, now) {
                 due_ids.push(src.id.clone());
             }
         }
         drop(candidate);
+        drop(last_attempts);
 
         let mut total_updated = 0usize;
         for id in due_ids {
-            if let Ok(cnt) = self.refresh_subscription_source(&id).await {
+            // Keep the existing per-source locking granularity for manual refreshes.
+            let _sub_guard = if background {
+                match self.sub_refresh_lock.try_lock() {
+                    Ok(guard) => guard,
+                    Err(_) => break,
+                }
+            } else {
+                self.sub_refresh_lock.lock().await
+            };
+            // The first scan is only a hint: a preceding refresh may have completed
+            // while this caller waited, or the source may have been edited.
+            let last_attempt = self
+                .sub_last_attempt
+                .lock()
+                .await
+                .get(&id)
+                .copied()
+                .unwrap_or(0);
+            let still_due = {
+                let current = self.state.data.read().await;
+                let matches_target = target
+                    .and_then(|t| resolve_subscription_target_ids(&current, t))
+                    .is_none_or(|ids| ids.contains(&id));
+                matches_target
+                    && current
+                        .outbound_sources
+                        .iter()
+                        .find(|src| src.id == id)
+                        .is_some_and(|src| subscription_is_due(src, last_attempt, unix_now_secs()))
+            };
+            if still_due
+                && let Ok(cnt) = self.refresh_subscription_source_locked(&id).await
+            {
                 total_updated += cnt;
             }
         }
@@ -6595,7 +6625,7 @@ impl CoreManager {
                 if tick_count == 5 || tick_count.is_multiple_of(100) {
                     let sub_mgr = Arc::clone(&mgr);
                     tokio::spawn(async move {
-                        let _ = sub_mgr.refresh_due_subscriptions(None).await;
+                        let _ = sub_mgr.refresh_due_subscriptions_inner(None, true).await;
                     });
                 }
                 if tick_count == 8 || tick_count.is_multiple_of(100) {
@@ -7611,6 +7641,30 @@ fn resolve_subscription_target_ids(
         return Some(out);
     }
     Some(HashSet::from([t.to_string()]))
+}
+
+fn subscription_is_due(src: &crate::store::OutboundSource, last_attempt: i64, now: i64) -> bool {
+    if !src.enabled
+        || src.source_type != "subscription"
+        || src.subscription_urls.is_empty()
+        || !src.subscription_update_enabled
+    {
+        return false;
+    }
+    let base_interval = parse_subscription_interval_secs(&src.subscription_update_interval);
+    let jitter_offset = compute_subscription_jitter_offset(
+        base_interval,
+        &src.subscription_update_jitter,
+        &src.id,
+    );
+    let interval_secs = (base_interval as i64 + jitter_offset).max(300);
+    let effective_last = src.last_updated_unix.max(last_attempt);
+    let interval_secs = if src.cached_nodes.is_empty() {
+        interval_secs.min(900)
+    } else {
+        interval_secs
+    };
+    effective_last <= 0 || now.saturating_sub(effective_last) >= interval_secs
 }
 
 fn compute_subscription_jitter_offset(interval_secs: u64, raw_jitter: &str, seed: &str) -> i64 {
@@ -9056,6 +9110,49 @@ mod core_mgr_tests {
         assert!(CoreManager::read_section_errors_from(&err_path).is_empty());
         assert!(!err_path.exists());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_subscription_due_recheck_uses_accepted_attempt_and_current_source() {
+        let mut src = crate::store::OutboundSource {
+            id: "due".into(),
+            source_type: "subscription".into(),
+            enabled: true,
+            subscription_update_enabled: true,
+            subscription_urls: vec!["https://example.invalid/sub".into()],
+            subscription_update_interval: "6h".into(),
+            subscription_update_jitter: "0".into(),
+            ..Default::default()
+        };
+        assert!(subscription_is_due(&src, 0, 1000));
+        assert!(!subscription_is_due(&src, 1000, 1899));
+        assert!(subscription_is_due(&src, 1000, 1900));
+        src.last_updated_unix = 1800;
+        assert!(!subscription_is_due(&src, 1000, 1900));
+        src.enabled = false;
+        assert!(!subscription_is_due(&src, 0, 10000));
+    }
+
+    #[tokio::test]
+    async fn test_background_subscription_scan_skips_in_flight_refresh() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_subscription_busy_{}_{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let mgr = CoreManager::new(state);
+        let guard = mgr.sub_refresh_lock.lock().await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            mgr.refresh_due_subscriptions_inner(None, true),
+        )
+        .await
+        .expect("background scan must not queue")
+        .unwrap();
+        assert_eq!(result, 0);
+        drop(guard);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
