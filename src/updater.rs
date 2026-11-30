@@ -1501,19 +1501,19 @@ pub fn resolve_include_prerelease(channel: &str, current_version: &str) -> bool 
 
 // The API pages raw releases; the picker pages eligible releases. Accumulate
 // complete picker pages across API boundaries, including after filtering.
-fn append_release_pages(
-    items: impl IntoIterator<Item = Value>,
+fn append_release_pages<'a>(
+    items: impl IntoIterator<Item = Value, IntoIter: 'a>,
     per_page: usize,
-    pending: &mut Vec<Value>,
-) -> Vec<Vec<Value>> {
-    let mut pages = Vec::new();
-    for item in items {
+    pending: &'a mut Vec<Value>,
+) -> impl Iterator<Item = Vec<Value>> + 'a {
+    items.into_iter().filter_map(move |item| {
         pending.push(item);
         if pending.len() == per_page {
-            pages.push(std::mem::take(pending));
+            Some(std::mem::take(pending))
+        } else {
+            None
         }
-    }
-    pages
+    })
 }
 
 // Only files created by the release-page cache are eligible for expiry.
@@ -1669,7 +1669,7 @@ mod release_catalog_pagination_tests {
     #[test]
     fn complete_pages_from_one_response_are_reusable() {
         let mut pending = Vec::new();
-        let pages = append_release_pages(items(0, 24), 5, &mut pending);
+        let pages: Vec<_> = append_release_pages(items(0, 24), 5, &mut pending).collect();
         assert_eq!(pages.len(), 4);
         assert_eq!(pages[1], items(5, 10).collect::<Vec<_>>());
         assert_eq!(pending, items(20, 24).collect::<Vec<_>>());
@@ -1678,9 +1678,9 @@ mod release_catalog_pagination_tests {
     #[test]
     fn sparse_responses_do_not_skip_partial_windows() {
         let mut pending = Vec::new();
-        assert!(append_release_pages(items(0, 2), 5, &mut pending).is_empty());
-        assert!(append_release_pages(items(2, 4), 5, &mut pending).is_empty());
-        let pages = append_release_pages(items(4, 12), 5, &mut pending);
+        assert!(append_release_pages(items(0, 2), 5, &mut pending).next().is_none());
+        assert!(append_release_pages(items(2, 4), 5, &mut pending).next().is_none());
+        let pages: Vec<_> = append_release_pages(items(4, 12), 5, &mut pending).collect();
         assert_eq!(
             pages,
             vec![items(0, 5).collect::<Vec<_>>(), items(5, 10).collect()]
@@ -1736,14 +1736,15 @@ mod release_catalog_pagination_tests {
             json!({"tag_name":"v2.0.1"}),
         ];
         let mut pending = Vec::new();
-        let pages = append_release_pages(
+        let pages: Vec<_> = append_release_pages(
             raw.iter()
                 .filter(|r| !r.get("draft").and_then(Value::as_bool).unwrap_or(false))
                 .filter_map(map_github_release_to_item)
                 .filter(|item| release_catalog_matches(item, "tachyon", false)),
             2,
             &mut pending,
-        );
+        )
+        .collect();
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0][0]["tag"], "v2.0.0");
         assert_eq!(pages[0][1]["tag"], "v2.0.1");
@@ -1974,10 +1975,12 @@ pub async fn list_releases(
             );
             let mut selected = None;
             for items in complete {
+                if !should_cache_release_page(page, picker_page, per_page) {
+                    picker_page += 1;
+                    continue;
+                }
                 let out = Value::Array(items);
-                if should_cache_release_page(page, picker_page, per_page)
-                    && let Ok(raw) = serde_json::to_string(&out)
-                {
+                if let Ok(raw) = serde_json::to_string(&out) {
                     let _ = std::fs::write(page_cache_path(picker_page), raw);
                 }
                 if picker_page == page {
