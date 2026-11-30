@@ -1647,10 +1647,8 @@ mod release_catalog_pagination_tests {
             (&malformed, 600),
         ] {
             let file = std::fs::File::create(path).unwrap();
-            file.set_times(
-                std::fs::FileTimes::new().set_modified(now - Duration::from_secs(age)),
-            )
-            .unwrap();
+            file.set_times(std::fs::FileTimes::new().set_modified(now - Duration::from_secs(age)))
+                .unwrap();
         }
         #[cfg(unix)]
         let symlink = {
