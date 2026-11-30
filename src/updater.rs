@@ -39,6 +39,8 @@ const DEFAULT_TACHYON_RELEASE_REPO: &str = match option_env!("TACHYON_BUILD_RELE
 const TACHYON_CORE_REPO: &str = "Dushnilin/tachyon-core";
 const TACHYON_LISTS_REPO: &str = "Dushnilin/tachyon-lists";
 const RELEASES_CACHE_TTL_SECS: i64 = 300;
+const RELEASES_RAW_PAGE_SIZE: usize = 30;
+const RELEASES_MAX_RAW_PAGES: usize = 10;
 const STALE_JOB_SECS: i64 = 300;
 
 static AUTO_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -1514,6 +1516,70 @@ fn append_release_pages(
     pages
 }
 
+// Only files created by the release-page cache are eligible for expiry.
+fn is_release_page_cache_name(name: &str) -> bool {
+    let Some(name) = name.strip_suffix(".json") else {
+        return false;
+    };
+    let Some(rest) = [
+        "v3_tachyon_",
+        "v3_sing_box_",
+        "v3_lists_",
+        "v3_subscriptions_",
+        "v4_torrserver_",
+    ]
+    .into_iter()
+    .find_map(|prefix| name.strip_prefix(prefix)) else {
+        return false;
+    };
+    let mut fields = rest.split('_');
+    let (Some(repo), Some(channel), Some(pre), Some(count), Some(page), None) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) else {
+        return false;
+    };
+    repo.len() == 64
+        && repo.bytes().all(|b| b.is_ascii_hexdigit())
+        && matches!(channel, "auto" | "stable" | "beta" | "independent")
+        && matches!(pre, "true" | "false")
+        && count.parse::<usize>().is_ok_and(|n| (1..=30).contains(&n))
+        && page.parse::<usize>().is_ok_and(|n| n > 0)
+}
+
+fn prune_expired_release_pages(dir: &Path, now: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(is_release_page_cache_name)
+            || !entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata()
+            && let Ok(modified) = meta.modified()
+            && let Ok(age) = now.duration_since(modified)
+            && age.as_secs() >= RELEASES_CACHE_TTL_SECS as u64
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn release_page_offset(page: usize, per_page: usize) -> Option<usize> {
+    page.checked_sub(1)?
+        .checked_mul(per_page)
+        .filter(|offset| *offset < RELEASES_RAW_PAGE_SIZE * RELEASES_MAX_RAW_PAGES)
+}
+
 fn should_cache_release_page(requested: usize, current: usize, per_page: usize) -> bool {
     current == requested || (per_page >= 5 && current > requested && current - requested <= 5)
 }
@@ -1549,6 +1615,57 @@ mod release_catalog_pagination_tests {
 
     fn items(start: usize, end: usize) -> impl Iterator<Item = Value> {
         (start..end).map(|id| json!({"id": id}))
+    }
+
+    #[test]
+    fn release_page_bounds_match_the_raw_scan_limit() {
+        assert_eq!(release_page_offset(1, 5), Some(0));
+        assert_eq!(release_page_offset(60, 5), Some(295));
+        assert_eq!(release_page_offset(61, 5), None);
+        assert_eq!(release_page_offset(usize::MAX, 30), None);
+        assert_eq!(release_page_offset(0, 5), None);
+    }
+
+    #[test]
+    fn release_page_expiry_preserves_fresh_and_unrelated_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_release_cache_{}_{}",
+            std::process::id(),
+            crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let repo = "a".repeat(64);
+        let expired = dir.join(format!("v4_torrserver_{repo}_auto_true_5_1.json"));
+        let fresh = dir.join(format!("v4_torrserver_{repo}_independent_true_5_1.json"));
+        let unrelated = dir.join("settings.json");
+        let malformed = dir.join("v4_torrserver_invalid_auto_true_5_1.json");
+        let now = UNIX_EPOCH + Duration::from_secs(10_000);
+        for (path, age) in [
+            (&expired, 300),
+            (&fresh, 299),
+            (&unrelated, 600),
+            (&malformed, 600),
+        ] {
+            let file = std::fs::File::create(path).unwrap();
+            file.set_times(
+                std::fs::FileTimes::new().set_modified(now - Duration::from_secs(age)),
+            )
+            .unwrap();
+        }
+        #[cfg(unix)]
+        let symlink = {
+            let path = dir.join(format!("v3_tachyon_{repo}_stable_false_5_1.json"));
+            std::os::unix::fs::symlink(&unrelated, &path).unwrap();
+            path
+        };
+        prune_expired_release_pages(&dir, now);
+        assert!(!expired.exists());
+        assert!(fresh.exists());
+        assert!(unrelated.exists());
+        assert!(malformed.exists());
+        #[cfg(unix)]
+        assert!(symlink.is_symlink());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1761,8 +1878,8 @@ pub async fn list_releases(
     ensure_runtime_dirs();
     let per_page = count.clamp(1, 30);
     let page = page.max(1);
-    let Some(offset) = (page - 1).checked_mul(per_page) else {
-        return json!([]);
+    let Some(offset) = release_page_offset(page, per_page) else {
+        return json!({"error": "release catalog page outside bounded scan"});
     };
     // TorrServer has its own release families, not Tachyon update channels.
     // Use one cache identity per family/ABI and skip unrelated store reads.
@@ -1822,25 +1939,26 @@ pub async fn list_releases(
         return val;
     }
 
+    // Cache hits remain read-only; expire obsolete page identities on a miss.
+    prune_expired_release_pages(&releases_cache_dir(), SystemTime::now());
+
     let proxy = resolve_component_proxy(core).await;
     // Keep requests bounded. Cache nearby complete picker pages from the same
     // response, so Next need not fetch the same raw page again. Do not prefetch
     // one-item pages used by the Telegram status checker.
     let rest = tokio::time::timeout(Duration::from_secs(12), async {
-        const RAW_PAGE_SIZE: usize = 30;
-        const MAX_RAW_PAGES: usize = 10;
         let mut pending = Vec::new();
         let mut picker_page = 1;
-        for raw_page in 1..=MAX_RAW_PAGES {
+        for raw_page in 1..=RELEASES_MAX_RAW_PAGES {
             let api_url = format!(
-                "https://api.github.com/repos/{repo}/releases?per_page={RAW_PAGE_SIZE}&page={raw_page}"
+                "https://api.github.com/repos/{repo}/releases?per_page={RELEASES_RAW_PAGE_SIZE}&page={raw_page}"
             );
             let bytes = core
                 .curl_fetch_with_doh_fallback(&api_url, false, 10, proxy.as_deref())
                 .await
                 .ok()?;
             let raw_list: Vec<Value> = serde_json::from_slice(&bytes).ok()?;
-            let exhausted = raw_list.len() < RAW_PAGE_SIZE;
+            let exhausted = raw_list.len() < RELEASES_RAW_PAGE_SIZE;
             let complete = append_release_pages(
                 raw_list
                     .iter()
