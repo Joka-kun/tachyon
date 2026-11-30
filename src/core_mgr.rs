@@ -5101,8 +5101,19 @@ impl CoreManager {
         if background && self.sub_refresh_lock.try_lock().is_err() {
             return Ok(0);
         }
-        let last_attempts = self.sub_last_attempt.lock().await.clone();
         let candidate = self.state.data.read().await;
+        let mut last_attempts = self.sub_last_attempt.lock().await;
+        // Keep only current subscription identities. Disabled subscriptions retain
+        // their retry timing, but deleted or converted sources no longer need it.
+        if !last_attempts.is_empty() {
+            let active_ids: HashSet<&str> = candidate
+                .outbound_sources
+                .iter()
+                .filter(|src| src.source_type == "subscription")
+                .map(|src| src.id.as_str())
+                .collect();
+            last_attempts.retain(|id, _| active_ids.contains(id.as_str()));
+        }
         let target_ids = target
             .map(|t| t.trim())
             .filter(|t| !t.is_empty())
@@ -5120,8 +5131,8 @@ impl CoreManager {
                 due_ids.push(src.id.clone());
             }
         }
-        drop(candidate);
         drop(last_attempts);
+        drop(candidate);
 
         let mut total_updated = 0usize;
         for id in due_ids {
@@ -9127,6 +9138,46 @@ mod core_mgr_tests {
         assert!(!subscription_is_due(&src, 1000, 1900));
         src.enabled = false;
         assert!(!subscription_is_due(&src, 0, 10000));
+    }
+
+    #[tokio::test]
+    async fn test_subscription_scan_discards_retired_attempts() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_subscription_retired_{}_{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let mgr = CoreManager::new(state);
+        {
+            let mut data = mgr.state.data.write().await;
+            data.outbound_sources = vec![
+                crate::store::OutboundSource {
+                    id: "disabled".into(),
+                    source_type: "subscription".into(),
+                    enabled: false,
+                    ..Default::default()
+                },
+                crate::store::OutboundSource {
+                    id: "converted".into(),
+                    source_type: "proxy_links".into(),
+                    ..Default::default()
+                },
+            ];
+        }
+        {
+            let mut attempts = mgr.sub_last_attempt.lock().await;
+            attempts.insert("disabled".into(), 100);
+            attempts.insert("converted".into(), 200);
+            attempts.insert("deleted".into(), 300);
+        }
+        assert_eq!(mgr.refresh_due_subscriptions(None).await.unwrap(), 0);
+        {
+            let attempts = mgr.sub_last_attempt.lock().await;
+            assert_eq!(attempts.len(), 1);
+            assert_eq!(attempts.get("disabled"), Some(&100));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
