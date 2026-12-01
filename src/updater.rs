@@ -1678,8 +1678,16 @@ mod release_catalog_pagination_tests {
     #[test]
     fn sparse_responses_do_not_skip_partial_windows() {
         let mut pending = Vec::new();
-        assert!(append_release_pages(items(0, 2), 5, &mut pending).next().is_none());
-        assert!(append_release_pages(items(2, 4), 5, &mut pending).next().is_none());
+        assert!(
+            append_release_pages(items(0, 2), 5, &mut pending)
+                .next()
+                .is_none()
+        );
+        assert!(
+            append_release_pages(items(2, 4), 5, &mut pending)
+                .next()
+                .is_none()
+        );
         let pages: Vec<_> = append_release_pages(items(4, 12), 5, &mut pending).collect();
         assert_eq!(
             pages,
