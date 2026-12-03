@@ -591,4 +591,78 @@ describe('renderStrategyFuzzerModal', () => {
     expect(startSpy).toHaveBeenCalledTimes(1);
     expect(startSpy.mock.calls[0][6]).toBe(0);
   });
+
+  it('renders filter_diagnosis card with transport class and minimal recommended strategy', async () => {
+    vi.spyOn(TachyonShellMethods, 'startFuzzer').mockResolvedValue({
+      success: true,
+      data: { job_id: 'job_diag_1' } as any,
+    });
+    vi.spyOn(TachyonShellMethods, 'getFuzzerStatus').mockResolvedValue({
+      success: true,
+      data: {
+        job_id: 'job_diag_1',
+        running: false,
+        completed: true,
+        progress_pct: 100,
+        dpi_detection: {
+          type: 'rst',
+          confidence: 92,
+          details: 'TCP RST',
+          recommended_engines: ['desync'],
+          probe_metrics: {
+            http_code: 0,
+            handshake_ms: 15,
+            ttfb_ms: 0,
+            speed_kbps: 0,
+            error: '',
+          },
+          filter_diagnosis: {
+            transport_class: 'sni',
+            filter_class: 'L0-',
+            class_label: 'Селективная фильтрация TLS 1.3 по SNI',
+            summary: 'Контрольный SNI проходит, TLS 1.3 останавливается.',
+            traits: [
+              'control_sni_ok',
+              'tls13_only_snifilter',
+              'filter_class_l0_minus',
+            ],
+            probes: {
+              control_sni: 'www.gosuslugi.ru',
+              phase0_ok: true,
+              phase0_ms: 42,
+              tls13_ok: false,
+              tls12_ok: true,
+              tls12_ms: 74,
+              repeat_ok: false,
+            },
+            minimal_recommended_strategy:
+              'mode=tlsrec split_pos=sni tlsrec_first=true',
+            recommended_strategy_name: 'TLS Record Split @ SNI',
+            recommendation_reason:
+              'Достаточно фрагментации TLS Record (mode=tlsrec split_pos=sni tlsrec_first=true).',
+          },
+        },
+        results: [],
+      } as any,
+    });
+
+    renderStrategyFuzzerModal([
+      { id: 'yt_dpi', label: 'YouTube Desync', action: 'desync' },
+    ]);
+
+    const modalEl = mocks.showModal.mock.calls[0][1];
+    const startBtn = modalEl
+      .querySelectorAll('button')
+      .find((b: any) => JSON.stringify(b).includes('Start Benchmark'));
+    startBtn.dispatchEvent({ type: 'click' });
+    await new Promise((resolve) => setTimeout(resolve, 35));
+
+    const htmlDump = JSON.stringify(modalEl);
+    expect(htmlDump).toContain('Network Filter Diagnosis');
+    expect(htmlDump).toContain('SNI / L0-');
+    expect(htmlDump).toContain('42 ms');
+    expect(htmlDump).toContain('74 ms');
+    expect(htmlDump).toContain('mode=tlsrec split_pos=sni tlsrec_first=true');
+    expect(htmlDump).toContain('Apply Recommended');
+  });
 });

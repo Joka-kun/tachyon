@@ -1,10 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
@@ -30,9 +31,13 @@ fn releases_cache_dir() -> PathBuf {
 fn list_status_path() -> PathBuf {
     store::runtime_state_dir().join("list-update-status.json")
 }
+
+fn list_validators_path() -> PathBuf {
+    store::runtime_state_dir().join("list-update-validators.json")
+}
 const TACHYON_CORE_REPO: &str = "Dushnilin/tachyon-core";
 const TACHYON_LISTS_REPO: &str = "Dushnilin/tachyon-lists";
-const RELEASES_CACHE_TTL_SECS: i64 = 300;
+const RELEASES_CACHE_TTL_SECS: i64 = 60;
 const STALE_JOB_SECS: i64 = 300;
 
 static AUTO_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -189,8 +194,22 @@ pub fn is_valid_commit_sha(raw: &str) -> bool {
 
 fn short_sha(sha: &str) -> &str {
     let trimmed = sha.trim();
-    let n = trimmed.len().min(8);
-    &trimmed[..n]
+    trimmed
+        .char_indices()
+        .nth(8)
+        .map_or(trimmed, |(idx, _)| &trimmed[..idx])
+}
+
+#[cfg(test)]
+mod bug002_updater_tests {
+    use super::short_sha;
+
+    #[test]
+    fn test_short_sha_multibyte_utf8_no_panic() {
+        assert_eq!(short_sha("aaaaaaaю"), "aaaaaaaю");
+        assert_eq!(short_sha("ю".repeat(10).as_str()), "ю".repeat(8));
+        assert_eq!(short_sha("abcdef0123456789"), "abcdef01");
+    }
 }
 
 fn attach_build_metadata(
@@ -1178,9 +1197,8 @@ fn write_job_status(job_id: &str, payload: &Value) {
     }
 }
 
-fn append_job_log(job_id: &str, phase: Option<&str>, line: &str) {
+fn append_job_log_line_only(job_id: &str, line: &str) {
     ensure_runtime_dirs();
-    let now = store::unix_now_secs();
     let p = job_log_path(job_id);
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
@@ -1190,6 +1208,11 @@ fn append_job_log(job_id: &str, phase: Option<&str>, line: &str) {
         use std::io::Write;
         let _ = writeln!(file, "{line}");
     }
+}
+
+fn append_job_log(job_id: &str, phase: Option<&str>, line: &str) {
+    append_job_log_line_only(job_id, line);
+    let now = store::unix_now_secs();
     let sp = job_status_path(job_id);
     if let Ok(raw) = std::fs::read_to_string(&sp)
         && let Ok(mut obj) = serde_json::from_str::<Value>(&raw)
@@ -1219,14 +1242,168 @@ fn write_component_check_cache(comp: &str, result: &Value) {
     }
 }
 
-pub fn read_component_check_cache() -> Value {
+fn invalidate_releases_cache_in_dir(dir: &Path, comp: &str) {
+    let canon = canonical_component(comp);
+    let prefix = format!("v3_{canon}_");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && name.starts_with(&prefix)
+            && name.ends_with(".json")
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+fn invalidate_releases_cache_for_component(comp: &str) {
+    invalidate_releases_cache_in_dir(&releases_cache_dir(), comp);
+}
+
+fn format_check_update_msg(
+    disp: &str,
+    status: &str,
+    current: &str,
+    latest: &str,
+    local_sha: &str,
+    remote_sha: &str,
+) -> String {
+    match status {
+        "outdated" => {
+            format!("{disp}: доступна новая версия {latest} (установлена {current})")
+        }
+        "outdated_same_release" => {
+            if !local_sha.is_empty() && !remote_sha.is_empty() {
+                format!(
+                    "{disp}: доступна обновлённая сборка {latest} ({} -> {})",
+                    short_sha(local_sha),
+                    short_sha(remote_sha)
+                )
+            } else {
+                format!("{disp}: доступна обновлённая сборка текущей версии {latest}")
+            }
+        }
+        "dev" => format!("{disp}: установлена сборка {current} (новее релиза {latest})"),
+        _ => format!("{disp}: установлена актуальная версия {current}"),
+    }
+}
+
+fn reconcile_cached_check_entry(
+    canon: &str,
+    mut val: Value,
+    actual_version: &str,
+    actual_sha: &str,
+) -> (Value, bool) {
+    let actual_ver = actual_version.trim();
+    if actual_ver.is_empty() || actual_ver == "0.0.0" || actual_ver.eq_ignore_ascii_case("unknown")
+    {
+        return (val, false);
+    }
+    let clean_sha = if is_valid_commit_sha(actual_sha) {
+        actual_sha.trim().to_ascii_lowercase()
+    } else {
+        String::new()
+    };
+    let Some(obj) = val.as_object_mut() else {
+        return (val, false);
+    };
+
+    let cached_ver = obj
+        .get("current_version")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let cached_sha = obj
+        .get("current_sha")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+
+    let version_differs = cached_ver.is_empty()
+        || compare_versions(cached_ver, actual_ver) != std::cmp::Ordering::Equal;
+    let sha_differs = !clean_sha.is_empty()
+        && (cached_sha.is_empty()
+            || !short_sha(cached_sha).eq_ignore_ascii_case(short_sha(&clean_sha)));
+
+    if !version_differs && !sha_differs {
+        return (val, false);
+    }
+
+    obj.insert("current_version".to_string(), json!(actual_ver));
+    if !clean_sha.is_empty() {
+        obj.insert("current_sha".to_string(), json!(clean_sha));
+        obj.insert(
+            "current_build".to_string(),
+            json!(format!("sha:{clean_sha}")),
+        );
+    } else if version_differs {
+        obj.remove("current_sha");
+        obj.remove("current_build");
+    }
+
+    let latest_ver = obj
+        .get("latest_version")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let latest_sha = obj
+        .get("latest_sha")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !latest_ver.is_empty() {
+        let mut status = classify_version_status(actual_ver, &latest_ver);
+        if status == "latest"
+            && !clean_sha.is_empty()
+            && is_valid_commit_sha(&latest_sha)
+            && !short_sha(&clean_sha).eq_ignore_ascii_case(short_sha(&latest_sha))
+        {
+            status = "outdated_same_release";
+        }
+        let disp = component_display_name(canonical_component(canon));
+        let msg = format_check_update_msg(
+            disp,
+            status,
+            actual_ver,
+            &latest_ver,
+            &clean_sha,
+            &latest_sha,
+        );
+        obj.insert("status".to_string(), json!(status));
+        obj.insert(
+            "changed".to_string(),
+            json!(is_update_available_status(status)),
+        );
+        obj.insert("message".to_string(), json!(msg));
+    }
+
+    (val, true)
+}
+
+fn read_component_check_cache_from_dir(
+    dir: &Path,
+    tachyon_ver: &str,
+    tachyon_sha: &str,
+    core_ver: Option<&str>,
+) -> Value {
     let mut results = Vec::new();
-    let dir = check_cache_dir();
     for name in ["tachyon", "sing_box"] {
         let path = dir.join(format!("{name}.json"));
         if let Ok(raw) = std::fs::read_to_string(&path)
             && let Ok(mut val) = serde_json::from_str::<Value>(&raw)
         {
+            let (actual_ver, actual_sha) = if name == "tachyon" {
+                (tachyon_ver, tachyon_sha)
+            } else {
+                (core_ver.unwrap_or(""), "")
+            };
+            let (reconciled, _) = reconcile_cached_check_entry(name, val, actual_ver, actual_sha);
+            val = reconciled;
             if name == "sing_box"
                 && let Some(obj) = val.as_object_mut()
             {
@@ -1239,6 +1416,65 @@ pub fn read_component_check_cache() -> Value {
         "enabled": true,
         "results": results,
     })
+}
+
+pub fn read_component_check_cache_for(
+    tachyon_ver: &str,
+    tachyon_sha: &str,
+    core_ver: Option<&str>,
+) -> Value {
+    read_component_check_cache_from_dir(&check_cache_dir(), tachyon_ver, tachyon_sha, core_ver)
+}
+
+fn reconcile_dead_self_update_status(
+    val: &mut Value,
+    running_tachyon_version: &str,
+    now: i64,
+) -> bool {
+    if val.get("running").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    if val.get("component").and_then(Value::as_str) != Some("tachyon") {
+        return false;
+    }
+    let is_self_install = val
+        .get("action")
+        .and_then(Value::as_str)
+        .is_some_and(|a| matches!(a, "install" | "reinstall" | "install_version"));
+    if !is_self_install {
+        return false;
+    }
+    let recorded_cur = val
+        .get("current_version")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let running_ver = running_tachyon_version.trim();
+    if recorded_cur.is_empty()
+        || running_ver.is_empty()
+        || running_ver == "0.0.0"
+        || running_ver.eq_ignore_ascii_case("unknown")
+    {
+        return false;
+    }
+    if compare_versions(recorded_cur, running_ver) == std::cmp::Ordering::Equal {
+        return false;
+    }
+    let msg = format!("Tachyon обновлён до версии {running_ver}");
+    if let Some(map) = val.as_object_mut() {
+        map.insert("running".to_string(), json!(false));
+        map.insert("completed".to_string(), json!(true));
+        map.insert("success".to_string(), json!(true));
+        map.insert("exit_code".to_string(), json!(0));
+        map.insert("status".to_string(), json!("latest"));
+        map.insert("phase".to_string(), json!("completed"));
+        map.insert("changed".to_string(), json!(true));
+        map.insert("current_version".to_string(), json!(running_ver));
+        map.insert("latest_version".to_string(), json!(running_ver));
+        map.insert("message".to_string(), json!(msg));
+        map.insert("updated_at".to_string(), json!(now));
+    }
+    true
 }
 
 pub fn read_job_status(raw_job_id: &str) -> Value {
@@ -1295,7 +1531,11 @@ pub fn read_job_status(raw_job_id: &str) -> Value {
         let now = store::unix_now_secs();
         let pid_alive = owner_pid > 0 && Path::new(&format!("/proc/{owner_pid}")).exists();
         if (!pid_alive && owner_pid > 0) || (hb > 0 && now.saturating_sub(hb) > STALE_JOB_SECS) {
-            if let Some(map) = val.as_object_mut() {
+            if reconcile_dead_self_update_status(&mut val, store::TACHYON_VERSION, now) {
+                if let Some(msg) = val.get("message").and_then(Value::as_str) {
+                    append_job_log_line_only(&job_id, &format!("[OK] {msg}"));
+                }
+            } else if let Some(map) = val.as_object_mut() {
                 map.insert("running".to_string(), json!(false));
                 map.insert("completed".to_string(), json!(true));
                 map.insert("success".to_string(), json!(false));
@@ -1358,6 +1598,28 @@ pub fn active_component_job_ids() -> Vec<String> {
     }
     ids.sort();
     ids
+}
+
+/// Full running component action payloads (`ComponentActionResult[]`) expected by UI state polling.
+pub fn active_component_jobs() -> Vec<Value> {
+    let mut entries: Vec<(String, Value)> = Vec::new();
+    let Ok(rd) = std::fs::read_dir(action_dir()) else {
+        return Vec::new();
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+            let status = read_job_status(stem);
+            if status.get("running").and_then(Value::as_bool) == Some(true) {
+                entries.push((stem.to_string(), status));
+            }
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries.into_iter().map(|(_, v)| v).collect()
 }
 
 async fn resolve_component_proxy(core: &Arc<CoreManager>) -> Option<String> {
@@ -1447,6 +1709,161 @@ fn map_github_release_to_item(rel: &Value) -> Option<Value> {
     }))
 }
 
+fn github_request_headers(is_rest_api: bool) -> Vec<(String, String)> {
+    let mut headers = vec![
+        ("Cache-Control".to_string(), "no-cache".to_string()),
+        ("Pragma".to_string(), "no-cache".to_string()),
+    ];
+    if is_rest_api {
+        headers.push((
+            "Accept".to_string(),
+            "application/vnd.github+json".to_string(),
+        ));
+        headers.push(("X-GitHub-Api-Version".to_string(), "2022-11-28".to_string()));
+    }
+    headers
+}
+
+async fn fetch_github_no_cache(
+    core: &Arc<CoreManager>,
+    url: &str,
+    timeout_secs: u64,
+    proxy: Option<&str>,
+    is_rest_api: bool,
+) -> anyhow::Result<Vec<u8>> {
+    let headers = github_request_headers(is_rest_api);
+    core.curl_fetch_with_headers(url, false, timeout_secs, proxy, None, &headers)
+        .await
+}
+
+fn release_tag_str(rel: &Value) -> &str {
+    rel.get("tag_name")
+        .or_else(|| rel.get("tag"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+}
+
+pub(crate) fn release_matches_policy(
+    rel: &Value,
+    include_prerelease: bool,
+    require_tachyon_v2: bool,
+) -> bool {
+    if rel.get("draft").and_then(Value::as_bool).unwrap_or(false) {
+        return false;
+    }
+    let tag = release_tag_str(rel);
+    if tag.is_empty() || (require_tachyon_v2 && !is_tachyon_v2_or_newer(tag)) {
+        return false;
+    }
+    let (_, tag_pre) = split_version_parts(tag);
+    let is_pre = rel
+        .get("prerelease")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || tag_pre.is_some();
+    !is_pre || include_prerelease
+}
+
+pub(crate) fn pick_fresher_release_candidate(
+    rest: Option<Value>,
+    atom: Option<Value>,
+) -> Option<(Value, bool)> {
+    match (rest, atom) {
+        (Some(r), Some(a)) => {
+            let rest_ver = release_tag_str(&r).trim_start_matches(['v', 'V']);
+            let atom_ver = release_tag_str(&a).trim_start_matches(['v', 'V']);
+            if !atom_ver.is_empty()
+                && (rest_ver.is_empty()
+                    || compare_versions(rest_ver, atom_ver) == std::cmp::Ordering::Less)
+            {
+                Some((a, true))
+            } else {
+                Some((r, false))
+            }
+        }
+        (Some(r), None) => Some((r, false)),
+        (None, Some(a)) => Some((a, true)),
+        (None, None) => None,
+    }
+}
+
+pub(crate) fn merge_atom_fresh_releases(
+    rest_page: Vec<Value>,
+    atom_items: Vec<Value>,
+    per_page: usize,
+) -> Vec<Value> {
+    if per_page == 0 {
+        return Vec::new();
+    }
+    if rest_page.is_empty() {
+        return atom_items.into_iter().take(per_page).collect();
+    }
+    let mut seen_tags: HashSet<String> = HashSet::new();
+    let mut max_rest_ver: Option<String> = None;
+    for item in &rest_page {
+        let tag = release_tag_str(item);
+        if tag.is_empty() {
+            continue;
+        }
+        seen_tags.insert(tag.to_ascii_lowercase());
+        let ver = tag.trim_start_matches(['v', 'V']).to_string();
+        if max_rest_ver
+            .as_deref()
+            .is_none_or(|best| compare_versions(best, &ver) == std::cmp::Ordering::Less)
+        {
+            max_rest_ver = Some(ver);
+        }
+    }
+    let mut fresh = Vec::new();
+    for item in atom_items {
+        let tag = release_tag_str(&item);
+        if tag.is_empty() {
+            continue;
+        }
+        let key = tag.to_ascii_lowercase();
+        if seen_tags.contains(&key) {
+            continue;
+        }
+        let ver = tag.trim_start_matches(['v', 'V']);
+        let newer = max_rest_ver
+            .as_deref()
+            .is_none_or(|best| compare_versions(best, ver) == std::cmp::Ordering::Less);
+        if newer {
+            seen_tags.insert(key);
+            fresh.push(item);
+        }
+    }
+    fresh.extend(rest_page);
+    fresh.truncate(per_page);
+    fresh
+}
+
+fn build_check_update_error_payload(
+    canon: &str,
+    current: &str,
+    err_msg: String,
+    job_id: Option<&str>,
+    now: i64,
+) -> Value {
+    json!({
+        "success": false,
+        "running": false,
+        "completed": true,
+        "kind": "component",
+        "job_id": job_id.unwrap_or(""),
+        "component": public_component_name(canon),
+        "action": "check_update",
+        "message": err_msg,
+        "current_version": current,
+        "latest_version": current,
+        "changed": false,
+        "status": "",
+        "exit_code": 1,
+        "updated_at": now,
+    })
+}
+
 pub fn normalize_update_channel(raw: &str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
         "stable" => "stable",
@@ -1461,6 +1878,18 @@ pub fn resolve_include_prerelease(channel: &str, current_version: &str) -> bool 
         "stable" => false,
         _ => split_version_parts(current_version).1.is_some(),
     }
+}
+
+/// In `auto` channel, include pre-releases if either the component itself
+/// or the orchestrator (`TACHYON_VERSION`) is running on a pre-release build.
+pub fn resolve_component_include_prerelease(
+    channel: &str,
+    current_version: &str,
+    tachyon_version: &str,
+) -> bool {
+    resolve_include_prerelease(channel, current_version)
+        || (normalize_update_channel(channel) == "auto"
+            && split_version_parts(tachyon_version).1.is_some())
 }
 
 // The API pages raw releases; the picker pages eligible releases. Accumulate
@@ -1631,7 +2060,8 @@ pub async fn list_releases(
     } else {
         current_component_version(core, canon).await
     };
-    let include_prerelease = resolve_include_prerelease(&channel, &cur_ver);
+    let include_prerelease =
+        resolve_component_include_prerelease(&channel, &cur_ver, store::TACHYON_VERSION);
     let channel_norm = normalize_update_channel(&channel);
     let repo = component_repo(canon);
     let repo_key = format!("{:x}", Sha256::digest(repo.as_bytes()));
@@ -1654,11 +2084,12 @@ pub async fn list_releases(
     }
 
     let proxy = resolve_component_proxy(core).await;
+    let atom_url = format!("https://github.com/{repo}/releases.atom");
     // Keep requests bounded. Cache nearby complete picker pages from the same
     // response, so Next need not fetch the same raw page again. Do not prefetch
-    // one-item pages used by the Telegram status checker.
-    let rest = tokio::time::timeout(Duration::from_secs(12), async {
-        const RAW_PAGE_SIZE: usize = 30;
+    // one-item pages used by the status checker.
+    let rest_fut = tokio::time::timeout(Duration::from_secs(20), async {
+        const RAW_PAGE_SIZE: usize = 15;
         const MAX_RAW_PAGES: usize = 10;
         let mut pending = Vec::new();
         let mut picker_page = 1;
@@ -1666,8 +2097,7 @@ pub async fn list_releases(
             let api_url = format!(
                 "https://api.github.com/repos/{repo}/releases?per_page={RAW_PAGE_SIZE}&page={raw_page}"
             );
-            let bytes = core
-                .curl_fetch_with_doh_fallback(&api_url, false, 10, proxy.as_deref())
+            let bytes = fetch_github_no_cache(core, &api_url, 15, proxy.as_deref(), true)
                 .await
                 .ok()?;
             let raw_list: Vec<Value> = serde_json::from_slice(&bytes).ok()?;
@@ -1684,7 +2114,8 @@ pub async fn list_releases(
             let mut selected = None;
             for items in complete {
                 let out = Value::Array(items);
-                if should_cache_release_page(page, picker_page, per_page)
+                if !(page == 1 && picker_page == 1)
+                    && should_cache_release_page(page, picker_page, per_page)
                     && let Ok(raw) = serde_json::to_string(&out)
                 {
                     let _ = std::fs::write(page_cache_path(picker_page), raw);
@@ -1703,7 +2134,9 @@ pub async fn list_releases(
                 } else {
                     json!([])
                 };
-                if let Ok(raw) = serde_json::to_string(&out) {
+                if page > 1
+                    && let Ok(raw) = serde_json::to_string(&out)
+                {
                     let _ = std::fs::write(&cache_path, raw);
                 }
                 return Some(out);
@@ -1712,34 +2145,64 @@ pub async fn list_releases(
         // The hard raw-page cap is not catalogue exhaustion. Preserve a final
         // partial picker page for this request, but do not cache it as complete.
         final_partial_release_page(page, picker_page, pending)
-    })
-    .await;
-    if let Ok(Some(out)) = rest {
-        return out;
-    }
+    });
 
-    // Fallback without GitHub REST API rate limits: Atom feed on github.com.
-    let atom_url = format!("https://github.com/{repo}/releases.atom");
-    if let Ok(Ok(atom_bytes)) = tokio::time::timeout(
-        Duration::from_secs(10),
-        core.curl_fetch_with_doh_fallback(&atom_url, false, 10, proxy.as_deref()),
-    )
-    .await
-    {
-        let xml = String::from_utf8_lossy(&atom_bytes);
-        let parsed: Vec<Value> = parse_releases_atom(&xml, &repo)
-            .into_iter()
-            .filter(|item| release_catalog_matches(item, canon, include_prerelease))
-            .skip(offset)
-            .take(per_page)
-            .collect();
-        // An Atom feed is a limited recent history, not proof of exhaustion.
-        // Do not cache it as an authoritative REST page.
-        if parsed.len() == per_page || (page == 1 && !parsed.is_empty()) {
-            return Value::Array(parsed);
+    if page == 1 {
+        let atom_fut = tokio::time::timeout(
+            Duration::from_secs(12),
+            fetch_github_no_cache(core, &atom_url, 10, proxy.as_deref(), false),
+        );
+        let (rest_res, atom_res) = tokio::join!(rest_fut, atom_fut);
+        let atom_matched: Vec<Value> = match atom_res {
+            Ok(Ok(atom_bytes)) => {
+                let xml = String::from_utf8_lossy(&atom_bytes);
+                parse_releases_atom(&xml, &repo)
+                    .into_iter()
+                    .filter(|item| release_catalog_matches(item, canon, include_prerelease))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        if let Ok(Some(Value::Array(rest_items))) = rest_res {
+            let merged = Value::Array(merge_atom_fresh_releases(
+                rest_items,
+                atom_matched,
+                per_page,
+            ));
+            if !merged.as_array().is_some_and(Vec::is_empty)
+                && let Ok(raw) = serde_json::to_string(&merged)
+            {
+                let _ = std::fs::write(&cache_path, raw);
+            }
+            return merged;
         }
-    }
-    if page > 1 {
+        if !atom_matched.is_empty() {
+            return Value::Array(atom_matched.into_iter().take(per_page).collect());
+        }
+    } else {
+        if let Ok(Some(out)) = rest_fut.await {
+            return out;
+        }
+        // Fallback without GitHub REST API rate limits: Atom feed on github.com.
+        if let Ok(Ok(atom_bytes)) = tokio::time::timeout(
+            Duration::from_secs(12),
+            fetch_github_no_cache(core, &atom_url, 10, proxy.as_deref(), false),
+        )
+        .await
+        {
+            let xml = String::from_utf8_lossy(&atom_bytes);
+            let parsed: Vec<Value> = parse_releases_atom(&xml, &repo)
+                .into_iter()
+                .filter(|item| release_catalog_matches(item, canon, include_prerelease))
+                .skip(offset)
+                .take(per_page)
+                .collect();
+            // An Atom feed is a limited recent history, not proof of exhaustion.
+            // Do not cache it as an authoritative REST page.
+            if parsed.len() == per_page {
+                return Value::Array(parsed);
+            }
+        }
         return json!({"error": "release catalog page unavailable"});
     }
 
@@ -1777,27 +2240,10 @@ pub fn pick_best_release(
 ) -> Option<Value> {
     let mut best: Option<(String, Value)> = None;
     for rel in releases {
-        if rel.get("draft").and_then(Value::as_bool).unwrap_or(false) {
+        if !release_matches_policy(rel, include_prerelease, require_tachyon_v2) {
             continue;
         }
-        let tag = rel
-            .get("tag_name")
-            .or_else(|| rel.get("tag"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        if tag.is_empty() || (require_tachyon_v2 && !is_tachyon_v2_or_newer(tag)) {
-            continue;
-        }
-        let (_, tag_pre) = split_version_parts(tag);
-        let is_pre = rel
-            .get("prerelease")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-            || tag_pre.is_some();
-        if is_pre && !include_prerelease {
-            continue;
-        }
+        let tag = release_tag_str(rel);
         let ver = tag.trim_start_matches(['v', 'V']).to_string();
         let take = match &best {
             None => true,
@@ -1813,6 +2259,39 @@ pub fn pick_best_release(
 #[cfg(test)]
 pub fn pick_best_tachyon_v2_release(releases: &[Value], include_prerelease: bool) -> Option<Value> {
     pick_best_release(releases, include_prerelease, true)
+}
+
+async fn build_release_json_from_atom_entry(
+    core: &Arc<CoreManager>,
+    repo: &str,
+    resolved_tag: &str,
+    picked_entry: Option<&Value>,
+    proxy: Option<&str>,
+) -> Value {
+    let assets_url = format!("https://github.com/{repo}/releases/expanded_assets/{resolved_tag}");
+    let assets = match fetch_github_no_cache(core, &assets_url, 15, proxy, false).await {
+        Ok(b) => parse_expanded_assets_html(&String::from_utf8_lossy(&b), repo, resolved_tag),
+        Err(_) => Vec::new(),
+    };
+    let prerelease = picked_entry
+        .and_then(|e| e.get("prerelease").and_then(Value::as_bool))
+        .unwrap_or_else(|| split_version_parts(resolved_tag).1.is_some());
+
+    json!({
+        "tag_name": resolved_tag,
+        "name": picked_entry
+            .and_then(|e| e.get("name").and_then(Value::as_str))
+            .unwrap_or(resolved_tag),
+        "prerelease": prerelease,
+        "html_url": format!("https://github.com/{repo}/releases/tag/{resolved_tag}"),
+        "body": picked_entry
+            .and_then(|e| e.get("body").and_then(Value::as_str))
+            .unwrap_or(""),
+        "published_at": picked_entry
+            .and_then(|e| e.get("published_at").and_then(Value::as_str))
+            .unwrap_or(""),
+        "assets": assets,
+    })
 }
 
 async fn fetch_component_release_json(
@@ -1837,121 +2316,132 @@ async fn fetch_component_release_json(
     } else {
         current_component_version(core, canon).await
     };
-    let include_prerelease = resolve_include_prerelease(&channel, &cur_ver);
+    let include_prerelease =
+        resolve_component_include_prerelease(&channel, &cur_ver, store::TACHYON_VERSION);
     let wanted_tag = tag.map(str::trim).filter(|s| !s.is_empty());
+    let atom_url = format!("https://github.com/{repo}/releases.atom");
 
     if let Some(clean) = wanted_tag {
         let url = format!("https://api.github.com/repos/{repo}/releases/tags/{clean}");
-        if let Ok(bytes) = core
-            .curl_fetch_with_doh_fallback(&url, false, 10, proxy)
-            .await
+        if let Ok(bytes) = fetch_github_no_cache(core, &url, 12, proxy, true).await
             && let Ok(val) = serde_json::from_slice::<Value>(&bytes)
             && val.get("tag_name").is_some()
         {
             return Ok(val);
         }
-    } else {
-        if !include_prerelease {
-            let latest_url = format!("https://api.github.com/repos/{repo}/releases/latest");
-            if let Ok(bytes) = core
-                .curl_fetch_with_doh_fallback(&latest_url, false, 10, proxy)
-                .await
-                && let Ok(val) = serde_json::from_slice::<Value>(&bytes)
-                && let Some(latest_tag) = val.get("tag_name").and_then(Value::as_str)
-                && (!is_tachyon_self || is_tachyon_v2_or_newer(latest_tag))
-            {
-                return Ok(val);
-            }
-        }
-        let list_url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
-        if let Ok(bytes) = core
-            .curl_fetch_with_doh_fallback(&list_url, false, 10, proxy)
-            .await
-            && let Ok(list) = serde_json::from_slice::<Vec<Value>>(&bytes)
-        {
-            if let Some(best) = pick_best_release(&list, include_prerelease, is_tachyon_self) {
-                return Ok(best);
-            }
-            if is_tachyon_self {
-                anyhow::bail!("В репозитории {repo} нет релиза Tachyon 2.x для текущего канала");
-            }
-        }
-    }
 
-    // Fallback without GitHub REST API rate limits: Atom feed + expanded_assets fragment.
-    let atom_url = format!("https://github.com/{repo}/releases.atom");
-    let atom_bytes = core
-        .curl_fetch_with_doh_fallback(&atom_url, false, 12, proxy)
-        .await?;
-    let atom_xml = String::from_utf8_lossy(&atom_bytes);
-    let entries = parse_releases_atom(&atom_xml, repo);
-    let picked_entry: Option<Value> = match wanted_tag {
-        Some(wt) => entries
+        // Fallback without GitHub REST API rate limits: Atom feed + expanded_assets fragment.
+        let atom_bytes = fetch_github_no_cache(core, &atom_url, 12, proxy, false).await?;
+        let atom_xml = String::from_utf8_lossy(&atom_bytes);
+        let entries = parse_releases_atom(&atom_xml, repo);
+        let picked_entry = entries
             .iter()
             .find(|e| {
                 let t = e.get("tag").and_then(Value::as_str).unwrap_or("");
                 let v = e.get("version").and_then(Value::as_str).unwrap_or("");
-                t.eq_ignore_ascii_case(wt)
-                    || v.eq_ignore_ascii_case(wt.trim_start_matches(['v', 'V']))
+                t.eq_ignore_ascii_case(clean)
+                    || v.eq_ignore_ascii_case(clean.trim_start_matches(['v', 'V']))
             })
-            .cloned(),
-        None if is_tachyon_self || include_prerelease => {
+            .cloned();
+        let resolved_tag = picked_entry
+            .as_ref()
+            .and_then(|e| e.get("tag").and_then(Value::as_str))
+            .filter(|s| !s.is_empty())
+            .unwrap_or(clean)
+            .to_string();
+        return Ok(build_release_json_from_atom_entry(
+            core,
+            repo,
+            &resolved_tag,
+            picked_entry.as_ref(),
+            proxy,
+        )
+        .await);
+    }
+
+    let atom_best = match fetch_github_no_cache(core, &atom_url, 10, proxy, false).await {
+        Ok(atom_bytes) => {
+            let atom_xml = String::from_utf8_lossy(&atom_bytes);
+            let entries = parse_releases_atom(&atom_xml, repo);
             pick_best_release(&entries, include_prerelease, is_tachyon_self)
         }
-        None => entries
-            .iter()
-            .find(|e| {
-                !e.get("prerelease")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-            })
-            .cloned()
-            .or_else(|| entries.first().cloned()),
-    };
-    let resolved_tag = match picked_entry
-        .as_ref()
-        .and_then(|e| e.get("tag").and_then(Value::as_str))
-        .map(str::to_string)
-        .or_else(|| wanted_tag.map(str::to_string))
-    {
-        Some(t) if !t.is_empty() => t,
-        _ => anyhow::bail!("Не найден релиз в Atom-ленте {repo}"),
+        Err(_) => None,
     };
 
-    let assets_url = format!("https://github.com/{repo}/releases/expanded_assets/{resolved_tag}");
-    let assets = match core
-        .curl_fetch_with_doh_fallback(&assets_url, false, 15, proxy)
-        .await
-    {
-        Ok(b) => parse_expanded_assets_html(&String::from_utf8_lossy(&b), repo, &resolved_tag),
-        Err(_) => Vec::new(),
-    };
-    let prerelease = picked_entry
-        .as_ref()
-        .and_then(|e| e.get("prerelease").and_then(Value::as_bool))
-        .unwrap_or_else(|| split_version_parts(&resolved_tag).1.is_some());
+    let mut rest_best: Option<Value> = None;
+    if !include_prerelease {
+        let latest_url = format!("https://api.github.com/repos/{repo}/releases/latest");
+        if let Ok(bytes) = fetch_github_no_cache(core, &latest_url, 10, proxy, true).await
+            && let Ok(val) = serde_json::from_slice::<Value>(&bytes)
+            && release_matches_policy(&val, false, is_tachyon_self)
+        {
+            rest_best = Some(val);
+        }
+    }
 
-    Ok(json!({
-        "tag_name": resolved_tag,
-        "name": picked_entry
-            .as_ref()
-            .and_then(|e| e.get("name").and_then(Value::as_str))
-            .unwrap_or(&resolved_tag),
-        "prerelease": prerelease,
-        "html_url": format!("https://github.com/{repo}/releases/tag/{resolved_tag}"),
-        "body": picked_entry
-            .as_ref()
-            .and_then(|e| e.get("body").and_then(Value::as_str))
-            .unwrap_or(""),
-        "published_at": picked_entry
-            .as_ref()
-            .and_then(|e| e.get("published_at").and_then(Value::as_str))
-            .unwrap_or(""),
-        "assets": assets,
-    }))
+    if let Some(atom_tag) = atom_best
+        .as_ref()
+        .map(release_tag_str)
+        .filter(|s| !s.is_empty())
+    {
+        let atom_ver = atom_tag.trim_start_matches(['v', 'V']);
+        let need_tag_fetch = rest_best.as_ref().is_none_or(|r| {
+            let rest_ver = release_tag_str(r).trim_start_matches(['v', 'V']);
+            rest_ver.is_empty() || compare_versions(rest_ver, atom_ver) == std::cmp::Ordering::Less
+        });
+        if need_tag_fetch {
+            let tag_url = format!("https://api.github.com/repos/{repo}/releases/tags/{atom_tag}");
+            if let Ok(bytes) = fetch_github_no_cache(core, &tag_url, 10, proxy, true).await
+                && let Ok(val) = serde_json::from_slice::<Value>(&bytes)
+                && release_matches_policy(&val, include_prerelease, is_tachyon_self)
+            {
+                rest_best = Some(val);
+            }
+        }
+    }
+
+    if rest_best.is_none() && atom_best.is_none() {
+        for (per_page, timeout_secs) in [(15usize, 15u64), (30usize, 18u64)] {
+            let list_url =
+                format!("https://api.github.com/repos/{repo}/releases?per_page={per_page}");
+            if let Ok(bytes) =
+                fetch_github_no_cache(core, &list_url, timeout_secs, proxy, true).await
+                && let Ok(list) = serde_json::from_slice::<Vec<Value>>(&bytes)
+                && let Some(best) = pick_best_release(&list, include_prerelease, is_tachyon_self)
+            {
+                rest_best = Some(best);
+                break;
+            }
+        }
+    }
+
+    match pick_fresher_release_candidate(rest_best, atom_best) {
+        Some((val, false)) => Ok(val),
+        Some((picked_entry, true)) => {
+            let resolved_tag = release_tag_str(&picked_entry).to_string();
+            if resolved_tag.is_empty() {
+                anyhow::bail!("Не найден релиз в Atom-ленте {repo}");
+            }
+            Ok(build_release_json_from_atom_entry(
+                core,
+                repo,
+                &resolved_tag,
+                Some(&picked_entry),
+                proxy,
+            )
+            .await)
+        }
+        None => {
+            if is_tachyon_self {
+                anyhow::bail!("В репозитории {repo} нет релиза Tachyon 2.x для текущего канала");
+            }
+            anyhow::bail!("В репозитории {repo} нет доступного релиза для текущего канала");
+        }
+    }
 }
 
 async fn perform_check_update(core: &Arc<CoreManager>, canon: &str, job_id: Option<&str>) -> Value {
+    invalidate_releases_cache_for_component(canon);
     let disp = component_display_name(canon);
     let current = current_component_version(core, canon).await;
     let repo = component_repo(canon);
@@ -1992,24 +2482,8 @@ async fn perform_check_update(core: &Arc<CoreManager>, canon: &str, job_id: Opti
             {
                 status = "outdated_same_release";
             }
-            let msg = match status {
-                "outdated" => {
-                    format!("{disp}: доступна новая версия {latest} (установлена {current})")
-                }
-                "outdated_same_release" => {
-                    if !local_sha.is_empty() && !remote_sha.is_empty() {
-                        format!(
-                            "{disp}: доступна обновлённая сборка {latest} ({} -> {})",
-                            short_sha(&local_sha),
-                            short_sha(&remote_sha)
-                        )
-                    } else {
-                        format!("{disp}: доступна обновлённая сборка текущей версии {latest}")
-                    }
-                }
-                "dev" => format!("{disp}: установлена сборка {current} (новее релиза {latest})"),
-                _ => format!("{disp}: установлена актуальная версия {current}"),
-            };
+            let msg =
+                format_check_update_msg(disp, status, &current, &latest, &local_sha, &remote_sha);
             if let Some(jid) = job_id {
                 append_job_log(jid, Some("completed"), &format!("[OK] {msg}"));
             }
@@ -2036,57 +2510,11 @@ async fn perform_check_update(core: &Arc<CoreManager>, canon: &str, job_id: Opti
             payload
         }
         Err(e) => {
-            if canon == "tachyon" {
-                let (local_sha, local_fp) = resolve_local_build_identity(core, canon, &current);
-                let msg = format!(
-                    "{disp}: установлена локальная сборка {current} (внешний репозиторий {repo} не опубликован)"
-                );
-                if let Some(jid) = job_id {
-                    append_job_log(jid, Some("completed"), &format!("[OK] {msg}"));
-                }
-                let mut payload = json!({
-                    "success": true,
-                    "running": false,
-                    "completed": true,
-                    "kind": "component",
-                    "job_id": job_id.unwrap_or(""),
-                    "component": canon,
-                    "action": "check_update",
-                    "message": msg,
-                    "current_version": current,
-                    "latest_version": current,
-                    "release_url": format!("https://github.com/{repo}"),
-                    "release_notes": "",
-                    "changed": false,
-                    "status": "latest",
-                    "exit_code": 0,
-                    "updated_at": now,
-                });
-                attach_build_metadata(&mut payload, &local_sha, "", &local_fp, "");
-                write_component_check_cache(canon, &payload);
-                payload
-            } else {
-                let err_msg = format!("Не удалось проверить обновления для {disp}: {e}");
-                if let Some(jid) = job_id {
-                    append_job_log(jid, Some("failed"), &format!("[ERR] {err_msg}"));
-                }
-                json!({
-                    "success": false,
-                    "running": false,
-                    "completed": true,
-                    "kind": "component",
-                    "job_id": job_id.unwrap_or(""),
-                    "component": canon,
-                    "action": "check_update",
-                    "message": err_msg,
-                    "current_version": current,
-                    "latest_version": current,
-                    "changed": false,
-                    "status": "",
-                    "exit_code": 1,
-                    "updated_at": now,
-                })
+            let err_msg = format!("Не удалось проверить обновления для {disp}: {e}");
+            if let Some(jid) = job_id {
+                append_job_log(jid, Some("failed"), &format!("[ERR] {err_msg}"));
             }
+            build_check_update_error_payload(canon, &current, err_msg, job_id, now)
         }
     }
 }
@@ -2563,7 +2991,14 @@ fn atomic_swap_binary(extracted_bin: &Path, target_bin: &Path) -> std::io::Resul
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&tmp_swap, std::fs::Permissions::from_mode(0o755));
         }
+        // Windows FlushFileBuffers needs a writable handle, not a read-only one.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&tmp_swap)?
+            .sync_all()?;
         std::fs::rename(&tmp_swap, target_bin)?;
+        #[cfg(unix)]
+        crate::platform::sync_parent_dir(target_bin);
         Ok(())
     })();
     if res.is_err() {
@@ -2580,6 +3015,38 @@ struct StageReleaseSpec<'a> {
     version_check_args: &'a [&'a str],
     action: &'a str,
     tag_opt: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstallPrecheckDecision {
+    Proceed,
+    AlreadyLatest,
+    InstalledNewerDev,
+}
+
+pub(crate) fn evaluate_install_precheck(
+    action: &str,
+    current: &str,
+    target_ver: &str,
+    same_release_update: bool,
+) -> InstallPrecheckDecision {
+    if action == "reinstall" || action == "install_version" {
+        return InstallPrecheckDecision::Proceed;
+    }
+    let clean_current = current.trim();
+    let clean_target = target_ver.trim();
+    if clean_current.is_empty()
+        || clean_current.eq_ignore_ascii_case("not installed")
+        || clean_current.eq_ignore_ascii_case("unknown")
+        || clean_target.is_empty()
+    {
+        return InstallPrecheckDecision::Proceed;
+    }
+    match compare_versions(clean_current, clean_target) {
+        std::cmp::Ordering::Greater => InstallPrecheckDecision::InstalledNewerDev,
+        std::cmp::Ordering::Equal if !same_release_update => InstallPrecheckDecision::AlreadyLatest,
+        _ => InstallPrecheckDecision::Proceed,
+    }
 }
 
 async fn stage_release_binary(
@@ -2651,34 +3118,41 @@ async fn stage_release_binary(
     let same_release_update = compare_versions(&current, &target_ver) == std::cmp::Ordering::Equal
         && same_release_build_differs(&local_sha, &remote_sha, &local_fp, &remote_fp);
 
-    if action != "reinstall"
-        && action != "install_version"
-        && compare_versions(&current, &target_ver) == std::cmp::Ordering::Equal
-        && !same_release_update
-    {
-        let msg = format!("{disp} уже обновлён до версии {target_ver}");
-        append_job_log(job_id, Some("completed"), &format!("[OK] {msg}"));
-        let mut ok = json!({
-            "success": true,
-            "running": false,
-            "completed": true,
-            "kind": "component",
-            "job_id": job_id,
-            "component": public_component_name(canon),
-            "action": action,
-            "message": msg,
-            "current_version": current,
-            "latest_version": target_ver,
-            "release_url": release_url,
-            "release_notes": release_notes,
-            "changed": false,
-            "status": "latest",
-            "exit_code": 0,
-            "updated_at": now,
-        });
-        attach_build_metadata(&mut ok, &local_sha, &remote_sha, "", "");
-        write_component_check_cache(canon, &ok);
-        return Err(ok);
+    match evaluate_install_precheck(action, &current, &target_ver, same_release_update) {
+        decision @ (InstallPrecheckDecision::AlreadyLatest
+        | InstallPrecheckDecision::InstalledNewerDev) => {
+            let is_dev = decision == InstallPrecheckDecision::InstalledNewerDev;
+            let status = if is_dev { "dev" } else { "latest" };
+            let msg = if is_dev {
+                format!("{disp}: установлена сборка {current} (новее релиза {target_ver})")
+            } else {
+                format!("{disp} уже обновлён до версии {target_ver}")
+            };
+            append_job_log(job_id, Some("completed"), &format!("[OK] {msg}"));
+            let mut ok = json!({
+                "success": true,
+                "running": false,
+                "completed": true,
+                "kind": "component",
+                "job_id": job_id,
+                "component": public_component_name(canon),
+                "action": action,
+                "message": msg,
+                "current_version": current,
+                "latest_version": target_ver,
+                "release_url": release_url,
+                "release_notes": release_notes,
+                "changed": false,
+                "status": status,
+                "exit_code": 0,
+                "updated_at": now,
+            });
+            attach_build_metadata(&mut ok, &local_sha, &remote_sha, &local_fp, &remote_fp);
+            write_component_check_cache(canon, &ok);
+            invalidate_releases_cache_for_component(canon);
+            return Err(ok);
+        }
+        InstallPrecheckDecision::Proceed => {}
     }
 
     if same_release_update {
@@ -2687,6 +3161,14 @@ async fn stage_release_binary(
             Some("checking"),
             &format!(
                 "[INFO] Обнаружена новая сборка внутри релиза {target_ver}, выполняю обновление..."
+            ),
+        );
+    } else if action == "install" {
+        append_job_log(
+            job_id,
+            Some("checking"),
+            &format!(
+                "[INFO] Найдено обновление {disp}: {current} -> {target_ver}, начинаю установку..."
             ),
         );
     }
@@ -3130,8 +3612,20 @@ async fn install_core_binary_release(
         &staged.remote_fingerprint,
     );
     write_component_check_cache(canon, &ok);
+    invalidate_releases_cache_for_component(canon);
     ok
 }
+
+const APK_SYNC_ARGS: &[&str] = &[
+    "add",
+    "--allow-untrusted",
+    "--no-network",
+    "--repositories-file",
+    "/dev/null",
+    "--force-overwrite",
+    "--force-reinstall",
+    "--no-scripts",
+];
 
 async fn sync_apk_pkg_db(job_id: &str, archive_path: &Path, is_core: bool) {
     if !archive_path
@@ -3143,21 +3637,12 @@ async fn sync_apk_pkg_db(job_id: &str, archive_path: &Path, is_core: bool) {
         return;
     }
     let mut cmd = Command::new("apk");
-    cmd.args([
-        "add",
-        "--allow-untrusted",
-        "--no-network",
-        "--repositories-file",
-        "/dev/null",
-        "--force-overwrite",
-        "--force-reinstall",
-        "--scripts=no",
-    ])
-    .arg(archive_path)
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .kill_on_drop(true);
+    cmd.args(APK_SYNC_ARGS)
+        .arg(archive_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     match tokio::time::timeout(Duration::from_secs(30), cmd.output()).await {
         Ok(Ok(out)) if out.status.success() => {
             if is_core {
@@ -3177,7 +3662,7 @@ async fn sync_apk_pkg_db(job_id: &str, archive_path: &Path, is_core: bool) {
             append_job_log(
                 job_id,
                 Some("installing"),
-                "[OK] База пакетов apk синхронизирована (--scripts=no)",
+                "[OK] База пакетов apk синхронизирована (--no-scripts)",
             );
         }
         Ok(Ok(out)) => {
@@ -3212,7 +3697,7 @@ fn schedule_tachyon_service_restart() {
     }
     let init_str = init.to_string_lossy().into_owned();
     let detached = std::process::Command::new("setsid")
-        .args(["sh", "-c", "sleep 2; exec \"$1\" restart", "_", &init_str])
+        .args(["sh", "-c", "sleep 3; exec \"$1\" restart", "_", &init_str])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -3221,7 +3706,7 @@ fn schedule_tachyon_service_restart() {
         let _ = std::process::Command::new("sh")
             .args([
                 "-c",
-                "(sleep 2; exec \"$1\" restart) </dev/null >/dev/null 2>&1 &",
+                "(sleep 3; exec \"$1\" restart) </dev/null >/dev/null 2>&1 &",
                 "_",
                 &init_str,
             ])
@@ -3294,11 +3779,17 @@ async fn install_tachyon_release(
     );
     let p_layout = crate::platform::paths();
     let is_entware = crate::platform::is_entware();
-    let swap_res = if is_entware {
-        install_binary_durable(&extracted_bin, &self_bin_path)
-    } else {
-        atomic_swap_binary(&extracted_bin, &self_bin_path)
-    };
+    let extracted_swap = extracted_bin.clone();
+    let target_swap = self_bin_path.clone();
+    let swap_res = tokio::task::spawn_blocking(move || {
+        if is_entware {
+            install_binary_durable(&extracted_swap, &target_swap)
+        } else {
+            atomic_swap_binary(&extracted_swap, &target_swap)
+        }
+    })
+    .await
+    .unwrap_or_else(|e| Err(std::io::Error::other(e)));
     if let Err(e) = swap_res {
         let _ = std::fs::remove_dir_all(&stage_dir);
         return component_error_payload(
@@ -3311,9 +3802,17 @@ async fn install_tachyon_release(
     }
 
     let luci_updated = if is_entware {
-        sync_staged_entware_assets(&stage_dir, p_layout)
+        let stage_sync = stage_dir.clone();
+        tokio::task::spawn_blocking(move || sync_staged_entware_assets(&stage_sync, p_layout))
+            .await
+            .unwrap_or(0)
     } else {
-        let updated = sync_staged_luci_assets(&stage_dir, Path::new("/"));
+        let stage_sync = stage_dir.clone();
+        let updated = tokio::task::spawn_blocking(move || {
+            sync_staged_luci_assets(&stage_sync, Path::new("/"))
+        })
+        .await
+        .unwrap_or(0);
         sync_apk_pkg_db(job_id, &archive_path, false).await;
         updated
     };
@@ -3350,15 +3849,13 @@ async fn install_tachyon_release(
     let init_script = &p_layout.init_script;
     let restart_scheduled = init_script.exists();
     if restart_scheduled {
-        append_job_log(
+        append_job_log_line_only(
             job_id,
-            Some("restarting"),
             &format!(
                 "[INFO] Планирую перезапуск службы {}...",
                 init_script.display()
             ),
         );
-        schedule_tachyon_service_restart();
     }
 
     let mut ok = json!({
@@ -3369,6 +3866,7 @@ async fn install_tachyon_release(
         "job_id": job_id,
         "component": public_component_name(canon),
         "action": action,
+        "phase": "completed",
         "message": msg,
         "current_version": target_ver,
         "latest_version": target_ver,
@@ -3389,6 +3887,11 @@ async fn install_tachyon_release(
         &staged.remote_fingerprint,
     );
     write_component_check_cache(canon, &ok);
+    invalidate_releases_cache_for_component(canon);
+    write_job_status(job_id, &ok);
+    if restart_scheduled {
+        schedule_tachyon_service_restart();
+    }
     ok
 }
 
@@ -3570,9 +4073,191 @@ pub(crate) fn extract_url_host(url: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// HTTP validators cached per list URL, so repeat checks can answer 304 instead of
+/// transferring the ruleset again. Lives in tmpfs next to the list update status.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ListValidator {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub etag: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_modified: String,
+    #[serde(default)]
+    pub checked_at: i64,
+}
+
+pub(crate) type ListValidatorMap = HashMap<String, ListValidator>;
+
+pub(crate) fn read_list_validators() -> ListValidatorMap {
+    std::fs::read_to_string(list_validators_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn write_list_validators(map: &ListValidatorMap) {
+    let Ok(raw) = serde_json::to_string(map) else {
+        return;
+    };
+    let _ = crypto_gen::write_file_if_changed(list_validators_path(), raw.as_bytes());
+}
+
+fn list_condition_headers(
+    existing_ok: bool,
+    prev: Option<&ListValidator>,
+) -> Vec<(String, String)> {
+    let Some(v) = prev.filter(|_| existing_ok) else {
+        return Vec::new();
+    };
+    let mut headers = Vec::new();
+    if !v.etag.trim().is_empty() {
+        headers.push(("If-None-Match".to_string(), v.etag.clone()));
+    }
+    if !v.last_modified.trim().is_empty() {
+        headers.push(("If-Modified-Since".to_string(), v.last_modified.clone()));
+    }
+    headers
+}
+
+fn header_value(head: &str, name: &str) -> String {
+    head.lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Split a `curl -i` response into status, body and the cache validators the
+/// server returned. A 304 arrives with headers only and an empty body.
+fn parse_list_response(raw: &[u8]) -> (u16, &[u8], String, String) {
+    let (head, body, status) = crate::core_mgr::split_http_response_bytes(raw);
+    (
+        status,
+        body,
+        header_value(&head, "etag"),
+        header_value(&head, "last-modified"),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ListFetchResult {
+    /// Server confirmed the local copy (HTTP 304 or an identical body).
+    NotModified,
+    /// Full body received, but it matches the file already on disk.
+    Unchanged(Vec<u8>),
+    /// Full body received and it differs from the local file.
+    Changed(Vec<u8>),
+}
+
+fn classify_list_response(status: u16, body: &[u8], dst: &Path) -> ListFetchResult {
+    if status == 304 {
+        return ListFetchResult::NotModified;
+    }
+    if crypto_gen::content_unchanged(dst, body) {
+        ListFetchResult::Unchanged(body.to_vec())
+    } else {
+        ListFetchResult::Changed(body.to_vec())
+    }
+}
+
+/// Persist a fetched list only when its bytes actually changed. Returns true
+/// when the file on disk was rewritten.
+pub(crate) fn apply_list_fetch(dst: &Path, result: &ListFetchResult) -> bool {
+    match result {
+        ListFetchResult::Changed(bytes) => {
+            matches!(crypto_gen::write_file_if_changed(dst, bytes), Ok(true))
+        }
+        _ => false,
+    }
+}
+
+/// Fetch a community list through its mirror candidates, sending conditional
+/// request headers when a previous check stored validators for the candidate
+/// URL and the local file is still usable. 304 from any candidate means the
+/// list is current; a 200 whose bytes match the file is reported as unchanged.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn fetch_list_conditionally(
+    core: &CoreManager,
+    candidates: &[String],
+    dst: &Path,
+    existing_ok: bool,
+    proxy_opt: Option<&str>,
+    dead_hosts: &mut HashSet<String>,
+    validators: &mut ListValidatorMap,
+    label: &str,
+    validate: impl Fn(&[u8]) -> bool,
+) -> Result<ListFetchResult, String> {
+    let mut last_err: Option<String> = None;
+    for cand in candidates {
+        let host = extract_url_host(cand);
+        if !host.is_empty() && dead_hosts.contains(&host) {
+            continue;
+        }
+        let headers = list_condition_headers(existing_ok, validators.get(cand));
+        match core
+            .curl_fetch_detailed(cand, true, 15, proxy_opt, None, None, &headers, false)
+            .await
+        {
+            Ok(res) => {
+                let (status, body, etag, last_modified) = parse_list_response(&res.raw);
+                let status = if status == 0 { res.status_code } else { status };
+                if status == 304 {
+                    let Some(v) = validators.get_mut(cand) else {
+                        last_err = Some(format!("HTTP 304 without stored validator from {cand}"));
+                        continue;
+                    };
+                    v.checked_at = store::unix_now_secs();
+                    return Ok(ListFetchResult::NotModified);
+                }
+                if status >= 400 {
+                    last_err = Some(format!("HTTP {status} for {cand}"));
+                    continue;
+                }
+                if !validate(body) {
+                    last_err = Some(format!("invalid {label} payload from {cand}"));
+                    continue;
+                }
+                // A body from another mirror replaces what the stored validators of the
+                // remaining candidates were captured for; do not let them answer 304
+                // for content that is no longer on disk.
+                let result = classify_list_response(status, body, dst);
+                if matches!(result, ListFetchResult::Changed(_)) {
+                    for other in candidates {
+                        if other != cand {
+                            validators.remove(other);
+                        }
+                    }
+                }
+                validators.insert(
+                    cand.to_string(),
+                    ListValidator {
+                        etag,
+                        last_modified,
+                        checked_at: store::unix_now_secs(),
+                    },
+                );
+                return Ok(result);
+            }
+            Err(e) => {
+                let msg = e.message;
+                if !host.is_empty()
+                    && !msg.contains("HTTP 404")
+                    && !msg.contains("HTTP 400")
+                    && !msg.contains("HTTP 410")
+                {
+                    dead_hosts.insert(host);
+                }
+                last_err = Some(msg);
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| format!("all sources unreachable for {label}")))
+}
+
 pub(crate) struct SubnetSyncOutcome {
     pub any_changed: bool,
     pub downloaded: u64,
+    pub not_modified: u64,
+    pub unchanged: u64,
     pub cached: u64,
     pub failed: u64,
     pub last_error: Option<String>,
@@ -3669,10 +4354,13 @@ pub(crate) async fn sync_community_subnet_lists(
     proxy_opt: Option<&str>,
     subnet_services: &[String],
     dead_hosts: &mut HashSet<String>,
+    validators: &mut ListValidatorMap,
 ) -> SubnetSyncOutcome {
     let mut outcome = SubnetSyncOutcome {
         any_changed: false,
         downloaded: 0,
+        not_modified: 0,
+        unchanged: 0,
         cached: 0,
         failed: 0,
         last_error: None,
@@ -3692,79 +4380,286 @@ pub(crate) async fn sync_community_subnet_lists(
             continue;
         };
         let candidates = build_ruleset_fetch_candidates(&base_url, github_mirror);
-        let mut fetched: Option<Vec<u8>> = None;
-        let mut last_err: Option<String> = None;
-        for cand in &candidates {
-            let host = extract_url_host(cand);
-            if !host.is_empty() && dead_hosts.contains(&host) {
-                continue;
-            }
-            match core
-                .curl_fetch_with_doh_fallback(cand, false, 15, proxy_opt)
-                .await
-            {
-                Ok(bytes) => {
-                    if let Ok(text) = std::str::from_utf8(&bytes)
-                        && !crate::config_gen::parse_valid_cidr_list(text).is_empty()
-                    {
-                        fetched = Some(bytes);
-                        break;
-                    }
-                    last_err = Some(format!("invalid CIDR payload from {cand}"));
-                }
-                Err(e) => {
-                    let msg = e.to_string();
-                    if !host.is_empty()
-                        && !msg.contains("HTTP 404")
-                        && !msg.contains("HTTP 400")
-                        && !msg.contains("HTTP 410")
-                    {
-                        dead_hosts.insert(host);
-                    }
-                    last_err = Some(msg);
-                }
-            }
-        }
-
         let file_name = format!("community-subnets-{canonical}.lst");
         let persist_dst = rulesets_dir.join(&file_name);
-        if let Some(bytes) = fetched {
-            if use_tmp_dir
-                && matches!(
-                    crypto_gen::write_file_if_changed(tmp_dir.join(&file_name), &bytes),
-                    Ok(true)
-                )
-            {
-                outcome.any_changed = true;
-            }
-            if bytes.len() <= 524_288 {
-                if matches!(
-                    crypto_gen::write_file_if_changed(&persist_dst, &bytes),
-                    Ok(true)
-                ) {
+        let existing_ok = std::fs::read_to_string(&persist_dst)
+            .is_ok_and(|text| !crate::config_gen::parse_valid_cidr_list(&text).is_empty());
+        let fetched = fetch_list_conditionally(
+            core,
+            &candidates,
+            &persist_dst,
+            existing_ok,
+            proxy_opt,
+            dead_hosts,
+            validators,
+            "CIDR",
+            |bytes| {
+                std::str::from_utf8(bytes)
+                    .is_ok_and(|text| !crate::config_gen::parse_valid_cidr_list(text).is_empty())
+            },
+        )
+        .await;
+
+        match fetched {
+            Ok(ListFetchResult::Changed(bytes)) => {
+                if use_tmp_dir
+                    && matches!(
+                        crypto_gen::write_file_if_changed(tmp_dir.join(&file_name), &bytes),
+                        Ok(true)
+                    )
+                {
                     outcome.any_changed = true;
                 }
-            } else {
-                let _ = std::fs::remove_file(&persist_dst);
-            }
-            outcome.downloaded += 1;
-        } else {
-            outcome.failed += 1;
-            if outcome.last_error.is_none() {
-                outcome.last_error = last_err;
-            }
-            if persist_dst.exists() {
-                if use_tmp_dir
-                    && let Ok(existing) = std::fs::read(&persist_dst)
-                    && !existing.is_empty()
-                {
-                    let _ = crypto_gen::write_file_if_changed(tmp_dir.join(&file_name), &existing);
+                if bytes.len() <= 524_288 {
+                    if matches!(
+                        crypto_gen::write_file_if_changed(&persist_dst, &bytes),
+                        Ok(true)
+                    ) {
+                        outcome.any_changed = true;
+                    }
+                } else {
+                    let _ = std::fs::remove_file(&persist_dst);
                 }
-                outcome.cached += 1;
+                outcome.downloaded += 1;
+            }
+            Ok(ListFetchResult::NotModified) => {
+                if use_tmp_dir {
+                    sync_cached_subnet_copy(&persist_dst, &tmp_dir.join(&file_name));
+                }
+                outcome.not_modified += 1;
+            }
+            Ok(ListFetchResult::Unchanged(bytes)) => {
+                if use_tmp_dir
+                    && matches!(
+                        crypto_gen::write_file_if_changed(tmp_dir.join(&file_name), &bytes),
+                        Ok(true)
+                    )
+                {
+                    outcome.any_changed = true;
+                }
+                outcome.unchanged += 1;
+            }
+            Err(last_err) => {
+                outcome.failed += 1;
+                if outcome.last_error.is_none() {
+                    outcome.last_error = Some(last_err);
+                }
+                if persist_dst.exists() {
+                    if use_tmp_dir {
+                        sync_cached_subnet_copy(&persist_dst, &tmp_dir.join(&file_name));
+                    }
+                    outcome.cached += 1;
+                }
             }
         }
     }
     outcome
+}
+
+fn sync_cached_subnet_copy(persist_dst: &Path, tmp_dst: &Path) {
+    if let Ok(existing) = std::fs::read(persist_dst)
+        && !existing.is_empty()
+    {
+        if let Some(parent) = tmp_dst.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = crypto_gen::write_file_if_changed(tmp_dst, &existing);
+    }
+}
+
+pub(crate) fn collect_remote_plain_list_urls(d: &crate::store::RouterStoreData) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    let mut push_url = |raw: &str| {
+        let clean = raw.trim();
+        if crate::config_gen::is_remote_ruleset_url(clean)
+            && crate::config_gen::infer_ruleset_format(clean) == Some("plain")
+            && !urls.iter().any(|existing| existing == clean)
+        {
+            urls.push(clean.to_string());
+        }
+    };
+    for c in &d.conditions {
+        if !c.enabled {
+            continue;
+        }
+        for r in c
+            .rule_set
+            .iter()
+            .chain(c.rule_set_with_subnets.iter())
+            .chain(c.remote_domain_lists.iter())
+            .chain(c.remote_subnet_lists.iter())
+            .chain(c.domain_ip_lists.iter())
+        {
+            push_url(r);
+        }
+    }
+    for s in &d.sections {
+        if !s.enabled {
+            continue;
+        }
+        for r in s
+            .rule_set_urls
+            .iter()
+            .chain(s.rule_set_with_subnets.iter())
+            .chain(s.domain_ip_lists.iter())
+        {
+            push_url(r);
+        }
+    }
+    urls
+}
+
+pub(crate) async fn sync_remote_plain_lists(
+    core: &CoreManager,
+    rulesets_dir: &Path,
+    github_mirror: &str,
+    proxy_opt: Option<&str>,
+    urls: &[String],
+    dead_hosts: &mut HashSet<String>,
+    validators: &mut ListValidatorMap,
+) -> SubnetSyncOutcome {
+    let mut outcome = SubnetSyncOutcome {
+        any_changed: false,
+        downloaded: 0,
+        not_modified: 0,
+        unchanged: 0,
+        cached: 0,
+        failed: 0,
+        last_error: None,
+    };
+    if urls.is_empty() {
+        return outcome;
+    }
+    let rulesets_dir_str = rulesets_dir.to_string_lossy();
+    let _ = std::fs::create_dir_all(rulesets_dir);
+    for url in urls {
+        let candidates = build_ruleset_fetch_candidates(url, github_mirror);
+        let persist_dst =
+            crate::config_gen::remote_plain_ruleset_cache_path(&rulesets_dir_str, url);
+        let tmp_dst = crate::config_gen::remote_plain_ruleset_tmp_path(url);
+        let use_tmp_dir = cfg!(target_os = "linux") && tmp_dst != persist_dst;
+        if let Some(parent) = persist_dst.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if use_tmp_dir && let Some(parent) = tmp_dst.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let existing_ok = std::fs::read_to_string(&persist_dst)
+            .is_ok_and(|text| crate::config_gen::plain_ruleset_text_has_entries(&text));
+        let fetched = fetch_list_conditionally(
+            core,
+            &candidates,
+            &persist_dst,
+            existing_ok,
+            proxy_opt,
+            dead_hosts,
+            validators,
+            "plain",
+            |bytes| {
+                std::str::from_utf8(bytes)
+                    .is_ok_and(crate::config_gen::plain_ruleset_text_has_entries)
+            },
+        )
+        .await;
+
+        match fetched {
+            Ok(ListFetchResult::Changed(bytes)) => {
+                if use_tmp_dir
+                    && matches!(
+                        crypto_gen::write_file_if_changed(&tmp_dst, &bytes),
+                        Ok(true)
+                    )
+                {
+                    outcome.any_changed = true;
+                }
+                if bytes.len() <= 524_288 {
+                    if matches!(
+                        crypto_gen::write_file_if_changed(&persist_dst, &bytes),
+                        Ok(true)
+                    ) {
+                        outcome.any_changed = true;
+                    }
+                } else {
+                    let _ = std::fs::remove_file(&persist_dst);
+                }
+                outcome.downloaded += 1;
+            }
+            Ok(ListFetchResult::NotModified) => {
+                if use_tmp_dir {
+                    sync_cached_subnet_copy(&persist_dst, &tmp_dst);
+                }
+                outcome.not_modified += 1;
+            }
+            Ok(ListFetchResult::Unchanged(bytes)) => {
+                if use_tmp_dir
+                    && matches!(
+                        crypto_gen::write_file_if_changed(&tmp_dst, &bytes),
+                        Ok(true)
+                    )
+                {
+                    outcome.any_changed = true;
+                }
+                outcome.unchanged += 1;
+            }
+            Err(last_err) => {
+                outcome.failed += 1;
+                if outcome.last_error.is_none() {
+                    outcome.last_error = Some(last_err);
+                }
+                if persist_dst.exists() {
+                    if use_tmp_dir {
+                        sync_cached_subnet_copy(&persist_dst, &tmp_dst);
+                    }
+                    outcome.cached += 1;
+                }
+            }
+        }
+    }
+    outcome
+}
+
+pub(crate) async fn sync_missing_remote_plain_lists(
+    core: &CoreManager,
+    d: &crate::store::RouterStoreData,
+) -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    let rulesets_dir = crate::diagnostics::effective_rulesets_dir(&d.settings);
+    let rulesets_dir_str = rulesets_dir.to_string_lossy().into_owned();
+    let missing: Vec<String> = collect_remote_plain_list_urls(d)
+        .into_iter()
+        .filter(|u| {
+            crate::config_gen::find_remote_plain_cached_file(&rulesets_dir_str, u).is_none()
+        })
+        .collect();
+    if missing.is_empty() {
+        return false;
+    }
+    let proxy_opt = CoreManager::resolve_lists_download_proxy_url(&core.state, d);
+    let mut dead_hosts = HashSet::new();
+    let mut validators = read_list_validators();
+    let budget_secs = (6 * missing.len() as u64).clamp(6, 18);
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(budget_secs),
+        sync_remote_plain_lists(
+            core,
+            &rulesets_dir,
+            &d.settings.github_mirror,
+            proxy_opt.as_deref(),
+            &missing,
+            &mut dead_hosts,
+            &mut validators,
+        ),
+    )
+    .await;
+    match outcome {
+        Ok(res) => {
+            write_list_validators(&validators);
+            res.any_changed
+        }
+        Err(_) => false,
+    }
 }
 
 async fn perform_list_update(core: &Arc<CoreManager>) -> Value {
@@ -3786,25 +4681,31 @@ async fn perform_list_update(core: &Arc<CoreManager>) -> Value {
             false
         }
     };
-    let (rulesets_dir, github_mirror, list_names, subnet_services, proxy_opt) = {
+    let (rulesets_dir, github_mirror, list_names, subnet_services, remote_plain_urls, proxy_opt) = {
         let d = core.state.data.read().await;
         let (names, subnets) = collect_community_sync_targets(&d);
+        let plain_urls = collect_remote_plain_list_urls(&d);
         let px = CoreManager::resolve_lists_download_proxy_url(&core.state, &d);
         (
             crate::diagnostics::effective_rulesets_dir(&d.settings),
             d.settings.github_mirror.clone(),
             names,
             subnets,
+            plain_urls,
             px,
         )
     };
     let mut any_changed = false;
     let mut downloaded_fresh = 0u64;
+    let mut unchanged_count = 0u64;
+    let mut not_modified_count = 0u64;
     let mut kept_cached = 0u64;
     let mut failed_count = 0u64;
     let mut last_error: Option<String> = None;
     let mut dead_hosts: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let attempted_lists = (list_names.len() + subnet_services.len()) as u64;
+    let mut validators = read_list_validators();
+    let attempted_lists =
+        (list_names.len() + subnet_services.len() + remote_plain_urls.len()) as u64;
     if !list_names.is_empty() {
         let _ = std::fs::create_dir_all(&rulesets_dir);
         for clean in &list_names {
@@ -3813,55 +4714,47 @@ async fn perform_list_update(core: &Arc<CoreManager>) -> Value {
                 "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/tachyon/{canonical}.trs"
             );
             let candidates = build_ruleset_fetch_candidates(&base_url, &github_mirror);
-            let mut fetched: Option<Vec<u8>> = None;
-            let mut item_err: Option<String> = None;
-            for cand in &candidates {
-                let host = extract_url_host(cand);
-                if !host.is_empty() && dead_hosts.contains(&host) {
-                    continue;
-                }
-                match core
-                    .curl_fetch_with_doh_fallback(cand, false, 15, proxy_opt.as_deref())
-                    .await
-                {
-                    Ok(bytes) if CoreManager::bytes_have_valid_trs_magic(&bytes) => {
-                        fetched = Some(bytes);
-                        break;
-                    }
-                    Ok(_) => {
-                        item_err = Some(format!("invalid .trs header from {cand}"));
-                    }
-                    Err(e) => {
-                        let msg = e.to_string();
-                        if !host.is_empty()
-                            && !msg.contains("HTTP 404")
-                            && !msg.contains("HTTP 400")
-                            && !msg.contains("HTTP 410")
-                        {
-                            dead_hosts.insert(host);
-                        }
-                        item_err = Some(msg);
-                    }
-                }
-            }
             let dst = rulesets_dir.join(format!("{clean}.trs"));
             let stale_srs = rulesets_dir.join(format!("{clean}.srs"));
             let _ = std::fs::remove_file(&stale_srs);
-            if let Some(bytes) = fetched {
-                if matches!(crypto_gen::write_file_if_changed(&dst, &bytes), Ok(true)) {
-                    any_changed = true;
+            let existing_ok = CoreManager::file_has_valid_trs_magic(&dst);
+            match fetch_list_conditionally(
+                core.as_ref(),
+                &candidates,
+                &dst,
+                existing_ok,
+                proxy_opt.as_deref(),
+                &mut dead_hosts,
+                &mut validators,
+                ".trs",
+                CoreManager::bytes_have_valid_trs_magic,
+            )
+            .await
+            {
+                Ok(result @ ListFetchResult::Changed(_)) => {
+                    if apply_list_fetch(&dst, &result) {
+                        any_changed = true;
+                    }
+                    downloaded_fresh += 1;
                 }
-                downloaded_fresh += 1;
-            } else {
-                failed_count += 1;
-                if last_error.is_none() {
-                    last_error = item_err
-                        .or_else(|| Some(format!("все источники недоступны для {canonical}.trs")));
+                Ok(ListFetchResult::NotModified) => {
+                    not_modified_count += 1;
                 }
-                if CoreManager::file_has_valid_trs_magic(&dst) {
-                    kept_cached += 1;
-                } else if dst.exists() {
-                    let _ = std::fs::remove_file(&dst);
+                Ok(ListFetchResult::Unchanged(_)) => {
+                    unchanged_count += 1;
+                }
+                Err(item_err) => {
+                    failed_count += 1;
+                    if last_error.is_none() {
+                        last_error = Some(format!(
+                            "{item_err} (все источники недоступны для {canonical}.trs)"
+                        ));
+                    }
+                    if CoreManager::file_has_valid_trs_magic(&dst) {
+                        kept_cached += 1;
+                    } else if dst.exists() {
+                        let _ = std::fs::remove_file(&dst);
+                    }
                 }
             }
         }
@@ -3873,21 +4766,37 @@ async fn perform_list_update(core: &Arc<CoreManager>) -> Value {
         proxy_opt.as_deref(),
         &subnet_services,
         &mut dead_hosts,
+        &mut validators,
     )
     .await;
-    if sub_outcome.any_changed {
-        any_changed = true;
-    }
-    downloaded_fresh += sub_outcome.downloaded;
-    kept_cached += sub_outcome.cached;
-    failed_count += sub_outcome.failed;
-    if last_error.is_none() {
-        last_error = sub_outcome.last_error;
+    let plain_outcome = sync_remote_plain_lists(
+        core.as_ref(),
+        &rulesets_dir,
+        &github_mirror,
+        proxy_opt.as_deref(),
+        &remote_plain_urls,
+        &mut dead_hosts,
+        &mut validators,
+    )
+    .await;
+    write_list_validators(&validators);
+    for outcome in [&sub_outcome, &plain_outcome] {
+        if outcome.any_changed {
+            any_changed = true;
+        }
+        downloaded_fresh += outcome.downloaded;
+        unchanged_count += outcome.unchanged;
+        not_modified_count += outcome.not_modified;
+        kept_cached += outcome.cached;
+        failed_count += outcome.failed;
+        if last_error.is_none() {
+            last_error = outcome.last_error.clone();
+        }
     }
     if any_changed && !core.is_manually_stopped() {
         let _ = core.apply_or_reload().await;
     }
-    let synced_total = downloaded_fresh + kept_cached;
+    let synced_total = downloaded_fresh + unchanged_count + not_modified_count + kept_cached;
     let cnt = if synced_total > 0 {
         synced_total
     } else {
@@ -3904,7 +4813,8 @@ async fn perform_list_update(core: &Arc<CoreManager>) -> Value {
             })
             .unwrap_or(0)
     };
-    if attempted_lists > 0 && downloaded_fresh == 0 && failed_count > 0 {
+    let checked_ok = downloaded_fresh + unchanged_count + not_modified_count;
+    if attempted_lists > 0 && checked_ok == 0 && failed_count > 0 {
         let err_tail = last_error
             .as_deref()
             .filter(|s| !s.trim().is_empty())
@@ -3919,6 +4829,8 @@ async fn perform_list_update(core: &Arc<CoreManager>) -> Value {
             "result": {
                 "lists_count": cnt,
                 "downloaded_count": downloaded_fresh,
+                "not_modified": not_modified_count,
+                "unchanged": unchanged_count,
                 "cached_count": kept_cached,
                 "failed_count": failed_count,
                 "changed": any_changed,
@@ -3934,13 +4846,15 @@ async fn perform_list_update(core: &Arc<CoreManager>) -> Value {
             "result": {
                 "lists_count": cnt,
                 "downloaded_count": downloaded_fresh,
+                "not_modified": not_modified_count,
+                "unchanged": unchanged_count,
                 "cached_count": kept_cached,
                 "failed_count": failed_count,
                 "partial": true,
                 "changed": any_changed,
                 "last_error": last_error,
                 "rulesets_dir": rulesets_dir.to_string_lossy(),
-                "message": format!("Обновлено списков: {downloaded_fresh}, из кеша: {kept_cached}, ошибок загрузки: {failed_count}")
+                "message": format!("Обновлено списков: {downloaded_fresh}, без изменений: {}, из кеша: {kept_cached}, ошибок загрузки: {failed_count}", unchanged_count + not_modified_count)
             }
         });
     }
@@ -3949,11 +4863,13 @@ async fn perform_list_update(core: &Arc<CoreManager>) -> Value {
         "result": {
             "lists_count": cnt,
             "downloaded_count": downloaded_fresh,
+            "not_modified": not_modified_count,
+            "unchanged": unchanged_count,
             "cached_count": kept_cached,
             "failed_count": 0,
             "changed": any_changed,
             "rulesets_dir": rulesets_dir.to_string_lossy(),
-            "message": format!("Синхронизировано наборов правил (.trs/.srs): {cnt}")
+            "message": format!("Списки проверены: обновлено {downloaded_fresh}, без изменений {}", unchanged_count + not_modified_count)
         }
     })
 }
@@ -3998,6 +4914,18 @@ pub async fn start_list_update_async(core: &Arc<CoreManager>) -> Value {
             .pointer("/result/lists_count")
             .and_then(Value::as_u64)
             .unwrap_or(0);
+        let downloaded = res
+            .pointer("/result/downloaded_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let not_modified = res
+            .pointer("/result/not_modified")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let unchanged = res
+            .pointer("/result/unchanged")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         write_list_update_status(&json!({
             "success": ok,
             "job_id": job_id,
@@ -4007,6 +4935,9 @@ pub async fn start_list_update_async(core: &Arc<CoreManager>) -> Value {
             "progress": "applying",
             "message": msg,
             "updated": cnt,
+            "downloaded": downloaded,
+            "not_modified": not_modified,
+            "unchanged": unchanged,
             "updated_at": store::unix_now_secs(),
             "exit_code": if ok { 0 } else { 1 },
         }));
@@ -4113,13 +5044,30 @@ pub(crate) fn should_notify_update_available(d: &store::RouterStoreData, comp: &
     true
 }
 
-fn is_check_cache_stale(cache_path: &Path, now: i64, ttl: i64) -> bool {
-    std::fs::read_to_string(cache_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|v| v.get("updated_at").and_then(Value::as_i64))
+fn is_check_cache_stale_for(
+    cache_path: &Path,
+    now: i64,
+    ttl: i64,
+    canon: &str,
+    actual_version: &str,
+    actual_sha: &str,
+) -> bool {
+    let Ok(raw) = std::fs::read_to_string(cache_path) else {
+        return true;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return true;
+    };
+    let expired = val
+        .get("updated_at")
+        .and_then(Value::as_i64)
         .map(|ts| now.saturating_sub(ts) >= ttl)
-        .unwrap_or(true)
+        .unwrap_or(true);
+    if expired {
+        return true;
+    }
+    let (_, mismatch) = reconcile_cached_check_entry(canon, val, actual_version, actual_sha);
+    mismatch
 }
 
 fn is_cache_outdated(cache_path: &Path) -> bool {
@@ -4188,8 +5136,17 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
     let cdir = check_cache_dir();
     let core_cache = cdir.join("sing_box.json");
     let tachyon_cache = cdir.join("tachyon.json");
-    let core_stale = is_check_cache_stale(&core_cache, now, check_ttl);
-    let tachyon_stale = is_check_cache_stale(&tachyon_cache, now, check_ttl);
+    let core_ver = current_component_version(core, "sing_box").await;
+    let core_stale =
+        is_check_cache_stale_for(&core_cache, now, check_ttl, "sing_box", &core_ver, "");
+    let tachyon_stale = is_check_cache_stale_for(
+        &tachyon_cache,
+        now,
+        check_ttl,
+        "tachyon",
+        store::TACHYON_VERSION,
+        store::TACHYON_COMMIT_SHA,
+    );
 
     if core_stale || tachyon_stale {
         if core_stale {
@@ -4610,6 +5567,22 @@ mod tests {
         assert!(!resolve_include_prerelease("stable", "2.0.0-rc.1"));
         assert!(resolve_include_prerelease("beta", "2.0.0"));
         assert!(resolve_include_prerelease("rc", "0.6.3"));
+        assert!(resolve_component_include_prerelease(
+            "auto",
+            "0.6.9",
+            "2.0.0-rc.7"
+        ));
+        assert!(!resolve_component_include_prerelease(
+            "auto", "0.6.9", "2.0.0"
+        ));
+        assert!(!resolve_component_include_prerelease(
+            "stable",
+            "0.6.9",
+            "2.0.0-rc.7"
+        ));
+        assert!(resolve_component_include_prerelease(
+            "beta", "0.6.9", "2.0.0"
+        ));
 
         let core_releases = vec![
             json!({ "tag_name": "v0.6.3", "prerelease": false, "draft": false }),
@@ -5341,5 +6314,452 @@ arch mipsel-3.4_kn 20
         assert!(lists.contains(&"ru_whitelist".to_string()));
         assert!(lists.contains(&"ru_domains".to_string()));
         assert!(lists.contains(&"telemetry_block".to_string()));
+    }
+
+    #[test]
+    fn test_collect_remote_plain_list_urls_scans_conditions_and_sections() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "c_remote".to_string(),
+            enabled: true,
+            domain_ip_lists: vec![
+                "https://example.com/domains.txt".to_string(),
+                "https://example.com/already.srs".to_string(),
+                "/etc/tachyon/local.lst".to_string(),
+            ],
+            remote_subnet_lists: vec!["https://example.com/subnets.lst?v=1".to_string()],
+            ..Default::default()
+        });
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "c_disabled".to_string(),
+            enabled: false,
+            domain_ip_lists: vec!["https://example.com/disabled.txt".to_string()],
+            ..Default::default()
+        });
+        store.sections.push(crate::store::RoutingSection {
+            id: "sec_remote".to_string(),
+            enabled: true,
+            rule_set_urls: vec![
+                "https://example.com/domains.txt".to_string(),
+                "https://example.com/section.lst".to_string(),
+            ],
+            ..Default::default()
+        });
+
+        let urls = collect_remote_plain_list_urls(&store);
+        assert_eq!(
+            urls,
+            vec![
+                "https://example.com/subnets.lst?v=1".to_string(),
+                "https://example.com/domains.txt".to_string(),
+                "https://example.com/section.lst".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_list_condition_headers_require_validator_and_existing_file() {
+        let v = ListValidator {
+            etag: "\"abc123\"".to_string(),
+            last_modified: "Wed, 21 Oct 2015 07:28:00 GMT".to_string(),
+            checked_at: 1,
+        };
+        let headers = list_condition_headers(true, Some(&v));
+        assert!(headers.contains(&("If-None-Match".to_string(), "\"abc123\"".to_string())));
+        assert!(headers.contains(&(
+            "If-Modified-Since".to_string(),
+            "Wed, 21 Oct 2015 07:28:00 GMT".to_string()
+        )));
+        // No local copy means a 304 would leave nothing on disk: fetch unconditionally.
+        assert!(list_condition_headers(false, Some(&v)).is_empty());
+        assert!(list_condition_headers(true, None).is_empty());
+    }
+
+    #[test]
+    fn test_parse_list_response_304_and_redirected_200() {
+        let raw = b"HTTP/1.1 304 Not Modified\r\nETag: \"abc123\"\r\nLast-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\n\r\n";
+        let (status, body, etag, last_modified) = parse_list_response(raw);
+        assert_eq!(status, 304);
+        assert!(body.is_empty());
+        assert_eq!(etag, "\"abc123\"");
+        assert_eq!(last_modified, "Wed, 21 Oct 2015 07:28:00 GMT");
+
+        let raw = b"HTTP/1.1 301 Moved Permanently\r\nLocation: https://example/x\r\n\r\nHTTP/2 200\r\netag: W/\"z\"\r\n\r\nTRS\x00body";
+        let (status, body, etag, last_modified) = parse_list_response(raw);
+        assert_eq!(status, 200);
+        assert_eq!(body, b"TRS\x00body");
+        assert_eq!(etag, "W/\"z\"");
+        assert!(last_modified.is_empty());
+    }
+
+    #[test]
+    fn test_list_fetch_304_keeps_file_and_identical_200_is_unchanged() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_list_cond_{}_{}",
+            std::process::id(),
+            store::unix_now_secs()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dst = dir.join("ru_whitelist.trs");
+        std::fs::write(&dst, b"TRS-old-body").unwrap();
+
+        let not_modified = classify_list_response(304, b"", &dst);
+        assert_eq!(not_modified, ListFetchResult::NotModified);
+        assert!(!apply_list_fetch(&dst, &not_modified));
+        assert_eq!(std::fs::read(&dst).unwrap(), b"TRS-old-body");
+
+        let identical = classify_list_response(200, b"TRS-old-body", &dst);
+        assert_eq!(
+            identical,
+            ListFetchResult::Unchanged(b"TRS-old-body".to_vec())
+        );
+        assert!(!apply_list_fetch(&dst, &identical));
+        assert_eq!(std::fs::read(&dst).unwrap(), b"TRS-old-body");
+
+        let changed = classify_list_response(200, b"TRS-new-body", &dst);
+        assert_eq!(changed, ListFetchResult::Changed(b"TRS-new-body".to_vec()));
+        assert!(apply_list_fetch(&dst, &changed));
+        assert_eq!(std::fs::read(&dst).unwrap(), b"TRS-new-body");
+
+        // A 304 must never create a file when nothing was downloaded.
+        let missing = dir.join("missing.trs");
+        assert!(!apply_list_fetch(&missing, &ListFetchResult::NotModified));
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn test_bug007_atomic_swap_binary_replaces_cleanly() {
+        let dir = std::env::temp_dir().join(format!("tachyon_bug007_up_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let staged = dir.join("tachyon-core.staged");
+        let target = dir.join("tachyon-core");
+        std::fs::write(&staged, b"new-elf-binary").unwrap();
+        std::fs::write(&target, b"old-elf-binary").unwrap();
+        atomic_swap_binary(&staged, &target).expect("atomic swap succeeds");
+        assert_eq!(std::fs::read(&target).unwrap(), b"new-elf-binary");
+        assert!(!dir.join("tachyon-core.new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_evaluate_install_precheck_matrix() {
+        assert_eq!(
+            evaluate_install_precheck("install", "2.0.0-rc.6", "2.0.0-rc.6", false),
+            InstallPrecheckDecision::AlreadyLatest
+        );
+        assert_eq!(
+            evaluate_install_precheck("install", "2.0.0-rc.6", "2.0.0-rc.6", true),
+            InstallPrecheckDecision::Proceed
+        );
+        assert_eq!(
+            evaluate_install_precheck("install", "2.0.0-rc.7", "2.0.0-rc.6", false),
+            InstallPrecheckDecision::InstalledNewerDev
+        );
+        assert_eq!(
+            evaluate_install_precheck("install", "2.0.0-rc.5", "2.0.0-rc.6", false),
+            InstallPrecheckDecision::Proceed
+        );
+        assert_eq!(
+            evaluate_install_precheck("reinstall", "2.0.0-rc.6", "2.0.0-rc.6", false),
+            InstallPrecheckDecision::Proceed
+        );
+        assert_eq!(
+            evaluate_install_precheck("install_version", "2.0.0-rc.6", "2.0.0-rc.6", false),
+            InstallPrecheckDecision::Proceed
+        );
+        assert_eq!(
+            evaluate_install_precheck("install", "not installed", "2.0.0-rc.6", false),
+            InstallPrecheckDecision::Proceed
+        );
+    }
+
+    #[test]
+    fn test_reconcile_cached_check_cache_after_out_of_band_opkg_install() {
+        let dir = std::env::temp_dir().join(format!("tachyon_issue627_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Forward case (#627): cache recorded outdated_same_release (b83ac7cc -> ff063e49),
+        // then user upgraded via opkg to ff063e49. Cache read must report latest without banner.
+        let tachyon_cache = dir.join("tachyon.json");
+        std::fs::write(
+            &tachyon_cache,
+            serde_json::to_string(&json!({
+                "component": "tachyon",
+                "status": "outdated_same_release",
+                "changed": true,
+                "current_version": "2.0.0-rc.6",
+                "latest_version": "2.0.0-rc.6",
+                "current_sha": "b83ac7ccc13e1111222233334444555566667777",
+                "latest_sha": "ff063e49f2541111222233334444555566667777",
+                "updated_at": 1_700_000_000i64
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let res_fwd = read_component_check_cache_from_dir(
+            &dir,
+            "2.0.0-rc.6",
+            "ff063e49f2541111222233334444555566667777",
+            None,
+        );
+        let entry = &res_fwd["results"][0];
+        assert_eq!(entry["status"], "latest");
+        assert_eq!(entry["changed"], false);
+        assert_eq!(
+            entry["current_sha"],
+            "ff063e49f2541111222233334444555566667777"
+        );
+        assert!(is_check_cache_stale_for(
+            &tachyon_cache,
+            1_700_000_010,
+            3600,
+            "tachyon",
+            "2.0.0-rc.6",
+            "ff063e49f2541111222233334444555566667777",
+        ));
+        assert!(!is_check_cache_stale_for(
+            &tachyon_cache,
+            1_700_000_010,
+            3600,
+            "tachyon",
+            "2.0.0-rc.6",
+            "b83ac7ccc13e1111222233334444555566667777",
+        ));
+
+        // Reverse case (#627): cache recorded latest at b83ac7cc, then older 5cca7960 was installed.
+        std::fs::write(
+            &tachyon_cache,
+            serde_json::to_string(&json!({
+                "component": "tachyon",
+                "status": "latest",
+                "changed": false,
+                "current_version": "2.0.0-rc.6",
+                "latest_version": "2.0.0-rc.6",
+                "current_sha": "b83ac7ccc13e1111222233334444555566667777",
+                "latest_sha": "b83ac7ccc13e1111222233334444555566667777",
+                "updated_at": 1_700_000_000i64
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let res_rev = read_component_check_cache_from_dir(
+            &dir,
+            "2.0.0-rc.6",
+            "5cca7960abcd1111222233334444555566667777",
+            None,
+        );
+        let entry_rev = &res_rev["results"][0];
+        assert_eq!(entry_rev["status"], "outdated_same_release");
+        assert_eq!(entry_rev["changed"], true);
+        assert!(
+            entry_rev["message"]
+                .as_str()
+                .unwrap()
+                .contains("5cca7960 -> b83ac7cc")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_reconcile_dead_self_update_status_and_apk_no_scripts_flag() {
+        assert!(APK_SYNC_ARGS.contains(&"--no-scripts"));
+        assert!(!APK_SYNC_ARGS.contains(&"--scripts=no"));
+
+        let mut upgraded = json!({
+            "running": true,
+            "completed": false,
+            "success": true,
+            "component": "tachyon",
+            "action": "install",
+            "current_version": "2.0.0-rc.6",
+            "latest_version": "2.0.0-rc.7",
+        });
+        assert!(reconcile_dead_self_update_status(
+            &mut upgraded,
+            "2.0.0-rc.7",
+            1_700_000_100
+        ));
+        assert_eq!(upgraded["running"], false);
+        assert_eq!(upgraded["completed"], true);
+        assert_eq!(upgraded["success"], true);
+        assert_eq!(upgraded["exit_code"], 0);
+        assert_eq!(upgraded["current_version"], "2.0.0-rc.7");
+        assert_eq!(upgraded["changed"], true);
+
+        let mut same_ver = json!({
+            "running": true,
+            "completed": false,
+            "success": true,
+            "component": "tachyon",
+            "action": "install",
+            "current_version": "2.0.0-rc.7",
+        });
+        assert!(!reconcile_dead_self_update_status(
+            &mut same_ver,
+            "2.0.0-rc.7",
+            1_700_000_100
+        ));
+        assert_eq!(same_ver["running"], true);
+
+        let mut other_comp = json!({
+            "running": true,
+            "component": "tachyon-core",
+            "action": "install",
+            "current_version": "0.6.9",
+        });
+        assert!(!reconcile_dead_self_update_status(
+            &mut other_comp,
+            "2.0.0-rc.7",
+            1_700_000_100
+        ));
+    }
+
+    #[test]
+    fn test_release_matches_policy_and_fresher_candidate() {
+        let stable = json!({ "tag_name": "v2.0.0", "prerelease": false, "draft": false });
+        let rc8 = json!({ "tag_name": "v2.0.0-rc.8", "prerelease": true, "draft": false });
+        let draft_rc9 = json!({ "tag_name": "v2.0.0-rc.9", "prerelease": true, "draft": true });
+        let legacy = json!({ "tag_name": "1.8.9", "prerelease": false, "draft": false });
+        let atom_rc9 = json!({ "tag": "v2.0.0-rc.9", "prerelease": true });
+
+        assert!(release_matches_policy(&stable, false, true));
+        assert!(!release_matches_policy(&rc8, false, true));
+        assert!(release_matches_policy(&rc8, true, true));
+        assert!(!release_matches_policy(&draft_rc9, true, true));
+        assert!(!release_matches_policy(&legacy, true, true));
+        assert!(release_matches_policy(&legacy, false, false));
+
+        // Stale REST (rc.8) vs fresh Atom (rc.9) -> picks Atom
+        let (picked, from_atom) =
+            pick_fresher_release_candidate(Some(rc8.clone()), Some(atom_rc9.clone())).unwrap();
+        assert!(from_atom);
+        assert_eq!(picked["tag"], "v2.0.0-rc.9");
+
+        // Equal versions -> keeps REST (preserves SHA256 asset digests and metadata)
+        let atom_rc8 = json!({ "tag": "v2.0.0-rc.8", "prerelease": true });
+        let (picked_eq, from_atom_eq) =
+            pick_fresher_release_candidate(Some(rc8.clone()), Some(atom_rc8)).unwrap();
+        assert!(!from_atom_eq);
+        assert_eq!(picked_eq["tag_name"], "v2.0.0-rc.8");
+
+        // Atom only -> picks Atom
+        let (picked_atom, from_atom_only) =
+            pick_fresher_release_candidate(None, Some(atom_rc9)).unwrap();
+        assert!(from_atom_only);
+        assert_eq!(picked_atom["tag"], "v2.0.0-rc.9");
+
+        assert!(pick_fresher_release_candidate(None, None).is_none());
+    }
+
+    #[test]
+    fn test_merge_atom_fresh_releases_prepends_newer_without_duplicates() {
+        let rest_stale = vec![
+            json!({ "tag": "v2.0.0-rc.8" }),
+            json!({ "tag": "v2.0.0-rc.7" }),
+            json!({ "tag": "v2.0.0-rc.6" }),
+            json!({ "tag": "v2.0.0-rc.5" }),
+            json!({ "tag": "v2.0.0-rc.3" }),
+        ];
+        let atom = vec![
+            json!({ "tag": "v2.0.0-rc.9" }),
+            json!({ "tag": "v2.0.0-rc.8" }),
+            json!({ "tag": "v2.0.0-rc.7" }),
+        ];
+
+        let merged = merge_atom_fresh_releases(rest_stale, atom.clone(), 5);
+        let tags: Vec<&str> = merged.iter().filter_map(|v| v["tag"].as_str()).collect();
+        assert_eq!(
+            tags,
+            vec![
+                "v2.0.0-rc.9",
+                "v2.0.0-rc.8",
+                "v2.0.0-rc.7",
+                "v2.0.0-rc.6",
+                "v2.0.0-rc.5"
+            ]
+        );
+
+        let rest_fresh = vec![
+            json!({ "tag": "v2.0.0-rc.9" }),
+            json!({ "tag": "v2.0.0-rc.8" }),
+            json!({ "tag": "v2.0.0-rc.7" }),
+            json!({ "tag": "v2.0.0-rc.6" }),
+            json!({ "tag": "v2.0.0-rc.5" }),
+        ];
+        let merged_unchanged = merge_atom_fresh_releases(rest_fresh, atom, 5);
+        let tags_unchanged: Vec<&str> = merged_unchanged
+            .iter()
+            .filter_map(|v| v["tag"].as_str())
+            .collect();
+        assert_eq!(
+            tags_unchanged,
+            vec![
+                "v2.0.0-rc.9",
+                "v2.0.0-rc.8",
+                "v2.0.0-rc.7",
+                "v2.0.0-rc.6",
+                "v2.0.0-rc.5"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_invalidate_releases_cache_removes_only_target_component() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_rel_cache_inval_{}_{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let t1 = dir.join("v3_tachyon_abc_auto_true_5_1.json");
+        let t2 = dir.join("v3_tachyon_abc_auto_true_5_2.json");
+        let c1 = dir.join("v3_sing_box_def_auto_true_5_1.json");
+        std::fs::write(&t1, "[]").unwrap();
+        std::fs::write(&t2, "[]").unwrap();
+        std::fs::write(&c1, "[]").unwrap();
+
+        invalidate_releases_cache_in_dir(&dir, "tachyon");
+
+        assert!(!t1.exists());
+        assert!(!t2.exists());
+        assert!(c1.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_check_update_error_payload_reports_failure_for_tachyon_and_core() {
+        let t_err = build_check_update_error_payload(
+            "tachyon",
+            "2.0.0-rc.8",
+            "timeout".to_string(),
+            Some("job-t"),
+            1_700_000_200,
+        );
+        assert_eq!(t_err["success"], false);
+        assert_eq!(t_err["status"], "");
+        assert_eq!(t_err["exit_code"], 1);
+        assert_eq!(t_err["component"], "tachyon");
+        assert_eq!(t_err["current_version"], "2.0.0-rc.8");
+
+        let c_err = build_check_update_error_payload(
+            "sing_box",
+            "0.7.0-rc.4",
+            "rate limit".to_string(),
+            Some("job-c"),
+            1_700_000_201,
+        );
+        assert_eq!(c_err["success"], false);
+        assert_eq!(c_err["status"], "");
+        assert_eq!(c_err["exit_code"], 1);
+        assert_eq!(c_err["component"], "tachyon-core");
+        assert_eq!(c_err["current_version"], "0.7.0-rc.4");
     }
 }

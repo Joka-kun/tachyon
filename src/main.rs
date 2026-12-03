@@ -60,18 +60,31 @@ fn resolve_effective_data_dir() -> std::path::PathBuf {
     }
 }
 
+/// Just enough of `tachyon.json` to read `settings.listen_port`. Every
+/// single-shot CLI call reads this file, so unknown fields are skipped by
+/// serde instead of being materialized into a `serde_json::Value` DOM.
+#[derive(serde::Deserialize)]
+struct ListenPortProbe {
+    settings: Option<ListenPortSettingsProbe>,
+}
+
+#[derive(serde::Deserialize)]
+struct ListenPortSettingsProbe {
+    listen_port: Option<u64>,
+}
+
+fn listen_port_from_store(raw: &str) -> Option<u16> {
+    let probe: ListenPortProbe = serde_json::from_str(raw).ok()?;
+    let port = probe.settings?.listen_port?;
+    (1..=65535).contains(&port).then_some(port as u16)
+}
+
 fn resolve_cli_forward_port() -> u16 {
     let store_path = resolve_effective_data_dir().join("tachyon.json");
-    if let Ok(raw) = std::fs::read_to_string(&store_path)
-        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
-        && let Some(p) = val
-            .pointer("/settings/listen_port")
-            .and_then(|v| v.as_u64())
-        && (1..=65535).contains(&p)
-    {
-        return p as u16;
-    }
-    1680
+    std::fs::read_to_string(&store_path)
+        .ok()
+        .and_then(|raw| listen_port_from_store(&raw))
+        .unwrap_or(1680)
 }
 
 fn runtime_ipc_token_path() -> std::path::PathBuf {
@@ -82,12 +95,11 @@ fn runtime_daemon_pid_path() -> std::path::PathBuf {
     crate::store::runtime_state_dir().join("daemon.pid")
 }
 
-fn write_daemon_runtime_markers(local_ipc_token: &str) {
-    let dir = crate::store::runtime_state_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let pid_path = runtime_daemon_pid_path();
+fn write_daemon_runtime_markers_in_dir(dir: &std::path::Path, local_ipc_token: &str) {
+    let _ = std::fs::create_dir_all(dir);
+    let pid_path = dir.join("daemon.pid");
     let _ = std::fs::write(&pid_path, format!("{}\n", std::process::id()));
-    let tok_path = runtime_ipc_token_path();
+    let tok_path = dir.join("ipc.token");
     if std::fs::write(&tok_path, local_ipc_token).is_ok() {
         #[cfg(unix)]
         {
@@ -97,9 +109,32 @@ fn write_daemon_runtime_markers(local_ipc_token: &str) {
     }
 }
 
+fn write_daemon_runtime_markers(local_ipc_token: &str) {
+    write_daemon_runtime_markers_in_dir(&crate::store::runtime_state_dir(), local_ipc_token);
+}
+
+fn cleanup_daemon_runtime_markers_in_dir(dir: &std::path::Path, expected_pid: u32) {
+    let pid_path = dir.join("daemon.pid");
+    if let Ok(raw) = std::fs::read_to_string(&pid_path)
+        && let Ok(owner_pid) = raw.trim().parse::<u32>()
+        && owner_pid != 0
+        && owner_pid != expected_pid
+    {
+        return;
+    }
+    let _ = std::fs::remove_file(dir.join("ipc.token"));
+    let _ = std::fs::remove_file(pid_path);
+}
+
 fn cleanup_daemon_runtime_markers() {
-    let _ = std::fs::remove_file(runtime_ipc_token_path());
-    let _ = std::fs::remove_file(runtime_daemon_pid_path());
+    cleanup_daemon_runtime_markers_in_dir(&crate::store::runtime_state_dir(), std::process::id());
+}
+
+fn should_print_help_for_args(args: &[String]) -> bool {
+    matches!(
+        args.first().map(String::as_str),
+        None | Some("-h" | "--help" | "help")
+    )
 }
 
 fn daemon_pid_looks_alive() -> bool {
@@ -109,16 +144,13 @@ fn daemon_pid_looks_alive() -> bool {
     let Ok(pid) = raw.trim().parse::<u32>() else {
         return false;
     };
-    if pid == 0 {
-        return false;
-    }
     #[cfg(target_os = "linux")]
     {
-        std::path::Path::new(&format!("/proc/{pid}")).exists()
+        pid != 0 && std::path::Path::new(&format!("/proc/{pid}")).exists()
     }
     #[cfg(not(target_os = "linux"))]
     {
-        true
+        pid != 0
     }
 }
 
@@ -267,13 +299,13 @@ async fn run_graceful_shutdown_with_budget(
 fn main() -> anyhow::Result<()> {
     sys_info::init_daemon_start_time();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let subcommand_early = args.first().map(String::as_str).unwrap_or("daemon");
-    if matches!(subcommand_early, "version" | "-v" | "--version") {
-        println!("tachyon {}", crate::store::TACHYON_VERSION);
+    if should_print_help_for_args(&args) {
+        print!("{}", ubus_bridge::cli_help_text());
         return Ok(());
     }
-    if matches!(subcommand_early, "-h" | "--help" | "help") {
-        print!("{}", ubus_bridge::cli_help_text());
+    let subcommand_early = args.first().map(String::as_str).unwrap_or("");
+    if matches!(subcommand_early, "version" | "-v" | "--version") {
+        println!("tachyon {}", crate::store::TACHYON_VERSION);
         return Ok(());
     }
     if !is_local_cli_subcommand(subcommand_early)
@@ -469,7 +501,7 @@ fn main() -> anyhow::Result<()> {
             "stop-shutdown" => core.stop_for_shutdown().await,
             "stop-and-restore-native" | "stop_and_restore_native" => {
                 core.stop().await?;
-                net_stack::teardown_network_stack_with_mode(false).await;
+                net_stack::restore_native_network_stack().await;
                 Ok(())
             }
             "doctor" => {
@@ -503,7 +535,6 @@ fn main() -> anyhow::Result<()> {
             "daemon" | "serve" | "--daemon" => {
                 ubus_bridge::mark_daemon_mode();
                 core.enable_switch_history();
-                write_daemon_runtime_markers(&state.local_ipc_token);
                 eprintln!("[tachyon] store path: {}", store_path.display());
 
                 let (listen_addr, port, base_path) = {
@@ -516,6 +547,7 @@ fn main() -> anyhow::Result<()> {
                 };
                 let (listener, bound_addr) =
                     api::bind_panel_listener_with_retry(&listen_addr, port).await?;
+                write_daemon_runtime_markers(&state.local_ipc_token);
                 let server_handle = tokio::spawn(api::run_server_on_listener(
                     listener,
                     bound_addr,
@@ -616,7 +648,6 @@ fn main() -> anyhow::Result<()> {
                     let d_snap = state.data.read().await;
                     ubus_bridge::sync_from_store_to_json_and_cache(&d_snap);
                 }
-                core.ensure_initial_binary_backups().await;
                 core.spawn_background_loop();
                 adguard_hosts::spawn_adguard_hosts_loop(Arc::clone(&state), Arc::clone(&core));
                 smart_detect::spawn_smart_detect_loop(Arc::clone(&state), Arc::clone(&core));
@@ -693,6 +724,75 @@ mod tests {
 
         let saved_raw = std::fs::read_to_string(&store_path).expect("saved store");
         assert!(saved_raw.contains("1412"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_bare_tachyon_prints_help_instead_of_daemon() {
+        assert!(should_print_help_for_args(&[]));
+        assert!(should_print_help_for_args(&["--help".to_string()]));
+        assert!(should_print_help_for_args(&["-h".to_string()]));
+        assert!(should_print_help_for_args(&["help".to_string()]));
+        assert!(!should_print_help_for_args(&["daemon".to_string()]));
+        assert!(!should_print_help_for_args(&["engine_status".to_string()]));
+    }
+
+    #[test]
+    fn test_listen_port_from_store_reads_only_settings_port() {
+        assert_eq!(
+            listen_port_from_store(r#"{"settings":{"listen_port":8080}}"#),
+            Some(8080)
+        );
+        assert_eq!(
+            listen_port_from_store(r#"{"settings":{"listen_port":1681,"other":1}}"#),
+            Some(1681)
+        );
+        // A server-level listen_port must never be mistaken for the panel port.
+        assert_eq!(
+            listen_port_from_store(
+                r#"{"servers":[{"listen_port":8443}],"settings":{"listen_port":1682}}"#
+            ),
+            Some(1682)
+        );
+        assert_eq!(
+            listen_port_from_store(r#"{"servers":[{"listen_port":8443}]}"#),
+            None
+        );
+        assert_eq!(listen_port_from_store(r#"{"settings":{}}"#), None);
+        assert_eq!(listen_port_from_store(r#"{"settings":null}"#), None);
+        assert_eq!(
+            listen_port_from_store(r#"{"settings":{"listen_port":70000}}"#),
+            None
+        );
+        assert_eq!(
+            listen_port_from_store(r#"{"settings":{"listen_port":"8080"}}"#),
+            None
+        );
+        assert_eq!(listen_port_from_store("not json"), None);
+    }
+
+    #[test]
+    fn test_cleanup_daemon_runtime_markers_preserves_other_pid_owner() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_pid_cleanup_{}_{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let pid_path = dir.join("daemon.pid");
+        let tok_path = dir.join("ipc.token");
+
+        std::fs::write(&pid_path, "999991\n").expect("write foreign pid");
+        std::fs::write(&tok_path, "foreign-token").expect("write foreign token");
+        cleanup_daemon_runtime_markers_in_dir(&dir, 12345);
+        assert!(pid_path.exists(), "foreign daemon.pid must be preserved");
+        assert!(tok_path.exists(), "foreign ipc.token must be preserved");
+
+        std::fs::write(&pid_path, "12345\n").expect("write own pid");
+        cleanup_daemon_runtime_markers_in_dir(&dir, 12345);
+        assert!(!pid_path.exists(), "own daemon.pid must be removed");
+        assert!(!tok_path.exists(), "own ipc.token must be removed");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

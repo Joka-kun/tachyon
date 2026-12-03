@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rand::RngCore;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream as TokioTcpStream, UdpSocket as TokioUdpSocket};
@@ -166,6 +167,7 @@ struct ProbeEndpoint {
     target_name: String,
     probe_kind: String,
     allow_api_status: bool,
+    optional: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -173,6 +175,7 @@ struct SingleProbeMetrics {
     target_name: String,
     url: String,
     success: bool,
+    optional: bool,
     http_code: u16,
     handshake_ms: u32,
     ttfb_ms: u32,
@@ -351,7 +354,7 @@ pub fn get_status() -> Value {
 pub fn default_patterns_config() -> Value {
     json!({
         "zapret2": {
-            "splits": ["1", "2", "midsld", "sniext+4"],
+            "splits": ["1", "2", "midsld", "sniext+1"],
             "foolings": ["tcp_md5", "badsum"],
             "ttls": [4, 5, 6],
             "seqovls": ["1", "2"],
@@ -480,7 +483,7 @@ pub fn builtin_desync_strategies() -> Vec<StrategySpec> {
         (
             "ds_7point_multidisorder",
             "7-Point Multi-Disorder (ozon.ru, seqovl=6)",
-            "mode=fake_disorder split_pos=1,3,host,sni,midsld,endhost-1,sniext+4 fooling=md5_badack fake_sni=ozon.ru seqovl=6 repeats=3",
+            "mode=fake_disorder split_pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1 fooling=md5_badack fake_sni=ozon.ru seqovl=6 repeats=3",
             "Семиточечная перестановка сегментов TCP с перекрытием последовательности",
         ),
         (
@@ -538,6 +541,18 @@ pub fn builtin_desync_strategies() -> Vec<StrategySpec> {
             "Комбинированный профиль для потокового видео TCP 443 и инициализации QUIC UDP 443",
         ),
         (
+            "ds_fakesplit_md5_badack_quic",
+            "FakeSplit + MD5BadAck @ MidSLD + QUIC Burst",
+            "mode=fake_split split_pos=midsld fooling=md5_badack repeats=2 udp_fake=true udp_repeats=4 udp_fake_ttl=5",
+            "Боевой профиль для потокового видео с обходом постобработки через MD5+BadAck и серией QUIC-пакетов",
+        ),
+        (
+            "ds_hostfakesplit_md5_badack_quic",
+            "HostFakeSplit + MD5BadAck + QUIC Burst",
+            "mode=hostfakesplit split_pos=sni,endhost-1 fooling=md5_badack fake_sni=ozon.ru repeats=2 udp_fake=true udp_repeats=4 udp_fake_ttl=5",
+            "Подмена заголовка SNI с MD5+BadAck против заморозки медиа-потоков и поддержкой QUIC",
+        ),
+        (
             "ds_discord_voice_hybrid",
             "Discord Gateway + Voice UDP (udplen=64, 6x)",
             "mode=fake_split split_pos=midsld fooling=autottl fake_sni=cloudflare.com repeats=2 udp_fake=true udp_repeats=6 udp_fake_ttl=6 udplen=64",
@@ -566,6 +581,30 @@ pub fn builtin_desync_strategies() -> Vec<StrategySpec> {
             "TCP OOB Urgent Pointer @ MidSLD",
             "mode=oob split_pos=midsld split_delay_ms=1",
             "Внеполосный байт TCP Urgent Pointer на границе имени домена",
+        ),
+        (
+            "ds_multidisorder_nofake_1_midsld",
+            "Pure Multi-Disorder 1+SNIExt+MidSLD (No Fake)",
+            "mode=multidisorder split_pos=1,sniext+1,midsld split_delay_ms=1",
+            "Чистый обратный порядок сегментов без ложных пакетов для фильтров класса L0",
+        ),
+        (
+            "ds_seqovl5_midsld",
+            "Multi-Disorder + SeqOvl=5 @ MidSLD",
+            "mode=multidisorder split_pos=1,sniext+1,midsld seqovl=5 split_delay_ms=1",
+            "Сегментация с перекрытием последовательности seqovl=5 без инъекции TTL-фейков",
+        ),
+        (
+            "ds_window_wsize1_wscale6",
+            "Window Clamp wsize=1 + wscale=6 + Disorder",
+            "mode=disorder split_pos=1,midsld wsize=1 wscale=6 split_delay_ms=1",
+            "Жёсткое ограничение TCP-окна (wsize=1, scale=6) против постобработки ответа сервера",
+        ),
+        (
+            "ds_fakedisorder_badsum_dose2",
+            "Fake + Disorder @ MidSLD (BadSum, repeats=2)",
+            "mode=fake_disorder split_pos=midsld fooling=badsum repeats=2",
+            "Дозированная десинхронизация с повреждённой контрольной суммой (2 повтора)",
         ),
     ];
 
@@ -887,6 +926,20 @@ pub fn get_strategies_catalog_for_target(
     })
 }
 
+fn normalize_split_pos_token(token: &str) -> String {
+    let trimmed = token.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower
+        .strip_prefix("sniext+")
+        .or_else(|| lower.strip_prefix("sni+"))
+        && let Ok(n) = rest.parse::<usize>()
+        && n >= 1
+    {
+        return "sniext+1".to_string();
+    }
+    trimmed.to_string()
+}
+
 fn parse_split_pos_value(raw: &str) -> Value {
     let trimmed = raw.trim();
     if trimmed.contains(',') {
@@ -895,18 +948,22 @@ fn parse_split_pos_value(raw: &str) -> Value {
             .map(str::trim)
             .filter(|p| !p.is_empty())
             .map(|p| {
-                if let Ok(n) = p.parse::<i64>() {
+                let norm = normalize_split_pos_token(p);
+                if let Ok(n) = norm.parse::<i64>() {
                     json!(n)
                 } else {
-                    json!(p)
+                    json!(norm)
                 }
             })
             .collect();
         Value::Array(parts)
-    } else if let Ok(n) = trimmed.parse::<i64>() {
-        json!(n)
     } else {
-        json!(trimmed)
+        let norm = normalize_split_pos_token(trimmed);
+        if let Ok(n) = norm.parse::<i64>() {
+            json!(n)
+        } else {
+            json!(norm)
+        }
     }
 }
 
@@ -968,6 +1025,8 @@ pub fn parse_desync_args_to_outbound(args_str: &str, tag: &str, sandbox_mark: bo
     obj.insert("tag".into(), json!(tag));
 
     let mut has_preset_or_mode = false;
+    let mut is_auto_preset = false;
+    let mut explicit_auto_tune = false;
     let mut is_hostfakesplit = false;
     let mut explicit_host_fake = false;
 
@@ -983,6 +1042,9 @@ pub fn parse_desync_args_to_outbound(args_str: &str, tag: &str, sandbox_mark: bo
         match key {
             "preset" => {
                 let p = if val == "adaptive" { "auto" } else { val };
+                if p.eq_ignore_ascii_case("auto") {
+                    is_auto_preset = true;
+                }
                 obj.insert("preset".into(), json!(p));
                 has_preset_or_mode = true;
             }
@@ -1038,14 +1100,32 @@ pub fn parse_desync_args_to_outbound(args_str: &str, tag: &str, sandbox_mark: bo
             "syndata" => {
                 obj.insert("syndata".into(), json!(val == "true" || val == "1"));
             }
-            "wsize" => {
-                if let Ok(n) = val.parse::<u32>() {
+            "wsize" | "wssize" => {
+                if let Some((win_s, scale_s)) = val.split_once(':') {
+                    if let Ok(n) = win_s.trim().parse::<u32>() {
+                        obj.insert("wsize".into(), json!(n));
+                    }
+                    if let Ok(sc) = scale_s.trim().parse::<u8>() {
+                        obj.entry("wscale".to_string())
+                            .or_insert_with(|| json!(sc.clamp(0, 14)));
+                    }
+                } else if let Ok(n) = val.parse::<u32>() {
                     obj.insert("wsize".into(), json!(n));
                 }
             }
             "wscale" | "scale" => {
                 if let Ok(n) = val.parse::<u8>() {
                     obj.insert("wscale".into(), json!(n.clamp(0, 14)));
+                }
+            }
+            "badseq_increment" | "badseq" | "tcp_seq" => {
+                if let Ok(n) = val.parse::<i32>() {
+                    obj.insert("badseq_increment".into(), json!(n));
+                }
+            }
+            "badack_increment" | "badack" | "tcp_ack" => {
+                if let Ok(n) = val.parse::<i32>() {
+                    obj.insert("badack_increment".into(), json!(n));
                 }
             }
             "ipfrag" => {
@@ -1060,6 +1140,7 @@ pub fn parse_desync_args_to_outbound(args_str: &str, tag: &str, sandbox_mark: bo
                 obj.insert("tlsrec_first".into(), json!(val == "true" || val == "1"));
             }
             "auto_tune" => {
+                explicit_auto_tune = true;
                 obj.insert("auto_tune".into(), json!(val == "true" || val == "1"));
             }
             "host_fake" => {
@@ -1097,6 +1178,8 @@ pub fn parse_desync_args_to_outbound(args_str: &str, tag: &str, sandbox_mark: bo
     }
     if !has_preset_or_mode {
         obj.insert("preset".into(), json!("auto"));
+    } else if sandbox_mark && !explicit_auto_tune && !is_auto_preset {
+        obj.insert("auto_tune".into(), json!(false));
     }
     if sandbox_mark {
         obj.insert("routing_mark".into(), json!(SANDBOX_ROUTING_MARK));
@@ -1137,6 +1220,13 @@ pub fn apply_desync_args_to_section_map(sec_obj: &mut Map<String, Value>, args_s
         "desync_fake_payload",
         "desync_fake_tls",
     ];
+    let prev_udp_fake = ["desync_udp_fake", "desync_quic_fake"].iter().any(|k| {
+        sec_obj.get(*k).is_some_and(|v| {
+            v == &json!(true)
+                || v.as_str()
+                    .is_some_and(|s| s == "1" || s.eq_ignore_ascii_case("true"))
+        })
+    });
     for k in stale_keys {
         sec_obj.remove(k);
     }
@@ -1145,6 +1235,8 @@ pub fn apply_desync_args_to_section_map(sec_obj: &mut Map<String, Value>, args_s
     let mut explicit_preset = false;
     let mut is_hostfakesplit = false;
     let mut explicit_host_fake = false;
+    let mut explicit_auto_tune = false;
+    let mut explicit_udp_fake = false;
     for tok in args_str.split_whitespace() {
         let Some((k, v)) = tok.split_once('=') else {
             continue;
@@ -1220,6 +1312,7 @@ pub fn apply_desync_args_to_section_map(sec_obj: &mut Map<String, Value>, args_s
                 sec_obj.insert("desync_ipfrag".into(), json!(b));
             }
             "udp_fake" | "quic_fake" => {
+                explicit_udp_fake = true;
                 let b = if val == "true" || val == "1" {
                     "1"
                 } else {
@@ -1243,6 +1336,7 @@ pub fn apply_desync_args_to_section_map(sec_obj: &mut Map<String, Value>, args_s
                 sec_obj.insert("desync_udplen".into(), json!(val));
             }
             "auto_tune" => {
+                explicit_auto_tune = true;
                 let b = if val == "true" || val == "1" {
                     "1"
                 } else {
@@ -1299,6 +1393,13 @@ pub fn apply_desync_args_to_section_map(sec_obj: &mut Map<String, Value>, args_s
     }
     if !explicit_preset {
         sec_obj.insert("desync_preset".into(), json!("custom"));
+    }
+    if !explicit_auto_tune {
+        sec_obj.insert("desync_auto_tune".into(), json!("1"));
+    }
+    if !explicit_udp_fake && prev_udp_fake {
+        sec_obj.insert("desync_udp_fake".into(), json!("1"));
+        sec_obj.insert("desync_quic_fake".into(), json!("1"));
     }
 }
 
@@ -1445,12 +1546,13 @@ fn display_target_name(url: &str) -> String {
         .to_string()
 }
 
-fn push_unique_endpoint(
+fn push_endpoint_with_opts(
     endpoints: &mut Vec<ProbeEndpoint>,
     url: &str,
     target_name: Option<&str>,
     probe_kind: Option<&str>,
     allow_api: bool,
+    optional: bool,
 ) {
     if !endpoints.iter().any(|e| e.url == url) {
         let kind = probe_kind
@@ -1470,8 +1572,19 @@ fn push_unique_endpoint(
             target_name: name,
             probe_kind: kind,
             allow_api_status: allow_api,
+            optional,
         });
     }
+}
+
+fn push_unique_endpoint(
+    endpoints: &mut Vec<ProbeEndpoint>,
+    url: &str,
+    target_name: Option<&str>,
+    probe_kind: Option<&str>,
+    allow_api: bool,
+) {
+    push_endpoint_with_opts(endpoints, url, target_name, probe_kind, allow_api, false);
 }
 
 fn is_streaming_url(url: &str) -> bool {
@@ -1531,11 +1644,12 @@ fn resolve_suite_endpoints(target: &str, custom_url: &str) -> Vec<ProbeEndpoint>
                     Some("streaming"),
                     true,
                 );
-                push_unique_endpoint(
+                push_endpoint_with_opts(
                     &mut endpoints,
                     "quic://www.youtube.com:443",
                     Some("www.youtube.com (QUIC)"),
                     Some("udp_quic"),
+                    true,
                     true,
                 );
             }
@@ -1824,6 +1938,68 @@ fn is_rr_googlevideo_host(host: &str) -> bool {
     h.starts_with("rr") && h.ends_with(".googlevideo.com")
 }
 
+/// Filter out bogon, FakeIP, loopback, documentation, and well-known public resolver
+/// addresses that providers or DNS sinks sometimes return instead of genuine cache nodes.
+pub(crate) fn is_plausible_ggc_ip(ip: IpAddr) -> bool {
+    if !is_usable_wan_ip(ip) {
+        return false;
+    }
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            let is_doc = (o[0] == 192 && o[1] == 0 && o[2] == 2)
+                || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+                || (o[0] == 203 && o[1] == 0 && o[2] == 113);
+            let is_public_resolver = matches!(
+                o,
+                [8, 8, 8, 8]
+                    | [8, 8, 4, 4]
+                    | [1, 1, 1, 1]
+                    | [1, 0, 0, 1]
+                    | [9, 9, 9, 9]
+                    | [77, 88, 8, 8]
+                    | [77, 88, 8, 1]
+            );
+            !is_doc && !is_public_resolver
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            !(s[0] == 0x2001 && s[1] == 0x0db8)
+        }
+    }
+}
+
+/// Extract cluster group key from `rrN---sn-X.googlevideo.com` (e.g. `sn-X`).
+pub(crate) fn normalize_ggc_group_key(host: &str) -> String {
+    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let label = h.split('.').next().unwrap_or(&h);
+    if let Some((_, cluster)) = label.split_once("---")
+        && !cluster.is_empty()
+    {
+        return cluster.to_string();
+    }
+    label.to_string()
+}
+
+pub(crate) fn discover_live_video_nodes(
+    candidates: &[(&str, IpAddr)],
+) -> std::collections::BTreeMap<String, Vec<(String, IpAddr)>> {
+    let mut groups: std::collections::BTreeMap<String, Vec<(String, IpAddr)>> =
+        std::collections::BTreeMap::new();
+    for &(host, ip) in candidates {
+        let canon = ip.to_canonical();
+        if !is_googlevideo_host(host) || !is_plausible_ggc_ip(canon) {
+            continue;
+        }
+        let key = normalize_ggc_group_key(host);
+        let bucket = groups.entry(key).or_default();
+        if !bucket.iter().any(|(_, existing)| *existing == canon) {
+            bucket.push((host.trim().to_ascii_lowercase(), canon));
+        }
+    }
+    groups
+}
+
 fn build_dns_a_query(domain: &str, txid: u16) -> Option<Vec<u8>> {
     let clean = domain.trim().trim_end_matches('.');
     if clean.is_empty() || clean.len() > 253 {
@@ -1974,12 +2150,16 @@ async fn resolve_host_for_fuzzer(
 ) -> Option<IpAddr> {
     if is_googlevideo_host(host) {
         for &ns in isp_nameservers.iter().take(3) {
-            if let Some(ip) = query_dns_a_udp(ns, host).await {
+            if let Some(ip) = query_dns_a_udp(ns, host).await
+                && is_plausible_ggc_ip(ip)
+            {
                 return Some(ip);
             }
         }
     }
-    if let Some(ip) = lookup_usable_host_ip(host, port).await {
+    if let Some(ip) = lookup_usable_host_ip(host, port).await
+        && (!is_googlevideo_host(host) || is_plausible_ggc_ip(ip))
+    {
         return Some(ip);
     }
 
@@ -2097,6 +2277,7 @@ async fn run_udp_datagram_via_socks(
         target_name: ep.target_name.clone(),
         url: ep.url.clone(),
         success: false,
+        optional: ep.optional,
         http_code: 0,
         handshake_ms: 0,
         ttfb_ms: 0,
@@ -2227,13 +2408,22 @@ async fn run_udp_datagram_via_socks(
     }
 
     let mut buf = [0u8; 2048];
-    match tokio::time::timeout(Duration::from_secs(3), udp.recv_from(&mut buf)).await {
+    let recv_res =
+        match tokio::time::timeout(Duration::from_millis(1300), udp.recv_from(&mut buf)).await {
+            Ok(res) => Ok(res),
+            Err(_) => {
+                let _ = udp.send_to(&pkt, relay_addr).await;
+                tokio::time::timeout(Duration::from_millis(1700), udp.recv_from(&mut buf)).await
+            }
+        };
+    match recv_res {
         Ok(Ok((n, _))) if validate_reply(&buf[..n]) => {
             let rtt_ms = started.elapsed().as_millis().max(1) as u32;
             SingleProbeMetrics {
                 target_name: ep.target_name.clone(),
                 url: ep.url.clone(),
                 success: true,
+                optional: ep.optional,
                 http_code: 200,
                 handshake_ms: rtt_ms,
                 ttfb_ms: rtt_ms,
@@ -2386,6 +2576,7 @@ fn classify_curl_output_with_stderr(
             target_name: ep.target_name.clone(),
             url: ep.url.clone(),
             success: false,
+            optional: ep.optional,
             http_code,
             handshake_ms,
             ttfb_ms,
@@ -2499,6 +2690,7 @@ fn classify_curl_output_with_stderr(
         target_name: ep.target_name.clone(),
         url: ep.url.clone(),
         success,
+        optional: ep.optional,
         http_code,
         handshake_ms,
         ttfb_ms,
@@ -2538,6 +2730,7 @@ async fn run_curl_cmd(
             target_name: ep.target_name.clone(),
             url: ep.url.clone(),
             success: false,
+            optional: ep.optional,
             http_code: 0,
             handshake_ms: 0,
             ttfb_ms: 0,
@@ -2650,27 +2843,43 @@ fn build_fuzzer_sandbox_config(port: u16, outbound_obj: Value) -> Value {
     })
 }
 
-async fn probe_outbound_in_sandbox(
+struct SandboxHandle {
+    port: u16,
+    cfg_path: String,
+    child: Option<tokio::process::Child>,
+}
+
+impl Drop for SandboxHandle {
+    fn drop(&mut self) {
+        FUZZER_ACTIVE_PID.store(0, Ordering::Relaxed);
+        if let Some(ref mut ch) = self.child {
+            let _ = ch.start_kill();
+        }
+        let _ = std::fs::remove_file(&self.cfg_path);
+    }
+}
+
+impl SandboxHandle {
+    async fn shutdown(mut self) {
+        FUZZER_ACTIVE_PID.store(0, Ordering::Relaxed);
+        if let Some(mut ch) = self.child.take() {
+            let _ = ch.kill().await;
+            let _ = ch.wait().await;
+        }
+        let _ = std::fs::remove_file(&self.cfg_path);
+    }
+}
+
+async fn start_fuzzer_sandbox(
     bin_path: &str,
     outbound_obj: Value,
-    endpoints: &[ProbeEndpoint],
-    dns_cache: &HashMap<(String, u16), IpAddr>,
-    is_custom: bool,
-) -> Vec<SingleProbeMetrics> {
-    struct SandboxFileGuard(String);
-    impl Drop for SandboxFileGuard {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
+) -> Result<SandboxHandle, (&'static str, String)> {
     let port = pick_sandbox_port();
     let rt_dir = crate::store::runtime_state_dir();
     let cfg_path = rt_dir
         .join(format!("fuzzer_sandbox_{port}.json"))
         .to_string_lossy()
         .into_owned();
-    let _cfg_guard = SandboxFileGuard(cfg_path.clone());
     let sandbox_cfg = build_fuzzer_sandbox_config(port, outbound_obj);
 
     let _ = std::fs::create_dir_all(&rt_dir);
@@ -2687,29 +2896,15 @@ async fn probe_outbound_in_sandbox(
 
     let Ok(mut child) = child_res else {
         let _ = std::fs::remove_file(&cfg_path);
-        return endpoints
-            .iter()
-            .map(|ep| SingleProbeMetrics {
-                target_name: ep.target_name.clone(),
-                url: ep.url.clone(),
-                success: false,
-                http_code: 0,
-                handshake_ms: 0,
-                ttfb_ms: 0,
-                speed_kbps: 0,
-                data_bytes: 0,
-                data_verified: false,
-                dpi_verdict: "spawn_error",
-                exit_code: 127,
-                error: format!("Не удалось запустить песочницу {bin_path}"),
-            })
-            .collect();
+        return Err((
+            "spawn_error",
+            format!("Не удалось запустить песочницу {bin_path}"),
+        ));
     };
 
     let pid = child.id().unwrap_or(0);
     FUZZER_ACTIVE_PID.store(pid, Ordering::Relaxed);
 
-    let mut metrics = Vec::with_capacity(endpoints.len());
     if let Some(fail_reason) = wait_local_port_ready(port, 2500, &mut child).await {
         let mut stderr_tail = String::new();
         if let Some(mut err_pipe) = child.stderr.take() {
@@ -2720,50 +2915,91 @@ async fn probe_outbound_in_sandbox(
                 stderr_tail = String::from_utf8_lossy(&buf[..n]).trim().to_string();
             }
         }
+        FUZZER_ACTIVE_PID.store(0, Ordering::Relaxed);
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        let _ = std::fs::remove_file(&cfg_path);
         let err_msg = if stderr_tail.is_empty() {
             fail_reason
         } else {
             format!("{fail_reason}: {stderr_tail}")
         };
-        for ep in endpoints {
-            metrics.push(SingleProbeMetrics {
-                target_name: ep.target_name.clone(),
-                url: ep.url.clone(),
-                success: false,
-                http_code: 0,
-                handshake_ms: 0,
-                ttfb_ms: 0,
-                speed_kbps: 0,
-                data_bytes: 0,
-                data_verified: false,
-                dpi_verdict: "sandbox_timeout",
-                exit_code: 1,
-                error: err_msg.clone(),
-            });
-        }
-    } else {
-        let mut passed_so_far = 0usize;
-        for ep in endpoints {
-            if FUZZER_ABORT.load(Ordering::Relaxed) {
-                break;
-            }
-            let m = run_curl_via_socks(port, ep, dns_cache, endpoints.len()).await;
-            if m.success {
-                passed_so_far += 1;
-            }
-            let failed = !m.success;
-            metrics.push(m);
-            if !is_custom && failed && passed_so_far == 0 && endpoints.len() > 6 {
-                break;
-            }
-        }
+        return Err(("sandbox_timeout", err_msg));
     }
 
-    FUZZER_ACTIVE_PID.store(0, Ordering::Relaxed);
-    let _ = child.kill().await;
-    let _ = child.wait().await;
-    let _ = std::fs::remove_file(&cfg_path);
+    Ok(SandboxHandle {
+        port,
+        cfg_path,
+        child: Some(child),
+    })
+}
+
+async fn probe_endpoints_with_port(
+    port: u16,
+    endpoints: &[ProbeEndpoint],
+    dns_cache: &HashMap<(String, u16), IpAddr>,
+    is_custom: bool,
+) -> Vec<SingleProbeMetrics> {
+    let mut metrics = Vec::with_capacity(endpoints.len());
+    let mut required_passed_so_far = 0usize;
+    for ep in endpoints {
+        if FUZZER_ABORT.load(Ordering::Relaxed) {
+            break;
+        }
+        let m = run_curl_via_socks(port, ep, dns_cache, endpoints.len()).await;
+        if m.success && !ep.optional {
+            required_passed_so_far += 1;
+        }
+        let failed_required = !m.success && !ep.optional;
+        metrics.push(m);
+        if !is_custom && failed_required && required_passed_so_far == 0 && endpoints.len() > 6 {
+            break;
+        }
+    }
     metrics
+}
+
+fn build_sandbox_failure_metrics(
+    endpoints: &[ProbeEndpoint],
+    dpi_verdict: &'static str,
+    err_msg: &str,
+) -> Vec<SingleProbeMetrics> {
+    let exit_code = if dpi_verdict == "spawn_error" { 127 } else { 1 };
+    endpoints
+        .iter()
+        .map(|ep| SingleProbeMetrics {
+            target_name: ep.target_name.clone(),
+            url: ep.url.clone(),
+            success: false,
+            optional: ep.optional,
+            http_code: 0,
+            handshake_ms: 0,
+            ttfb_ms: 0,
+            speed_kbps: 0,
+            data_bytes: 0,
+            data_verified: false,
+            dpi_verdict,
+            exit_code,
+            error: err_msg.to_string(),
+        })
+        .collect()
+}
+
+async fn probe_outbound_in_sandbox(
+    bin_path: &str,
+    outbound_obj: Value,
+    endpoints: &[ProbeEndpoint],
+    dns_cache: &HashMap<(String, u16), IpAddr>,
+    is_custom: bool,
+) -> Vec<SingleProbeMetrics> {
+    match start_fuzzer_sandbox(bin_path, outbound_obj).await {
+        Ok(sb) => {
+            let metrics = probe_endpoints_with_port(sb.port, endpoints, dns_cache, is_custom).await;
+            sb.shutdown().await;
+            metrics
+        }
+        Err((verdict, err_msg)) => build_sandbox_failure_metrics(endpoints, verdict, &err_msg),
+    }
 }
 
 pub async fn detect_wan_filtering(bin_path: &str, target: &str, custom_url: &str) -> Value {
@@ -2794,22 +3030,60 @@ pub async fn detect_wan_filtering(bin_path: &str, target: &str, custom_url: &str
 fn classify_wan_probe_list(
     probe_list: &[ProbeEndpoint],
     probes: &[SingleProbeMetrics],
-) -> (String, &'static str, u8, &'static str) {
+) -> (String, &'static str, u8, String) {
     let default_url = probe_list
-        .first()
+        .iter()
+        .find(|e| e.url.starts_with("https://"))
+        .or_else(|| probe_list.first())
         .map(|e| e.url.clone())
         .unwrap_or_else(|| "https://www.youtube.com".to_string());
+
+    if let Some(sb_err) = probes.iter().find(|m| {
+        matches!(
+            m.dpi_verdict,
+            "spawn_error" | "sandbox_timeout" | "proxy_error"
+        ) || m.exit_code == 97
+    }) {
+        return (
+            sb_err.url.clone(),
+            "sandbox_error",
+            95,
+            if sb_err.error.is_empty() {
+                "Ошибка подключения через локальную песочницу fuzzer (SOCKS5 / curl 97). Проверьте DNS и маркер маршрутизации nftables.".to_string()
+            } else {
+                sb_err.error.clone()
+            },
+        );
+    }
+
+    let has_required = probes.iter().any(|m| !m.optional);
+    let required_ok = if has_required {
+        !probes.is_empty() && probes.iter().filter(|m| !m.optional).all(|m| m.success)
+    } else {
+        !probes.is_empty() && probes.iter().all(|m| m.success)
+    };
     let all_ok = !probes.is_empty() && probes.iter().all(|m| m.success);
     if all_ok {
         return (
             default_url,
             "none",
             92,
-            "Прямое WAN-соединение проходит штатно без десинхронизации.",
+            "Прямое WAN-соединение проходит штатно без десинхронизации.".to_string(),
+        );
+    }
+    if required_ok {
+        return (
+            default_url,
+            "none",
+            88,
+            "Основной HTTPS/TCP-канал работает напрямую без десинхронизации (опциональные UDP/QUIC-пробы ограничены отдельно).".to_string(),
         );
     }
 
-    let failing = probes.iter().find(|m| !m.success);
+    let failing = probes
+        .iter()
+        .find(|m| !m.success && !m.optional)
+        .or_else(|| probes.iter().find(|m| !m.success));
     let fail_url = failing.map(|m| m.url.clone()).unwrap_or(default_url);
     let (dtype, conf, details) = match failing {
         Some(m) if m.dpi_verdict == "rst" => (
@@ -2827,24 +3101,996 @@ fn classify_wan_probe_list(
             88,
             "Обнаружено ограничение потока данных после передачи первых ~16 КБ.",
         ),
-        Some(m) if m.exit_code == 28 && m.handshake_ms == 0 => (
-            "ip_block",
-            82,
-            "Отсутствует ответ на TCP SYN на прямом маршруте — вероятна фильтрация по IP-адресу.",
-        ),
-        Some(m) if m.exit_code == 97 || m.dpi_verdict == "proxy_error" => (
-            "sandbox_error",
-            95,
-            "Ошибка подключения через локальную песочницу fuzzer (SOCKS5 / curl 97). Проверьте DNS и маркер обхода nftables.",
-        ),
-        Some(m) if m.exit_code == 6 => ("dns_block", 85, "Не удалось разрешить доменное имя цели."),
+        Some(m)
+            if m.dpi_verdict == "conn_refused" || (m.exit_code == 28 && m.handshake_ms == 0) =>
+        {
+            (
+                "ip_block",
+                84,
+                "Отсутствует ответ на TCP-подключение на прямом маршруте — вероятна фильтрация по IP-адресу.",
+            )
+        }
+        Some(m) if m.exit_code == 6 || m.dpi_verdict == "dns_error" => {
+            ("dns_block", 88, "Не удалось разрешить доменное имя цели.")
+        }
         _ => (
             "throttle",
             78,
             "Таймаут TLS-рукопожатия на прямом WAN-маршруте; требуется сегментация пакетов.",
         ),
     };
-    (fail_url, dtype, conf, details)
+    (fail_url, dtype, conf, details.to_string())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TlsProbeVersion {
+    Tls13,
+    Tls12,
+    Any,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ParsedTlsResponse {
+    ServerHello {
+        negotiated_version: &'static str,
+    },
+    Alert {
+        level: u8,
+        desc: u8,
+        name: &'static str,
+    },
+    InvalidOrTruncated,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct ProbeTlsStepOutcome {
+    pub ok: bool,
+    pub tcp_ms: u32,
+    pub tls_ms: u32,
+    pub tls_version: String,
+    pub error: String,
+    #[serde(default)]
+    pub server_alert: Option<u8>,
+    #[serde(default)]
+    pub server_unsupported: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct FilterDiagnosisReport {
+    pub transport_class: String,
+    #[serde(default)]
+    pub filter_class: String,
+    pub class_label: String,
+    pub summary: String,
+    pub traits: Vec<String>,
+    pub probes: Value,
+    pub minimal_recommended_strategy: String,
+    #[serde(default)]
+    pub recommended_strategy_name: String,
+    pub recommendation_reason: String,
+}
+
+fn append_tls_ext(exts: &mut Vec<u8>, ext_type: u16, payload: &[u8]) {
+    exts.extend_from_slice(&ext_type.to_be_bytes());
+    exts.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    exts.extend_from_slice(payload);
+}
+
+fn build_probe_client_hello(sni: &str, version: TlsProbeVersion) -> Vec<u8> {
+    use x25519_dalek::{PublicKey, StaticSecret};
+
+    let mut random = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut random);
+
+    let mut exts = Vec::with_capacity(256);
+    let sni_bytes = sni.trim().as_bytes();
+    if !sni_bytes.is_empty() && sni_bytes.len() <= 253 {
+        let mut sni_payload = Vec::with_capacity(5 + sni_bytes.len());
+        sni_payload.extend_from_slice(&((3 + sni_bytes.len()) as u16).to_be_bytes());
+        sni_payload.push(0x00);
+        sni_payload.extend_from_slice(&(sni_bytes.len() as u16).to_be_bytes());
+        sni_payload.extend_from_slice(sni_bytes);
+        append_tls_ext(&mut exts, 0x0000, &sni_payload);
+    }
+
+    // ec_point_formats (uncompressed)
+    append_tls_ext(&mut exts, 0x000b, &[0x01, 0x00]);
+    // supported_groups (x25519, secp256r1, secp384r1)
+    append_tls_ext(
+        &mut exts,
+        0x000a,
+        &[0x00, 0x06, 0x00, 0x1d, 0x00, 0x17, 0x00, 0x18],
+    );
+    // ALPN: h2, http/1.1
+    append_tls_ext(
+        &mut exts,
+        0x0010,
+        &[
+            0x00, 0x0c, 0x02, b'h', b'2', 0x08, b'h', b't', b't', b'p', b'/', b'1', b'.', b'1',
+        ],
+    );
+    // signature_algorithms (ECDSA/RSA-PSS/RSA-PKCS1 SHA256/384/512)
+    append_tls_ext(
+        &mut exts,
+        0x000d,
+        &[
+            0x00, 0x10, 0x04, 0x03, 0x08, 0x04, 0x04, 0x01, 0x05, 0x03, 0x08, 0x05, 0x05, 0x01,
+            0x08, 0x06, 0x06, 0x01,
+        ],
+    );
+
+    if matches!(version, TlsProbeVersion::Tls12 | TlsProbeVersion::Any) {
+        // extended_master_secret (0x0017) & renegotiation_info (0xff01)
+        append_tls_ext(&mut exts, 0x0017, &[]);
+        append_tls_ext(&mut exts, 0xff01, &[0x00]);
+    }
+
+    if matches!(version, TlsProbeVersion::Tls13 | TlsProbeVersion::Any) {
+        let ver_list: &[u8] = match version {
+            TlsProbeVersion::Tls13 => &[0x02, 0x03, 0x04],
+            TlsProbeVersion::Any => &[0x04, 0x03, 0x04, 0x03, 0x03],
+            TlsProbeVersion::Tls12 => &[],
+        };
+        append_tls_ext(&mut exts, 0x002b, ver_list);
+        append_tls_ext(&mut exts, 0x002d, &[0x01, 0x01]);
+
+        let mut raw_secret = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut raw_secret);
+        let secret = StaticSecret::from(raw_secret);
+        let pub_key = PublicKey::from(&secret);
+        let mut ks = Vec::with_capacity(38);
+        ks.extend_from_slice(&[0x00, 0x24, 0x00, 0x1d, 0x00, 0x20]);
+        ks.extend_from_slice(pub_key.as_bytes());
+        append_tls_ext(&mut exts, 0x0033, &ks);
+    }
+
+    let cipher_bytes: &[u8] = match version {
+        TlsProbeVersion::Tls13 => &[0x13, 0x01, 0x13, 0x02, 0x13, 0x03],
+        TlsProbeVersion::Tls12 => &[
+            0xc0, 0x2b, 0xc0, 0x2f, 0xc0, 0x2c, 0xc0, 0x30, 0xcc, 0xa9, 0xcc, 0xa8, 0xc0, 0x13,
+            0xc0, 0x14, 0x00, 0x9c, 0x00, 0x9d, 0x00, 0x2f, 0x00, 0x35,
+        ],
+        TlsProbeVersion::Any => &[
+            0x13, 0x01, 0x13, 0x02, 0x13, 0x03, 0xc0, 0x2b, 0xc0, 0x2f, 0xc0, 0x2c, 0xc0, 0x30,
+            0xcc, 0xa9, 0xcc, 0xa8, 0xc0, 0x13, 0xc0, 0x14, 0x00, 0x9c, 0x00, 0x9d, 0x00, 0x2f,
+            0x00, 0x35,
+        ],
+    };
+
+    let mut body = Vec::with_capacity(96 + cipher_bytes.len() + exts.len());
+    body.extend_from_slice(&[0x03, 0x03]);
+    body.extend_from_slice(&random);
+    if matches!(version, TlsProbeVersion::Tls12) {
+        body.push(0x00);
+    } else {
+        let mut session_id = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut session_id);
+        body.push(32);
+        body.extend_from_slice(&session_id);
+    }
+    body.extend_from_slice(&(cipher_bytes.len() as u16).to_be_bytes());
+    body.extend_from_slice(cipher_bytes);
+    body.extend_from_slice(&[0x01, 0x00]); // null compression
+    body.extend_from_slice(&(exts.len() as u16).to_be_bytes());
+    body.extend_from_slice(&exts);
+
+    let hs_len = body.len();
+    let mut handshake = Vec::with_capacity(4 + hs_len);
+    handshake.push(0x01);
+    handshake.push(((hs_len >> 16) & 0xff) as u8);
+    handshake.push(((hs_len >> 8) & 0xff) as u8);
+    handshake.push((hs_len & 0xff) as u8);
+    handshake.extend_from_slice(&body);
+
+    let mut record = Vec::with_capacity(5 + handshake.len());
+    record.extend_from_slice(&[0x16, 0x03, 0x01]);
+    record.extend_from_slice(&(handshake.len() as u16).to_be_bytes());
+    record.extend_from_slice(&handshake);
+    record
+}
+
+fn tls_alert_name(desc: u8) -> &'static str {
+    match desc {
+        0 => "close_notify",
+        10 => "unexpected_message",
+        20 => "bad_record_mac",
+        40 => "handshake_failure",
+        42 => "bad_certificate",
+        47 => "illegal_parameter",
+        48 => "unknown_ca",
+        50 => "decode_error",
+        70 => "protocol_version",
+        71 => "insufficient_security",
+        80 => "internal_error",
+        86 => "inappropriate_fallback",
+        90 => "user_canceled",
+        109 => "missing_extension",
+        110 => "unsupported_extension",
+        112 => "unrecognized_name",
+        _ => "tls_alert",
+    }
+}
+
+fn parse_tls_server_response(buf: &[u8]) -> ParsedTlsResponse {
+    if buf.len() >= 7 && buf[0] == 0x15 {
+        return ParsedTlsResponse::Alert {
+            level: buf[5],
+            desc: buf[6],
+            name: tls_alert_name(buf[6]),
+        };
+    }
+    if buf.len() < 44 || buf[0] != 0x16 || buf[5] != 0x02 {
+        return ParsedTlsResponse::InvalidOrTruncated;
+    }
+    let rec_len = u16::from_be_bytes([buf[3], buf[4]]) as usize;
+    let end = (5 + rec_len).min(buf.len());
+    let hs = &buf[5..end];
+    if hs.len() < 39 {
+        return ParsedTlsResponse::InvalidOrTruncated;
+    }
+    let legacy_ver = (hs[4], hs[5]);
+    let mut pos = 4 + 2 + 32;
+    if pos >= hs.len() {
+        return ParsedTlsResponse::ServerHello {
+            negotiated_version: if legacy_ver == (0x03, 0x03) {
+                "TLS 1.2"
+            } else {
+                "TLS 1.x"
+            },
+        };
+    }
+    let sid_len = hs[pos] as usize;
+    pos += 1 + sid_len + 2 + 1;
+    let mut negotiated = if legacy_ver == (0x03, 0x03) {
+        "TLS 1.2"
+    } else {
+        "TLS 1.x"
+    };
+    if pos + 2 <= hs.len() {
+        let exts_len = u16::from_be_bytes([hs[pos], hs[pos + 1]]) as usize;
+        pos += 2;
+        let exts_end = (pos + exts_len).min(hs.len());
+        while pos + 4 <= exts_end {
+            let ext_type = u16::from_be_bytes([hs[pos], hs[pos + 1]]);
+            let ext_len = u16::from_be_bytes([hs[pos + 2], hs[pos + 3]]) as usize;
+            pos += 4;
+            if pos + ext_len > exts_end {
+                break;
+            }
+            if ext_type == 0x002b && ext_len >= 2 && hs[pos] == 0x03 && hs[pos + 1] == 0x04 {
+                negotiated = "TLS 1.3";
+                break;
+            }
+            pos += ext_len;
+        }
+    }
+    ParsedTlsResponse::ServerHello {
+        negotiated_version: negotiated,
+    }
+}
+
+async fn socks5_read_reply_addr(stream: &mut TokioTcpStream, atyp: u8) -> Result<(), &'static str> {
+    let tail_len = match atyp {
+        0x01 => 6usize,
+        0x04 => 18usize,
+        0x03 => {
+            let mut l = [0u8; 1];
+            stream
+                .read_exact(&mut l)
+                .await
+                .map_err(|_| "socks5_reply_truncated")?;
+            usize::from(l[0]) + 2
+        }
+        _ => return Err("socks5_bad_atyp"),
+    };
+    let mut tail = vec![0u8; tail_len];
+    stream
+        .read_exact(&mut tail)
+        .await
+        .map_err(|_| "socks5_reply_truncated")?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn probe_tls_via_socks(
+    socks_port: u16,
+    host: &str,
+    ip_override: Option<IpAddr>,
+    dst_port: u16,
+    sni: &str,
+    version: TlsProbeVersion,
+    accept_server_alert: bool,
+    timeout_ms: u64,
+) -> ProbeTlsStepOutcome {
+    let fail = |tcp_ms: u32, err: String, server_alert: Option<u8>, unsupported: bool| {
+        ProbeTlsStepOutcome {
+            ok: false,
+            tcp_ms,
+            tls_ms: 0,
+            tls_version: String::new(),
+            error: err,
+            server_alert,
+            server_unsupported: unsupported,
+        }
+    };
+
+    let io_timeout = Duration::from_millis(timeout_ms.clamp(400, 10_000));
+    let started = Instant::now();
+    let proxy_addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, socks_port));
+    let Ok(Ok(mut stream)) = tokio::time::timeout(
+        Duration::from_millis(2000),
+        TokioTcpStream::connect(proxy_addr),
+    )
+    .await
+    else {
+        return fail(0, "socks5_sandbox_unreachable".to_string(), None, false);
+    };
+    let _ = stream.set_nodelay(true);
+
+    if stream.write_all(&[0x05, 0x01, 0x00]).await.is_err() {
+        return fail(0, "socks5_handshake_write_failed".to_string(), None, false);
+    }
+    let mut greet = [0u8; 2];
+    match tokio::time::timeout(Duration::from_millis(1200), stream.read_exact(&mut greet)).await {
+        Ok(Ok(_)) => {}
+        _ => return fail(0, "socks5_handshake_timeout".to_string(), None, false),
+    }
+    if greet != [0x05, 0x00] {
+        return fail(0, "socks5_auth_rejected".to_string(), None, false);
+    }
+
+    let mut req = Vec::with_capacity(32);
+    req.extend_from_slice(&[0x05, 0x01, 0x00]); // CONNECT
+    match ip_override.or_else(|| host.parse::<IpAddr>().ok()) {
+        Some(IpAddr::V4(v4)) => {
+            req.push(0x01);
+            req.extend_from_slice(&v4.octets());
+        }
+        Some(IpAddr::V6(v6)) => {
+            req.push(0x04);
+            req.extend_from_slice(&v6.octets());
+        }
+        None => {
+            let hb = host.trim().as_bytes();
+            if hb.is_empty() || hb.len() > 255 {
+                return fail(0, "invalid_target_host".to_string(), None, false);
+            }
+            req.push(0x03);
+            req.push(hb.len() as u8);
+            req.extend_from_slice(hb);
+        }
+    }
+    req.extend_from_slice(&dst_port.to_be_bytes());
+
+    if stream.write_all(&req).await.is_err() {
+        return fail(0, "socks5_connect_write_failed".to_string(), None, false);
+    }
+    let mut hdr = [0u8; 4];
+    match tokio::time::timeout(io_timeout, stream.read_exact(&mut hdr)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => {
+            return fail(0, format!("tcp_connect_failed: {e}"), None, false);
+        }
+        Err(_) => {
+            return fail(0, "tcp_timeout".to_string(), None, false);
+        }
+    }
+    if socks5_read_reply_addr(&mut stream, hdr[3]).await.is_err() {
+        return fail(0, "socks5_reply_truncated".to_string(), None, false);
+    }
+    if hdr[1] != 0x00 {
+        let reason = match hdr[1] {
+            0x03 => "network_unreachable",
+            0x04 => "host_unreachable",
+            0x05 => "connection_refused",
+            0x06 => "ttl_expired",
+            _ => "socks5_connect_failed",
+        };
+        return fail(0, format!("{reason} (rep={})", hdr[1]), None, false);
+    }
+
+    let tcp_ms = started.elapsed().as_millis().max(1) as u32;
+    let tls_started = Instant::now();
+    let hello = build_probe_client_hello(sni, version);
+    if stream.write_all(&hello).await.is_err() || stream.flush().await.is_err() {
+        return fail(tcp_ms, "tls_write_failed".to_string(), None, false);
+    }
+
+    let mut resp = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 1024];
+    let deadline = Instant::now() + io_timeout;
+    loop {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            if resp.is_empty() {
+                return fail(tcp_ms, "tls_timeout".to_string(), None, false);
+            }
+            break;
+        }
+        match tokio::time::timeout(rem, stream.read(&mut chunk)).await {
+            Ok(Ok(0)) => {
+                if resp.is_empty() {
+                    return fail(tcp_ms, "tls_eof".to_string(), None, false);
+                }
+                break;
+            }
+            Ok(Ok(n)) => {
+                resp.extend_from_slice(&chunk[..n]);
+                if resp.len() >= 5 {
+                    let rec_len = u16::from_be_bytes([resp[3], resp[4]]) as usize;
+                    if resp.len() >= 5 + rec_len || resp.len() >= 4096 {
+                        break;
+                    }
+                }
+            }
+            Ok(Err(e)) => {
+                if resp.is_empty() {
+                    return fail(tcp_ms, format!("tls_rst: {e}"), None, false);
+                }
+                break;
+            }
+            Err(_) => {
+                if resp.is_empty() {
+                    return fail(tcp_ms, "tls_timeout".to_string(), None, false);
+                }
+                break;
+            }
+        }
+    }
+
+    let tls_ms = tls_started.elapsed().as_millis().max(1) as u32;
+    match parse_tls_server_response(&resp) {
+        ParsedTlsResponse::ServerHello { negotiated_version } => {
+            let version_ok = match version {
+                TlsProbeVersion::Tls13 => negotiated_version == "TLS 1.3",
+                TlsProbeVersion::Tls12 => negotiated_version == "TLS 1.2",
+                TlsProbeVersion::Any => true,
+            };
+            if version_ok {
+                ProbeTlsStepOutcome {
+                    ok: true,
+                    tcp_ms,
+                    tls_ms,
+                    tls_version: negotiated_version.to_string(),
+                    error: String::new(),
+                    server_alert: None,
+                    server_unsupported: false,
+                }
+            } else {
+                let expected = match version {
+                    TlsProbeVersion::Tls13 => "TLS 1.3",
+                    TlsProbeVersion::Tls12 => "TLS 1.2",
+                    TlsProbeVersion::Any => "TLS",
+                };
+                ProbeTlsStepOutcome {
+                    ok: false,
+                    tcp_ms,
+                    tls_ms,
+                    tls_version: negotiated_version.to_string(),
+                    error: format!(
+                        "server_negotiated_{}_instead_of_{}",
+                        negotiated_version, expected
+                    ),
+                    server_alert: None,
+                    server_unsupported: true,
+                }
+            }
+        }
+        ParsedTlsResponse::Alert { desc, name, .. } => {
+            let unsupported = !accept_server_alert && matches!(desc, 40 | 70);
+            if accept_server_alert {
+                ProbeTlsStepOutcome {
+                    ok: true,
+                    tcp_ms,
+                    tls_ms,
+                    tls_version: "TLS Alert".to_string(),
+                    error: format!("server_alert:{desc}:{name}"),
+                    server_alert: Some(desc),
+                    server_unsupported: false,
+                }
+            } else {
+                fail(
+                    tcp_ms,
+                    format!("tls_alert_{desc} ({name})"),
+                    Some(desc),
+                    unsupported,
+                )
+            }
+        }
+        ParsedTlsResponse::InvalidOrTruncated => {
+            fail(tcp_ms, "tls_invalid_response".to_string(), None, false)
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct FilterDiagnosisInput<'a> {
+    control_ok: bool,
+    tls13_ok: bool,
+    tls12_ok: bool,
+    tls13_unsupported: bool,
+    tls12_unsupported: bool,
+    repeat_ok: bool,
+    main_verdict: &'a str,
+    main_handshake_ms: u32,
+    main_exit_code: i32,
+}
+
+fn classify_filter_diagnosis_detailed(
+    input: &FilterDiagnosisInput<'_>,
+    probes_snapshot: Value,
+) -> FilterDiagnosisReport {
+    let mut traits: Vec<String> = Vec::new();
+    traits.push(if input.control_ok {
+        "control_sni_ok".into()
+    } else {
+        "control_sni_failed".into()
+    });
+    if input.tls13_unsupported {
+        traits.push("tls13_not_supported_by_server".into());
+    } else {
+        traits.push(if input.tls13_ok {
+            "tls13_ok".into()
+        } else {
+            "tls13_filtered".into()
+        });
+    }
+    if input.tls12_unsupported {
+        traits.push("tls12_not_supported_by_server".into());
+    } else {
+        traits.push(if input.tls12_ok {
+            "tls12_ok".into()
+        } else {
+            "tls12_filtered".into()
+        });
+    }
+
+    if matches!(
+        input.main_verdict,
+        "spawn_error" | "sandbox_timeout" | "proxy_error"
+    ) || input.main_exit_code == 97
+    {
+        traits.push("sandbox_error".into());
+        return FilterDiagnosisReport {
+            transport_class: "sandbox_error".into(),
+            filter_class: "sandbox_error".into(),
+            class_label: "Ошибка песочницы диагностики".into(),
+            summary: "Локальная песочница tachyon-core не смогла выполнить проверку WAN (проверьте SOCKS5, DNS и маркер маршрутизации nftables).".into(),
+            traits,
+            probes: probes_snapshot,
+            minimal_recommended_strategy: "none".into(),
+            recommended_strategy_name: String::new(),
+            recommendation_reason: "Невозможно вынести точный диагноз канала, пока песочница не сможет выходить на внешний WAN.".into(),
+        };
+    }
+
+    if input.main_verdict == "dns_error" || input.main_exit_code == 6 {
+        traits.push("dns_failed".into());
+        return FilterDiagnosisReport {
+            transport_class: "dns".into(),
+            filter_class: "dns".into(),
+            class_label: "Ошибка разрешения DNS".into(),
+            summary: "Не удалось получить валидный внешний IP-адрес для целевого домена на прямом канале.".into(),
+            traits,
+            probes: probes_snapshot,
+            minimal_recommended_strategy: "none".into(),
+            recommended_strategy_name: String::new(),
+            recommendation_reason: "Проверьте настройки DoH/DoT или системного DNS; пакетная десинхронизация не решает сбой DNS-резолва.".into(),
+        };
+    }
+
+    if !input.control_ok && !input.tls13_ok && !input.tls12_ok {
+        traits.push("ip_level_loss".into());
+        return FilterDiagnosisReport {
+            transport_class: "ipdrop".into(),
+            filter_class: "ipdrop".into(),
+            class_label: "Ограничение на уровне IP или маршрута".into(),
+            summary: "Ни контрольный SNI, ни целевой домен не завершают рукопожатие на данном адресе: фильтрация происходит по IP-адресу или порт недоступен.".into(),
+            traits,
+            probes: probes_snapshot,
+            minimal_recommended_strategy: "none".into(),
+            recommended_strategy_name: String::new(),
+            recommendation_reason: "Локальная сегментация пакетов не снимает ограничения по IP-адресу; направьте домен через внешний туннель или выберите другой адрес.".into(),
+        };
+    }
+
+    if matches!(input.main_verdict, "throttled_16k" | "throttled_stream") {
+        traits.push("post_handshake_cap".into());
+        return FilterDiagnosisReport {
+            transport_class: "freeze".into(),
+            filter_class: "freeze".into(),
+            class_label: "Замедление или обрыв потока после 16–32 КБ".into(),
+            summary: "Рукопожатие проходит, но передача полезных данных замирает или рвётся внутри стартового окна ~16–32 КБ.".into(),
+            traits,
+            probes: probes_snapshot,
+            minimal_recommended_strategy:
+                "mode=fake_disorder split_pos=midsld fooling=autottl wsize=1 wscale=6 auto_tune=true"
+                    .into(),
+            recommended_strategy_name: "Fake + Disorder + Window Clamp".into(),
+            recommendation_reason: "Требуется смена порядка сегментов с ложным ClientHello и ограничением окна передачи, чтобы предотвратить обрыв после стартового окна.".into(),
+        };
+    }
+
+    let tls13_filtered = !input.tls13_ok && !input.tls13_unsupported;
+    let tls12_filtered = !input.tls12_ok && !input.tls12_unsupported;
+    let any_tls_ok = input.tls13_ok || input.tls12_ok;
+
+    if input.control_ok && any_tls_ok && !tls13_filtered && !tls12_filtered && !input.repeat_ok {
+        traits.push("adaptive_repeat_failed".into());
+        return FilterDiagnosisReport {
+            transport_class: "adaptive".into(),
+            filter_class: "adaptive".into(),
+            class_label: "Адаптивный фильтр (повторная сессия ограничена)".into(),
+            summary: "Первое соединение с целевым SNI прошло успешно, однако немедленная повторная попытка к тому же узлу была остановлена.".into(),
+            traits,
+            probes: probes_snapshot,
+            minimal_recommended_strategy:
+                "preset=auto mode=fake_split split_pos=midsld fooling=autottl auto_tune=true"
+                    .into(),
+            recommended_strategy_name: "Adaptive Auto-Tune + FakeSplit".into(),
+            recommendation_reason: "Необходима активная адаптивная десинхронизация (auto_tune + ротация параметров), так как статическая нарезка на этом узле нестабильна.".into(),
+        };
+    }
+
+    if input.control_ok && tls13_filtered && input.tls12_ok {
+        traits.push("tls13_only_snifilter".into());
+        return FilterDiagnosisReport {
+            transport_class: "sni".into(),
+            filter_class: "sni".into(),
+            class_label: "Селективная фильтрация TLS 1.3 по SNI".into(),
+            summary: "Контрольный SNI и TLS 1.2 на том же IP-адресе проходят, но TLS 1.3 ClientHello останавливается.".into(),
+            traits,
+            probes: probes_snapshot,
+            minimal_recommended_strategy: "mode=tlsrec split_pos=sni tlsrec_first=true".into(),
+            recommended_strategy_name: "TLS Record Split @ SNI".into(),
+            recommendation_reason: "Достаточно фрагментации TLS Record без инжекции ложных пакетов и подбора TTL.".into(),
+        };
+    }
+
+    if input.control_ok && input.tls13_ok && tls12_filtered {
+        traits.push("tls12_only_snifilter".into());
+        return FilterDiagnosisReport {
+            transport_class: "sni".into(),
+            filter_class: "sni".into(),
+            class_label: "Селективная фильтрация TLS 1.2 по SNI".into(),
+            summary: "TLS 1.3 и контрольный SNI проходят, однако соединения по TLS 1.2 на данном адресе останавливаются.".into(),
+            traits,
+            probes: probes_snapshot,
+            minimal_recommended_strategy:
+                "mode=multidisorder split_pos=1,sniext+1,midsld split_delay_ms=1".into(),
+            recommended_strategy_name: "Pure Multi-Disorder 1+SNIExt+MidSLD".into(),
+            recommendation_reason: "Для устойчивой работы как TLS 1.2, так и TLS 1.3 клиентов требуется сегментация ClientHello с обратным порядком.".into(),
+        };
+    }
+
+    if input.control_ok && (tls13_filtered || tls12_filtered) {
+        if input.main_verdict == "rst" {
+            traits.push("active_tcp_rst".into());
+            return FilterDiagnosisReport {
+                transport_class: "sni".into(),
+                filter_class: "sni".into(),
+                class_label: "Активный сброс TCP RST по полю SNI".into(),
+                summary: "Контрольный SNI к тому же узлу отвечает, а целевой SNI вызывает немедленный TCP RST в TLS 1.2 и TLS 1.3.".into(),
+                traits,
+                probes: probes_snapshot,
+                minimal_recommended_strategy:
+                    "mode=fake_disorder split_pos=midsld fooling=autottl repeats=2".into(),
+                recommended_strategy_name: "Fake + Disorder @ MidSLD (AutoTTL)".into(),
+                recommendation_reason: "На транзитный узел с активным RST рекомендуется fake_disorder с AutoTTL и обратным порядком сегментов.".into(),
+            };
+        }
+        if input.main_exit_code == 28 && input.main_handshake_ms > 0 {
+            traits.push("post_sni_stall".into());
+            return FilterDiagnosisReport {
+                transport_class: "freeze".into(),
+                filter_class: "freeze".into(),
+                class_label: "Остановка ответа ServerHello по SNI".into(),
+                summary: "TCP-соединение устанавливается и контрольный SNI проходит, но ответ на целевой ClientHello не приходит (таймаут ожидания).".into(),
+                traits,
+                probes: probes_snapshot,
+                minimal_recommended_strategy:
+                    "mode=multidisorder split_pos=1,sniext+1,midsld split_delay_ms=1".into(),
+                recommended_strategy_name: "Pure Multi-Disorder 1+SNIExt+MidSLD".into(),
+                recommendation_reason: "Оптимальная базовая стратегия — многоточечная сегментация с обратным порядком по границе SNI.".into(),
+            };
+        }
+        traits.push("sni_filtered_both_tls".into());
+        return FilterDiagnosisReport {
+            transport_class: "sni".into(),
+            filter_class: "sni".into(),
+            class_label: "Фильтрация по SNI для TLS 1.2 и TLS 1.3".into(),
+            summary: "Контрольный SNI открывается штатно, тогда как целевой SNI не проходит ни по TLS 1.2, ни по TLS 1.3.".into(),
+            traits,
+            probes: probes_snapshot,
+            minimal_recommended_strategy:
+                "mode=multidisorder split_pos=1,sniext+1,midsld split_delay_ms=1".into(),
+            recommended_strategy_name: "Pure Multi-Disorder 1+SNIExt+MidSLD".into(),
+            recommendation_reason: "Рекомендуется многоточечная сегментация ClientHello без риска ложных пакетов; при сохранении обрывов бенчмарк подберёт L2-комбинацию.".into(),
+        };
+    }
+
+    let main_ok = matches!(
+        input.main_verdict,
+        "ok" | "verified_32k" | "verified_256k" | "none"
+    );
+    if !main_ok {
+        traits.push("http_path_interference".into());
+        return FilterDiagnosisReport {
+            transport_class: "freeze".into(),
+            filter_class: "freeze".into(),
+            class_label: "Прерывание после TLS-рукопожатия".into(),
+            summary: "Базовое TLS-рукопожатие проходит, однако HTTP-запрос обрывается или отклоняется на маршруте.".into(),
+            traits,
+            probes: probes_snapshot,
+            minimal_recommended_strategy:
+                "mode=fake_split split_pos=midsld fooling=autottl auto_tune=true".into(),
+            recommended_strategy_name: "Fake + Split @ MidSLD (AutoTTL)".into(),
+            recommendation_reason: "Рекомендуется fake_split с AutoTTL для устойчивой доставки стартовых сегментов и данных.".into(),
+        };
+    }
+
+    traits.push("direct_clean".into());
+    let summary = if input.tls12_unsupported {
+        "Прямое соединение TLS 1.3 и HTTP проходит без ограничений (сам сервер не поддерживает TLS 1.2).".to_string()
+    } else if input.tls13_unsupported {
+        "Прямое соединение TLS 1.2 и HTTP проходит без ограничений (сам сервер не поддерживает TLS 1.3).".to_string()
+    } else if !input.control_ok {
+        "Целевой домен отвечает напрямую без ограничений по TLS 1.2 и TLS 1.3 (контрольный SNI не ответил на данном адресе).".to_string()
+    } else {
+        "Контрольный SNI, TLS 1.2, TLS 1.3 и повторная проба завершаются без сбоев и замедления."
+            .to_string()
+    };
+    FilterDiagnosisReport {
+        transport_class: "pass".into(),
+        filter_class: "pass".into(),
+        class_label: "Прямое соединение без ограничений".into(),
+        summary,
+        traits,
+        probes: probes_snapshot,
+        minimal_recommended_strategy: "none".into(),
+        recommended_strategy_name: String::new(),
+        recommendation_reason: "Вмешательство промежуточных сетевых узлов не зафиксировано; десинхронизация не требуется.".into(),
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+fn classify_filter_diagnosis(
+    control_ok: bool,
+    tls13_ok: bool,
+    tls12_ok: bool,
+    repeat_ok: bool,
+    main_verdict: &str,
+    main_handshake_ms: u32,
+    main_exit_code: i32,
+    probes_snapshot: Value,
+) -> FilterDiagnosisReport {
+    classify_filter_diagnosis_detailed(
+        &FilterDiagnosisInput {
+            control_ok,
+            tls13_ok,
+            tls12_ok,
+            tls13_unsupported: false,
+            tls12_unsupported: false,
+            repeat_ok,
+            main_verdict,
+            main_handshake_ms,
+            main_exit_code,
+        },
+        probes_snapshot,
+    )
+}
+
+fn reconcile_detection_with_filter_diagnosis(
+    dtype: &'static str,
+    conf: u8,
+    details: String,
+    diag: &FilterDiagnosisReport,
+) -> (&'static str, u8, String) {
+    match diag.transport_class.as_str() {
+        "sandbox_error" => ("sandbox_error", 95, diag.summary.clone()),
+        "dns" => ("dns_block", 90, diag.summary.clone()),
+        "ipdrop" => ("ip_block", 88, diag.summary.clone()),
+        "pass" => {
+            if matches!(dtype, "ip_block" | "dns_block" | "sandbox_error") {
+                ("none", 88, diag.summary.clone())
+            } else {
+                (dtype, conf, details)
+            }
+        }
+        _ => {
+            if matches!(dtype, "none" | "ip_block" | "dns_block" | "sandbox_error") {
+                let next_type = if diag.traits.iter().any(|t| t == "active_tcp_rst") {
+                    "rst"
+                } else {
+                    "throttle"
+                };
+                (next_type, 86, diag.summary.clone())
+            } else {
+                (dtype, conf, details)
+            }
+        }
+    }
+}
+
+fn strategy_family(args: &str) -> (&'static str, bool, u16, u32) {
+    let mut mode = String::new();
+    let mut has_fake = false;
+    let mut seqovl = 0u16;
+    let mut wsize = 0u32;
+    for tok in args.split_whitespace() {
+        if let Some((k, v)) = tok.split_once('=') {
+            let kl = k.trim().to_ascii_lowercase();
+            let vl = v.trim().to_ascii_lowercase();
+            match kl.as_str() {
+                "preset" => {
+                    mode = vl;
+                }
+                "mode" => {
+                    mode = vl;
+                }
+                "seqovl" => {
+                    seqovl = vl.parse::<u16>().unwrap_or(0);
+                }
+                "wsize" | "wssize" => {
+                    wsize = vl
+                        .split(':')
+                        .next()
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .unwrap_or(0);
+                }
+                "fooling" | "fake_sni" | "fake_ttl" if vl != "none" && !vl.is_empty() => {
+                    has_fake = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    let uses_fake = has_fake
+        || matches!(
+            mode.as_str(),
+            "fake" | "fake_split" | "fake_disorder" | "hostfakesplit"
+        );
+    (
+        match mode.as_str() {
+            "tlsrec" | "split" | "multisplit" | "multi_split" => "direct_split",
+            "disorder" | "multidisorder" | "multi_disorder" => "disorder",
+            "fake" | "fake_split" | "fake_disorder" | "hostfakesplit" => "fake_combo",
+            "oob" => "oob",
+            _ => "auto",
+        },
+        uses_fake,
+        seqovl,
+        wsize,
+    )
+}
+
+fn refine_filter_diagnosis_from_results(base: &Value, results: &[Value]) -> Value {
+    let Ok(mut report) = serde_json::from_value::<FilterDiagnosisReport>(base.clone()) else {
+        return base.clone();
+    };
+    let working: Vec<&Value> = results
+        .iter()
+        .filter(|r| r.get("success").and_then(Value::as_bool) == Some(true))
+        .collect();
+    if working.is_empty() {
+        return base.clone();
+    }
+
+    fn is_tls_both(r: &Value) -> bool {
+        r.get("tls_support").and_then(Value::as_str) == Some("tls12+13")
+            || (r.get("tls13_ok").and_then(Value::as_bool) == Some(true)
+                && r.get("tls12_ok").and_then(Value::as_bool) == Some(true))
+    }
+
+    fn pick_better<'a>(slot: &mut Option<&'a Value>, cand: &'a Value) {
+        let replace = match *slot {
+            None => true,
+            Some(prev) => {
+                let c_both = is_tls_both(cand);
+                let p_both = is_tls_both(prev);
+                let c_score = cand.get("score").and_then(Value::as_i64).unwrap_or(0);
+                let p_score = prev.get("score").and_then(Value::as_i64).unwrap_or(0);
+                (c_both, c_score) > (p_both, p_score)
+            }
+        };
+        if replace {
+            *slot = Some(cand);
+        }
+    }
+
+    let mut split_best: Option<&Value> = None;
+    let mut disorder_best: Option<&Value> = None;
+    let mut seqovl_best: Option<&Value> = None;
+    let mut fake_best: Option<&Value> = None;
+    let mut window_best: Option<&Value> = None;
+    let mut any_best: Option<&Value> = None;
+
+    for item in &working {
+        let args = item.get("args").and_then(Value::as_str).unwrap_or("");
+        let (fam, uses_fake, seqovl, wsize) = strategy_family(args);
+        pick_better(&mut any_best, item);
+        if fam == "direct_split" && !uses_fake && seqovl == 0 {
+            pick_better(&mut split_best, item);
+        } else if fam == "disorder" && !uses_fake && seqovl == 0 && wsize == 0 {
+            pick_better(&mut disorder_best, item);
+        } else if seqovl > 0 && !uses_fake {
+            pick_better(&mut seqovl_best, item);
+        } else if wsize == 1 {
+            pick_better(&mut window_best, item);
+        } else if uses_fake || fam == "fake_combo" {
+            pick_better(&mut fake_best, item);
+        }
+    }
+
+    if report.transport_class == "pass" && split_best.is_none() && working.is_empty() {
+        return base.clone();
+    }
+
+    let (emp_class, emp_trait, chosen, reason) = if let Some(s) = split_best {
+        (
+            "L0-",
+            "filter_class_l0_minus",
+            Some(s),
+            "Подтверждено бенчмарком: проходит минимальная сегментация без ложных пакетов (класс L0-).",
+        )
+    } else if let Some(s) = disorder_best {
+        (
+            "L0",
+            "filter_class_l0",
+            Some(s),
+            "Подтверждено бенчмарком: прямой разрез не проходит, работает обратный порядок сегментов без ложных пакетов (класс L0).",
+        )
+    } else if let Some(s) = seqovl_best {
+        (
+            "L0-seqovl",
+            "filter_class_l0_seqovl",
+            Some(s),
+            "Подтверждено бенчмарком: работает сегментация с перекрытием последовательности seqovl без ложных TTL-пакетов (класс L0-seqovl).",
+        )
+    } else if let Some(s) = fake_best {
+        (
+            "L2",
+            "filter_class_l2",
+            Some(s),
+            "Подтверждено бенчмарком: чистая сегментация не проходит, требуется комбинированная десинхронизация с ложными сегментами (класс L2).",
+        )
+    } else if let Some(s) = window_best {
+        (
+            "window",
+            "filter_class_window",
+            Some(s),
+            "Подтверждено бенчмарком: помогает жёсткое ограничение TCP-окна wsize=1 / wscale=6 (класс window).",
+        )
+    } else {
+        (
+            report.filter_class.as_str(),
+            "",
+            any_best,
+            "Подтверждено бенчмарком: подобрана лучшая рабочая стратегия по итогам многократной проверки.",
+        )
+    };
+
+    if report.transport_class != "pass" && !emp_class.is_empty() {
+        report.filter_class = emp_class.to_string();
+    }
+    if !emp_trait.is_empty() && !report.traits.iter().any(|t| t == emp_trait) {
+        report.traits.push(emp_trait.to_string());
+    }
+    if let Some(best_item) = chosen
+        && report.transport_class != "pass"
+        && let Some(best_args) = best_item.get("args").and_then(Value::as_str)
+    {
+        report.minimal_recommended_strategy = best_args.to_string();
+        report.recommended_strategy_name = best_item
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        report.recommendation_reason = reason.to_string();
+    }
+
+    serde_json::to_value(report).unwrap_or_else(|_| base.clone())
 }
 
 async fn detect_wan_filtering_with_cache(
@@ -2859,6 +4105,7 @@ async fn detect_wan_filtering_with_cache(
             target_name: "www.youtube.com".to_string(),
             probe_kind: "tls_http".to_string(),
             allow_api_status: false,
+            optional: false,
         }]
     } else {
         endpoints.to_vec()
@@ -2868,9 +4115,202 @@ async fn detect_wan_filtering_with_cache(
         "tag": "fuzzer-out",
         "routing_mark": SANDBOX_ROUTING_MARK
     });
-    let probes =
-        probe_outbound_in_sandbox(bin_path, direct_outbound, &probe_list, dns_cache, true).await;
+
+    let sb_res = start_fuzzer_sandbox(bin_path, direct_outbound).await;
+    let Ok(sb) = sb_res else {
+        let (verdict, err_msg) = sb_res.err().unwrap_or(("spawn_error", String::new()));
+        let probes = build_sandbox_failure_metrics(&probe_list, verdict, &err_msg);
+        let (url, dtype, conf, details) = classify_wan_probe_list(&probe_list, &probes);
+        let diag = classify_filter_diagnosis_detailed(
+            &FilterDiagnosisInput {
+                control_ok: false,
+                tls13_ok: false,
+                tls12_ok: false,
+                tls13_unsupported: false,
+                tls12_unsupported: false,
+                repeat_ok: false,
+                main_verdict: verdict,
+                main_handshake_ms: 0,
+                main_exit_code: 1,
+            },
+            json!({
+                "host": probe_list.first().map(|e| e.target_name.as_str()).unwrap_or(""),
+                "phase0_ok": false,
+                "tls13_ok": false,
+                "tls12_ok": false,
+                "repeat_ok": false,
+                "sandbox_error": err_msg,
+            }),
+        );
+        return json!({
+            "success": true,
+            "target": target,
+            "url": url,
+            "type": dtype,
+            "dpi_type": dtype,
+            "confidence": conf,
+            "details": details,
+            "description": details,
+            "filter_diagnosis": diag,
+            "recommended_engines": ["desync"],
+            "recommended_modes": ["presets", "deep"]
+        });
+    };
+
+    let probes = probe_endpoints_with_port(sb.port, &probe_list, dns_cache, true).await;
     let (url, dtype, conf, details) = classify_wan_probe_list(&probe_list, &probes);
+
+    // Choose an HTTPS/TCP endpoint for TLS 1.2 + TLS 1.3 + Control-SNI analysis (never QUIC/UDP)
+    let primary_ep = probes
+        .iter()
+        .find(|m| !m.success && m.url.starts_with("https://"))
+        .or_else(|| probes.iter().find(|m| m.url.starts_with("https://")))
+        .map(|m| m.url.as_str())
+        .or_else(|| {
+            probe_list
+                .iter()
+                .find(|e| e.url.starts_with("https://"))
+                .map(|e| e.url.as_str())
+        })
+        .unwrap_or("https://www.youtube.com");
+    let (primary_host, primary_port) =
+        extract_host_port(primary_ep).unwrap_or_else(|| ("www.youtube.com".to_string(), 443));
+    let primary_ip = dns_cache
+        .get(&(primary_host.clone(), primary_port))
+        .copied();
+
+    let control_sni = if primary_host.ends_with(".ru") {
+        "ya.ru"
+    } else {
+        "www.gosuslugi.ru"
+    };
+    let (ctrl_probe, tls13_probe, tls12_probe) = tokio::join!(
+        probe_tls_via_socks(
+            sb.port,
+            &primary_host,
+            primary_ip,
+            primary_port,
+            control_sni,
+            TlsProbeVersion::Any,
+            true,
+            2800,
+        ),
+        probe_tls_via_socks(
+            sb.port,
+            &primary_host,
+            primary_ip,
+            primary_port,
+            &primary_host,
+            TlsProbeVersion::Tls13,
+            false,
+            2800,
+        ),
+        probe_tls_via_socks(
+            sb.port,
+            &primary_host,
+            primary_ip,
+            primary_port,
+            &primary_host,
+            TlsProbeVersion::Tls12,
+            false,
+            2800,
+        ),
+    );
+
+    let main_m = probes
+        .iter()
+        .find(|m| m.url == primary_ep)
+        .or_else(|| probes.iter().find(|m| !m.optional))
+        .or_else(|| probes.first());
+
+    let control_ok = ctrl_probe.ok;
+    let tls13_ok = tls13_probe.ok;
+    let tls12_ok = tls12_probe.ok;
+
+    let repeat_probe = if tls13_ok || tls12_ok {
+        let repeat_ver = if tls13_ok {
+            TlsProbeVersion::Tls13
+        } else {
+            TlsProbeVersion::Tls12
+        };
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        Some(
+            probe_tls_via_socks(
+                sb.port,
+                &primary_host,
+                primary_ip,
+                primary_port,
+                &primary_host,
+                repeat_ver,
+                false,
+                2800,
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+    sb.shutdown().await;
+
+    let repeat_ok = repeat_probe.as_ref().is_some_and(|p| p.ok);
+    let main_verdict = main_m.map_or("none", |m| m.dpi_verdict);
+    let main_hs = main_m.map_or(0, |m| m.handshake_ms);
+    let main_exit = main_m.map_or(0, |m| m.exit_code);
+
+    let ggc_pairs: Vec<(&str, IpAddr)> = dns_cache
+        .iter()
+        .filter(|((h, _), _)| is_googlevideo_host(h))
+        .map(|((h, _), &ip)| (h.as_str(), ip))
+        .collect();
+    let ggc_clusters = discover_live_video_nodes(&ggc_pairs);
+
+    let probes_snapshot = json!({
+        "host": primary_host,
+        "resolved_ip": primary_ip.map(|ip| ip.to_string()),
+        "control_sni": control_sni,
+        "phase0_ok": control_ok,
+        "phase0_ms": ctrl_probe.tls_ms.max(ctrl_probe.tcp_ms),
+        "tls13_ok": tls13_ok,
+        "tls13_ms": tls13_probe.tls_ms.max(tls13_probe.tcp_ms),
+        "tls12_ok": tls12_ok,
+        "tls12_ms": tls12_probe.tls_ms.max(tls12_probe.tcp_ms),
+        "tls13_server_unsupported": tls13_probe.server_unsupported,
+        "tls12_server_unsupported": tls12_probe.server_unsupported,
+        "repeat_ok": repeat_ok,
+        "control_probe": ctrl_probe,
+        "target_tls13": tls13_probe,
+        "target_tls12": tls12_probe,
+        "target_repeat": repeat_probe,
+        "ggc_clusters": ggc_clusters,
+    });
+    let diag = classify_filter_diagnosis_detailed(
+        &FilterDiagnosisInput {
+            control_ok,
+            tls13_ok,
+            tls12_ok,
+            tls13_unsupported: tls13_probe.server_unsupported,
+            tls12_unsupported: tls12_probe.server_unsupported,
+            repeat_ok,
+            main_verdict,
+            main_handshake_ms: main_hs,
+            main_exit_code: main_exit,
+        },
+        probes_snapshot,
+    );
+
+    // Keep top-level banner strictly consistent with filter_diagnosis
+    let (dtype, conf, details) =
+        reconcile_detection_with_filter_diagnosis(dtype, conf, details, &diag);
+
+    eprintln!(
+        "[fuzzer] filter_diagnosis target={} host={} class={} filter_class={} minimal={} summary={}",
+        target,
+        primary_host,
+        diag.transport_class,
+        diag.filter_class,
+        diag.minimal_recommended_strategy,
+        diag.summary
+    );
 
     json!({
         "success": true,
@@ -2881,6 +4321,7 @@ async fn detect_wan_filtering_with_cache(
         "confidence": conf,
         "details": details,
         "description": details,
+        "filter_diagnosis": diag,
         "recommended_engines": ["desync"],
         "recommended_modes": ["presets", "deep"]
     })
@@ -2915,11 +4356,30 @@ fn score_strategy_metrics(
             "Нет данных проверки".into(),
         );
     }
-    let passed = sub.iter().filter(|m| m.success).count();
-    let all_ok = passed == total_endpoints && passed > 0;
+    let has_required = sub.iter().any(|m| !m.optional);
+    let passed_eval = if has_required {
+        sub.iter().filter(|m| !m.optional && m.success).count()
+    } else {
+        sub.iter().filter(|m| m.success).count()
+    };
+    let required_target = if has_required {
+        let req_count = sub.iter().filter(|m| !m.optional).count();
+        if total_endpoints >= req_count && total_endpoints == sub.len() {
+            req_count
+        } else {
+            total_endpoints.max(req_count)
+        }
+    } else {
+        total_endpoints
+    };
+    let all_ok = passed_eval >= required_target && passed_eval > 0;
     let first = &sub[0];
     if !all_ok {
-        let failed = sub.iter().find(|m| !m.success).unwrap_or(first);
+        let failed = sub
+            .iter()
+            .find(|m| !m.success && !m.optional)
+            .or_else(|| sub.iter().find(|m| !m.success))
+            .unwrap_or(first);
         return (
             false,
             failed.http_code,
@@ -2934,20 +4394,28 @@ fn score_strategy_metrics(
         );
     }
 
-    let avg_hs = (sub.iter().map(|m| m.handshake_ms as u64).sum::<u64>() / passed as u64) as u32;
-    let avg_ttfb = (sub.iter().map(|m| m.ttfb_ms as u64).sum::<u64>() / passed as u64) as u32;
-    let avg_spd = (sub.iter().map(|m| m.speed_kbps as u64).sum::<u64>() / passed as u64) as u32;
-    let total_bytes = sub.iter().map(|m| m.data_bytes).sum::<u64>();
-    let verified_256k = sub
+    let ok_items: Vec<&SingleProbeMetrics> = sub.iter().filter(|m| m.success).collect();
+    let passed = ok_items.len().max(1);
+    let avg_hs =
+        (ok_items.iter().map(|m| m.handshake_ms as u64).sum::<u64>() / passed as u64) as u32;
+    let avg_ttfb = (ok_items.iter().map(|m| m.ttfb_ms as u64).sum::<u64>() / passed as u64) as u32;
+    let avg_spd =
+        (ok_items.iter().map(|m| m.speed_kbps as u64).sum::<u64>() / passed as u64) as u32;
+    let total_bytes = ok_items.iter().map(|m| m.data_bytes).sum::<u64>();
+    let has_streaming_ep = sub.iter().any(|m| is_streaming_url(&m.url));
+    let streaming_verified_256k = ok_items
+        .iter()
+        .any(|m| is_streaming_url(&m.url) && m.data_verified && m.data_bytes >= 196_608);
+    let verified_256k = ok_items
         .iter()
         .any(|m| m.data_verified && m.data_bytes >= 196_608);
-    let verified_32k = sub.iter().any(|m| m.data_verified);
-    let has_body_data = sub.iter().any(|m| m.data_bytes >= 1024);
+    let verified_32k = ok_items.iter().any(|m| m.data_verified);
+    let has_body_data = ok_items.iter().any(|m| m.data_bytes >= 1024);
 
     // Engineering composite score: rewards fast TTFB, verified payload depth, and throughput
     let latency_pts = 500i64 - (avg_ttfb as i64 / 3).min(380);
     let speed_pts = (avg_spd as i64 / 20).min(350);
-    let stream_bonus = if verified_256k {
+    let stream_bonus = if verified_256k && (!has_streaming_ep || streaming_verified_256k) {
         260
     } else if verified_32k {
         150
@@ -2957,7 +4425,19 @@ fn score_strategy_metrics(
         0
     };
     let suite_bonus = (passed as i64 - 1) * 60;
-    let total_score = (latency_pts + speed_pts + stream_bonus + suite_bonus).max(50) as i32;
+    let optional_bonus: i64 = ok_items
+        .iter()
+        .filter(|m| m.optional)
+        .map(|m| {
+            if m.url.starts_with("quic://") {
+                160
+            } else {
+                80
+            }
+        })
+        .sum();
+    let total_score =
+        (latency_pts + speed_pts + stream_bonus + suite_bonus + optional_bonus).max(50) as i32;
     let verdict = if verified_256k {
         "verified_256k"
     } else if verified_32k {
@@ -2978,6 +4458,24 @@ fn score_strategy_metrics(
         total_score,
         String::new(),
     )
+}
+
+fn adjust_strategy_score_for_suite(base_score: i32, args: &str, sub: &[SingleProbeMetrics]) -> i32 {
+    let has_streaming = sub.iter().any(|m| is_streaming_url(&m.url));
+    let streaming_verified = sub
+        .iter()
+        .any(|m| is_streaming_url(&m.url) && m.success && m.data_verified);
+    let uses_oob = args.split_whitespace().any(|tok| {
+        matches!(
+            tok.trim().to_ascii_lowercase().as_str(),
+            "mode=oob" | "mode=disoob" | "preset=oob" | "preset=disoob"
+        )
+    });
+    if has_streaming && !streaming_verified && uses_oob {
+        base_score.saturating_sub(180).max(50)
+    } else {
+        base_score
+    }
 }
 
 fn rank_and_badge_results(results: &mut [Value]) -> Option<Value> {
@@ -3404,6 +4902,7 @@ pub async fn start_benchmark(
         }
         let dpi_det =
             detect_wan_filtering_with_cache(&bin_path, &target_owned, &endpoints, &dns_cache).await;
+        let mut filter_diag = dpi_det.get("filter_diagnosis").cloned().unwrap_or(Value::Null);
 
         let mut results: Vec<Value> = Vec::with_capacity(total);
         let mut best: Option<Value> = None;
@@ -3444,6 +4943,7 @@ pub async fn start_benchmark(
                 "progress_pct": pct,
                 "best_strategy": best,
                 "dpi_detection": dpi_det,
+                "filter_diagnosis": filter_diag,
                 "results": results
             });
             save_state_if_gen(run_gen, &in_progress);
@@ -3487,6 +4987,11 @@ pub async fn start_benchmark(
                 })
                 .collect();
 
+            let adjusted_score = if ok {
+                adjust_strategy_score_for_suite(score, &strat.args, &sub)
+            } else {
+                0
+            };
             results.push(json!({
                 "id": strat.id,
                 "index": idx + 1,
@@ -3504,7 +5009,7 @@ pub async fn start_benchmark(
                 "data_bytes": data_bytes,
                 "data_verified": data_verified,
                 "dpi_verdict": verdict,
-                "score": if ok { score } else { 0 },
+                "score": adjusted_score,
                 "error": err_msg,
                 "passed_endpoints": passed_endpoints,
                 "total_endpoints": endpoints.len(),
@@ -3515,7 +5020,7 @@ pub async fn start_benchmark(
             best = rank_and_badge_results(&mut results);
         }
 
-        // Stage 2: Stability verification on top 3 working candidates
+        // Stage 2: Stability & TLS 1.2 + TLS 1.3 verification on top 3 working candidates
         let top_ids: Vec<(String, String)> = results
             .iter()
             .filter(|r| r.get("success").and_then(Value::as_bool) == Some(true))
@@ -3527,6 +5032,26 @@ pub async fn start_benchmark(
                 ))
             })
             .collect();
+
+        let primary_ep_idx = endpoints
+            .iter()
+            .position(|e| e.url.starts_with("https://"))
+            .unwrap_or(0);
+        let primary_slice = &endpoints[primary_ep_idx..=primary_ep_idx];
+        let tls_verify_target = primary_slice
+            .first()
+            .filter(|e| e.url.starts_with("https://"))
+            .and_then(|e| extract_host_port(&e.url));
+        let tls12_server_unsupported = filter_diag
+            .get("probes")
+            .and_then(|p| p.get("tls12_server_unsupported"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let tls13_server_unsupported = filter_diag
+            .get("probes")
+            .and_then(|p| p.get("tls13_server_unsupported"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
 
         if !top_ids.is_empty() && !is_run_aborted(run_gen, &run_abort) {
             for (v_idx, (sid, sargs)) in top_ids.iter().enumerate() {
@@ -3558,11 +5083,11 @@ pub async fn start_benchmark(
                     "progress_pct": v_pct.min(98),
                     "best_strategy": best,
                     "dpi_detection": dpi_det,
+                    "filter_diagnosis": filter_diag,
                     "results": results
                 });
                 save_state_if_gen(run_gen, &verifying_state);
 
-                let primary_slice = &endpoints[..1];
                 let mut ok_runs = 1u32; // Stage 1 already succeeded
                 let mut ttfbs = Vec::with_capacity(3);
                 if let Some(orig) = results
@@ -3573,26 +5098,70 @@ pub async fn start_benchmark(
                     ttfbs.push(t as u32);
                 }
 
-                for _ in 0..2 {
-                    if is_run_aborted(run_gen, &run_abort) {
-                        break;
+                let mut tls13_ok = false;
+                let mut tls12_ok = false;
+                let mut tls13_ms = 0u32;
+                let mut tls12_ms = 0u32;
+
+                let outb = parse_desync_args_to_outbound(sargs, "fuzzer-out", true);
+                if let Ok(sb) = start_fuzzer_sandbox(&bin_path, outb).await {
+                    for _ in 0..2 {
+                        if is_run_aborted(run_gen, &run_abort) {
+                            break;
+                        }
+                        let m =
+                            probe_endpoints_with_port(sb.port, primary_slice, &dns_cache, false)
+                                .await;
+                        if let Some(first_m) = m.first()
+                            && first_m.success
+                        {
+                            ok_runs += 1;
+                            ttfbs.push(first_m.ttfb_ms);
+                        }
                     }
-                    let outb = parse_desync_args_to_outbound(sargs, "fuzzer-out", true);
-                    let m = probe_outbound_in_sandbox(
-                        &bin_path,
-                        outb,
-                        primary_slice,
-                        &dns_cache,
-                        false,
-                    )
-                    .await;
-                    if let Some(first_m) = m.first()
-                        && first_m.success
+
+                    if !is_run_aborted(run_gen, &run_abort)
+                        && let Some((ref host, dst_port)) = tls_verify_target
                     {
-                        ok_runs += 1;
-                        ttfbs.push(first_m.ttfb_ms);
+                        let resolved_ip = dns_cache.get(&(host.clone(), dst_port)).copied();
+                        let (p13, p12) = tokio::join!(
+                            probe_tls_via_socks(
+                                sb.port,
+                                host,
+                                resolved_ip,
+                                dst_port,
+                                host,
+                                TlsProbeVersion::Tls13,
+                                false,
+                                2800,
+                            ),
+                            probe_tls_via_socks(
+                                sb.port,
+                                host,
+                                resolved_ip,
+                                dst_port,
+                                host,
+                                TlsProbeVersion::Tls12,
+                                false,
+                                2800,
+                            ),
+                        );
+                        tls13_ok = p13.ok;
+                        tls12_ok = p12.ok;
+                        tls13_ms = p13.tls_ms.max(p13.tcp_ms);
+                        tls12_ms = p12.tls_ms.max(p12.tcp_ms);
                     }
+                    sb.shutdown().await;
                 }
+
+                let tls_support = match (tls13_ok, tls12_ok) {
+                    (true, true) => "tls12+13",
+                    (true, false) if tls12_server_unsupported => "tls13_only_srv",
+                    (true, false) => "tls13_only",
+                    (false, true) if tls13_server_unsupported => "tls12_only_srv",
+                    (false, true) => "tls12_only",
+                    (false, false) => "none",
+                };
 
                 let stability_pct = ((ok_runs * 100) / 3).min(100);
                 let jitter_ms = if ttfbs.len() >= 2 {
@@ -3616,21 +5185,40 @@ pub async fn start_benchmark(
                     && let Some(obj) = entry.as_object_mut()
                 {
                     let base_score = obj.get("score").and_then(Value::as_i64).unwrap_or(100);
-                    let bonus = if stability_pct == 100 {
+                    let stab_bonus = if stability_pct == 100 {
                         80
                     } else if stability_pct >= 66 {
                         20
                     } else {
                         -80
                     };
+                    let tls_bonus = match tls_support {
+                        "tls12+13" | "tls13_only_srv" | "tls12_only_srv" => 40,
+                        "tls13_only" => -25,
+                        _ => 0,
+                    };
                     obj.insert("verified".into(), json!(true));
                     obj.insert("stability_pct".into(), json!(stability_pct));
                     obj.insert("jitter_ms".into(), json!(jitter_ms));
                     obj.insert("confidence".into(), json!(confidence));
-                    obj.insert("score".into(), json!((base_score + bonus).max(10)));
+                    if tls_verify_target.is_some() {
+                        obj.insert("tls13_ok".into(), json!(tls13_ok));
+                        obj.insert("tls12_ok".into(), json!(tls12_ok));
+                        obj.insert("tls13_ms".into(), json!(tls13_ms));
+                        obj.insert("tls12_ms".into(), json!(tls12_ms));
+                        obj.insert("tls_support".into(), json!(tls_support));
+                    }
+                    obj.insert(
+                        "score".into(),
+                        json!((base_score + stab_bonus + tls_bonus).max(10)),
+                    );
                 }
                 best = rank_and_badge_results(&mut results);
             }
+        }
+
+        if !filter_diag.is_null() {
+            filter_diag = refine_filter_diagnosis_from_results(&filter_diag, &results);
         }
 
         let aborted = is_run_aborted(run_gen, &run_abort);
@@ -3662,6 +5250,7 @@ pub async fn start_benchmark(
             "progress_pct": if aborted { 99 } else { 100 },
             "best_strategy": best,
             "dpi_detection": dpi_det,
+            "filter_diagnosis": filter_diag,
             "error": if aborted { Value::String("Остановлено пользователем".into()) } else { Value::Null },
             "results": results
         });
@@ -3677,6 +5266,7 @@ pub async fn start_benchmark(
             "mode": mode_owned,
             "total_tested": results.len(),
             "working_count": working_count,
+            "filter_diagnosis": filter_diag,
             "best_strategy": best
         }));
     })
@@ -3916,12 +5506,14 @@ mod tests {
             target_name: "GoogleVideo Stream CDN".to_string(),
             probe_kind: "streaming".to_string(),
             allow_api_status: true,
+            optional: false,
         };
         let ep_web = ProbeEndpoint {
             url: "https://www.youtube.com".to_string(),
             target_name: "www.youtube.com".to_string(),
             probe_kind: "tls_http".to_string(),
             allow_api_status: false,
+            optional: false,
         };
 
         assert_eq!(curl_timeouts_for_endpoint(&ep_stream, 4), (3, 6));
@@ -3954,12 +5546,14 @@ mod tests {
             target_name: "GoogleVideo Stream CDN".to_string(),
             probe_kind: "streaming".to_string(),
             allow_api_status: true,
+            optional: false,
         };
         let ep_web = ProbeEndpoint {
             url: "https://www.youtube.com".to_string(),
             target_name: "www.youtube.com".to_string(),
             probe_kind: "tls_http".to_string(),
             allow_api_status: false,
+            optional: false,
         };
 
         // 16 KiB stall keeps throttled_16k
@@ -4015,6 +5609,7 @@ mod tests {
             target_name: "GoogleVideo Stream CDN".to_string(),
             probe_kind: "streaming".to_string(),
             allow_api_status: true,
+            optional: false,
         };
 
         let m_404 = classify_curl_output(&ep_stream, 0, "404|0.02|0.06|0.07|0.07|0|0");
@@ -4410,5 +6005,760 @@ nameserver 213.180.193.3
             "relative/secrets.json"
         )));
         assert!(load_fuzzer_custom_file_text("/etc/passwd").is_none());
+    }
+
+    #[test]
+    fn parse_desync_args_wssize_and_seq_ack_deltas() {
+        let out = parse_desync_args_to_outbound(
+            "mode=fake_split wssize=1:6 badseq_increment=-10000 badack_increment=-66000",
+            "desync-test",
+            false,
+        );
+        assert_eq!(out["mode"], json!("fake_split"));
+        assert_eq!(out["wsize"], json!(1));
+        assert_eq!(out["wscale"], json!(6));
+        assert_eq!(out["badseq_increment"], json!(-10000));
+        assert_eq!(out["badack_increment"], json!(-66000));
+    }
+
+    #[test]
+    fn filter_diagnosis_classifies_all_five_modes_and_recommends_minimal_strategy() {
+        let pass = classify_filter_diagnosis(true, true, true, true, "ok", 45, 0, json!({}));
+        assert_eq!(pass.transport_class, "pass");
+        assert_eq!(pass.filter_class, "pass");
+        assert_eq!(pass.minimal_recommended_strategy, "none");
+
+        let ipdrop =
+            classify_filter_diagnosis(false, false, false, false, "drop", 0, 28, json!({}));
+        assert_eq!(ipdrop.transport_class, "ipdrop");
+        assert_eq!(ipdrop.minimal_recommended_strategy, "none");
+
+        let sni_tls13 =
+            classify_filter_diagnosis(true, false, true, false, "drop", 0, 28, json!({}));
+        assert_eq!(sni_tls13.transport_class, "sni");
+        assert_eq!(
+            sni_tls13.minimal_recommended_strategy,
+            "mode=tlsrec split_pos=sni tlsrec_first=true"
+        );
+
+        let sni_rst =
+            classify_filter_diagnosis(true, false, false, false, "rst", 25, 35, json!({}));
+        assert_eq!(sni_rst.transport_class, "sni");
+        assert_eq!(
+            sni_rst.minimal_recommended_strategy,
+            "mode=fake_disorder split_pos=midsld fooling=autottl repeats=2"
+        );
+
+        let freeze =
+            classify_filter_diagnosis(true, true, true, true, "throttled_16k", 40, 28, json!({}));
+        assert_eq!(freeze.transport_class, "freeze");
+        assert_eq!(
+            freeze.minimal_recommended_strategy,
+            "mode=fake_disorder split_pos=midsld fooling=autottl wsize=1 wscale=6 auto_tune=true"
+        );
+
+        let adaptive = classify_filter_diagnosis(true, true, true, false, "ok", 50, 0, json!({}));
+        assert_eq!(adaptive.transport_class, "adaptive");
+        assert_eq!(
+            adaptive.minimal_recommended_strategy,
+            "preset=auto mode=fake_split split_pos=midsld fooling=autottl auto_tune=true"
+        );
+    }
+
+    #[test]
+    fn filter_diagnosis_never_falls_through_to_pass_on_tls12_or_errors() {
+        let tls12_only = classify_filter_diagnosis(true, true, false, true, "ok", 40, 0, json!({}));
+        assert_eq!(tls12_only.transport_class, "sni");
+        assert!(
+            tls12_only
+                .traits
+                .contains(&"tls12_only_snifilter".to_string())
+        );
+        assert_ne!(tls12_only.minimal_recommended_strategy, "none");
+
+        let tls12_srv_unsup = classify_filter_diagnosis_detailed(
+            &FilterDiagnosisInput {
+                control_ok: true,
+                tls13_ok: true,
+                tls12_ok: false,
+                tls13_unsupported: false,
+                tls12_unsupported: true,
+                repeat_ok: true,
+                main_verdict: "ok",
+                main_handshake_ms: 40,
+                main_exit_code: 0,
+            },
+            json!({}),
+        );
+        assert_eq!(tls12_srv_unsup.transport_class, "pass");
+        assert!(
+            tls12_srv_unsup
+                .traits
+                .contains(&"tls12_not_supported_by_server".to_string())
+        );
+
+        let http_drop =
+            classify_filter_diagnosis(true, true, true, true, "drop", 35, 52, json!({}));
+        assert_eq!(http_drop.transport_class, "freeze");
+        assert!(
+            http_drop
+                .traits
+                .contains(&"http_path_interference".to_string())
+        );
+
+        let sb_err = classify_filter_diagnosis(
+            false,
+            false,
+            false,
+            false,
+            "sandbox_timeout",
+            0,
+            1,
+            json!({}),
+        );
+        assert_eq!(sb_err.transport_class, "sandbox_error");
+
+        let dns_err =
+            classify_filter_diagnosis(false, false, false, false, "dns_error", 0, 6, json!({}));
+        assert_eq!(dns_err.transport_class, "dns");
+    }
+
+    #[test]
+    fn probe_client_hello_and_server_response_parse_tls12_tls13_and_alerts() {
+        let ch13 = build_probe_client_hello("www.youtube.com", TlsProbeVersion::Tls13);
+        let ch12 = build_probe_client_hello("www.youtube.com", TlsProbeVersion::Tls12);
+        let ch_any = build_probe_client_hello("www.gosuslugi.ru", TlsProbeVersion::Any);
+        assert_eq!(ch13[0], 0x16);
+        assert_eq!(ch12[0], 0x16);
+        assert_eq!(ch_any[0], 0x16);
+        assert!(
+            ch13.windows(b"www.youtube.com".len())
+                .any(|w| w == b"www.youtube.com")
+        );
+        assert!(
+            ch12.windows(b"www.youtube.com".len())
+                .any(|w| w == b"www.youtube.com")
+        );
+
+        // TLS 1.2 ServerHello (legacy 0x0303 without supported_versions 0x0304)
+        let mut sh12 = vec![
+            0x16, 0x03, 0x03, 0x00, 0x2c, 0x02, 0x00, 0x00, 0x28, 0x03, 0x03,
+        ];
+        sh12.extend_from_slice(&[0xaa; 32]);
+        sh12.extend_from_slice(&[0x00, 0xc0, 0x2f, 0x00, 0x00, 0x00]);
+        assert_eq!(
+            parse_tls_server_response(&sh12),
+            ParsedTlsResponse::ServerHello {
+                negotiated_version: "TLS 1.2"
+            }
+        );
+
+        // TLS 1.3 ServerHello (ext 0x002b = 0x0304)
+        let mut sh13 = vec![
+            0x16, 0x03, 0x03, 0x00, 0x32, 0x02, 0x00, 0x00, 0x2e, 0x03, 0x03,
+        ];
+        sh13.extend_from_slice(&[0xbb; 32]);
+        sh13.extend_from_slice(&[
+            0x00, 0x13, 0x01, 0x00, 0x00, 0x06, 0x00, 0x2b, 0x00, 0x02, 0x03, 0x04,
+        ]);
+        assert_eq!(
+            parse_tls_server_response(&sh13),
+            ParsedTlsResponse::ServerHello {
+                negotiated_version: "TLS 1.3"
+            }
+        );
+
+        let alert_unrec = [0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 112];
+        assert_eq!(
+            parse_tls_server_response(&alert_unrec),
+            ParsedTlsResponse::Alert {
+                level: 2,
+                desc: 112,
+                name: "unrecognized_name"
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_tls_via_socks_loopback_handles_tls12_tls13_control_alert_and_unsupported() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::net::TcpListener as TokioTcpListener;
+
+        let listener = TokioTcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let server = tokio::spawn(async move {
+            for mode in ["tls13", "tls12", "ctrl_alert", "proto_unsup"] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut greet = [0u8; 3];
+                sock.read_exact(&mut greet).await.unwrap();
+                sock.write_all(&[0x05, 0x00]).await.unwrap();
+                let mut hdr = [0u8; 4];
+                sock.read_exact(&mut hdr).await.unwrap();
+                let _ = socks5_read_reply_addr(&mut sock, hdr[3]).await;
+                sock.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb])
+                    .await
+                    .unwrap();
+                let mut hello_hdr = [0u8; 2048];
+                let _ = sock.read(&mut hello_hdr).await;
+                let resp: Vec<u8> = match mode {
+                    "tls13" => {
+                        let mut sh = vec![
+                            0x16, 0x03, 0x03, 0x00, 0x32, 0x02, 0x00, 0x00, 0x2e, 0x03, 0x03,
+                        ];
+                        sh.extend_from_slice(&[0x11; 32]);
+                        sh.extend_from_slice(&[
+                            0x00, 0x13, 0x01, 0x00, 0x00, 0x06, 0x00, 0x2b, 0x00, 0x02, 0x03, 0x04,
+                        ]);
+                        sh
+                    }
+                    "tls12" => {
+                        let mut sh = vec![
+                            0x16, 0x03, 0x03, 0x00, 0x2c, 0x02, 0x00, 0x00, 0x28, 0x03, 0x03,
+                        ];
+                        sh.extend_from_slice(&[0x22; 32]);
+                        sh.extend_from_slice(&[0x00, 0xc0, 0x2f, 0x00, 0x00, 0x00]);
+                        sh
+                    }
+                    "ctrl_alert" => vec![0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 112],
+                    _ => vec![0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 70],
+                };
+                sock.write_all(&resp).await.unwrap();
+                let _ = sock.shutdown().await;
+            }
+        });
+
+        let r13 = probe_tls_via_socks(
+            port,
+            "example.com",
+            None,
+            443,
+            "example.com",
+            TlsProbeVersion::Tls13,
+            false,
+            1500,
+        )
+        .await;
+        assert!(r13.ok);
+        assert_eq!(r13.tls_version, "TLS 1.3");
+
+        let r12 = probe_tls_via_socks(
+            port,
+            "example.com",
+            None,
+            443,
+            "example.com",
+            TlsProbeVersion::Tls12,
+            false,
+            1500,
+        )
+        .await;
+        assert!(r12.ok);
+        assert_eq!(r12.tls_version, "TLS 1.2");
+
+        let r_ctrl = probe_tls_via_socks(
+            port,
+            "example.com",
+            None,
+            443,
+            "www.gosuslugi.ru",
+            TlsProbeVersion::Any,
+            true,
+            1500,
+        )
+        .await;
+        assert!(r_ctrl.ok);
+        assert_eq!(r_ctrl.server_alert, Some(112));
+
+        let r_unsup = probe_tls_via_socks(
+            port,
+            "example.com",
+            None,
+            443,
+            "example.com",
+            TlsProbeVersion::Tls12,
+            false,
+            1500,
+        )
+        .await;
+        assert!(!r_unsup.ok);
+        assert!(r_unsup.server_unsupported);
+        assert_eq!(r_unsup.server_alert, Some(70));
+
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn classify_wan_probe_list_ignores_optional_quic_failure_when_https_ok() {
+        let eps = resolve_suite_endpoints("youtube_suite", "");
+        let ok_web = classify_curl_output(&eps[0], 0, "200|0.01|0.03|0.04|0.05|50000|4096");
+        let ok_img = classify_curl_output(&eps[1], 0, "204|0.01|0.03|0.04|0.05|0|0");
+        let ok_stream = classify_curl_output(&eps[2], 0, "404|0.01|0.04|0.05|0.05|0|0");
+        let fail_quic = SingleProbeMetrics {
+            target_name: eps[3].target_name.clone(),
+            url: eps[3].url.clone(),
+            success: false,
+            optional: true,
+            http_code: 0,
+            handshake_ms: 0,
+            ttfb_ms: 0,
+            speed_kbps: 0,
+            data_bytes: 0,
+            data_verified: false,
+            dpi_verdict: "timeout",
+            exit_code: 28,
+            error: "Таймаут UDP QUIC ответа (3с)".to_string(),
+        };
+        let (_, dtype, _, details) =
+            classify_wan_probe_list(&eps, &[ok_web, ok_img, ok_stream, fail_quic]);
+        assert_eq!(dtype, "none");
+        assert!(!details.contains("Таймаут TLS-рукопожатия"));
+    }
+
+    #[test]
+    fn refine_filter_diagnosis_identifies_l0_minus_l0_seqovl_l2_and_window() {
+        let base = json!({
+            "transport_class": "sni",
+            "filter_class": "sni",
+            "class_label": "Фильтрация по SNI",
+            "summary": "SNI",
+            "traits": ["control_sni_ok"],
+            "probes": {},
+            "minimal_recommended_strategy": "preset=multi_split",
+            "recommendation_reason": "..."
+        });
+
+        let r_l0_minus = refine_filter_diagnosis_from_results(
+            &base,
+            &[json!({
+                "name": "TLS Record Split",
+                "args": "mode=tlsrec split_pos=sni tlsrec_first=true",
+                "success": true,
+                "score": 400,
+                "tls_support": "tls12+13"
+            })],
+        );
+        assert_eq!(r_l0_minus["filter_class"], "L0-");
+
+        let r_l0 = refine_filter_diagnosis_from_results(
+            &base,
+            &[json!({
+                "name": "Pure Multi-Disorder",
+                "args": "mode=multidisorder split_pos=1,sniext+1,midsld",
+                "success": true,
+                "score": 410,
+                "tls_support": "tls12+13"
+            })],
+        );
+        assert_eq!(r_l0["filter_class"], "L0");
+
+        let r_seqovl = refine_filter_diagnosis_from_results(
+            &base,
+            &[json!({
+                "name": "SeqOvl=5",
+                "args": "mode=multidisorder split_pos=1,midsld seqovl=5",
+                "success": true,
+                "score": 420,
+                "tls_support": "tls12+13"
+            })],
+        );
+        assert_eq!(r_seqovl["filter_class"], "L0-seqovl");
+
+        let r_window = refine_filter_diagnosis_from_results(
+            &base,
+            &[json!({
+                "name": "Window Clamp",
+                "args": "mode=disorder split_pos=1,midsld wsize=1 wscale=6",
+                "success": true,
+                "score": 380
+            })],
+        );
+        assert_eq!(r_window["filter_class"], "window");
+
+        let r_l2 = refine_filter_diagnosis_from_results(
+            &base,
+            &[json!({
+                "name": "Fake Disorder",
+                "args": "mode=fake_disorder split_pos=midsld fooling=autottl repeats=2",
+                "success": true,
+                "score": 450,
+                "tls_support": "tls12+13"
+            })],
+        );
+        assert_eq!(r_l2["filter_class"], "L2");
+    }
+
+    #[test]
+    fn discover_live_video_nodes_filters_non_ggc_ips_and_groups_by_cluster() {
+        let candidates: Vec<(&str, IpAddr)> = vec![
+            (
+                "rr1---sn-gvnuxaxjvh-n8me.googlevideo.com",
+                "173.194.186.10".parse().unwrap(),
+            ),
+            (
+                "rr2---sn-gvnuxaxjvh-n8me.googlevideo.com",
+                "173.194.186.11".parse().unwrap(),
+            ),
+            (
+                "rr3---sn-gvnuxaxjvh-n8me.googlevideo.com",
+                "198.18.0.5".parse().unwrap(),
+            ),
+            (
+                "rr4---sn-gvnuxaxjvh-n8me.googlevideo.com",
+                "8.8.8.8".parse().unwrap(),
+            ),
+            (
+                "rr1---sn-q4fl6ns7.googlevideo.com",
+                "192.0.2.15".parse().unwrap(),
+            ),
+            ("example.com", "93.184.216.34".parse().unwrap()),
+        ];
+        let groups = discover_live_video_nodes(&candidates);
+        assert_eq!(groups.len(), 1);
+        let nodes = groups.get("sn-gvnuxaxjvh-n8me").expect("cluster key");
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].1, "173.194.186.10".parse::<IpAddr>().unwrap());
+        assert_eq!(nodes[1].1, "173.194.186.11".parse::<IpAddr>().unwrap());
+    }
+
+    #[test]
+    fn test_builtin_desync_strategies_have_valid_split_pos() {
+        fn is_valid_token(val: &Value) -> bool {
+            if let Some(n) = val.as_i64() {
+                return n > 0;
+            }
+            let Some(s) = val.as_str() else {
+                return false;
+            };
+            matches!(
+                s.to_ascii_lowercase().as_str(),
+                "sni"
+                    | "sniext"
+                    | "sniext+1"
+                    | "sni+1"
+                    | "host+1"
+                    | "midsld-2"
+                    | "sld-2"
+                    | "midsld"
+                    | "sld"
+                    | "host"
+                    | "midsld+2"
+                    | "sld+2"
+                    | "endhost-1"
+                    | "endsld-1"
+                    | "endhost"
+                    | "extlen"
+            )
+        }
+
+        for spec in builtin_desync_strategies() {
+            let outbound = parse_desync_args_to_outbound(&spec.args, "desync-test", false);
+            if let Some(sp) = outbound.get("split_pos") {
+                if let Some(arr) = sp.as_array() {
+                    assert!(!arr.is_empty(), "{} has empty split_pos", spec.id);
+                    for item in arr {
+                        assert!(
+                            is_valid_token(item),
+                            "{} invalid split_pos item {:?}",
+                            spec.id,
+                            item
+                        );
+                    }
+                } else {
+                    assert!(is_valid_token(sp), "{} invalid split_pos {:?}", spec.id, sp);
+                }
+            }
+        }
+        // Legacy user-supplied sniext+4 normalizes cleanly to sniext+1
+        let legacy =
+            parse_desync_args_to_outbound("mode=fake_disorder split_pos=1,sniext+4", "t", false);
+        assert_eq!(legacy["split_pos"], json!([1, "sniext+1"]));
+    }
+
+    #[test]
+    fn test_score_strategy_metrics_optional_quic_does_not_fail_youtube_tcp() {
+        let ok_tcp = SingleProbeMetrics {
+            target_name: "www.youtube.com".to_string(),
+            url: "https://www.youtube.com".to_string(),
+            success: true,
+            optional: false,
+            http_code: 200,
+            handshake_ms: 40,
+            ttfb_ms: 90,
+            speed_kbps: 1500,
+            data_bytes: 65536,
+            data_verified: true,
+            dpi_verdict: "verified_32k",
+            exit_code: 0,
+            error: String::new(),
+        };
+        let fail_opt_quic = SingleProbeMetrics {
+            target_name: "www.youtube.com (QUIC)".to_string(),
+            url: "quic://www.youtube.com:443".to_string(),
+            success: false,
+            optional: true,
+            http_code: 0,
+            handshake_ms: 0,
+            ttfb_ms: 0,
+            speed_kbps: 0,
+            data_bytes: 0,
+            data_verified: false,
+            dpi_verdict: "timeout",
+            exit_code: 28,
+            error: "Таймаут UDP QUIC ответа (3с)".to_string(),
+        };
+        let ok_opt_quic = SingleProbeMetrics {
+            success: true,
+            http_code: 200,
+            handshake_ms: 25,
+            ttfb_ms: 25,
+            dpi_verdict: "ok",
+            exit_code: 0,
+            error: String::new(),
+            ..fail_opt_quic.clone()
+        };
+
+        let (ok_tcp_only, _, _, _, _, _, _, _, score_tcp_only, _) =
+            score_strategy_metrics(&[ok_tcp.clone(), fail_opt_quic], 2);
+        assert!(
+            ok_tcp_only,
+            "optional QUIC failure must not fail working YouTube TCP strategy"
+        );
+        assert!(score_tcp_only > 0);
+
+        let (ok_both, _, _, _, _, _, _, _, score_both, _) =
+            score_strategy_metrics(&[ok_tcp.clone(), ok_opt_quic], 2);
+        assert!(ok_both);
+        assert!(
+            score_both > score_tcp_only,
+            "working QUIC should outrank TCP-only"
+        );
+
+        let mut fail_req_quic = ok_tcp;
+        fail_req_quic.success = false;
+        fail_req_quic.optional = false;
+        fail_req_quic.dpi_verdict = "timeout";
+        let (ok_req_fail, _, _, _, _, _, _, _, _, _) = score_strategy_metrics(&[fail_req_quic], 1);
+        assert!(!ok_req_fail, "required endpoint failure must still fail");
+    }
+
+    #[test]
+    fn test_reconcile_detection_with_filter_diagnosis_prevents_ip_block_on_phase0_pass() {
+        let diag_sni = classify_filter_diagnosis_detailed(
+            &FilterDiagnosisInput {
+                control_ok: true,
+                tls13_ok: false,
+                tls12_ok: false,
+                tls13_unsupported: false,
+                tls12_unsupported: false,
+                repeat_ok: false,
+                main_verdict: "timeout",
+                main_handshake_ms: 0,
+                main_exit_code: 28,
+            },
+            json!({}),
+        );
+        assert_eq!(diag_sni.transport_class, "sni");
+        let (dtype, conf, details) = reconcile_detection_with_filter_diagnosis(
+            "ip_block",
+            84,
+            "raw ip_block".to_string(),
+            &diag_sni,
+        );
+        assert_eq!(dtype, "throttle");
+        assert_eq!(conf, 86);
+        assert_eq!(details, diag_sni.summary);
+
+        let diag_rst = classify_filter_diagnosis_detailed(
+            &FilterDiagnosisInput {
+                control_ok: true,
+                tls13_ok: false,
+                tls12_ok: false,
+                tls13_unsupported: false,
+                tls12_unsupported: false,
+                repeat_ok: false,
+                main_verdict: "rst",
+                main_handshake_ms: 15,
+                main_exit_code: 35,
+            },
+            json!({}),
+        );
+        let (dtype_rst, _, _) = reconcile_detection_with_filter_diagnosis(
+            "ip_block",
+            84,
+            "raw ip_block".to_string(),
+            &diag_rst,
+        );
+        assert_eq!(dtype_rst, "rst");
+
+        let diag_ipdrop = classify_filter_diagnosis_detailed(
+            &FilterDiagnosisInput {
+                control_ok: false,
+                tls13_ok: false,
+                tls12_ok: false,
+                tls13_unsupported: false,
+                tls12_unsupported: false,
+                repeat_ok: false,
+                main_verdict: "timeout",
+                main_handshake_ms: 0,
+                main_exit_code: 28,
+            },
+            json!({}),
+        );
+        assert_eq!(diag_ipdrop.transport_class, "ipdrop");
+        let (dtype_ip, _, _) = reconcile_detection_with_filter_diagnosis(
+            "ip_block",
+            84,
+            "raw ip_block".to_string(),
+            &diag_ipdrop,
+        );
+        assert_eq!(dtype_ip, "ip_block");
+
+        let diag_pass = classify_filter_diagnosis_detailed(
+            &FilterDiagnosisInput {
+                control_ok: true,
+                tls13_ok: true,
+                tls12_ok: true,
+                tls13_unsupported: false,
+                tls12_unsupported: false,
+                repeat_ok: true,
+                main_verdict: "ok",
+                main_handshake_ms: 25,
+                main_exit_code: 0,
+            },
+            json!({}),
+        );
+        let (dtype_pass, _, _) = reconcile_detection_with_filter_diagnosis(
+            "ip_block",
+            84,
+            "raw ip_block".to_string(),
+            &diag_pass,
+        );
+        assert_eq!(dtype_pass, "none");
+    }
+
+    #[test]
+    fn sandbox_outbound_disables_implicit_auto_tune_unless_requested() {
+        let manual = parse_desync_args_to_outbound(
+            "mode=oob split_pos=midsld split_delay_ms=1",
+            "fuzzer-out",
+            true,
+        );
+        assert_eq!(manual["mode"], "oob");
+        assert_eq!(manual["auto_tune"], false);
+
+        let auto_preset = parse_desync_args_to_outbound("preset=auto", "fuzzer-out", true);
+        assert_eq!(auto_preset["preset"], "auto");
+        assert!(auto_preset.get("auto_tune").is_none());
+
+        let non_sandbox =
+            parse_desync_args_to_outbound("mode=fake_split split_pos=midsld", "desync-prod", false);
+        assert!(non_sandbox.get("auto_tune").is_none());
+    }
+
+    #[test]
+    fn apply_desync_args_preserves_auto_tune_and_existing_udp_fake() {
+        let mut sec = Map::new();
+        sec.insert("desync_udp_fake".into(), json!("1"));
+        apply_desync_args_to_section_map(&mut sec, "mode=oob split_pos=midsld split_delay_ms=1");
+        assert_eq!(sec["desync_auto_tune"], "1");
+        assert_eq!(sec["desync_udp_fake"], "1");
+        assert_eq!(sec["desync_quic_fake"], "1");
+
+        apply_desync_args_to_section_map(
+            &mut sec,
+            "mode=fake_split split_pos=sni auto_tune=false udp_fake=false",
+        );
+        assert_eq!(sec["desync_auto_tune"], "0");
+        assert_eq!(sec["desync_udp_fake"], "0");
+        assert_eq!(sec["desync_quic_fake"], "0");
+    }
+
+    #[test]
+    fn youtube_suite_scoring_penalizes_unverified_oob_and_rewards_quic() {
+        let web_ok = SingleProbeMetrics {
+            target_name: "www.youtube.com".to_string(),
+            url: "https://www.youtube.com".to_string(),
+            success: true,
+            optional: false,
+            http_code: 200,
+            handshake_ms: 40,
+            ttfb_ms: 90,
+            speed_kbps: 1500,
+            data_bytes: 262_144,
+            data_verified: true,
+            dpi_verdict: "verified_256k",
+            exit_code: 0,
+            error: String::new(),
+        };
+        let gv_404 = SingleProbeMetrics {
+            target_name: "googlevideo.com".to_string(),
+            url: "https://googlevideo.com/videoplayback".to_string(),
+            success: true,
+            optional: true,
+            http_code: 404,
+            handshake_ms: 35,
+            ttfb_ms: 70,
+            speed_kbps: 20,
+            data_bytes: 1574,
+            data_verified: false,
+            dpi_verdict: "ok",
+            exit_code: 0,
+            error: String::new(),
+        };
+        let quic_ok = SingleProbeMetrics {
+            target_name: "www.youtube.com (QUIC)".to_string(),
+            url: "quic://www.youtube.com:443".to_string(),
+            success: true,
+            optional: true,
+            http_code: 200,
+            handshake_ms: 25,
+            ttfb_ms: 25,
+            speed_kbps: 0,
+            data_bytes: 0,
+            data_verified: false,
+            dpi_verdict: "ok",
+            exit_code: 0,
+            error: String::new(),
+        };
+        let other_opt_ok = SingleProbeMetrics {
+            target_name: "alt.example.com".to_string(),
+            url: "https://alt.example.com".to_string(),
+            success: true,
+            optional: true,
+            http_code: 200,
+            handshake_ms: 25,
+            ttfb_ms: 25,
+            speed_kbps: 0,
+            data_bytes: 0,
+            data_verified: false,
+            dpi_verdict: "ok",
+            exit_code: 0,
+            error: String::new(),
+        };
+        let sub_no_quic = vec![web_ok.clone(), gv_404.clone()];
+        let sub_with_alt_opt = vec![web_ok.clone(), gv_404.clone(), other_opt_ok];
+        let sub_with_quic = vec![web_ok, gv_404, quic_ok];
+        let (_, _, _, _, _, _, _, _, s_no_quic, _) =
+            score_strategy_metrics(&sub_no_quic, sub_no_quic.len());
+        let (_, _, _, _, _, _, _, _, s_with_alt_opt, _) =
+            score_strategy_metrics(&sub_with_alt_opt, sub_with_alt_opt.len());
+        let (_, _, _, _, _, _, _, _, s_with_quic, _) =
+            score_strategy_metrics(&sub_with_quic, sub_with_quic.len());
+        assert_eq!(s_with_quic - s_with_alt_opt, 80);
+        assert!(s_with_quic >= s_no_quic + 160);
+
+        let adj_oob = adjust_strategy_score_for_suite(
+            s_no_quic,
+            "mode=oob split_pos=midsld split_delay_ms=1",
+            &sub_no_quic,
+        );
+        let adj_fs = adjust_strategy_score_for_suite(
+            s_no_quic,
+            "mode=fake_split split_pos=midsld fooling=md5_badack",
+            &sub_no_quic,
+        );
+        assert!(adj_fs > adj_oob);
+        assert_eq!(s_no_quic - adj_oob, 180);
     }
 }

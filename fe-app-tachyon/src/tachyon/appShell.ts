@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { svgEl } from '../helpers';
+import { writeLocalStorageIfChanged } from '../helpers/storage';
+import { isTabVisibleInUci } from './helpers/tabVisibility';
 import {
   showToast,
   installLuciNotificationInterceptor,
@@ -136,13 +138,7 @@ export function getSavedActiveNavKey(): string | null {
 
 export function saveActiveNavKey(key: string): void {
   if (!key) return;
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(ACTIVE_NAV_STORAGE_KEY, key);
-    }
-  } catch {
-    // ignore
-  }
+  writeLocalStorageIfChanged(ACTIVE_NAV_STORAGE_KEY, key);
   setRouterUiPrefs({ active_nav_key: key });
 }
 
@@ -163,13 +159,7 @@ export function getUiMode(): TachyonUiMode {
 }
 
 export function setUiMode(mode: TachyonUiMode): void {
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem(UI_MODE_STORAGE_KEY, mode);
-    } catch {
-      // ignore
-    }
-  }
+  writeLocalStorageIfChanged(UI_MODE_STORAGE_KEY, mode);
   setRouterUiPrefs({ ui_mode: mode });
   if (typeof document !== 'undefined' && document.body) {
     document.body.setAttribute('data-tachyon-ui-mode', mode);
@@ -194,13 +184,7 @@ export function getSidebarPos(): TachyonSidebarPos {
 }
 
 export function setSidebarPos(pos: TachyonSidebarPos): void {
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem(SIDEBAR_POS_STORAGE_KEY, pos);
-    } catch {
-      // ignore
-    }
-  }
+  writeLocalStorageIfChanged(SIDEBAR_POS_STORAGE_KEY, pos);
   setRouterUiPrefs({ sidebar_pos: pos });
 }
 
@@ -220,13 +204,7 @@ export function getLayoutWidth(): TachyonLayoutWidth {
 
 export function setLayoutWidth(width: TachyonLayoutWidth): void {
   const normalized: TachyonLayoutWidth = width === 'full' ? 'full' : 'compact';
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem(LAYOUT_WIDTH_STORAGE_KEY, normalized);
-    } catch {
-      // ignore
-    }
-  }
+  writeLocalStorageIfChanged(LAYOUT_WIDTH_STORAGE_KEY, normalized);
   setRouterUiPrefs({ layout_width: normalized });
   if (typeof document !== 'undefined') {
     document.documentElement?.setAttribute?.('data-tachyon-width', normalized);
@@ -254,16 +232,10 @@ export function getSidebarCollapsed(): boolean {
 }
 
 export function setSidebarCollapsed(collapsed: boolean): void {
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem(
-        SIDEBAR_COLLAPSED_STORAGE_KEY,
-        collapsed ? 'true' : 'false',
-      );
-    } catch {
-      // ignore
-    }
-  }
+  writeLocalStorageIfChanged(
+    SIDEBAR_COLLAPSED_STORAGE_KEY,
+    collapsed ? 'true' : 'false',
+  );
   setRouterUiPrefs({ sidebar_collapsed: collapsed });
 }
 
@@ -281,16 +253,10 @@ export function getTopbarCollapsed(): boolean {
 }
 
 export function setTopbarCollapsed(collapsed: boolean): void {
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem(
-        TOPBAR_COLLAPSED_STORAGE_KEY,
-        collapsed ? 'true' : 'false',
-      );
-    } catch {
-      // ignore
-    }
-  }
+  writeLocalStorageIfChanged(
+    TOPBAR_COLLAPSED_STORAGE_KEY,
+    collapsed ? 'true' : 'false',
+  );
   setRouterUiPrefs({ topbar_collapsed: collapsed });
 }
 
@@ -328,13 +294,7 @@ function getExpandedMenus(): Set<string> {
 
 function saveExpandedMenus(menus: Set<string>): void {
   const arr = Array.from(menus);
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem(SIDEBAR_EXPANDED_MENUS_KEY, JSON.stringify(arr));
-    } catch {
-      // ignore
-    }
-  }
+  writeLocalStorageIfChanged(SIDEBAR_EXPANDED_MENUS_KEY, JSON.stringify(arr));
   setRouterUiPrefs({ sidebar_expanded_menus: arr });
 }
 
@@ -837,34 +797,9 @@ function isLuciTabVisibleInUci(
   }
   const uciGet = getUciGetter();
   if (!uciGet) return true;
-  if (tabId === 'server') {
-    const v1 = uciGet('tachyon', 'settings', 'show_tab_servers');
-    const v2 = uciGet('tachyon', 'settings', 'show_tab_server');
-    if (v1 === undefined && v2 === undefined) return true;
-    return v1 !== '0' && v1 !== false && v2 !== '0' && v2 !== false;
-  }
-  if (tabId === 'profile') {
-    const v1 = uciGet('tachyon', 'settings', 'show_tab_profiles');
-    const v2 = uciGet('tachyon', 'settings', 'show_tab_profile');
-    if (v1 === undefined && v2 === undefined) return true;
-    return v1 !== '0' && v1 !== false && v2 !== '0' && v2 !== false;
-  }
-  if (tabId === 'schedule') {
-    const v1 = uciGet('tachyon', 'settings', 'show_tab_parental');
-    const v2 = uciGet('tachyon', 'settings', 'show_tab_schedule');
-    if (v1 === undefined && v2 === undefined) return true;
-    return v1 !== '0' && v1 !== false && v2 !== '0' && v2 !== false;
-  }
-  if (
-    tabId === 'outbounds' ||
-    tabId === 'conditions' ||
-    tabId === 'balancers'
-  ) {
-    const secVis = uciGet('tachyon', 'settings', 'show_tab_section');
-    if (secVis === '0' || secVis === false) return false;
-  }
-  const val = uciGet('tachyon', 'settings', `show_tab_${tabId}`);
-  return val !== '0' && val !== false;
+  return isTabVisibleInUci(tabId, (option) =>
+    uciGet('tachyon', 'settings', option),
+  );
 }
 
 function getLuciTabOrderFromUci(customOrder?: () => string[]): string[] {
@@ -932,17 +867,16 @@ export function installModalHeaderCloseEnhancements(): void {
       typeof (ui as any)?.hideModal === 'function'
     ) {
       (ui as any).hideModal();
-      return;
-    }
-    if (g.ui && typeof g.ui.hideModal === 'function') {
+    } else if (g.ui && typeof g.ui.hideModal === 'function') {
       g.ui.hideModal();
-      return;
-    }
-    if (g.L?.hideModal && typeof g.L.hideModal === 'function') {
+    } else if (g.L?.hideModal && typeof g.L.hideModal === 'function') {
       g.L.hideModal();
-      return;
+    } else {
+      document.body?.classList?.remove?.('modal-overlay-active');
     }
-    document.body?.classList.remove('modal-overlay-active');
+    if (typeof CustomEvent === 'function' && typeof document !== 'undefined') {
+      document.dispatchEvent?.(new CustomEvent('tachyon-modal-hidden'));
+    }
   };
 
   const injectHeaderCloseButton = (modalEl: HTMLElement | null) => {
@@ -1026,10 +960,15 @@ export function installModalHeaderCloseEnhancements(): void {
   }
 
   document.addEventListener('keydown', (ev: KeyboardEvent) => {
+    if (ev.defaultPrevented) return;
     if (
       ev.key === 'Escape' &&
       document.body?.classList.contains('modal-overlay-active')
     ) {
+      const topOverlay = document.querySelector(
+        '#tachyon-cmdk-overlay, .tachyon-theme-modal-overlay, .tachyon-nested-fuzzer-overlay',
+      );
+      if (topOverlay) return;
       ev.preventDefault();
       hideActiveModal();
     }
@@ -1187,7 +1126,10 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
   }
   let shellLayoutRef: HTMLElement | null = null;
 
-  captureFormBaseline(true);
+  // Reuse the baseline of the current form instance: a shell remount on the
+  // same map must not make pending edits look saved. A new map instance gets
+  // its own baseline; an applied save resets it explicitly below.
+  captureFormBaseline();
 
   const refreshHistoryBadges = (): void => {
     const count = countUnsavedChanges();
@@ -1315,10 +1257,25 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
                 method: 'POST',
               },
             );
-            const applyPayload = await applyRes
-              .json()
-              .catch(() => null as { error?: string } | null);
-            if (!applyRes.ok) {
+            const rawApplyText = await applyRes.text().catch(() => '');
+            let applyPayload: {
+              ok?: boolean;
+              reload_ok?: boolean;
+              reload_error?: string;
+              error?: string;
+            } | null = null;
+            if (rawApplyText) {
+              try {
+                applyPayload = JSON.parse(rawApplyText);
+              } catch {
+                applyPayload = null;
+              }
+            }
+            if (
+              !applyRes.ok ||
+              applyPayload?.ok === false ||
+              applyPayload?.reload_ok === false
+            ) {
               if (
                 g.L?.uci?.unload &&
                 g.L?.uci?.load &&
@@ -1339,7 +1296,12 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
                   );
                 }
               }
-              throw new Error(applyPayload?.error || `HTTP ${applyRes.status}`);
+              throw new Error(
+                applyPayload?.error ||
+                  applyPayload?.reload_error ||
+                  rawApplyText.trim() ||
+                  `HTTP ${applyRes.status}`,
+              );
             }
             if (g.L?.ui?.changes) {
               g.L.ui.changes.changes = {};
@@ -1550,6 +1512,10 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
             type: 'button',
             class:
               'tachyon-topbar__service-btn tachyon-topbar__service-btn--restart',
+            'aria-label': tr(
+              'Перезапустить службу Tachyon',
+              'Restart Tachyon service',
+            ),
             title: tr(
               'Перезапустить службу Tachyon',
               'Restart Tachyon service',
@@ -2559,6 +2525,14 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
       'Tachyon Lite eco mode for low-power routers: lower proxy priority (nice 15), ct mark Short-Circuit + connlimit and background check hibernation under load',
     );
 
+    const closeMobileDrawerIfOpen = () => {
+      if (sidebarEl.classList.contains('is-mobile-open')) {
+        sidebarEl.classList.remove('is-mobile-open');
+        mapEl.setAttribute('data-mobile-menu-open', 'false');
+        renderSidebarAndTopbar();
+      }
+    };
+
     const buildSearchBtn = () =>
       E(
         'button',
@@ -2573,6 +2547,7 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
           click: (ev: MouseEvent) => {
             ev.preventDefault();
             ev.stopPropagation();
+            closeMobileDrawerIfOpen();
             openCommandPalette();
           },
         } as any,
@@ -2610,6 +2585,7 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
             'Add Connection (Setup Wizard)',
           ),
           click: () => {
+            closeMobileDrawerIfOpen();
             openConnectionWizardModal({
               onComplete: ({ direction }) => {
                 if (direction === 'inbound') {
@@ -2723,6 +2699,16 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
         {
           type: 'button',
           class: 'tachyon-topbar__icon-btn tachyon-topbar__sidebar-pos-btn',
+          'aria-label':
+            sidebarPos === 'top'
+              ? tr(
+                  'Переключить на боковую панель',
+                  'Switch to left sidebar menu',
+                )
+              : tr(
+                  'Переключить на верхнее меню',
+                  'Switch to top horizontal menu',
+                ),
           title:
             sidebarPos === 'top'
               ? tr(
@@ -2909,28 +2895,94 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
         ],
       );
 
+    const logoWrapEl = E(
+      'div',
+      {
+        class: 'tachyon-sidebar__logo-wrap',
+        role: 'button',
+        tabIndex: 0,
+        'aria-label': sidebarCollapsed
+          ? tr('Развернуть боковое меню', 'Expand sidebar')
+          : tr('Открыть панель мониторинга', 'Go to Dashboard'),
+        title: sidebarCollapsed
+          ? tr('Развернуть боковое меню', 'Expand sidebar')
+          : 'Tachyon',
+        click: () => {
+          if (sidebarCollapsed) {
+            sidebarCollapsed = false;
+            setSidebarCollapsed(false);
+            renderSidebarAndTopbar();
+          } else {
+            const dash = NAV_ITEMS.find((i) => i.key === 'dashboard');
+            if (dash) activateNavItem(dash);
+          }
+        },
+      },
+      [renderTachyonUiMarkSvg(sidebarCollapsed ? 22 : 20)],
+    );
+    logoWrapEl.setAttribute('tabindex', '0');
+    logoWrapEl.addEventListener('keydown', (ev: KeyboardEvent) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        if (sidebarCollapsed) {
+          sidebarCollapsed = false;
+          setSidebarCollapsed(false);
+          renderSidebarAndTopbar();
+        } else {
+          const dash = NAV_ITEMS.find((i) => i.key === 'dashboard');
+          if (dash) activateNavItem(dash);
+        }
+      }
+    });
+
+    const sidebarCollapseBtn = E(
+      'button',
+      {
+        type: 'button',
+        class: 'tachyon-sidebar__collapse-btn',
+        'aria-label': sidebarCollapsed
+          ? tr('Развернуть меню', 'Expand menu')
+          : tr('Свернуть меню в значки', 'Collapse menu to icons'),
+        title: sidebarCollapsed
+          ? tr('Развернуть меню', 'Expand menu')
+          : tr('Свернуть меню в значки', 'Collapse menu to icons'),
+        click: (ev: MouseEvent) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          sidebarCollapsed = !sidebarCollapsed;
+          setSidebarCollapsed(sidebarCollapsed);
+          renderSidebarAndTopbar();
+        },
+      },
+      [
+        svgEl(
+          'svg',
+          {
+            viewBox: '0 0 24 24',
+            width: '14',
+            height: '14',
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': '1.85',
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+          },
+          [
+            svgEl('polyline', {
+              points: sidebarCollapsed ? '9 18 15 12 9 6' : '15 18 9 12 15 6',
+            }),
+          ],
+        ),
+      ],
+    );
+    sidebarCollapseBtn.setAttribute(
+      'aria-expanded',
+      sidebarCollapsed ? 'false' : 'true',
+    );
+
     sidebarEl.replaceChildren(
       E('div', { class: 'tachyon-sidebar__brand' }, [
-        E(
-          'div',
-          {
-            class: 'tachyon-sidebar__logo-wrap',
-            title: sidebarCollapsed
-              ? tr('Развернуть боковое меню', 'Expand sidebar')
-              : 'Tachyon',
-            click: () => {
-              if (sidebarCollapsed) {
-                sidebarCollapsed = false;
-                setSidebarCollapsed(false);
-                renderSidebarAndTopbar();
-              } else {
-                const dash = NAV_ITEMS.find((i) => i.key === 'dashboard');
-                if (dash) activateNavItem(dash);
-              }
-            },
-          },
-          [renderTachyonUiMarkSvg(sidebarCollapsed ? 22 : 20)],
-        ),
+        logoWrapEl,
         E('div', { class: 'tachyon-sidebar__brand-text' }, [
           E('div', { class: 'tachyon-sidebar__brand-title' }, 'Tachyon'),
           E(
@@ -3002,48 +3054,17 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
             ),
           ],
         ),
-        E(
-          'button',
-          {
-            type: 'button',
-            class: 'tachyon-sidebar__collapse-btn',
-            title: sidebarCollapsed
-              ? tr('Развернуть меню', 'Expand menu')
-              : tr('Свернуть меню в значки', 'Collapse menu to icons'),
-            click: (ev: MouseEvent) => {
-              ev.preventDefault();
-              ev.stopPropagation();
-              sidebarCollapsed = !sidebarCollapsed;
-              setSidebarCollapsed(sidebarCollapsed);
-              renderSidebarAndTopbar();
-            },
-          } as any,
-          [
-            svgEl(
-              'svg',
-              {
-                viewBox: '0 0 24 24',
-                width: '14',
-                height: '14',
-                fill: 'none',
-                stroke: 'currentColor',
-                'stroke-width': '1.85',
-                'stroke-linecap': 'round',
-                'stroke-linejoin': 'round',
-              },
-              [
-                svgEl('polyline', {
-                  points: sidebarCollapsed
-                    ? '9 18 15 12 9 6'
-                    : '15 18 9 12 15 6',
-                }),
-              ],
-            ),
-          ],
-        ),
+        sidebarCollapseBtn,
       ]),
 
-      E('nav', { class: 'tachyon-sidebar__nav' }, navElements),
+      E(
+        'nav',
+        {
+          class: 'tachyon-sidebar__nav',
+          'aria-label': tr('Навигация Tachyon', 'Tachyon navigation'),
+        },
+        navElements,
+      ),
 
       E(
         'div',
@@ -3244,43 +3265,53 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
           createTopbarThemeDropdown(),
           langSlot,
           ...(panelAuthEnabled ? [buildLogoutBtn()!] : []),
-          E(
-            'button',
-            {
-              type: 'button',
-              class: 'tachyon-topbar__icon-btn tachyon-topbar__collapse-btn',
-              title: topbarCollapsed
-                ? tr('Развернуть панель инструментов', 'Expand top toolbar')
-                : tr('Свернуть панель инструментов', 'Collapse top toolbar'),
-              click: () => {
-                topbarCollapsed = !topbarCollapsed;
-                setTopbarCollapsed(topbarCollapsed);
-                renderSidebarAndTopbar();
-              },
-            },
-            [
-              svgEl(
-                'svg',
-                {
-                  viewBox: '0 0 24 24',
-                  width: '14',
-                  height: '14',
-                  fill: 'none',
-                  stroke: 'currentColor',
-                  'stroke-width': '2',
-                  'stroke-linecap': 'round',
-                  'stroke-linejoin': 'round',
+          (() => {
+            const topbarCollapseBtn = E(
+              'button',
+              {
+                type: 'button',
+                class: 'tachyon-topbar__icon-btn tachyon-topbar__collapse-btn',
+                'aria-label': topbarCollapsed
+                  ? tr('Развернуть панель инструментов', 'Expand top toolbar')
+                  : tr('Свернуть панель инструментов', 'Collapse top toolbar'),
+                title: topbarCollapsed
+                  ? tr('Развернуть панель инструментов', 'Expand top toolbar')
+                  : tr('Свернуть панель инструментов', 'Collapse top toolbar'),
+                click: () => {
+                  topbarCollapsed = !topbarCollapsed;
+                  setTopbarCollapsed(topbarCollapsed);
+                  renderSidebarAndTopbar();
                 },
-                [
-                  svgEl('polyline', {
-                    points: topbarCollapsed
-                      ? '6 9 12 15 18 9'
-                      : '18 15 12 9 6 15',
-                  }),
-                ],
-              ),
-            ],
-          ),
+              },
+              [
+                svgEl(
+                  'svg',
+                  {
+                    viewBox: '0 0 24 24',
+                    width: '14',
+                    height: '14',
+                    fill: 'none',
+                    stroke: 'currentColor',
+                    'stroke-width': '2',
+                    'stroke-linecap': 'round',
+                    'stroke-linejoin': 'round',
+                  },
+                  [
+                    svgEl('polyline', {
+                      points: topbarCollapsed
+                        ? '6 9 12 15 18 9'
+                        : '18 15 12 9 6 15',
+                    }),
+                  ],
+                ),
+              ],
+            );
+            topbarCollapseBtn.setAttribute(
+              'aria-expanded',
+              topbarCollapsed ? 'false' : 'true',
+            );
+            return topbarCollapseBtn;
+          })(),
         ]),
       );
     }
@@ -3633,7 +3664,12 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
       );
       if (item) activateNavItem(item);
     },
-    openWizard: () =>
+    openWizard: () => {
+      if (sidebarEl.classList.contains('is-mobile-open')) {
+        sidebarEl.classList.remove('is-mobile-open');
+        mapEl.setAttribute('data-mobile-menu-open', 'false');
+        renderSidebarAndTopbar();
+      }
       openConnectionWizardModal({
         onComplete: ({ direction }) => {
           const targetKey =
@@ -3642,7 +3678,8 @@ export function mountTachyonAppShell(options: MountAppShellOptions = {}): void {
           if (targetNav) activateNavItem(targetNav);
           options.onReloadMap?.();
         },
-      }),
+      });
+    },
     openHistory: () =>
       openConfigHistoryModal({
         onReloadMap: options.onReloadMap,

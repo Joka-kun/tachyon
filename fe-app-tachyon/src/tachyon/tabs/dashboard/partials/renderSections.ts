@@ -26,6 +26,11 @@ import { showToast } from '../../../../helpers/showToast';
 import { TachyonShellMethods } from '../../../methods/shell';
 import { Tachyon } from '../../../types';
 import { renderFlagEmojis } from './renderFlagEmojis';
+import {
+  isPrivacyModeEnabled,
+  NodeExitCountryEntry,
+  renderNodeExitCountryCellContent,
+} from '../exitCountry';
 import { formatServiceStatusMessage } from '../../../helpers/formatServiceStatusMessage';
 import { isSubscriptionTargetUpdating } from '../../../helpers/subscriptionUpdating';
 import {
@@ -42,7 +47,10 @@ const gridHoveredSections = new Set<string>();
 const gridFrozenOutboundOrders = new Map<string, string[]>();
 const sectionTableSortState = new Map<
   string,
-  { col: 'name' | 'source' | 'type' | 'latency'; dir: 'asc' | 'desc' }
+  {
+    col: 'name' | 'source' | 'type' | 'exitCountry' | 'latency';
+    dir: 'asc' | 'desc';
+  }
 >();
 
 export function clearDashboardGridHoverFreeze(sectionCode?: string): void {
@@ -135,12 +143,14 @@ function matchesSingleOutboundRuleKey(
   return k === disp || k === dispWithFlag;
 }
 
-function matchesServerRuleKey(
+export function matchesServerRuleKey(
   ruleKey: string,
   outbound: Tachyon.Outbound,
   section?: Tachyon.OutboundGroup,
 ): boolean {
-  const k = ruleKey.trim().toLowerCase();
+  const k = String(ruleKey || '')
+    .trim()
+    .toLowerCase();
   if (!k) return false;
   const code = String(outbound.code || '')
     .trim()
@@ -207,10 +217,120 @@ function matchesServerRuleKey(
           .toLowerCase() === code
       );
     }
+
     return false;
   }
 
   return matchesSingleOutboundRuleKey(k, outbound);
+}
+
+interface SectionPinnedRuleIndex {
+  rulesSig: string;
+  hasLeaves: boolean;
+  domainsByCode: Map<string, string[]>;
+}
+
+const sectionPinnedRuleIndexCache = new WeakMap<
+  Tachyon.OutboundGroup,
+  SectionPinnedRuleIndex
+>();
+
+function appendUniqueDomains(target: string[], domPart: string) {
+  for (const token of domPart.split(/[\s,;]+/)) {
+    const t = token.trim();
+    if (t && !target.includes(t)) {
+      target.push(t);
+    }
+  }
+}
+
+export function buildSectionPinnedRuleIndex(
+  entries: string[],
+  section: Tachyon.OutboundGroup,
+): SectionPinnedRuleIndex {
+  const leaves = collectSectionLeafOutbounds(section);
+  const domainsByCode = new Map<string, string[]>();
+  const rulesSig = entries.join('\n');
+  if (leaves.length === 0 || entries.length === 0) {
+    return { rulesSig, hasLeaves: leaves.length > 0, domainsByCode };
+  }
+
+  const exactCodes = new Set<string>();
+  const byPrefixedKey = new Map<string, string>();
+  const byDisplayKey = new Map<string, string>();
+
+  for (const rootOb of section.outbounds || []) {
+    const rootCode = String(rootOb.code || '')
+      .trim()
+      .toLowerCase();
+    if (rootCode) {
+      exactCodes.add(rootCode);
+    }
+  }
+
+  for (const leaf of leaves) {
+    const leafCode = String(leaf.code || '')
+      .trim()
+      .toLowerCase();
+    if (!leafCode) continue;
+    exactCodes.add(leafCode);
+
+    const disp = String(leaf.displayName || '')
+      .trim()
+      .toLowerCase();
+    const dispWithFlag = ensureOutboundDisplayFlag(leaf).trim().toLowerCase();
+    const pfx = String(leaf.prefix || '')
+      .trim()
+      .toLowerCase();
+    if (pfx) {
+      const prefixedVariants = [
+        `${pfx}: ${disp}`,
+        `${pfx} ${disp}`,
+        `[${pfx}] ${disp}`,
+        `${pfx}: ${dispWithFlag}`,
+        `${pfx} ${dispWithFlag}`,
+        `[${pfx}] ${dispWithFlag}`,
+      ];
+      for (const variant of prefixedVariants) {
+        if (!byPrefixedKey.has(variant)) {
+          byPrefixedKey.set(variant, leafCode);
+        }
+      }
+    }
+    if (disp && !byDisplayKey.has(disp)) {
+      byDisplayKey.set(disp, leafCode);
+    }
+    if (dispWithFlag && !byDisplayKey.has(dispWithFlag)) {
+      byDisplayKey.set(dispWithFlag, leafCode);
+    }
+  }
+
+  for (const entry of entries) {
+    const eqIdx = entry.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const k = entry.slice(0, eqIdx).trim().toLowerCase();
+    const domPart = entry.slice(eqIdx + 1).trim();
+    if (!k || !domPart) continue;
+
+    let targetCode: string | undefined;
+    if (exactCodes.has(k)) {
+      targetCode = k;
+    } else if (byPrefixedKey.has(k)) {
+      targetCode = byPrefixedKey.get(k);
+    } else if (!k.includes(': ') && !k.startsWith('[')) {
+      targetCode = byDisplayKey.get(k);
+    }
+    if (!targetCode) continue;
+
+    let list = domainsByCode.get(targetCode);
+    if (!list) {
+      list = [];
+      domainsByCode.set(targetCode, list);
+    }
+    appendUniqueDomains(list, domPart);
+  }
+
+  return { rulesSig, hasLeaves: true, domainsByCode };
 }
 
 function getPinnedDomainsForOutbound(
@@ -219,19 +339,32 @@ function getPinnedDomainsForOutbound(
   section?: Tachyon.OutboundGroup,
 ): string[] {
   const entries = getSectionServerDomainRulesRaw(sectionName);
+  if (entries.length === 0) return [];
+
+  if (section) {
+    const rulesSig = entries.join('\n');
+    let cached = sectionPinnedRuleIndexCache.get(section);
+    if (!cached || cached.rulesSig !== rulesSig) {
+      cached = buildSectionPinnedRuleIndex(entries, section);
+      sectionPinnedRuleIndexCache.set(section, cached);
+    }
+    if (cached.hasLeaves) {
+      const code = String(outbound.code || '')
+        .trim()
+        .toLowerCase();
+      return [...(cached.domainsByCode.get(code) || [])];
+    }
+  }
+
   const domains: string[] = [];
   for (const entry of entries) {
     const eqIdx = entry.indexOf('=');
     if (eqIdx <= 0) continue;
     const srvKey = entry.slice(0, eqIdx).trim();
     const domPart = entry.slice(eqIdx + 1).trim();
-    if (!matchesServerRuleKey(srvKey, outbound, section)) continue;
-    for (const token of domPart.split(/[\s,;]+/)) {
-      const t = token.trim();
-      if (t && !domains.includes(t)) {
-        domains.push(t);
-      }
-    }
+    const k = srvKey.toLowerCase();
+    if (!k || !matchesSingleOutboundRuleKey(k, outbound)) continue;
+    appendUniqueDomains(domains, domPart);
   }
   return domains;
 }
@@ -340,6 +473,7 @@ function openPinSitesToServerModal(
     } else {
       uciRef.unset?.('tachyon', section.sectionName, 'server_domain_rules');
     }
+    sectionPinnedRuleIndexCache.delete(section);
 
     const condRefs = uciRef.get(
       'tachyon',
@@ -485,6 +619,9 @@ interface IRenderSectionsProps {
   nodesViewMode?: 'table' | 'tiles';
   onChangeNodesViewMode?: (mode: 'table' | 'tiles') => void;
   showHidden?: boolean;
+  getNodeExitCountry?: (nodeCode: string) => NodeExitCountryEntry | undefined;
+  onEnsureNodeExitCountries?: (nodeCodes: string[]) => void;
+  onRefreshNodeExitCountry?: (nodeCode: string) => void;
 }
 
 const CONNECTION_ACTION_LABELS: Record<string, string> = {
@@ -1657,6 +1794,9 @@ function renderDefaultState({
   hideSectionHeader,
   nodesViewMode,
   showHidden = false,
+  getNodeExitCountry,
+  onEnsureNodeExitCountries,
+  onRefreshNodeExitCountry,
 }: IRenderSectionsProps) {
   const isConnectionNode =
     !section.withTagSelect &&
@@ -2188,7 +2328,13 @@ function renderDefaultState({
                                 .startsWith('ru')
                             ? 'Привязать отдельные сайты к этому серверу'
                             : 'Pin specific sites to this server',
-                      'aria-label': 'Pin sites to server',
+                      'aria-label':
+                        typeof document !== 'undefined' &&
+                        (document.documentElement?.lang || '')
+                          .toLowerCase()
+                          .startsWith('ru')
+                          ? 'Привязать отдельные сайты к этому серверу'
+                          : 'Pin specific sites to this server',
                       style:
                         pinnedDomains.length > 0
                           ? 'color: #38bdf8;'
@@ -2345,10 +2491,12 @@ function renderDefaultState({
     const isRu =
       typeof document !== 'undefined' &&
       (document.documentElement?.lang || '').toLowerCase().startsWith('ru');
+    const privacyEnabled = isPrivacyModeEnabled();
+    const canCheckExitCountry = !isServiceNode && !isConnectionNode;
     const sortKey = section.code || section.sectionName || 'default';
     const tbody = E('tbody', {});
     const colBtns = new Map<
-      'name' | 'source' | 'type' | 'latency',
+      'name' | 'source' | 'type' | 'exitCountry' | 'latency',
       HTMLElement
     >();
 
@@ -2515,6 +2663,45 @@ function renderDefaultState({
               '',
             ),
           ]),
+          (() => {
+            const exitEntry = canCheckExitCountry
+              ? getNodeExitCountry?.(outbound.code)
+              : undefined;
+            const exitContent = canCheckExitCountry
+              ? renderNodeExitCountryCellContent(exitEntry, {
+                  isRu,
+                  privacyEnabled,
+                })
+              : E('span', { style: 'opacity: 0.45;' }, '—');
+            const exitTitle = canCheckExitCountry
+              ? exitContent.getAttribute?.('title') || undefined
+              : undefined;
+            return E(
+              'td',
+              {
+                class: [
+                  'tachyon-dashboard-nodes-table__cell--exit-country',
+                  canCheckExitCountry
+                    ? 'tachyon-dashboard-nodes-table__cell--exit-country-clickable'
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' '),
+                ...(canCheckExitCountry && outbound.code
+                  ? {
+                      'data-exit-country-node': outbound.code,
+                      ...(exitTitle ? { title: exitTitle } : {}),
+                      click: (event: MouseEvent) => {
+                        event.stopPropagation();
+                        event.preventDefault();
+                        onRefreshNodeExitCountry?.(outbound.code);
+                      },
+                    }
+                  : {}),
+              },
+              [exitContent],
+            );
+          })(),
           E('td', { class: 'tachyon-dashboard-nodes-table__cell--latency' }, [
             E(
               'div',
@@ -2565,6 +2752,9 @@ function renderDefaultState({
                         type: 'button',
                         class:
                           'btn tachyon_dashboard-page__outbound-grid__item__copy-button',
+                        'aria-label': isRu
+                          ? 'Привязать отдельные сайты к этому серверу'
+                          : 'Pin specific sites to this server',
                         title:
                           pinnedDomains.length > 0
                             ? pinnedDomains.join(', ')
@@ -2636,6 +2826,28 @@ function renderDefaultState({
               dirMul * String(a.type || '').localeCompare(String(b.type || ''))
             );
           }
+          if (sortState.col === 'exitCountry') {
+            const ca = String(
+              getNodeExitCountry?.(a.code)?.countryCode || '',
+            ).toUpperCase();
+            const cb = String(
+              getNodeExitCountry?.(b.code)?.countryCode || '',
+            ).toUpperCase();
+            if (!ca && !cb) {
+              return String(a.displayName || '').localeCompare(
+                String(b.displayName || ''),
+              );
+            }
+            if (!ca) return 1;
+            if (!cb) return -1;
+            const cmp = ca.localeCompare(cb);
+            if (cmp === 0) {
+              return String(a.displayName || '').localeCompare(
+                String(b.displayName || ''),
+              );
+            }
+            return dirMul * cmp;
+          }
           if (sortState.col === 'latency') {
             const rankLat = (v?: number) => {
               if (v && v > 0) return v;
@@ -2659,7 +2871,7 @@ function renderDefaultState({
     };
 
     const makeSortableTh = (
-      col: 'name' | 'source' | 'type' | 'latency',
+      col: 'name' | 'source' | 'type' | 'exitCountry' | 'latency',
       label: string,
     ) => {
       const ind = E('span', { class: 'tachyon-dashboard-nodes-table__sort' });
@@ -2692,6 +2904,10 @@ function renderDefaultState({
         makeSortableTh('name', isRu ? 'Сервер' : _('Server')),
         makeSortableTh('source', isRu ? 'Источник' : _('Source')),
         makeSortableTh('type', isRu ? 'Протокол' : _('Protocol')),
+        makeSortableTh(
+          'exitCountry',
+          isRu ? 'Страна выхода' : _('Exit Country'),
+        ),
         makeSortableTh('latency', isRu ? 'Задержка' : _('Latency')),
         E(
           'th',
@@ -2703,6 +2919,15 @@ function renderDefaultState({
         ),
       ]),
     ]);
+
+    if (canCheckExitCountry && onEnsureNodeExitCountries) {
+      const nodeCodes = servers
+        .map((s) => String(s.code || '').trim())
+        .filter(Boolean);
+      if (nodeCodes.length > 0) {
+        onEnsureNodeExitCountries(nodeCodes);
+      }
+    }
 
     populateRows();
 
@@ -2861,6 +3086,28 @@ function renderDefaultState({
     const subMap = new Map<string, Tachyon.Outbound[]>();
     const manualOutbounds: Tachyon.Outbound[] = [];
     const sourceIdToSubKey = new Map<string, string>();
+    const subKeyToSourceId = new Map<string, string>();
+    let maxSubIdx = 0;
+    metadataList.forEach((meta, idx) => {
+      if (
+        typeof meta.sourceIndex === 'number' &&
+        meta.sourceIndex > maxSubIdx
+      ) {
+        maxSubIdx = meta.sourceIndex;
+      } else if (idx + 1 > maxSubIdx) {
+        maxSubIdx = idx + 1;
+      }
+    });
+    for (const ob of outbounds) {
+      if (ob.sourceGroup && ob.sourceGroup.startsWith('sub:')) {
+        const parsed = Number.parseInt(ob.sourceGroup.slice(4), 10);
+        if (Number.isFinite(parsed) && parsed > maxSubIdx) {
+          maxSubIdx = parsed;
+        }
+      }
+    }
+    let nextFallbackSubIdx = maxSubIdx + 1;
+
     metadataList.forEach((meta, idx) => {
       const sourceIdx =
         typeof meta.sourceIndex === 'number' ? meta.sourceIndex : idx + 1;
@@ -2870,32 +3117,47 @@ function renderDefaultState({
       };
       const sid = String(metaAny.sourceId || metaAny.source_id || '').trim();
       if (sid) {
-        sourceIdToSubKey.set(sid, `sub:${sourceIdx}`);
+        let subKey = `sub:${sourceIdx}`;
+        const existingOwner = subKeyToSourceId.get(subKey);
+        if (existingOwner && existingOwner !== sid) {
+          subKey = `sub:${nextFallbackSubIdx++}`;
+        }
+        sourceIdToSubKey.set(sid, subKey);
+        subKeyToSourceId.set(subKey, sid);
       }
     });
+
+    const pushToSubMap = (key: string, ob: Tachyon.Outbound) => {
+      const list = subMap.get(key) || [];
+      list.push(ob);
+      subMap.set(key, list);
+    };
 
     for (const ob of outbounds) {
       if (ob.urlTestInfo || ob.priorityInfo) {
         // already handled in topGroups
-      } else if (ob.sourceGroup && ob.sourceGroup.startsWith('sub:')) {
-        const list = subMap.get(ob.sourceGroup) || [];
-        list.push(ob);
-        subMap.set(ob.sourceGroup, list);
       } else if (ob.sourceId && sourceIdToSubKey.has(ob.sourceId)) {
-        const mappedKey = sourceIdToSubKey.get(ob.sourceId)!;
-        const list = subMap.get(mappedKey) || [];
-        list.push(ob);
-        subMap.set(mappedKey, list);
+        pushToSubMap(sourceIdToSubKey.get(ob.sourceId)!, ob);
+      } else if (ob.sourceGroup && ob.sourceGroup.startsWith('sub:')) {
+        if (ob.sourceId) {
+          const claimedSid = subKeyToSourceId.get(ob.sourceGroup);
+          if (!claimedSid || claimedSid === ob.sourceId) {
+            subKeyToSourceId.set(ob.sourceGroup, ob.sourceId);
+            sourceIdToSubKey.set(ob.sourceId, ob.sourceGroup);
+            pushToSubMap(ob.sourceGroup, ob);
+          } else {
+            const distinctKey = `sub:${nextFallbackSubIdx++}`;
+            subKeyToSourceId.set(distinctKey, ob.sourceId);
+            sourceIdToSubKey.set(ob.sourceId, distinctKey);
+            pushToSubMap(distinctKey, ob);
+          }
+        } else {
+          pushToSubMap(ob.sourceGroup, ob);
+        }
       } else if (ob.sourceGroup && sourceIdToSubKey.has(ob.sourceGroup)) {
-        const mappedKey = sourceIdToSubKey.get(ob.sourceGroup)!;
-        const list = subMap.get(mappedKey) || [];
-        list.push(ob);
-        subMap.set(mappedKey, list);
+        pushToSubMap(sourceIdToSubKey.get(ob.sourceGroup)!, ob);
       } else if (ob.sourceGroup && ob.sourceGroup !== 'manual') {
-        const key = `src:${ob.sourceGroup}`;
-        const list = subMap.get(key) || [];
-        list.push(ob);
-        subMap.set(key, list);
+        pushToSubMap(`src:${ob.sourceGroup}`, ob);
       } else {
         manualOutbounds.push(ob);
       }
@@ -3039,13 +3301,19 @@ function renderDefaultState({
 
     const metadataBySubKey = new Map<string, Tachyon.SubscriptionMetadata>();
     metadataList.forEach((meta, idx) => {
+      const metaAny = meta as Tachyon.SubscriptionMetadata & {
+        sourceId?: string;
+        source_id?: string;
+      };
+      const sid = String(metaAny.sourceId || metaAny.source_id || '').trim();
+      const mappedBySid = sid ? sourceIdToSubKey.get(sid) : undefined;
       const sourceIdx =
         typeof meta.sourceIndex === 'number'
           ? meta.sourceIndex
           : metadataList.length === 1 && subMap.size === 1
             ? Number(Array.from(subMap.keys())[0].slice(4)) || 1
             : idx + 1;
-      metadataBySubKey.set(`sub:${sourceIdx}`, meta);
+      metadataBySubKey.set(mappedBySid || `sub:${sourceIdx}`, meta);
     });
 
     const allSubKeys = Array.from(

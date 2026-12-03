@@ -18,15 +18,24 @@ import { isTransientRpcError } from '../../helpers/isTransientRpcError';
 import { isActiveLuciTab } from '../../helpers/isActiveLuciTab';
 import { shouldShowLoadingForRestoredAction } from '../../helpers/restoredActionLoading';
 import { formatCoreVersion } from '../../helpers/coreVersion';
-import { shouldApplyCompletedComponentActionResult } from './componentActionCompletion';
+import {
+  isNoOpInstallResult,
+  shouldApplyCompletedComponentActionResult,
+} from './componentActionCompletion';
 import {
   shouldPreserveCompletedCheckResultOnNextMount,
   shouldExposeCheckResults,
   shouldRefreshComponentStateBeforeRender,
+  shouldRefreshRuntimeStateAfterMount,
   shouldResetCheckResultsOnMount,
 } from './checkResultLifecycle';
 import { getReleaseForNotes } from './releaseNotes';
 import { describeSameReleaseBuild } from './sameReleaseBuild';
+import { createVersionPickerCache } from './versionPickerCache';
+import {
+  confirmReinstallAction,
+  shouldConfirmComponentAction,
+} from './reinstallConfirm';
 import { TachyonShellMethods } from '../../methods';
 import {
   logger,
@@ -112,9 +121,7 @@ let versionPickerPage = 1;
 let versionPickerLoading = false;
 let versionPickerError: string | null = null;
 let versionPickerReleases: Tachyon.ComponentRelease[] = [];
-const versionPickerReleasesCache: Partial<
-  Record<string, Tachyon.ComponentRelease[]>
-> = {};
+const versionPickerReleasesCache = createVersionPickerCache();
 
 for (const savedJob of loadHandledJobsFromSession()) {
   handledComponentJobs.add(savedJob);
@@ -383,6 +390,14 @@ async function applyCompletedComponentAction({
 
   if (result.action === 'check_update') {
     setActionLoading(key, false);
+    versionPickerReleasesCache.invalidate(result.component);
+    componentUpdateCheckCacheSnapshot = null;
+    if (
+      activeVersionPickerComponent === result.component &&
+      !versionPickerLoading
+    ) {
+      void loadVersionPickerReleases(result.component, versionPickerPage);
+    }
 
     if (!shouldApplyCompletedComponentActionResult(result, notify)) {
       modalController?.completeSuccess(_('Check completed!'));
@@ -455,16 +470,65 @@ async function applyCompletedComponentAction({
     return;
   }
 
+  if (isNoOpInstallResult(result)) {
+    versionPickerReleasesCache.invalidate(result.component);
+    componentUpdateCheckCacheSnapshot = null;
+    const nextStatus = result.status === 'dev' ? 'dev' : 'latest';
+    setCheckResult(
+      result.component,
+      nextStatus,
+      result.latest_version || '',
+      result.release_url || '',
+      result.current_sha || '',
+      result.latest_sha || '',
+      result.release_notes || '',
+      result.current_version || '',
+    );
+    modalController?.updateVersions({
+      currentVersion:
+        result.current_version || getComponentCurrentVersion(result.component),
+      targetVersion: result.latest_version || '',
+      currentSha: result.current_sha || '',
+      targetSha: result.latest_sha || '',
+    });
+    patchSystemInfoAfterMutation(result);
+    setActionLoading(key, false);
+
+    const noOpMsg =
+      result.message ||
+      getCheckToastMessage(
+        nextStatus,
+        result.current_version || getComponentCurrentVersion(result.component),
+        result.latest_version || '',
+      );
+    if (notify) {
+      showToast(noOpMsg, 'success');
+    }
+    modalController?.completeSuccess(noOpMsg);
+    return;
+  }
+
   if (
     result.action === 'install' ||
     result.action === 'reinstall' ||
     result.action.startsWith('install_')
   ) {
-    setCheckResult(result.component, 'latest', result.latest_version || '');
+    setCheckResult(
+      result.component,
+      'latest',
+      result.latest_version || '',
+      result.release_url || '',
+      result.current_sha || '',
+      result.latest_sha || '',
+      result.release_notes || '',
+      result.current_version || '',
+    );
   } else {
     resetCheckResult(result.component);
   }
 
+  versionPickerReleasesCache.invalidate(result.component);
+  componentUpdateCheckCacheSnapshot = null;
   patchSystemInfoAfterMutation(result);
   setActionLoading(key, false);
 
@@ -529,7 +593,35 @@ async function completeComponentActionJob(
 
     if (isTransientRpcError(message)) {
       setActionLoading(key, false);
-      void refreshComponentActionState();
+      await refreshComponentActionState();
+      if (
+        modalController &&
+        getActiveProgressModalController() === modalController &&
+        !followedComponentJobs.has(jobId) &&
+        !handledComponentJobs.has(jobId)
+      ) {
+        const matchedState =
+          getCachedRuntimeUiState()?.actions?.component?.find(
+            (item) => item.job_id === jobId,
+          );
+        if (matchedState && !matchedState.running) {
+          await completeComponentActionJob(key, jobId, {
+            success: true,
+            data: matchedState,
+          });
+          return;
+        }
+        if (key === 'tachyonInstall' || key === 'tachyonReinstall') {
+          const statusRes = await TachyonShellMethods.componentActionStatus(
+            jobId,
+          ).catch(() => null);
+          if (statusRes?.success && !statusRes.data.running) {
+            await completeComponentActionJob(key, jobId, statusRes);
+            return;
+          }
+        }
+        modalController.completeError(message);
+      }
       return;
     }
 
@@ -861,15 +953,12 @@ function getInstalledUpdateActions(
     return [];
   }
 
-  const actions = [getCheckAction(component, checkKey)];
-  if (shouldShowInstallAfterCheck(component)) {
-    const currVer = getComponentCurrentVersion(component);
-    const latestVer = getLatestVersion(component);
-    actions.push(
-      getInstallAction(component, installKey, true, currVer, latestVer),
-    );
-  }
-  return actions;
+  const currVer = getComponentCurrentVersion(component);
+  const latestVer = getLatestVersion(component);
+  return [
+    getCheckAction(component, checkKey),
+    getInstallAction(component, installKey, true, currVer, latestVer),
+  ];
 }
 
 function getComponentBackupVersion(component: Tachyon.ComponentName): string {
@@ -911,6 +1000,15 @@ function getComponentCards(): ComponentCard[] {
     'tachyonCoreInstall',
     tachyonCoreInstalled,
   );
+  if (tachyonCoreInstalled) {
+    tachyonCoreActions.push({
+      key: 'tachyonCoreReinstall' as const,
+      text: _('Reinstall'),
+      icon: renderRotateCcwIcon24,
+      component: 'tachyon-core' as const,
+      action: 'reinstall' as const,
+    });
+  }
 
   const tachyonCoreBackup = getComponentBackupVersion('tachyon-core');
   if (
@@ -989,12 +1087,12 @@ async function loadVersionPickerReleases(
   component: Tachyon.ComponentName,
   page: number,
 ) {
-  const cacheKey = `${component}:${page}`;
   versionPickerError = null;
   versionPickerPage = page;
 
-  if (versionPickerReleasesCache[cacheKey]) {
-    versionPickerReleases = versionPickerReleasesCache[cacheKey]!;
+  const cachedReleases = versionPickerReleasesCache.get(component, page);
+  if (cachedReleases) {
+    versionPickerReleases = cachedReleases;
     versionPickerLoading = false;
     renderUpdatesComponents();
     return;
@@ -1027,7 +1125,7 @@ async function loadVersionPickerReleases(
       versionPickerReleases = [];
     } else {
       versionPickerReleases = response.data;
-      versionPickerReleasesCache[cacheKey] = response.data;
+      versionPickerReleasesCache.set(component, page, response.data);
       versionPickerError = null;
     }
   } catch (_error) {
@@ -1796,7 +1894,15 @@ function renderComponentCard(card: ComponentCard) {
       loading,
       disabled:
         action.disabled || systemInfoLoading || (anyActionLoading && !loading),
-      onClick: () => void handleComponentAction(action),
+      onClick: () => {
+        if (shouldConfirmComponentAction(action)) {
+          confirmReinstallAction(action, () => {
+            void handleComponentAction(action);
+          });
+          return;
+        }
+        void handleComponentAction(action);
+      },
     });
   });
 
@@ -1810,7 +1916,15 @@ function renderComponentCard(card: ComponentCard) {
       loading,
       disabled:
         action.disabled || systemInfoLoading || (anyActionLoading && !loading),
-      onClick: () => void handleComponentAction(action),
+      onClick: () => {
+        if (shouldConfirmComponentAction(action)) {
+          confirmReinstallAction(action, () => {
+            void handleComponentAction(action);
+          });
+          return;
+        }
+        void handleComponentAction(action);
+      },
     });
   });
 
@@ -1858,7 +1972,15 @@ function renderComponentCard(card: ComponentCard) {
         icon: action.icon,
         loading,
         disabled: systemInfoLoading || (anyActionLoading && !loading),
-        onClick: () => void handleComponentAction(action),
+        onClick: () => {
+          if (shouldConfirmComponentAction(action)) {
+            confirmReinstallAction(action, () => {
+              void handleComponentAction(action);
+            });
+            return;
+          }
+          void handleComponentAction(action);
+        },
       });
     });
 
@@ -2055,7 +2177,12 @@ async function onPageMount() {
   }
 
   renderUpdatesComponents();
-  if (hasRuntimeSnapshot) {
+  if (
+    shouldRefreshRuntimeStateAfterMount({
+      hasRuntimeSnapshot,
+      refreshInFlight: Boolean(runtimeStateRefreshPromise),
+    })
+  ) {
     void refreshRuntimeUiState({ force: true });
   }
 }
@@ -2100,14 +2227,18 @@ export async function initController(): Promise<void> {
 
   updatesControllerInitialized = true;
 
-  onMount('updates-status').then(() => {
-    logger.debug('[UPDATES]', 'initController', 'onMount');
-    registerLifecycleListeners();
-    if (
-      store.get().tabService.current === 'updates' ||
-      isActiveLuciTab('updates')
-    ) {
-      onPageMount();
-    }
-  });
+  onMount('updates-status')
+    .then(() => {
+      logger.debug('[UPDATES]', 'initController', 'onMount');
+      registerLifecycleListeners();
+      if (
+        store.get().tabService.current === 'updates' ||
+        isActiveLuciTab('updates')
+      ) {
+        return onPageMount();
+      }
+    })
+    .catch((error) => {
+      logger.error('[UPDATES]', 'initController failed', error);
+    });
 }

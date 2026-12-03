@@ -22,7 +22,12 @@ export {
   validateIP,
   validateIPWithZone,
 } from './validators/validateIp';
-export { validateDomain } from './validators/validateDomain';
+export {
+  normalizeDomainRuleText,
+  toAsciiDomain,
+  validateDomain,
+} from './validators/validateDomain';
+export { validateCoreRegex } from './validators/validateRegex';
 export { validateDNS } from './validators/validateDns';
 export { validateUrl } from './validators/validateUrl';
 export { validatePath } from './validators/validatePath';
@@ -81,6 +86,11 @@ export {
   createSearchableCheckboxMultiSelect,
   normalizeMultiSelectChoices,
 } from './helpers/searchableCheckboxMultiSelect';
+export {
+  attachPriorityTiersEditor,
+  reorderPriorityTierValues,
+  resolvePriorityTierDescriptor,
+} from './helpers/priorityTiersEditor';
 export { TachyonShellMethods } from './tachyon/methods/shell';
 export { coreService } from './tachyon/services/core.service';
 export { store } from './tachyon/services/store.service';
@@ -106,9 +116,13 @@ export {
 export { DiagnosticTab } from './tachyon/tabs/diagnostic';
 export { MonitoringTab } from './tachyon/tabs/monitoring';
 export { UpdatesTab } from './tachyon/tabs/updates';
+export { qrMakeMatrix, qrPenaltyScore, qrSvgDataUri } from './helpers/qr';
+export { renderClientHelloSliceVisualizer } from './helpers/clientHelloVisualizer';
 export {
   renderDnsBenchmarkModal,
   renderStrategyFuzzerModal,
+  renderSpeedtestModal,
+  renderMtuScanModal,
 } from './tachyon/tabs/diagnostic/partials';
 export { renderPanelAuthSettingsCard } from './tachyon/panelAuthCard';
 export {
@@ -142,6 +156,7 @@ export {
   setActiveShellNavKey,
 } from './tachyon/appShell';
 export { openConnectionWizardModal } from './tachyon/connectionWizard';
+export { isTabVisibleInUci } from './tachyon/helpers/tabVisibility';
 export { detectOutboundCountry } from './tachyon/helpers/country';
 export {
   formatPlatformBadge,

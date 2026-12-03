@@ -569,6 +569,30 @@ function guardFailClosedChange(option, breaks, consequence) {
   };
 }
 
+// A stored section that is no longer offered (deleted, disabled, or of an action
+// that cannot carry the traffic) used to vanish from the list, and the select
+// rendered the first offered section instead: the page said "VPN" while the
+// runtime used the missing one and quarantined it. Keep the stored value as a
+// visible, labelled entry and fail validation until a working section is chosen.
+function keepMissingSectionChoice(option, stored) {
+  if (!stored || option.keylist.indexOf(stored) >= 0) return false;
+  option.value(
+    stored,
+    _tr(
+      `${stored} — секция не найдена или выключена`,
+      `${stored} — section not found or disabled`,
+    ),
+  );
+  return true;
+}
+
+function missingSectionError(value) {
+  return _tr(
+    `Секция «${value}» не найдена или выключена — выберите другую`,
+    `Section "${value}" is not found or disabled — choose another one`,
+  );
+}
+
 function configureDownloadSectionOption(
   option,
   sectionOption,
@@ -596,7 +620,9 @@ function configureDownloadSectionOption(
   };
   option.load = function (section_id) {
     refreshDownloadSectionChoices(this, capabilities);
-    return this.cfgvalue(section_id);
+    const stored = this.cfgvalue(section_id);
+    this.missingChoice = keepMissingSectionChoice(this, stored) ? stored : '';
+    return stored;
   };
   option.write = function (section_id, value) {
     const normalized = value ? `${value}`.trim() : '';
@@ -623,15 +649,22 @@ function configureDownloadSectionOption(
       const enabled = flagRaw === '1' || flagRaw === true;
       if (!enabled) return true;
     }
+    const val = `${value || ''}`.trim();
+    if (this.missingChoice && val === this.missingChoice) {
+      return missingSectionError(val);
+    }
     const firstValid = Array.isArray(this.keylist)
       ? `${this.keylist.find((k) => `${k || ''}`.trim() !== '') || ''}`.trim()
       : '';
     if (!firstValid) return true;
-    const val = `${value || ''}`.trim();
-    if (!val && !this.form?.querySelector?.(`[data-name="${sectionOption}"]`)) {
+    if (
+      !val &&
+      this.form &&
+      !this.form.querySelector?.(`[data-name="${sectionOption}"]`)
+    ) {
       return true;
     }
-    return val || firstValid ? true : _('Select a section');
+    return val ? true : _('Select a section');
   };
 }
 
@@ -664,7 +697,9 @@ function configureDefaultTunnelSectionOption(
         this.value(secName, sec.label || secName);
       }
     }
-    return this.cfgvalue(section_id);
+    const stored = this.cfgvalue(section_id);
+    this.missingChoice = keepMissingSectionChoice(this, stored) ? stored : '';
+    return stored;
   };
   option.write = function (section_id, value) {
     const normalized = value ? `${value}`.trim() : '';
@@ -676,6 +711,13 @@ function configureDefaultTunnelSectionOption(
   };
   option.remove = function (section_id) {
     uci.unset(UCI_PACKAGE, section_id, sectionOption);
+  };
+  option.validate = function (_section_id, value) {
+    const normalized = value ? `${value}`.trim() : '';
+    if (this.missingChoice && normalized === this.missingChoice) {
+      return missingSectionError(normalized);
+    }
+    return true;
   };
 }
 
@@ -1005,13 +1047,11 @@ function createWatchdogStatusWidget() {
   let wdInFlight = false;
   let wdHasMounted = false;
   let wdLoadedOnce = false;
+  let wdVisible = typeof IntersectionObserver === 'undefined';
 
   function refreshWdStatus(force) {
     if (wdInFlight) return Promise.resolve();
-    if (
-      !force &&
-      (!wrapper.isConnected || wrapper.offsetParent === null || document.hidden)
-    ) {
+    if (!force && (!wrapper.isConnected || !wdVisible || document.hidden)) {
       return Promise.resolve();
     }
     wdInFlight = true;
@@ -1072,7 +1112,8 @@ function createWatchdogStatusWidget() {
   let wdVisibilityObserver = null;
   if (typeof IntersectionObserver !== 'undefined') {
     wdVisibilityObserver = new IntersectionObserver(function (entries) {
-      if (entries.some((e) => e.isIntersecting) && !wdLoadedOnce) {
+      wdVisible = entries.some((e) => e.isIntersecting);
+      if (wdVisible && !wdLoadedOnce) {
         refreshWdStatus(true);
       }
     });
@@ -3110,7 +3151,16 @@ function createMenuTabsOrderWidget(option, section_id) {
 
       const val = uci.get(UCI_PACKAGE, section_id, optKey);
       if (val === undefined || val === null || val === '') {
-        visibility[t.id] = t.defaultVisible;
+        if (
+          (t.id === 'server' || t.id === 'profile' || t.id === 'schedule') &&
+          typeof main.isTabVisibleInUci === 'function'
+        ) {
+          visibility[t.id] = main.isTabVisibleInUci(t.id, function (opt) {
+            return uci.get(UCI_PACKAGE, section_id, opt);
+          });
+        } else {
+          visibility[t.id] = t.defaultVisible;
+        }
       } else {
         visibility[t.id] = val === '1' || val === true;
       }
@@ -3197,6 +3247,12 @@ function createMenuTabsOrderWidget(option, section_id) {
 
     const toggleBtn = E('button', {
       type: 'button',
+      'aria-pressed': String(Boolean(isFixed || isVisible)),
+      'aria-label': isFixed
+        ? _('Always visible')
+        : isVisible
+          ? _('Click to hide')
+          : _('Click to show'),
       title: isFixed
         ? _('Always visible')
         : isVisible
@@ -3209,8 +3265,8 @@ function createMenuTabsOrderWidget(option, section_id) {
         isFixed ? 'default;' : 'pointer;',
         'flex-shrink:0;',
         isFixed || isVisible
-          ? 'border:1px solid rgba(10,132,255,0.45);background:rgba(10,132,255,0.2);color:#64d2ff;'
-          : 'border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.03);color:transparent;',
+          ? 'border:1px solid rgba(10,132,255,0.45);background:rgba(10,132,255,0.2);color:var(--accent, #64d2ff);'
+          : 'border:1px solid var(--border-strong, rgba(128,128,128,0.32));background:var(--hover, rgba(128,128,128,0.06));color:transparent;',
       ].join(''),
     });
     const checkIcon =
@@ -4245,14 +4301,10 @@ function createSettingsContent(section, capabilities) {
   o.default = o.disabled;
   o.rmempty = false;
 
-  // Timing controls — hidden in parallel mode (auto-configured) and when only one server
+  // Timing controls — hidden only when there is a single server to fail over from.
   function configureTimingVisibility(opt) {
     opt.retain = true;
     opt.checkDepends = function (section_id) {
-      // hide when parallel (auto-tuned) unless there are multiple servers
-      const mode =
-        uci.get(UCI_PACKAGE, 'settings', 'dns_upstream_mode') || 'sequential';
-      if (mode === 'parallel') return false;
       return (
         optionListValues(dnsOption, section_id).length > 1 ||
         optionListValues(bootstrapOption, section_id).length > 1 ||
@@ -4758,6 +4810,57 @@ function createSettingsContent(section, capabilities) {
   o = section.taboption(
     'dns',
     form.Flag,
+    'dns_fastest_ip',
+    _tr(
+      'Выбирать быстрейший IP (dns.fastest_ip)',
+      'Prefer Fastest IP (dns.fastest_ip)',
+    ),
+    _tr(
+      'Проверяет доступность возвращённых DNS-адресов по TCP:443 (~200 мс) и ставит первый живой узел в начало списка, снижая подвисания на недоступных CDN-узлах.',
+      'Probes resolved IPs over TCP:443 (~200 ms) and prioritizes the fastest reachable address, preventing hangs on unreachable CDN nodes.',
+    ),
+  );
+  o.default = '0';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'dns',
+    form.Value,
+    'dns_fastest_ip_timeout_ms',
+    _tr('Таймаут пробы быстрейшего IP (мс)', 'Fastest IP Probe Timeout (ms)'),
+  );
+  o.depends('dns_fastest_ip', '1');
+  o.datatype = 'range(50,5000)';
+  o.default = '200';
+  o.rmempty = true;
+
+  o = section.taboption(
+    'dns',
+    form.Flag,
+    'dns_strip_svcb_hints',
+    _('Strip HTTPS/SVCB DNS hints'),
+    _(
+      'Suppress ECH/ALPN hints in HTTPS and SVCB DNS responses so clients do not negotiate alternate QUIC/ECH endpoints.',
+    ),
+  );
+  o.default = '1';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'dns',
+    form.Flag,
+    'dns_desync_doh_dot',
+    _('DoH / DoT transport packet optimization'),
+    _(
+      'Route remote DoH and DoT upstream queries through the adaptive TCP fragmentation outbound instead of direct WAN.',
+    ),
+  );
+  o.default = '0';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'dns',
+    form.Flag,
     'dns_detour_enabled',
     _('DNS through proxy'),
     _('Route main DNS requests through the selected section.'),
@@ -5051,7 +5154,7 @@ function createSettingsContent(section, capabilities) {
     ),
   );
   o.depends('proxy_mode', 'tun');
-  o.default = '9000';
+  o.default = '1400';
   o.rmempty = false;
 
   o = section.taboption(
@@ -5278,6 +5381,29 @@ function createSettingsContent(section, capabilities) {
     return true;
   };
 
+  const excludedIpsOpt = section.taboption(
+    'network',
+    form.DynamicList,
+    'excluded_ips',
+    _tr(
+      'Глобальные исключения (полный обход)',
+      'Global Excluded Devices / IPs',
+    ),
+    _tr(
+      'Локальные IP-адреса, подсети (CIDR) или MAC-адреса устройств, трафик которых полностью обходит TPROXY/TUN и DNS-перехват.',
+      'Local client IPs, CIDRs, or MAC addresses whose traffic completely bypasses TPROXY/TUN and DNS interception.',
+    ),
+  );
+  excludedIpsOpt.rmempty = true;
+  excludedIpsOpt.placeholder = '192.168.1.50, 192.168.10.0/24';
+  excludedIpsOpt.renderWidget = function (section_id, _option_index, cfgvalue) {
+    return local_devices.createLocalDeviceDynamicListWidget(
+      this,
+      section_id,
+      cfgvalue,
+    );
+  };
+
   o = section.taboption(
     'network',
     form.Flag,
@@ -5319,6 +5445,19 @@ function createSettingsContent(section, capabilities) {
     _('Interface Monitoring'),
     _(
       'Monitor WAN interfaces for state changes, Multi-WAN switching, and automatic proxy reload',
+    ),
+  );
+  o.default = '0';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'network',
+    form.Flag,
+    'show_router_connections',
+    _tr('Показывать соединения самого роутера', 'Show Router Connections'),
+    _tr(
+      'Показывать в мониторинге исходящие соединения самого роутера, а не только клиентов LAN. Служебные сокеты ядра и панели остаются скрытыми.',
+      'Show outgoing router connections in monitoring, not only LAN clients. Core and panel service sockets stay hidden.',
     ),
   );
   o.default = '0';
@@ -5566,8 +5705,9 @@ function createSettingsContent(section, capabilities) {
     form.ListValue,
     'disable_quic',
     _('Disable QUIC'),
-    _(
-      'Disable the QUIC protocol to improve compatibility or fix issues with video streaming. Tunneled rejects QUIC for proxied traffic; All rejects every UDP/443 outright.',
+    _tr(
+      'Отключение QUIC улучшает совместимость видеосервисов. Режим «Только для прокси» блокирует UDP/443 только на туннелируемом трафике; режим «Да (весь трафик)» режет любой UDP/443 на маршруте и несовместим с SSL-VPN / DTLS (Cisco AnyConnect и аналоги) — для них используйте «Только для прокси» или добавьте шлюзы ниже.',
+      'Disable the QUIC protocol to improve compatibility or fix issues with video streaming. "Only for proxy" rejects QUIC only on proxied traffic; "Yes (all traffic)" drops all UDP/443 and is incompatible with SSL-VPN / DTLS (AnyConnect and similar) unless bypassed via Corporate VPN Gateways.',
     ),
   );
   o.value('off', _('No'));
@@ -5645,6 +5785,39 @@ function createSettingsContent(section, capabilities) {
   );
   o.default = '0';
   o.rmempty = false;
+
+  o = section.taboption(
+    'services',
+    form.Flag,
+    'corporate_vpn_direct',
+    _tr(
+      'Корпоративный VPN напрямую (SSL-VPN / AnyConnect)',
+      'Corporate VPN Direct (SSL-VPN / DTLS)',
+    ),
+    _tr(
+      'Пропускать трафик корпоративных VPN-шлюзов (UDP/TCP 443 DTLS/TLS и UDP 500/4500) напрямую через WAN в обход перехвата и правила Disable QUIC.',
+      'Route corporate VPN gateways (DTLS UDP/443, TLS, IKEv2 UDP 500/4500) directly via WAN before TPROXY/TUN and Disable QUIC.',
+    ),
+  );
+  o.default = '0';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'services',
+    form.DynamicList,
+    'corporate_vpn_gateways',
+    _tr(
+      'Шлюзы корпоративного VPN (IP / CIDR / домены)',
+      'Corporate VPN Gateways (IP / CIDR / Domains)',
+    ),
+    _tr(
+      'Адреса или домены корпоративных шлюзов AnyConnect/GlobalProtect/Fortinet, которые всегда идут напрямую через WAN.',
+      'Gateway IP addresses, CIDRs, or hostnames for corporate SSL-VPN clients to always bypass interception.',
+    ),
+  );
+  o.depends('corporate_vpn_direct', '1');
+  o.rmempty = true;
+  o.placeholder = 'vpn.company.com, 198.51.100.10';
 
   o = section.taboption(
     'services',
@@ -5761,6 +5934,99 @@ function createSettingsContent(section, capabilities) {
       section_id,
       cfgvalue,
     );
+  };
+
+  o = section.taboption(
+    'services',
+    form.Flag,
+    'desync_addr_health',
+    _tr(
+      'Автоматически переключаться с проблемных адресов (Desync)',
+      'Automatically Switch Away From Degraded IPs (Desync)',
+    ),
+    _tr(
+      'Отслеживает отказы по конкретным IP (например, узлы CDN) и временно уводит проблемный адрес в конец списка без блокировки всего хоста.',
+      'Tracks per-IP failures (e.g. CDN edge nodes) and softly deprioritizes failing addresses in memory without blocking the entire host.',
+    ),
+  );
+  o.default = '0';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'services',
+    form.Value,
+    'desync_addr_fail_threshold',
+    _tr(
+      'Порог отказов до карантина IP',
+      'Failure Threshold Before Deprioritizing IP',
+    ),
+  );
+  o.depends('desync_addr_health', '1');
+  o.datatype = 'range(1,10)';
+  o.default = '3';
+  o.rmempty = true;
+
+  o = section.taboption(
+    'services',
+    form.Value,
+    'desync_addr_quarantine_secs',
+    _tr(
+      'Длительность карантина адреса (сек)',
+      'Address Quarantine Duration (s)',
+    ),
+  );
+  o.depends('desync_addr_health', '1');
+  o.datatype = 'range(60,7200)';
+  o.default = '600';
+  o.rmempty = true;
+
+  o = section.taboption(
+    'services',
+    form.Flag,
+    'desync_addr_probe_attribution',
+    _tr(
+      'Проверять причину контрольной пробой',
+      'Verify Failure Cause via Control Probe',
+    ),
+    _tr(
+      'Перед переводом IP в карантин проверяет, проблема на стороне самого адреса или выбранного профиля десинхронизации.',
+      'Runs a direct control ClientHello probe before deprioritizing an IP to separate address issues from strategy mismatches.',
+    ),
+  );
+  o.depends('desync_addr_health', '1');
+  o.default = '1';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'services',
+    form.Value,
+    'desync_extra',
+    _tr(
+      'Дополнительные параметры Desync (JSON)',
+      'Extra Desync Parameters (JSON)',
+    ),
+    _tr(
+      'Необязательный JSON-объект дополнительных полей outbound типа desync в конфигурации tachyon-core (например: {"repeats": 2}).',
+      'Optional JSON object merged into desync outbounds in tachyon-core config (e.g. {"repeats": 2}).',
+    ),
+  );
+  o.rmempty = true;
+  o.placeholder = '{"repeats": 2}';
+  o.validate = function (_section_id, value) {
+    const raw = `${value || ''}`.trim();
+    if (!raw) return true;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return _tr(
+          'Ожидается JSON-объект, например {"repeats": 2}',
+          'Expected a JSON object, e.g. {"repeats": 2}',
+        );
+      }
+      return true;
+    } catch {
+      return _tr('Некорректный JSON', 'Invalid JSON');
+    }
   };
 
   o = section.taboption(
@@ -6051,10 +6317,25 @@ function createSettingsContent(section, capabilities) {
     ]);
 
     let checkInFlight = false;
+    let listModalSeenActive = false;
+
+    function isListModalActive() {
+      if (!modalBody.isConnected) return false;
+      const overlayActive =
+        typeof document === 'undefined' ||
+        !document.body ||
+        Boolean(document.body.classList?.contains?.('modal-overlay-active'));
+      if (overlayActive) {
+        listModalSeenActive = true;
+      } else if (listModalSeenActive) {
+        return false;
+      }
+      return true;
+    }
 
     function checkStatus() {
       if (checkInFlight) return;
-      if (!modalBody.isConnected) {
+      if (!isListModalActive()) {
         stopPolling();
         return;
       }
@@ -6063,7 +6344,7 @@ function createSettingsContent(section, capabilities) {
       return fs
         .exec('/usr/bin/tachyon', ['list_update_status'])
         .then(function (res) {
-          if (!modalBody.isConnected) {
+          if (!isListModalActive()) {
             stopPolling();
             return;
           }
@@ -6868,6 +7149,21 @@ function createSettingsContent(section, capabilities) {
   o = section.taboption(
     'ai',
     form.Value,
+    'ai_doctor_timeout',
+    _tr('Таймаут запроса AI Doctor (сек)', 'AI Doctor Request Timeout (s)'),
+    _tr(
+      'Максимальное время ожидания ответа от LLM-провайдера в секундах (от 10 до 300). Полезно увеличить для локальных моделей (Ollama / LM Studio).',
+      'Maximum HTTP timeout waiting for the LLM provider response in seconds (10 to 300). Increase for slower local models.',
+    ),
+  );
+  o.depends('enable_ai_doctor', '1');
+  o.datatype = 'range(10,300)';
+  o.default = '30';
+  o.rmempty = true;
+
+  o = section.taboption(
+    'ai',
+    form.Value,
     'ai_doctor_api_key',
     _('AI API Key'),
     _(
@@ -7293,8 +7589,8 @@ function createSettingsContent(section, capabilities) {
     'smart_detect_exclude_lists',
     _('Preset exclusions for Smart Detect'),
     _tr(
-      'Выбранные пресеты исключают свои домены и поддомены из автоматического добавления Smart Detect. Для исключения российских сайтов из автодетекта выбирайте «Россия (внутри)», чтобы они не попадали в прокси-маршрут при временных сбоях; список «Россия (снаружи)» предназначен для зарубежных ресурсов с региональными ограничениями. Ручные правила и ранее добавленные домены сохраняются.',
-      'Selected presets exclude their domains and subdomains from automatic Smart Detect additions. To exclude Russian websites from auto-detection, choose "Russia (inside)" so they are not routed through a proxy during temporary outages; "Russia (outside)" is intended for foreign resources with regional restrictions. Manual routing rules and previously added domains are kept.',
+      'Выбранные пресеты исключают свои домены и поддомены из автоматического добавления Smart Detect. Для исключения российских сайтов из автодетекта выбирайте списки Direct-маршрутизации для РФ — «Белый список РФ (Direct)» (ru_whitelist) и «Только из РФ (Direct)» (ru_only_inside), чтобы они не попадали в прокси-маршрут при временных сбоях. Список «Россия (внутри)» (russia_inside) содержит ресурсы с ограничениями доступа и не предназначен для исключения российских сайтов. Ручные правила и ранее добавленные домены сохраняются.',
+      'Selected presets exclude their domains and subdomains from automatic Smart Detect additions. To exclude Russian websites from auto-detection, choose Russian Direct-routing lists — "RU Whitelist (Direct)" (ru_whitelist) and "Only from RU (Direct)" (ru_only_inside) — so they are not routed through a proxy during temporary outages. The "Russia (inside)" (russia_inside) list contains resources with access restrictions and is not intended for excluding Russian websites. Manual routing rules and previously added domains are kept.',
     ),
   );
   sdExcludeListsOpt.placeholder = _('Service list');
@@ -7310,9 +7606,11 @@ function createSettingsContent(section, capabilities) {
     ([name]) => !sdIpOnlyPresets.has(name),
   );
   const sdRecommendedLabel = _tr('Рекомендуется', 'Recommended');
+  const sdRecommendedPresets = new Set(['ru_whitelist', 'ru_only_inside']);
   sdPresetChoices.forEach(([name, label]) => {
-    const displayLabel =
-      name === 'russia_inside' ? `${label} (${sdRecommendedLabel})` : label;
+    const displayLabel = sdRecommendedPresets.has(name)
+      ? `${label} (${sdRecommendedLabel})`
+      : label;
     sdExcludeListsOpt.value(name, displayLabel);
   });
   sdExcludeListsOpt.validate = function (_section_id, value) {
@@ -7524,13 +7822,11 @@ function createTelegramStatusWidget() {
   let tgInFlight = false;
   let tgHasMounted = false;
   let tgLoadedOnce = false;
+  let tgVisible = typeof IntersectionObserver === 'undefined';
 
   function refreshStatus(force) {
     if (tgInFlight) return Promise.resolve();
-    if (
-      !force &&
-      (!wrapper.isConnected || wrapper.offsetParent === null || document.hidden)
-    ) {
+    if (!force && (!wrapper.isConnected || !tgVisible || document.hidden)) {
       return Promise.resolve();
     }
     tgInFlight = true;
@@ -7624,7 +7920,8 @@ function createTelegramStatusWidget() {
   let tgVisibilityObserver = null;
   if (typeof IntersectionObserver !== 'undefined') {
     tgVisibilityObserver = new IntersectionObserver(function (entries) {
-      if (entries.some((e) => e.isIntersecting) && !tgLoadedOnce) {
+      tgVisible = entries.some((e) => e.isIntersecting);
+      if (tgVisible && !tgLoadedOnce) {
         refreshStatus(true);
       }
     });

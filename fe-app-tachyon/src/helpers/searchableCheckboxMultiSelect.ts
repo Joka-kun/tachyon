@@ -6,6 +6,9 @@ export interface MultiSelectChoice {
   label: string;
   badge?: string;
   secondaryBadge?: string;
+  tierKind?: 'server' | 'source' | 'group' | 'balancer' | 'direct' | 'other';
+  tierName?: string;
+  sourceBadge?: string;
 }
 
 export interface SearchableCheckboxMultiSelectOptions {
@@ -62,6 +65,7 @@ export interface AttachSearchableMultiSelectOptions {
   selectVisibleLimit?: number;
   validateItem?: (value: string) => true | string;
   onBeforeOpen?: () => void | Promise<void>;
+  onValuesChange?: (values: string[]) => void;
   option?: any;
   sectionId?: string;
   inputName?: string;
@@ -70,6 +74,7 @@ export interface AttachSearchableMultiSelectOptions {
 export interface AttachedDynamicListHandle
   extends SearchableCheckboxMultiSelectHandle {
   syncFromWidget: () => void;
+  setOrderedValues: (nextValues: string[]) => void;
 }
 
 const DEFAULT_BATCH_SIZE = 120;
@@ -474,6 +479,100 @@ function dedupeValues(values: unknown): string[] {
   return out;
 }
 
+function collectDomNodeText(node: any): string {
+  if (!node || typeof node !== 'object') return '';
+  if (typeof node.nodeValue === 'string') {
+    return node.nodeValue;
+  }
+  const children = Array.isArray(node.childNodes)
+    ? node.childNodes
+    : Array.isArray(node.children)
+      ? node.children
+      : node.childNodes && typeof node.childNodes.length === 'number'
+        ? Array.from(node.childNodes)
+        : null;
+  if (children && children.length > 0) {
+    return children
+      .map((child: any) => collectDomNodeText(child))
+      .filter(Boolean)
+      .join(' ');
+  }
+  if (typeof node.textContent === 'string') {
+    return node.textContent;
+  }
+  if (typeof node.innerText === 'string') {
+    return node.innerText;
+  }
+  return '';
+}
+
+function findDomDescendantByClass(node: any, className: string): any {
+  if (!node || typeof node !== 'object') return null;
+  if (typeof node.querySelector === 'function') {
+    try {
+      const found = node.querySelector(`.${className}`);
+      if (found) return found;
+    } catch {
+      /* fallback to child traversal */
+    }
+  }
+  const children = Array.isArray(node.childNodes)
+    ? node.childNodes
+    : Array.isArray(node.children)
+      ? node.children
+      : node.childNodes && typeof node.childNodes.length === 'number'
+        ? Array.from(node.childNodes)
+        : [];
+  for (const child of children) {
+    const cls = `${child?.className || ''}`.split(/\s+/);
+    if (
+      cls.includes(className) ||
+      (child?.classList &&
+        typeof child.classList.contains === 'function' &&
+        child.classList.contains(className))
+    ) {
+      return child;
+    }
+    const nested = findDomDescendantByClass(child, className);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+export function extractChoiceLabelText(
+  labelRaw: unknown,
+  fallbackValue: string,
+): string {
+  if (labelRaw == null) return fallbackValue;
+  if (
+    typeof labelRaw === 'string' ||
+    typeof labelRaw === 'number' ||
+    typeof labelRaw === 'boolean'
+  ) {
+    const text = `${labelRaw}`.trim();
+    return text && !/^\[object\s+[^\]]+\]$/i.test(text) ? text : fallbackValue;
+  }
+  if (typeof labelRaw === 'object') {
+    const shortEl = findDomDescendantByClass(labelRaw, 'hide-open');
+    const longEl = findDomDescendantByClass(labelRaw, 'hide-close');
+    const shortLabel = collectDomNodeText(shortEl).replace(/\s+/g, ' ').trim();
+    const longLabel = collectDomNodeText(longEl).replace(/\s+/g, ' ').trim();
+    if (longLabel && shortLabel && longLabel !== shortLabel) {
+      return longLabel.includes(shortLabel)
+        ? longLabel
+        : `${shortLabel} (${longLabel})`;
+    }
+    if (longLabel) return longLabel;
+    if (shortLabel) return shortLabel;
+
+    const plainText = collectDomNodeText(labelRaw).replace(/\s+/g, ' ').trim();
+    if (plainText && !/^\[object\s+[^\]]+\]$/i.test(plainText)) {
+      return plainText;
+    }
+  }
+  return fallbackValue;
+}
+
 export function normalizeMultiSelectChoices(
   rawChoices?: SearchableCheckboxMultiSelectOptions['choices'],
 ): MultiSelectChoice[] {
@@ -490,7 +589,7 @@ export function normalizeMultiSelectChoices(
     const value = `${valueRaw ?? ''}`.trim();
     if (!value || seen.has(value)) return;
     seen.add(value);
-    const labelStr = `${labelRaw ?? ''}`.trim();
+    const labelStr = extractChoiceLabelText(labelRaw, value);
     result.push({
       value,
       label: labelStr || value,
@@ -529,10 +628,13 @@ function extractOptionChoices(option: any): MultiSelectChoice[] {
   const vals: any[] = Array.isArray(option?.vallist) ? option.vallist : [];
   if (keys.length > 0) {
     return normalizeMultiSelectChoices(
-      keys.map((k, idx) => ({
-        value: `${k ?? ''}`,
-        label: `${vals[idx] ?? k ?? ''}`,
-      })),
+      keys.map((k, idx) => {
+        const value = `${k ?? ''}`;
+        return {
+          value,
+          label: extractChoiceLabelText(vals[idx], value),
+        };
+      }),
     );
   }
   if (option && typeof option.transformChoices === 'function') {
@@ -564,14 +666,20 @@ function extractWidgetChoices(widget: any, option?: any): MultiSelectChoice[] {
       if (!key || used.has(key)) continue;
       if (Object.prototype.hasOwnProperty.call(rawChoices, key)) {
         used.add(key);
-        ordered.push({ value: key, label: `${rawChoices[key] || key}` });
+        ordered.push({
+          value: key,
+          label: extractChoiceLabelText(rawChoices[key], key),
+        });
       }
     }
     for (const [k, v] of Object.entries(rawChoices)) {
       const key = `${k ?? ''}`.trim();
       if (!key || used.has(key)) continue;
       used.add(key);
-      ordered.push({ value: key, label: `${v || key}` });
+      ordered.push({
+        value: key,
+        label: extractChoiceLabelText(v, key),
+      });
     }
     if (ordered.length > 0) return ordered;
   }
@@ -581,10 +689,11 @@ function extractWidgetChoices(widget: any, option?: any): MultiSelectChoice[] {
       const map = new Map<string, MultiSelectChoice>();
       for (const c of fromOption) map.set(c.value, c);
       for (const [k, v] of Object.entries(rawChoices)) {
+        const lbl = extractChoiceLabelText(v, k);
         if (!map.has(k)) {
-          map.set(k, { value: k, label: `${v || k}` });
-        } else if (v) {
-          map.get(k)!.label = `${v}`;
+          map.set(k, { value: k, label: lbl });
+        } else if (v != null && lbl) {
+          map.get(k)!.label = lbl;
         }
       }
       return Array.from(map.values());
@@ -1721,6 +1830,7 @@ export function attachSearchableCheckboxMultiSelect(
       latest.some((v, idx) => v !== cur[idx])
     ) {
       ms.setValues(latest, { silent: true });
+      config.onValuesChange?.(latest.slice());
     }
   };
 
@@ -1777,6 +1887,37 @@ export function attachSearchableCheckboxMultiSelect(
       ? (val: string) => activeWidget.options.validate(val)
       : undefined);
 
+  const commitToWidget = (nextValues: string[]) => {
+    internalSync = true;
+    try {
+      const w = resolveWidget();
+      if (w) {
+        w.choices = currentLabelMap;
+      }
+      if (w && typeof w.setValue === 'function') {
+        w.setValue(nextValues);
+      }
+      ensureDynListDomItems(node, nextValues, currentLabelMap, inputName, w);
+      dispatchDynListEvents(node);
+      if (
+        config.option &&
+        typeof config.option.onchange === 'function' &&
+        config.sectionId !== undefined
+      ) {
+        config.option.onchange(
+          typeof Event === 'function'
+            ? new Event('change')
+            : ({ type: 'change' } as any),
+          config.sectionId,
+          nextValues,
+        );
+      }
+    } finally {
+      observer?.takeRecords?.();
+      internalSync = false;
+    }
+  };
+
   const ms = createSearchableCheckboxMultiSelect({
     choices: initialChoices,
     values: initialValues,
@@ -1798,34 +1939,8 @@ export function attachSearchableCheckboxMultiSelect(
     onBeforeOpen: config.onBeforeOpen,
     onChange: (nextValues, meta) => {
       if (meta.source !== 'user') return;
-      internalSync = true;
-      try {
-        const w = resolveWidget();
-        if (w) {
-          w.choices = currentLabelMap;
-        }
-        if (w && typeof w.setValue === 'function') {
-          w.setValue(nextValues);
-        }
-        ensureDynListDomItems(node, nextValues, currentLabelMap, inputName, w);
-        dispatchDynListEvents(node);
-        if (
-          config.option &&
-          typeof config.option.onchange === 'function' &&
-          config.sectionId !== undefined
-        ) {
-          config.option.onchange(
-            typeof Event === 'function'
-              ? new Event('change')
-              : ({ type: 'change' } as any),
-            config.sectionId,
-            nextValues,
-          );
-        }
-      } finally {
-        observer?.takeRecords?.();
-        internalSync = false;
-      }
+      commitToWidget(nextValues);
+      config.onValuesChange?.(nextValues.slice());
     },
   });
 
@@ -1879,11 +1994,19 @@ export function attachSearchableCheckboxMultiSelect(
     /* ignore in minimal mock DOMs */
   }
 
+  const setOrderedValues = (nextValues: string[]) => {
+    const deduped = dedupeValues(nextValues);
+    ms.setValues(deduped, { silent: true });
+    commitToWidget(deduped);
+    config.onValuesChange?.(deduped.slice());
+  };
+
   const handle: AttachedDynamicListHandle = {
     ...ms,
     refreshChoices: wrappedRefreshChoices,
     updateChoices: wrappedRefreshChoices,
     syncFromWidget,
+    setOrderedValues,
     destroy: () => {
       observer?.disconnect();
       node.removeEventListener?.('cbi-dynlist-change', onExternalDynlistChange);

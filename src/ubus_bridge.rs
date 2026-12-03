@@ -735,7 +735,7 @@ pub fn serve_login_page(ui_lang: &str, auth_mode: &str) -> String {
 <html lang="{lang}" data-darkmode="true">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Tachyon v{version}</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v={version}">
   <style>
@@ -772,6 +772,7 @@ pub fn serve_login_page(ui_lang: &str, auth_mode: &str) -> String {
     html, body {{
       margin: 0;
       min-height: 100vh;
+      min-height: 100dvh;
       background-color: var(--bg);
       color: var(--text);
       font-family: var(--sans);
@@ -791,10 +792,11 @@ pub fn serve_login_page(ui_lang: &str, auth_mode: &str) -> String {
       position: relative;
       z-index: 1;
       min-height: 100vh;
+      min-height: 100dvh;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px 16px;
+      padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
     }}
     .auth-card {{
       width: 100%;
@@ -872,6 +874,11 @@ pub fn serve_login_page(ui_lang: &str, auth_mode: &str) -> String {
     .auth-input:focus {{
       border-color: var(--accent);
       box-shadow: 0 0 0 3px var(--accent-soft);
+    }}
+    @media (max-width: 640px) {{
+      .auth-input {{
+        font-size: 16px;
+      }}
     }}
     .auth-eye {{
       position: absolute;
@@ -1063,11 +1070,11 @@ pub fn serve_luci_shell(subview: Option<&str>, ui_lang: &str) -> String {
 <html lang="{lang}" data-darkmode="true">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Tachyon v{version}</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v={version}">
   <link rel="stylesheet" href="/luci-static/bootstrap/cascade.css?v={rev}">
-  <link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="/luci-static/bootstrap/mobile.css?v={rev}">
+  <link rel="stylesheet" media="only screen and (max-width: 854px)" href="/luci-static/bootstrap/mobile.css?v={rev}">
   <link rel="preload" href="/luci-static/resources/view/tachyon/tachyon.js?v={rev}" as="script">
   <link rel="preload" href="/luci-static/resources/view/tachyon/main.js?v={rev}" as="script">
   <style>
@@ -1194,6 +1201,14 @@ pub fn serve_luci_shell(subview: Option<&str>, ui_lang: &str) -> String {
       flex-direction: column !important;
       gap: 8px !important;
       pointer-events: none !important;
+    }}
+    @media (max-width: 640px) {{
+      .toast-container {{
+        left: 12px !important;
+        right: 12px !important;
+        bottom: max(14px, env(safe-area-inset-bottom)) !important;
+        max-width: calc(100vw - 24px) !important;
+      }}
     }}
     .toast {{
       pointer-events: auto !important;
@@ -2332,6 +2347,21 @@ async fn handle_file_exec(args: &Value, state: &Arc<AppState>, core: &Arc<CoreMa
     }
 }
 
+fn attach_runtime_outbound_tags_to_uci_store(
+    store: &mut Map<String, Value>,
+    rt_tags: &std::collections::HashMap<String, String>,
+) {
+    for (sec_id, val) in store.iter_mut() {
+        if let Some(obj) = val.as_object_mut()
+            && obj.get(".type").and_then(Value::as_str) == Some("section")
+            && let Some(rt_tag) = rt_tags.get(sec_id)
+            && !rt_tag.trim().is_empty()
+        {
+            obj.insert("runtime_outbound_tag".to_string(), json!(rt_tag));
+        }
+    }
+}
+
 /// Execute `/sbin/uci <subcommand> [args...]` in pure Rust against `JSON_SECTIONS_STORE` and `AppState`.
 async fn execute_pure_rust_uci_cli(
     params: &[String],
@@ -2534,10 +2564,15 @@ async fn execute_pure_rust_uci_cli(
         }
         "get" => {
             let clean = arg.strip_prefix("tachyon.").unwrap_or(arg);
-            let store = json_sections_store()
+            let rt_tags = {
+                let d = state.data.read().await;
+                crate::config_gen::resolve_section_outbound_tags(&d)
+            };
+            let mut store = json_sections_store()
                 .read()
                 .map(|g| g.clone())
                 .unwrap_or_default();
+            attach_runtime_outbound_tags_to_uci_store(&mut store, &rt_tags);
             if let Some((sec, opt)) = clean.split_once('.') {
                 if let Some(val) = store.get(sec).and_then(|s| s.get(opt)) {
                     let out = match val {
@@ -3220,6 +3255,8 @@ pub async fn build_status_json(state: &Arc<AppState>) -> Value {
 }
 
 const EXIT_COUNTRY_CACHE_TTL_SECS: u64 = 120;
+const EXIT_COUNTRY_CACHE_MAX_ENTRIES: usize = 256;
+const EXIT_COUNTRY_DEFAULT_CACHE_KEY: &str = "__default__";
 
 #[derive(Debug, Clone)]
 struct ExitCountryCache {
@@ -3240,10 +3277,74 @@ impl ExitCountryCache {
     }
 }
 
-static EXIT_COUNTRY_CACHE: OnceLock<tokio::sync::Mutex<Option<ExitCountryCache>>> = OnceLock::new();
+type ExitCountryCacheMap = std::collections::HashMap<String, (ExitCountryCache, u64, u64)>;
 
-fn exit_country_cache_slot() -> &'static tokio::sync::Mutex<Option<ExitCountryCache>> {
-    EXIT_COUNTRY_CACHE.get_or_init(|| tokio::sync::Mutex::new(None))
+static EXIT_COUNTRY_CACHE: OnceLock<tokio::sync::Mutex<ExitCountryCacheMap>> = OnceLock::new();
+
+fn exit_country_cache_slot() -> &'static tokio::sync::Mutex<ExitCountryCacheMap> {
+    EXIT_COUNTRY_CACHE.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn exit_country_cache_key(active_node: &str) -> String {
+    let trimmed = active_node.trim();
+    if trimmed.is_empty() {
+        EXIT_COUNTRY_DEFAULT_CACHE_KEY.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn exit_country_cache_get(
+    cache: &ExitCountryCacheMap,
+    active_node: &str,
+    store_gen: u64,
+    cred_epoch: u64,
+    refresh: bool,
+    ttl: Duration,
+) -> Option<ExitCountryCache> {
+    if refresh {
+        return None;
+    }
+    let key = exit_country_cache_key(active_node);
+    let (entry, cached_gen, cached_epoch) = cache.get(&key)?;
+    if *cached_gen == store_gen
+        && *cached_epoch == cred_epoch
+        && entry.is_valid_for(active_node, refresh, ttl)
+    {
+        Some(entry.clone())
+    } else {
+        None
+    }
+}
+
+fn exit_country_cache_insert(
+    cache: &mut ExitCountryCacheMap,
+    entry: ExitCountryCache,
+    store_gen: u64,
+    cred_epoch: u64,
+    ttl: Duration,
+    max_entries: usize,
+) {
+    let key = exit_country_cache_key(&entry.active_node);
+    cache.retain(|k, (cached, cached_gen, cached_epoch)| {
+        k != &key
+            && *cached_gen == store_gen
+            && *cached_epoch == cred_epoch
+            && cached.cached_at.elapsed() < ttl
+    });
+    while max_entries > 0 && cache.len() >= max_entries {
+        let Some(oldest_key) = cache
+            .iter()
+            .min_by_key(|(_, (cached, _, _))| cached.cached_at)
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        cache.remove(&oldest_key);
+    }
+    if max_entries > 0 {
+        cache.insert(key, (entry, store_gen, cred_epoch));
+    }
 }
 
 fn normalize_iso_country_code(raw: &str) -> Option<String> {
@@ -3408,8 +3509,36 @@ fn resolve_section_mixed_proxy_url(
     resolve_section_mixed_proxy_url_from_raw(d, raw.as_deref(), section_id)
 }
 
-fn resolve_primary_exit_section_id(
+fn is_exit_proxy_section(sec: &crate::store::RoutingSection) -> bool {
+    if !sec.enabled {
+        return false;
+    }
+    let action = sec.action.trim().to_ascii_lowercase();
+    if matches!(
+        action.as_str(),
+        "bypass" | "block" | "direct" | "hosts" | "dns" | "desync" | "reject"
+    ) {
+        return false;
+    }
+    let conn_type = sec.connection_type.trim().to_ascii_lowercase();
+    !matches!(
+        conn_type.as_str(),
+        "bypass"
+            | "block"
+            | "direct"
+            | "hosts"
+            | "dns"
+            | "desync"
+            | "zapret"
+            | "zapret2"
+            | "byedpi"
+            | "reject"
+    )
+}
+
+fn resolve_primary_exit_section_id_with_proxies(
     d: &crate::store::RouterStoreData,
+    proxies_map: Option<&Map<String, Value>>,
     requested_node: Option<&str>,
 ) -> String {
     if let Some(req) = requested_node.map(str::trim).filter(|s| !s.is_empty()) {
@@ -3430,11 +3559,29 @@ fn resolve_primary_exit_section_id(
             return sec.id.clone();
         }
     }
+    if let Some(map) = proxies_map
+        && let Some(sec) = d.sections.iter().find(|s| {
+            if !is_exit_proxy_section(s) {
+                return false;
+            }
+            let group = resolve_clash_group_for_target(d, Some(map), &s.id);
+            map.contains_key(&group)
+        })
+    {
+        return sec.id.clone();
+    }
     d.sections
         .iter()
-        .find(|s| s.enabled && !matches!(s.action.as_str(), "bypass" | "block" | "direct"))
+        .find(|s| is_exit_proxy_section(s))
         .map(|s| s.id.clone())
         .unwrap_or_else(|| "Main".to_string())
+}
+
+fn resolve_primary_exit_section_id(
+    d: &crate::store::RouterStoreData,
+    requested_node: Option<&str>,
+) -> String {
+    resolve_primary_exit_section_id_with_proxies(d, None, requested_node)
 }
 
 fn resolve_local_proxy_url_from_core_config(d: &crate::store::RouterStoreData) -> Option<String> {
@@ -3495,45 +3642,62 @@ fn resolve_local_proxy_url_from_core_config(d: &crate::store::RouterStoreData) -
     None
 }
 
-async fn resolve_active_exit_node_tag(
+fn resolve_active_exit_node_tag_from_proxies(
     d: &crate::store::RouterStoreData,
+    proxies_map: Option<&Map<String, Value>>,
+    requested_node: Option<&str>,
+) -> String {
+    if let Some(node) = requested_node.map(str::trim).filter(|s| !s.is_empty()) {
+        return node.to_string();
+    }
+    if let Some(map) = proxies_map {
+        let primary_target = resolve_primary_exit_section_id_with_proxies(d, Some(map), None);
+        let mut cur = resolve_clash_group_for_target(d, Some(map), &primary_target);
+        if map.contains_key(&cur) {
+            let mut visited = std::collections::HashSet::new();
+            visited.insert(cur.clone());
+            for _ in 0..8 {
+                let Some(next) = map
+                    .get(&cur)
+                    .and_then(|v| v.get("now"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != cur)
+                else {
+                    break;
+                };
+                if !visited.insert(next.to_string()) {
+                    break;
+                }
+                cur = next.to_string();
+            }
+            if !cur.is_empty() {
+                return cur;
+            }
+        }
+    }
+    d.sections
+        .iter()
+        .find(|s| is_exit_proxy_section(s) && !s.active_selected_tag.trim().is_empty())
+        .map(|s| s.active_selected_tag.trim().to_string())
+        .unwrap_or_default()
+}
+
+async fn resolve_active_exit_node_tag(
+    state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     requested_node: Option<&str>,
 ) -> String {
     if let Some(node) = requested_node.map(str::trim).filter(|s| !s.is_empty()) {
         return node.to_string();
     }
-    let primary_target = d
-        .sections
-        .iter()
-        .find(|s| s.enabled && !matches!(s.action.as_str(), "bypass" | "block" | "direct"))
-        .map(|s| s.id.as_str())
-        .unwrap_or("Main");
-    if let Ok(proxies_val) = core.clash_request("GET", "/proxies", None).await
-        && let Some(proxies_map) = proxies_val.get("proxies").and_then(Value::as_object)
-    {
-        let mut cur = resolve_clash_group_for_target(d, Some(proxies_map), primary_target);
-        for _ in 0..8 {
-            let Some(next) = proxies_map
-                .get(&cur)
-                .and_then(|v| v.get("now"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && *s != cur)
-            else {
-                break;
-            };
-            cur = next.to_string();
-        }
-        if !cur.is_empty() {
-            return cur;
-        }
-    }
-    d.sections
-        .iter()
-        .find(|s| s.enabled && !s.active_selected_tag.trim().is_empty())
-        .map(|s| s.active_selected_tag.trim().to_string())
-        .unwrap_or_default()
+    let proxies_val = core.clash_request("GET", "/proxies", None).await.ok();
+    let proxies_map = proxies_val
+        .as_ref()
+        .and_then(|v| v.get("proxies"))
+        .and_then(Value::as_object);
+    let d = state.data.read().await;
+    resolve_active_exit_node_tag_from_proxies(&d, proxies_map, requested_node)
 }
 
 async fn run_exit_country_curl_probe(url: &str, proxy_url: Option<&str>) -> Result<String, String> {
@@ -3565,15 +3729,18 @@ pub async fn get_exit_country(
     refresh: bool,
     requested_node: Option<&str>,
 ) -> Value {
-    let d = state.data.read().await.clone();
-    let active_node = resolve_active_exit_node_tag(&d, core, requested_node).await;
-    let target_section_id = resolve_primary_exit_section_id(&d, requested_node);
+    let store_gen = state.store_generation();
+    let cred_epoch = CoreManager::clash_cred_epoch();
+    let requested_trimmed = requested_node.map(str::trim).filter(|s| !s.is_empty());
+    let has_explicit_proxy_node =
+        requested_trimmed.is_some_and(|n| !n.eq_ignore_ascii_case("direct"));
+    let active_node = resolve_active_exit_node_tag(state, core, requested_trimmed).await;
     let ttl = Duration::from_secs(EXIT_COUNTRY_CACHE_TTL_SECS);
 
     {
         let guard = exit_country_cache_slot().lock().await;
-        if let Some(entry) = guard.as_ref()
-            && entry.is_valid_for(&active_node, refresh, ttl)
+        if let Some(entry) =
+            exit_country_cache_get(&guard, &active_node, store_gen, cred_epoch, refresh, ttl)
         {
             return json!({
                 "ok": true,
@@ -3594,7 +3761,7 @@ pub async fn get_exit_country(
 
     if !is_direct_exit {
         let mut exit_candidates = vec![active_node.clone()];
-        if let Some(req) = requested_node.map(str::trim).filter(|s| !s.is_empty())
+        if let Some(req) = requested_trimmed
             && !exit_candidates.iter().any(|c| c == req)
         {
             exit_candidates.push(req.to_string());
@@ -3620,52 +3787,62 @@ pub async fn get_exit_country(
         }
     }
 
-    let proxy_url = if is_direct_exit {
-        resolve_local_proxy_url_from_core_config(&d)
-    } else {
-        resolve_section_mixed_proxy_url(&d, &target_section_id)
-    };
-
-    if resolved.is_none() && (is_direct_exit || proxy_url.is_some()) {
-        match run_exit_country_curl_probe(
-            "https://cloudflare.com/cdn-cgi/trace",
-            proxy_url.as_deref(),
-        )
-        .await
-        {
-            Ok(raw) => {
-                if let Some((ip, cc)) = parse_cloudflare_trace(&raw) {
-                    resolved = Some((ip, cc, "cloudflare"));
-                } else {
-                    last_err = "cloudflare trace response missing ip/loc".to_string();
-                }
+    if resolved.is_none() && !has_explicit_proxy_node {
+        let proxy_url = {
+            let d = state.data.read().await;
+            if is_direct_exit {
+                resolve_local_proxy_url_from_core_config(&d)
+            } else {
+                let target_section_id =
+                    resolve_primary_exit_section_id(&d, Some(active_node.as_str()));
+                resolve_section_mixed_proxy_url(&d, &target_section_id)
             }
-            Err(e) => {
-                last_err = e;
-            }
-        }
+        };
 
-        if resolved.is_none() {
-            match run_exit_country_curl_probe("https://ipwho.is/", proxy_url.as_deref()).await {
+        if is_direct_exit || proxy_url.is_some() {
+            match run_exit_country_curl_probe(
+                "https://cloudflare.com/cdn-cgi/trace",
+                proxy_url.as_deref(),
+            )
+            .await
+            {
                 Ok(raw) => {
-                    if let Some((ip, cc)) = parse_ipwhois_json(&raw) {
-                        resolved = Some((ip, cc, "ipwhois"));
-                    } else if last_err.is_empty() {
-                        last_err = "ipwhois response missing ip/country_code".to_string();
+                    if let Some((ip, cc)) = parse_cloudflare_trace(&raw) {
+                        resolved = Some((ip, cc, "cloudflare"));
                     } else {
-                        last_err = format!("{last_err}; ipwhois response missing ip/country_code");
+                        last_err = "cloudflare trace response missing ip/loc".to_string();
                     }
                 }
                 Err(e) => {
-                    if last_err.is_empty() {
-                        last_err = e;
-                    } else {
-                        last_err = format!("{last_err}; {e}");
+                    last_err = e;
+                }
+            }
+
+            if resolved.is_none() {
+                match run_exit_country_curl_probe("https://ipwho.is/", proxy_url.as_deref()).await {
+                    Ok(raw) => {
+                        if let Some((ip, cc)) = parse_ipwhois_json(&raw) {
+                            resolved = Some((ip, cc, "ipwhois"));
+                        } else if last_err.is_empty() {
+                            last_err = "ipwhois response missing ip/country_code".to_string();
+                        } else {
+                            last_err =
+                                format!("{last_err}; ipwhois response missing ip/country_code");
+                        }
+                    }
+                    Err(e) => {
+                        if last_err.is_empty() {
+                            last_err = e;
+                        } else {
+                            last_err = format!("{last_err}; {e}");
+                        }
                     }
                 }
             }
         }
-    } else if resolved.is_none() && last_err.is_empty() {
+    }
+
+    if resolved.is_none() && last_err.is_empty() {
         last_err = format!("Failed to probe exit route for '{active_node}'");
     }
 
@@ -3681,7 +3858,14 @@ pub async fn get_exit_country(
         };
         {
             let mut guard = exit_country_cache_slot().lock().await;
-            *guard = Some(entry);
+            exit_country_cache_insert(
+                &mut guard,
+                entry,
+                store_gen,
+                cred_epoch,
+                ttl,
+                EXIT_COUNTRY_CACHE_MAX_ENTRIES,
+            );
         }
         json!({
             "ok": true,
@@ -3810,8 +3994,8 @@ async fn try_fast_ui_and_settings(
         }
         "get_sing_box_status" | "get_tachyon_core_status" | "get_engine_status" => {
             state.touch_telemetry_access();
-            let live = state.live.read().await;
             let d = state.data.read().await;
+            let live = state.live.read().await;
             let mut val = build_core_service_json(&live);
             if let Some(obj) = val.as_object_mut() {
                 obj.insert("dns_configured".to_string(), json!(1));
@@ -3951,7 +4135,8 @@ async fn try_fast_ui_and_settings(
             Some((0, json_line.to_string(), String::new()))
         }
         "component_update_check_cache" => {
-            let val = read_pure_rust_component_update_cache();
+            let core_ver = state.live.read().await.core_version.clone();
+            let val = read_pure_rust_component_update_cache(Some(&core_ver));
             let s = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
             Some((0, format!("{s}\n"), String::new()))
         }
@@ -4416,10 +4601,15 @@ fn build_core_service_json(live: &crate::store::LiveTelemetry) -> Value {
     })
 }
 
-fn build_capabilities_json(d: &crate::store::RouterStoreData, ui_prefs: Value) -> Value {
+fn build_capabilities_json_from_parts(
+    lang: &str,
+    server_inbounds_enabled_count: usize,
+    embedded_tailscale: bool,
+    ui_prefs: Value,
+) -> Value {
     let installed = i32::from(tachyon_core_binary_installed());
-    let ext_tailscaled_running = net_stack::embedded_tailscale_enabled(d)
-        && sys_info::find_running_process_by_name("tailscaled").is_some();
+    let ext_tailscaled_running =
+        embedded_tailscale && sys_info::find_running_process_by_name("tailscaled").is_some();
     json!({
         "tachyon_core_installed": installed,
         "tachyon_core_fptn": 0,
@@ -4437,15 +4627,26 @@ fn build_capabilities_json(d: &crate::store::RouterStoreData, ui_prefs: Value) -
         "sing_box_cert_pin": 1,
         "sing_box_profile": "tachyon-core",
         "i18n_ru_installed": 1,
-        "luci_lang": d.settings.lang,
+        "luci_lang": lang,
         "ui_prefs": ui_prefs,
-        "server_inbounds_enabled_count": d.servers.iter().filter(|i| i.enabled).count(),
+        "server_inbounds_enabled_count": server_inbounds_enabled_count,
         "zapret_installed": 0,
         "zapret2_installed": 0,
         "byedpi_installed": 0,
         "wdtt_installed": 0,
         "olcrtc_installed": 0,
     })
+}
+
+fn build_capabilities_json(d: &crate::store::RouterStoreData, ui_prefs: Value) -> Value {
+    let enabled_servers = d.servers.iter().filter(|i| i.enabled).count();
+    let tailscale_enabled = net_stack::embedded_tailscale_enabled(d);
+    build_capabilities_json_from_parts(
+        &d.settings.lang,
+        enabled_servers,
+        tailscale_enabled,
+        ui_prefs,
+    )
 }
 
 fn entware_has_conflicting_core_init(init_dir: &Path) -> bool {
@@ -4701,16 +4902,26 @@ fn collect_active_subscription_jobs() -> Vec<Value> {
     collect_active_subscription_jobs_in_dir(&jobs_dir, crate::store::unix_now_u64())
 }
 
-async fn build_pure_rust_ui_state(state: &Arc<AppState>) -> Value {
+struct UiStateSnapshot {
+    default_ui_mode: String,
+    lite_mode: bool,
+    watchdog_running: bool,
+    lang: String,
+    server_inbounds_enabled_count: usize,
+    embedded_tailscale_enabled: bool,
+    core_running: bool,
+    dns_healthy: bool,
+    core_service: Value,
+}
+
+fn build_pure_rust_ui_state_blocking(snap: UiStateSnapshot) -> Value {
     let sys = sys_info::collect_host_info();
-    let d = state.data.read().await;
-    let live = state.live.read().await;
     let mut ui_prefs = read_uci_ui_prefs();
     let ui_mode = crate::store::normalize_ui_mode(
         ui_prefs
             .get("ui_mode")
             .and_then(Value::as_str)
-            .unwrap_or(&d.settings.ui_mode),
+            .unwrap_or(&snap.default_ui_mode),
     );
     let sidebar_pos = ui_prefs
         .get("sidebar_pos")
@@ -4740,17 +4951,22 @@ async fn build_pure_rust_ui_state(state: &Arc<AppState>) -> Value {
         })
     };
     let panel_mb = ((sys.panel_rss_bytes + 512 * 1024) / (1024 * 1024)).max(1);
-    let core_service = build_core_service_json(&live);
+    let capabilities = build_capabilities_json_from_parts(
+        &snap.lang,
+        snap.server_inbounds_enabled_count,
+        snap.embedded_tailscale_enabled,
+        ui_prefs.clone(),
+    );
 
     json!({
         "active_engine": "tachyon-core",
         "service": {
             "tachyon": {
-                "running": i32::from(live.core_running),
+                "running": i32::from(snap.core_running),
                 "enabled": 1,
-                "status": if live.core_running { "running & enabled" } else { "stopped" },
-                "dns_configured": i32::from(live.dns_healthy),
-                "lite_mode": i32::from(d.settings.lite_mode),
+                "status": if snap.core_running { "running & enabled" } else { "stopped" },
+                "dns_configured": i32::from(snap.dns_healthy),
+                "lite_mode": i32::from(snap.lite_mode),
                 "pid": std::process::id(),
                 "memory_rss_mb": panel_mb,
                 "uptime_seconds": daemon_uptime,
@@ -4758,26 +4974,47 @@ async fn build_pure_rust_ui_state(state: &Arc<AppState>) -> Value {
                 "cpu_load_percent": cpu_pct,
                 "cpu_temp_c": if sys.cpu_temp_c > 0.0 { json!(sys.cpu_temp_c) } else { Value::Null },
             },
-            "tachyon_core": core_service.clone(),
-            "sing_box": core_service,
+            "tachyon_core": snap.core_service.clone(),
+            "sing_box": snap.core_service,
             "dnsmasq": dnsmasq_json,
             "watchdog": {
-                "running": i32::from(
-                    d.settings.enable_watchdog && !crate::core_mgr::CoreManager::is_manual_stop_active(state)
-                ),
-                "pid": (d.settings.enable_watchdog && !crate::core_mgr::CoreManager::is_manual_stop_active(state))
-                    .then(std::process::id),
+                "running": i32::from(snap.watchdog_running),
+                "pid": snap.watchdog_running.then(std::process::id),
             }
         },
-        "capabilities": build_capabilities_json(&d, ui_prefs.clone()),
+        "capabilities": capabilities,
         "ui_prefs": ui_prefs,
         "actions": {
             "service": [],
             "latency": [],
-            "component": crate::updater::active_component_job_ids(),
+            "component": crate::updater::active_component_jobs(),
             "subscription": collect_active_subscription_jobs()
         }
     })
+}
+
+async fn build_pure_rust_ui_state(state: &Arc<AppState>) -> Value {
+    let manual_stop = crate::core_mgr::CoreManager::is_manual_stop_active(state);
+    let snap = {
+        // Canonical lock order (`data` -> `live`, matching `/api/bootstrap` and `check_core`)
+        // yields a mutually consistent snapshot while holding both read guards only for microseconds.
+        let d = state.data.read().await;
+        let live = state.live.read().await;
+        UiStateSnapshot {
+            default_ui_mode: d.settings.ui_mode.clone(),
+            lite_mode: d.settings.lite_mode,
+            watchdog_running: d.settings.enable_watchdog && !manual_stop,
+            lang: d.settings.lang.clone(),
+            server_inbounds_enabled_count: d.servers.iter().filter(|i| i.enabled).count(),
+            embedded_tailscale_enabled: net_stack::embedded_tailscale_enabled(&d),
+            core_running: live.core_running,
+            dns_healthy: live.dns_healthy,
+            core_service: build_core_service_json(&live),
+        }
+    };
+    tokio::task::spawn_blocking(move || build_pure_rust_ui_state_blocking(snap))
+        .await
+        .unwrap_or_else(|_| json!({}))
 }
 
 fn tachyon_core_binary_installed() -> bool {
@@ -4952,7 +5189,6 @@ fn populate_system_info_network_fields(
 
 async fn build_pure_rust_system_info(state: &Arc<AppState>) -> Value {
     let sys = sys_info::collect_host_info();
-    let d = state.data.read().await.clone();
     let core_version = state.live.read().await.core_version.clone();
     let core_installed = i32::from(tachyon_core_binary_installed());
     let (ip_res, wan6_res) = tokio::join!(
@@ -4995,7 +5231,11 @@ async fn build_pure_rust_system_info(state: &Arc<AppState>) -> Value {
     let data_dir = crate::snapshots::data_dir_for_state(state);
     let tachyon_bak = crate::snapshots::read_backup_meta(&data_dir, "tachyon");
     let core_bak = crate::snapshots::read_backup_meta(&data_dir, "tachyon-core");
-    let check_cache = crate::updater::read_component_check_cache();
+    let check_cache = crate::updater::read_component_check_cache_for(
+        crate::store::TACHYON_VERSION,
+        crate::store::TACHYON_COMMIT_SHA,
+        Some(&core_version),
+    );
     let cached_for = |comp: &str| -> Option<&Value> {
         check_cache
             .get("results")
@@ -5125,7 +5365,18 @@ async fn build_pure_rust_system_info(state: &Arc<AppState>) -> Value {
             "ram_free_mb".to_string(),
             json!(sys.memory_total_mb.saturating_sub(sys.memory_used_mb)),
         );
-        populate_system_info_network_fields(obj, &d, &wan_ip, &lan_ip, &wan6_cache, &wan6_iface);
+        {
+            // Read-lock only for the sync field fill; the whole store is never cloned.
+            let d = state.data.read().await;
+            populate_system_info_network_fields(
+                obj,
+                &d,
+                &wan_ip,
+                &lan_ip,
+                &wan6_cache,
+                &wan6_iface,
+            );
+        }
         let quarantined_sections = crate::core_mgr::CoreManager::read_section_errors();
         obj.insert(
             "quarantined_sections_count".to_string(),
@@ -5603,6 +5854,16 @@ fn build_outbound_metadata_and_links(
     section: &str,
     include_links: bool,
 ) -> (Value, Map<String, Value>, Map<String, Value>) {
+    let prepared = crate::config_gen::PreparedSources::build(store);
+    build_outbound_metadata_and_links_with_prepared(store, section, include_links, &prepared)
+}
+
+fn build_outbound_metadata_and_links_with_prepared(
+    store: &crate::store::RouterStoreData,
+    section: &str,
+    include_links: bool,
+    prepared: &crate::config_gen::PreparedSources,
+) -> (Value, Map<String, Value>, Map<String, Value>) {
     let mut names = Map::new();
     let mut countries = Map::new();
     let mut transports = Map::new();
@@ -5617,15 +5878,20 @@ fn build_outbound_metadata_and_links(
     let mut internal_hidden = Map::new();
     let mut links = Map::new();
 
-    let all_built = crate::config_gen::build_all_source_outbounds(store);
+    let all_built = &prepared.all_built;
+    let include_all = section.is_empty() || section == "all" || section == "_sources";
     let mut sub_idx_by_sec: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
-    let allowed_tags = if !section.is_empty() && section != "all" && section != "_sources" {
+    let allowed_tags = if !include_all {
         store
             .sections
             .iter()
             .find(|s| s.id == section)
-            .and_then(|sec| crate::config_gen::resolve_section_allowed_member_tags(store, sec))
+            .and_then(|sec| {
+                crate::config_gen::resolve_section_allowed_member_tags_with_prepared(
+                    store, sec, prepared,
+                )
+            })
     } else {
         None
     };
@@ -5637,9 +5903,13 @@ fn build_outbound_metadata_and_links(
             src.name.clone()
         };
         let source_group = if src.source_type == "subscription" {
-            let cnt = sub_idx_by_sec.entry(owner_sec).or_insert(0);
-            *cnt += 1;
-            format!("sub:{}", *cnt)
+            if include_all {
+                src.id.clone()
+            } else {
+                let cnt = sub_idx_by_sec.entry(owner_sec).or_insert(0);
+                *cnt += 1;
+                format!("sub:{}", *cnt)
+            }
         } else if src.source_type == "proxy_links" {
             "manual".to_string()
         } else {
@@ -5872,7 +6142,10 @@ fn read_pure_rust_outbound_metadata(store: &crate::store::RouterStoreData, secti
         let cache_dir = cache_dir_buf.as_path();
         let mut files = Vec::new();
         if section.is_empty() || section == "all" {
-            if let Ok(rd) = std::fs::read_dir(cache_dir) {
+            let sources_cache = cache_dir.join("_sources.json");
+            if sources_cache.is_file() {
+                files.push(sources_cache);
+            } else if let Ok(rd) = std::fs::read_dir(cache_dir) {
                 for entry in rd.flatten() {
                     let p = entry.path();
                     if p.extension().and_then(|e| e.to_str()) == Some("json") {
@@ -5918,9 +6191,29 @@ fn read_pure_rust_subscription_metadata(
     store: &crate::store::RouterStoreData,
     section: &str,
 ) -> Value {
+    read_pure_rust_subscription_metadata_with_prepared(store, section, None)
+}
+
+fn read_pure_rust_subscription_metadata_with_prepared(
+    store: &crate::store::RouterStoreData,
+    section: &str,
+    prepared: Option<&crate::config_gen::PreparedSources>,
+) -> Value {
     if section.contains("..") || section.contains('/') {
         return json!([]);
     }
+
+    let owned_prepared = if prepared.is_none()
+        && store
+            .outbound_sources
+            .iter()
+            .any(|s| !s.merged_subscription_ids.is_empty())
+    {
+        Some(crate::config_gen::PreparedSources::build(store))
+    } else {
+        None
+    };
+    let effective_prepared = prepared.or(owned_prepared.as_ref());
 
     let mut items: Vec<Value> = Vec::new();
     let mut sub_idx_by_sec: std::collections::HashMap<String, usize> =
@@ -5959,7 +6252,15 @@ fn read_pure_rust_subscription_metadata(
             obj.insert("url".into(), json!(u));
         }
         obj.insert("urls".into(), json!(src.subscription_urls));
-        let built = crate::config_gen::build_source_outbounds(src);
+        let owned_built;
+        let built = if let Some(prep) = effective_prepared
+            && let Some(cached) = prep.all_built.get(&src.id)
+        {
+            cached.as_slice()
+        } else {
+            owned_built = crate::config_gen::build_source_outbounds(src);
+            owned_built.as_slice()
+        };
         let visible_count = built.iter().filter(|(_, _, vis)| *vis).count();
         let effective_node_count =
             if !src.enabled && built.is_empty() && !src.cached_nodes.is_empty() {
@@ -6030,7 +6331,9 @@ fn read_pure_rust_subscription_metadata(
 pub fn sync_section_cache(store: &crate::store::RouterStoreData) {
     let cache_dir = crate::store::runtime_state_dir().join("section-cache");
     let _ = std::fs::create_dir_all(&cache_dir);
-    let mut balancer_caches = crate::config_gen::build_all_section_balancer_caches(store);
+    let prepared = crate::config_gen::PreparedSources::build(store);
+    let mut balancer_caches =
+        crate::config_gen::build_all_section_balancer_caches_with_prepared(store, &prepared);
 
     let mut active_files = std::collections::HashSet::new();
     for sec in &store.sections {
@@ -6040,8 +6343,9 @@ pub fn sync_section_cache(store: &crate::store::RouterStoreData) {
         let fname = format!("{}.json", sec.id);
         active_files.insert(fname.clone());
         let (outbound_meta, links, hidden) =
-            build_outbound_metadata_and_links(store, &sec.id, true);
-        let sub_meta = read_pure_rust_subscription_metadata(store, &sec.id);
+            build_outbound_metadata_and_links_with_prepared(store, &sec.id, true, &prepared);
+        let sub_meta =
+            read_pure_rust_subscription_metadata_with_prepared(store, &sec.id, Some(&prepared));
         let (urltest_groups, priority_groups) = balancer_caches
             .remove(&sec.id)
             .unwrap_or_else(|| (json!({}), json!({})));
@@ -6060,8 +6364,9 @@ pub fn sync_section_cache(store: &crate::store::RouterStoreData) {
     // Aggregate all sources (including unassigned subscriptions/nodes) in `_sources.json`
     active_files.insert("_sources.json".to_string());
     let (all_outbound_meta, all_links, all_hidden) =
-        build_outbound_metadata_and_links(store, "_sources", true);
-    let all_sub_meta = read_pure_rust_subscription_metadata(store, "_sources");
+        build_outbound_metadata_and_links_with_prepared(store, "_sources", true, &prepared);
+    let all_sub_meta =
+        read_pure_rust_subscription_metadata_with_prepared(store, "_sources", Some(&prepared));
     let sources_payload = json!({
         "section": "_sources",
         "outboundMetadata": all_outbound_meta,
@@ -6086,7 +6391,7 @@ pub fn sync_section_cache(store: &crate::store::RouterStoreData) {
     }
 
     // Materialize tmpfs Pool_<sid>-subscription-1.* files for UI views without touching flash
-    let all_built = crate::config_gen::build_all_source_outbounds(store);
+    let all_built = &prepared.all_built;
     let sub_dir = virtual_sub_cache_dir();
     let _ = std::fs::create_dir_all(&sub_dir);
     let mut active_pool_files = std::collections::HashSet::new();
@@ -6254,8 +6559,12 @@ pub fn sync_section_cache(store: &crate::store::RouterStoreData) {
     }
 }
 
-fn read_pure_rust_component_update_cache() -> Value {
-    crate::updater::read_component_check_cache()
+fn read_pure_rust_component_update_cache(core_ver: Option<&str>) -> Value {
+    crate::updater::read_component_check_cache_for(
+        crate::store::TACHYON_VERSION,
+        crate::store::TACHYON_COMMIT_SHA,
+        core_ver,
+    )
 }
 
 fn read_cached_clash_proxies(path: &Path) -> Option<String> {
@@ -6298,6 +6607,7 @@ fn read_cached_clash_proxies(path: &Path) -> Option<String> {
 struct ClashProxiesMemCacheEntry {
     core_ptr: usize,
     cred_epoch: u64,
+    store_generation: u64,
     fetched_at: std::time::Instant,
     body_with_nl: Arc<str>,
 }
@@ -6328,11 +6638,13 @@ async fn fetch_clash_proxies_cached_raw(core: &Arc<CoreManager>) -> Option<Arc<s
 
     let core_ptr = Arc::as_ptr(core) as usize;
     let cred_epoch = CoreManager::clash_cred_epoch();
+    let store_gen = core.state.store_generation();
     let cache = CLASH_PROXIES_MEM_CACHE.get_or_init(|| RwLock::new(None));
     if let Ok(guard) = cache.read()
         && let Some(entry) = guard.as_ref()
         && entry.core_ptr == core_ptr
         && entry.cred_epoch == cred_epoch
+        && entry.store_generation == store_gen
         && entry.fetched_at.elapsed() < PROXIES_MEM_TTL
     {
         return Some(Arc::clone(&entry.body_with_nl));
@@ -6344,6 +6656,7 @@ async fn fetch_clash_proxies_cached_raw(core: &Arc<CoreManager>) -> Option<Arc<s
         *guard = Some(ClashProxiesMemCacheEntry {
             core_ptr,
             cred_epoch,
+            store_generation: store_gen,
             fetched_at: std::time::Instant::now(),
             body_with_nl: Arc::clone(&body_with_nl),
         });
@@ -6390,8 +6703,10 @@ async fn handle_clash_get_switch_history(
     let reason = rest.get(3).map(String::as_str).unwrap_or("");
     match crate::switch_history::recent(&crate::switch_history::path(), limit, group, reason) {
         Ok(events) => {
-            let store_snap = state.data.read().await.clone();
+            let store_snap = state.data.read().await;
             let tag_map = build_telemetry_tag_display_map(&store_snap);
+            let mut tag_cache: std::collections::HashMap<String, String> =
+                std::collections::HashMap::new();
             let enriched: Vec<Value> = events
                 .into_iter()
                 .map(|ev| {
@@ -6412,10 +6727,11 @@ async fn handle_clash_get_switch_history(
                             {
                                 obj.insert(
                                     disp_key.to_string(),
-                                    json!(resolve_telemetry_tag_display_name(
+                                    json!(resolve_telemetry_tag_cached(
                                         &raw_val,
                                         &tag_map,
-                                        &store_snap
+                                        &store_snap,
+                                        &mut tag_cache
                                     )),
                                 );
                             }
@@ -6490,14 +6806,26 @@ async fn handle_clash_get_connections(
             }
         }
     }
-    let fakeip_cidr_owned = state.data.read().await.settings.fakeip_inet4_range.clone();
+    let (fakeip_cidr_owned, show_router_connections, infra_ips, infra_hosts) = {
+        let d = state.data.read().await;
+        let (ips, hosts) = collect_infra_outbound_endpoints(&d);
+        (
+            d.settings.fakeip_inet4_range.clone(),
+            d.settings.show_router_connections,
+            ips,
+            hosts,
+        )
+    };
     let fakeip_cidr = (!fakeip_cidr_owned.trim().is_empty()).then_some(fakeip_cidr_owned.trim());
     if conntrack_only {
-        let ct_conns = read_pure_rust_conntrack_connections(
+        let ct_conns = read_pure_rust_conntrack_connections_with_infra(
             &ip_host_map,
             &std::collections::HashSet::new(),
             &std::collections::HashSet::new(),
             fakeip_cidr,
+            show_router_connections,
+            &infra_ips,
+            &infra_hosts,
             150,
         );
         let out = json!({ "connections": ct_conns });
@@ -6524,6 +6852,7 @@ async fn handle_clash_get_connections(
         let mut seen_client_sockets: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         if let Some(conns) = val.get_mut("connections").and_then(Value::as_array_mut) {
+            filter_core_connections_array(conns, show_router_connections, &infra_ips, &infra_hosts);
             for c in conns.iter_mut() {
                 if let Some(obj) = c.as_object_mut() {
                     obj.entry("dataSource".to_string())
@@ -6579,11 +6908,14 @@ async fn handle_clash_get_connections(
                     }
                 }
             }
-            let ct_conns = read_pure_rust_conntrack_connections(
+            let ct_conns = read_pure_rust_conntrack_connections_with_infra(
                 &ip_host_map,
                 &seen_tuples,
                 &seen_client_sockets,
                 fakeip_cidr,
+                show_router_connections,
+                &infra_ips,
+                &infra_hosts,
                 120,
             );
             conns.extend(ct_conns);
@@ -6639,11 +6971,14 @@ async fn handle_clash_get_connections(
     {
         return Some((0, format!("{}\n", cached.trim()), String::new()));
     }
-    let ct_conns = read_pure_rust_conntrack_connections(
+    let ct_conns = read_pure_rust_conntrack_connections_with_infra(
         &ip_host_map,
         &std::collections::HashSet::new(),
         &std::collections::HashSet::new(),
         fakeip_cidr,
+        show_router_connections,
+        &infra_ips,
+        &infra_hosts,
         120,
     );
     let fallback = json!({
@@ -6805,12 +7140,12 @@ async fn handle_clash_get_latency(
 
     let mut proxies_cache: Option<Value> = None;
     let mut probed_tag = if is_group {
-        let d_snap = state.data.read().await.clone();
         proxies_cache = core.clash_request("GET", "/proxies", None).await.ok();
         let proxies_map = proxies_cache
             .as_ref()
             .and_then(|v| v.get("proxies"))
             .and_then(Value::as_object);
+        let d_snap = state.data.read().await;
         resolve_clash_group_for_target(&d_snap, proxies_map, tag)
     } else {
         tag.to_string()
@@ -6825,7 +7160,6 @@ async fn handle_clash_get_latency(
             Err(_) => true,
             Ok(val) => !has_positive_delay_response(val),
         } {
-        let d_snap = state.data.read().await.clone();
         if proxies_cache.is_none() {
             proxies_cache = core.clash_request("GET", "/proxies", None).await.ok();
         }
@@ -6833,9 +7167,13 @@ async fn handle_clash_get_latency(
             .as_ref()
             .and_then(|v| v.get("proxies"))
             .and_then(Value::as_object);
-        if let Some(fallback_tag) =
-            proxies_map.and_then(|pm| resolve_clash_proxy_for_target(&d_snap, pm, tag))
-        {
+        let fallback_tag = if let Some(pm) = proxies_map {
+            let d_snap = state.data.read().await;
+            resolve_clash_proxy_for_target(&d_snap, pm, tag)
+        } else {
+            None
+        };
+        if let Some(fallback_tag) = fallback_tag {
             probed_tag = fallback_tag;
             resolved_fallback = true;
             let fallback_path = build_delay_path(&probed_tag, timeout_ms);
@@ -6957,12 +7295,12 @@ async fn handle_clash_get_proxy_latencies(
             }
         }
     } else {
-        let d_snap = state.data.read().await.clone();
         let proxies_val = core.clash_request("GET", "/proxies", None).await.ok();
         let proxies_map = proxies_val
             .as_ref()
             .and_then(|v| v.get("proxies"))
             .and_then(Value::as_object);
+        let d_snap = state.data.read().await;
         let group_tag = resolve_clash_group_for_target(&d_snap, proxies_map, arg);
         let encoded_tag = url_encode_component(&group_tag);
         let path = format!(
@@ -7137,6 +7475,80 @@ fn collect_clash_leaf_members(proxies_map: &Map<String, Value>, root_group: &str
                     out.push(tag.to_string());
                 }
             }
+        }
+    }
+    out
+}
+
+fn collect_section_clash_leaf_members(
+    store: &crate::store::RouterStoreData,
+    proxies_map: &Map<String, Value>,
+    section: &str,
+) -> Vec<String> {
+    let req = section.trim();
+    if req.is_empty() {
+        return Vec::new();
+    }
+    let sec_base = req
+        .strip_prefix("sel-")
+        .or_else(|| req.strip_suffix("-out"))
+        .unwrap_or(req);
+
+    let mut candidates = Vec::new();
+    let mut push_cand = |c: String| {
+        if !c.is_empty() && !candidates.contains(&c) {
+            candidates.push(c);
+        }
+    };
+
+    if let Some(sec) = store
+        .sections
+        .iter()
+        .find(|s| s.id == sec_base || s.id == req)
+    {
+        push_cand(format!("sel-{}", sec.id));
+        for bref in &sec.balancer_refs {
+            if !bref.trim().is_empty() {
+                push_cand(format!("bal-{}-{bref}", sec.id));
+            }
+        }
+        for bal in &store.balancers {
+            if bal.enabled {
+                push_cand(format!("bal-{}-{}", sec.id, bal.id));
+            }
+        }
+        push_cand(format!("{}-out", sec.id));
+        push_cand(sec.id.clone());
+    } else {
+        push_cand(req.to_string());
+        push_cand(format!("sel-{sec_base}"));
+        push_cand(format!("{sec_base}-out"));
+        push_cand(sec_base.to_string());
+    }
+    push_cand(resolve_clash_group_for_target(
+        store,
+        Some(proxies_map),
+        req,
+    ));
+
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for cand in candidates {
+        let Some(entry) = proxies_map.get(&cand) else {
+            continue;
+        };
+        if entry.get("all").and_then(Value::as_array).is_some() {
+            for leaf in collect_clash_leaf_members(proxies_map, &cand) {
+                if seen.insert(leaf.clone()) {
+                    out.push(leaf);
+                }
+            }
+        } else if !matches!(
+            cand.as_str(),
+            "direct" | "block" | "GLOBAL" | "reject" | "dns-out"
+        ) && seen.insert(cand.clone())
+        {
+            out.push(cand);
         }
     }
     out
@@ -7325,9 +7737,8 @@ fn resolve_latency_targets(
                 .strip_prefix("@section:")
                 .unwrap_or(section)
                 .trim();
-            let group_tag = resolve_clash_group_for_target(store, proxies_map, sec_id);
             let mut tags = proxies_map
-                .map(|pm| collect_clash_leaf_members(pm, &group_tag))
+                .map(|pm| collect_section_clash_leaf_members(store, pm, sec_id))
                 .unwrap_or_default();
             if tags.is_empty() {
                 tags = collect_store_section_leaf_tags(store, sec_id);
@@ -7833,64 +8244,64 @@ pub(crate) fn resolve_telemetry_tag_display_name(
     tag.to_string()
 }
 
-async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
-    let store_snap = state.data.read().await.clone();
-    let tag_display_map = build_telemetry_tag_display_map(&store_snap);
-    let (
-        mem_res,
-        dev_res,
-        conn_res,
-        flight_res,
-        failover_res,
-        proxies_res,
-        leak_res,
-        health_res,
-        anomalies_res,
-    ) = tokio::join!(
-        core.clash_request("GET", "/tachyon/memory", None),
-        core.clash_request("GET", "/tachyon/devices", None),
-        core.clash_request("GET", "/connections", None),
-        core.clash_request("GET", "/tachyon/flight", None),
-        core.clash_request("GET", "/tachyon/failover", None),
-        core.clash_request("GET", "/proxies", None),
-        core.clash_request("GET", "/tachyon/leak", None),
-        core.clash_request("GET", "/tachyon/health", None),
-        core.clash_request("GET", "/tachyon/anomalies", None),
-    );
-    let live_logs_snap = { state.live.read().await.recent_logs.clone() };
-    let _ = crate::adguard_hosts::ingest_core_telemetry_payloads_in(
-        &crate::store::runtime_state_dir(),
-        &store_snap,
-        &live_logs_snap,
-        None,
-        flight_res.as_ref().ok(),
-        conn_res.as_ref().ok(),
-        crate::store::unix_now_secs(),
-    );
+fn truncate_telemetry_rule(raw_rule: &str) -> String {
+    if raw_rule.len() > 72 {
+        let mut end = 69;
+        while end > 0 && !raw_rule.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...", &raw_rule[..end])
+    } else {
+        raw_rule.to_string()
+    }
+}
 
-    let memory = mem_res.unwrap_or_else(|_| {
-        json!({
-            "rss_bytes": 0,
-            "vm_bytes": 0,
-            "system_available_bytes": 0,
-            "total_ram_mb": 0,
-            "pressure_level": "normal",
-            "under_pressure": false,
-            "connections": {
-                "active_connections": 0,
-                "device_buckets": 0,
-                "inbound_buckets": 0,
-                "user_buckets": 0
-            },
-            "dns": {
-                "cache_entries": 0,
-                "reverse_entries": 0,
-                "fakeip_entries": 0
-            }
-        })
-    });
+/// Resolve a telemetry tag using a per-snapshot memoization map so repeated occurrences
+/// within `/connections`, `/tachyon/flight`, `/tachyon/failover`, and `/tachyon/leak`
+/// skip redundant linear scans and prefix parsing.
+fn resolve_telemetry_tag_cached(
+    tag: &str,
+    display_map: &std::collections::HashMap<String, String>,
+    d: &crate::store::RouterStoreData,
+    cache: &mut std::collections::HashMap<String, String>,
+) -> String {
+    if let Some(cached) = cache.get(tag) {
+        return cached.clone();
+    }
+    let resolved = resolve_telemetry_tag_display_name(tag, display_map, d);
+    cache.insert(tag.to_string(), resolved.clone());
+    resolved
+}
 
-    // Aggregate 60-sample bandwidth history across all devices
+/// Batch-resolve a slice of telemetry tags with per-call memoization.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn resolve_telemetry_tags_batch(
+    tags: &[String],
+    display_map: &std::collections::HashMap<String, String>,
+    d: &crate::store::RouterStoreData,
+) -> Vec<String> {
+    let mut cache: std::collections::HashMap<String, String> =
+        std::collections::HashMap::with_capacity(tags.len().min(64));
+    tags.iter()
+        .map(|t| resolve_telemetry_tag_cached(t.as_str(), display_map, d, &mut cache))
+        .collect()
+}
+
+struct DeviceTrafficStats {
+    upload_bps: u64,
+    download_bps: u64,
+    upload_total: u64,
+    download_total: u64,
+    proxied_upload: u64,
+    proxied_download: u64,
+    direct_upload: u64,
+    direct_download: u64,
+    total_devices: u64,
+    active_connections: u64,
+    history_points: Vec<Value>,
+}
+
+fn aggregate_device_traffic_and_history(dev_val: Option<&Value>) -> DeviceTrafficStats {
     let mut history_up = [0u64; 60];
     let mut history_down = [0u64; 60];
     let mut upload_bps = 0u64;
@@ -7904,7 +8315,7 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
     let mut total_devices = 0u64;
     let mut active_connections = 0u64;
 
-    if let Ok(ref dev_val) = dev_res {
+    if let Some(dev_val) = dev_val {
         if let Some(summary) = dev_val.get("summary") {
             upload_bps = summary
                 .get("upload_bps")
@@ -7964,14 +8375,46 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
         .map(|i| json!([history_up[i], history_down[i]]))
         .collect();
 
-    // Aggregate outbounds & protocols from /connections and /tachyon/flight
+    DeviceTrafficStats {
+        upload_bps,
+        download_bps,
+        upload_total,
+        download_total,
+        proxied_upload,
+        proxied_download,
+        direct_upload,
+        direct_download,
+        total_devices,
+        active_connections,
+        history_points,
+    }
+}
+
+struct ConnFlightStats {
+    active_connections: u64,
+    tcp_count: u64,
+    udp_count: u64,
+    quic_count: u64,
+    outbounds_json: Vec<Value>,
+    flight_count: u64,
+    flight_entries: Vec<Value>,
+}
+
+fn aggregate_connection_and_flight_stats(
+    conn_val: Option<&Value>,
+    flight_val: Option<&Value>,
+    mut active_connections: u64,
+    tag_display_map: &std::collections::HashMap<String, String>,
+    store_snap: &crate::store::RouterStoreData,
+    tag_cache: &mut std::collections::HashMap<String, String>,
+) -> ConnFlightStats {
     let mut outbound_map: std::collections::HashMap<&str, (u64, u64, u64, u64)> =
         std::collections::HashMap::new();
     let mut tcp_count = 0u64;
     let mut udp_count = 0u64;
     let mut quic_count = 0u64;
 
-    if let Ok(ref conn_val) = conn_res
+    if let Some(conn_val) = conn_val
         && let Some(conns) = conn_val.get("connections").and_then(Value::as_array)
     {
         if active_connections == 0 {
@@ -8018,7 +8461,7 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
 
     let mut flight_entries = Vec::new();
     let mut flight_count = 0u64;
-    if let Ok(ref fl_val) = flight_res {
+    if let Some(fl_val) = flight_val {
         flight_count = fl_val.get("count").and_then(Value::as_u64).unwrap_or(0);
         if let Some(arr) = fl_val.get("entries").and_then(Value::as_array) {
             for e in arr.iter().take(24) {
@@ -8034,11 +8477,7 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
                 entry.3 += 1;
 
                 let raw_rule = e.get("rule").and_then(Value::as_str).unwrap_or("");
-                let short_rule = if raw_rule.len() > 72 {
-                    format!("{}...", &raw_rule[..69])
-                } else {
-                    raw_rule.to_string()
-                };
+                let short_rule = truncate_telemetry_rule(raw_rule);
                 flight_entries.push(json!({
                     "id": e.get("id").and_then(Value::as_u64).unwrap_or(0),
                     "timestamp_ms": e.get("timestamp_ms").and_then(Value::as_u64).unwrap_or(0),
@@ -8048,7 +8487,7 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
                     "host": e.get("host").and_then(Value::as_str).unwrap_or(""),
                     "destination": e.get("destination").and_then(Value::as_str).unwrap_or(""),
                     "outbound": outbound,
-                    "outbound_display_name": resolve_telemetry_tag_display_name(outbound, &tag_display_map, &store_snap),
+                    "outbound_display_name": resolve_telemetry_tag_cached(outbound, tag_display_map, store_snap, tag_cache),
                     "rule": short_rule,
                     "upload": up,
                     "download": down,
@@ -8069,7 +8508,7 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
         .take(8)
         .map(|(tag, act, up, down, hits)| {
             let display_name =
-                resolve_telemetry_tag_display_name(tag, &tag_display_map, &store_snap);
+                resolve_telemetry_tag_cached(tag, tag_display_map, store_snap, tag_cache);
             json!({
                 "tag": tag,
                 "display_name": display_name,
@@ -8081,10 +8520,28 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
         })
         .collect();
 
+    ConnFlightStats {
+        active_connections,
+        tcp_count,
+        udp_count,
+        quic_count,
+        outbounds_json,
+        flight_count,
+        flight_entries,
+    }
+}
+
+fn collect_failover_and_balancer_groups(
+    fo_val: Option<&Value>,
+    proxies_val: Option<&Value>,
+    store_snap: &crate::store::RouterStoreData,
+    tag_display_map: &std::collections::HashMap<String, String>,
+    tag_cache: &mut std::collections::HashMap<String, String>,
+) -> (bool, Vec<Value>) {
     let mut failover_any_backup = false;
     let mut failover_groups = Vec::new();
     let mut covered_tags: std::collections::HashSet<String> = std::collections::HashSet::new();
-    if let Ok(ref fo_val) = failover_res {
+    if let Some(fo_val) = fo_val {
         failover_any_backup = fo_val
             .get("any_on_backup")
             .and_then(Value::as_bool)
@@ -8104,13 +8561,13 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
                 }
                 failover_groups.push(json!({
                     "tag": raw_tag,
-                    "display_name": resolve_telemetry_tag_display_name(raw_tag, &tag_display_map, &store_snap),
+                    "display_name": resolve_telemetry_tag_cached(raw_tag, tag_display_map, store_snap, tag_cache),
                     "type": g.get("type").and_then(Value::as_str).unwrap_or(""),
                     "mode": g.get("mode").and_then(Value::as_str).unwrap_or(""),
                     "primary": raw_primary,
-                    "primary_display_name": resolve_telemetry_tag_display_name(raw_primary, &tag_display_map, &store_snap),
+                    "primary_display_name": resolve_telemetry_tag_cached(raw_primary, tag_display_map, store_snap, tag_cache),
                     "current": raw_current,
-                    "current_display_name": resolve_telemetry_tag_display_name(raw_current, &tag_display_map, &store_snap),
+                    "current_display_name": resolve_telemetry_tag_cached(raw_current, tag_display_map, store_snap, tag_cache),
                     "on_backup": g.get("on_backup").and_then(Value::as_bool).unwrap_or(false),
                     "primary_healthy": g.get("primary_healthy").and_then(Value::as_bool).unwrap_or(true),
                     "primary_rtt_ms": g.get("primary_rtt_ms").and_then(Value::as_u64),
@@ -8122,12 +8579,7 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
         }
     }
 
-    // Also include configured active balancers (urltest / sticky / priority / selector) from `/proxies`
-    // and store so Dashboard telemetry reflects live sticky/urltest groups even when `/tachyon/failover`
-    // only reports active-backup failover state.
-    let proxies_map = proxies_res
-        .as_ref()
-        .ok()
+    let proxies_map = proxies_val
         .and_then(|v| v.get("proxies"))
         .and_then(Value::as_object);
     for bal in &store_snap.balancers {
@@ -8189,13 +8641,13 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
                 });
                 failover_groups.push(json!({
                     "tag": ptag,
-                    "display_name": resolve_telemetry_tag_display_name(ptag, &tag_display_map, &store_snap),
+                    "display_name": resolve_telemetry_tag_cached(ptag, tag_display_map, store_snap, tag_cache),
                     "type": if ptype.eq_ignore_ascii_case("urltest") { "urltest" } else { ptype },
                     "mode": bal.mode,
                     "primary": raw_primary,
-                    "primary_display_name": resolve_telemetry_tag_display_name(raw_primary, &tag_display_map, &store_snap),
+                    "primary_display_name": resolve_telemetry_tag_cached(raw_primary, tag_display_map, store_snap, tag_cache),
                     "current": raw_current,
-                    "current_display_name": resolve_telemetry_tag_display_name(raw_current, &tag_display_map, &store_snap),
+                    "current_display_name": resolve_telemetry_tag_cached(raw_current, tag_display_map, store_snap, tag_cache),
                     "on_backup": ptype.eq_ignore_ascii_case("urltest"),
                     "primary_healthy": true,
                     "primary_rtt_ms": rtt_ms,
@@ -8249,7 +8701,16 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
         }
     }
 
-    let mut leak = leak_res.unwrap_or_else(|_| {
+    (failover_any_backup, failover_groups)
+}
+
+fn enrich_leak_telemetry(
+    leak_val: Option<Value>,
+    tag_display_map: &std::collections::HashMap<String, String>,
+    store_snap: &crate::store::RouterStoreData,
+    tag_cache: &mut std::collections::HashMap<String, String>,
+) -> Value {
+    let mut leak = leak_val.unwrap_or_else(|| {
         json!({
             "status": "ok",
             "ipv4": { "outbound": "direct-out", "rule": "final", "is_direct": true },
@@ -8267,45 +8728,125 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
         {
             obj.insert(
                 "outbound_display_name".to_string(),
-                json!(resolve_telemetry_tag_display_name(
+                json!(resolve_telemetry_tag_cached(
                     &ob_tag,
-                    &tag_display_map,
-                    &store_snap
+                    tag_display_map,
+                    store_snap,
+                    tag_cache
                 )),
             );
         }
     }
+    leak
+}
+
+async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
+    let store_snap = state.data.read().await.clone();
+    let tag_display_map = build_telemetry_tag_display_map(&store_snap);
+    let mut tag_cache: std::collections::HashMap<String, String> =
+        std::collections::HashMap::with_capacity(32);
+    let (
+        mem_res,
+        dev_res,
+        conn_res,
+        flight_res,
+        failover_res,
+        proxies_res,
+        leak_res,
+        health_res,
+        anomalies_res,
+    ) = tokio::join!(
+        core.clash_request("GET", "/tachyon/memory", None),
+        core.clash_request("GET", "/tachyon/devices", None),
+        core.clash_request("GET", "/connections", None),
+        core.clash_request("GET", "/tachyon/flight", None),
+        core.clash_request("GET", "/tachyon/failover", None),
+        core.clash_request("GET", "/proxies", None),
+        core.clash_request("GET", "/tachyon/leak", None),
+        core.clash_request("GET", "/tachyon/health", None),
+        core.clash_request("GET", "/tachyon/anomalies", None),
+    );
+    let live_logs_snap = { state.live.read().await.recent_logs.clone() };
+    let _ = crate::adguard_hosts::ingest_core_telemetry_payloads_in(
+        &crate::store::runtime_state_dir(),
+        &store_snap,
+        &live_logs_snap,
+        None,
+        flight_res.as_ref().ok(),
+        conn_res.as_ref().ok(),
+        crate::store::unix_now_secs(),
+    );
+
+    let memory = mem_res.unwrap_or_else(|_| {
+        json!({
+            "rss_bytes": 0,
+            "vm_bytes": 0,
+            "system_available_bytes": 0,
+            "total_ram_mb": 0,
+            "pressure_level": "normal",
+            "under_pressure": false,
+            "connections": {
+                "active_connections": 0,
+                "device_buckets": 0,
+                "inbound_buckets": 0,
+                "user_buckets": 0
+            },
+            "dns": {
+                "cache_entries": 0,
+                "reverse_entries": 0,
+                "fakeip_entries": 0
+            }
+        })
+    });
+
+    let dev_stats = aggregate_device_traffic_and_history(dev_res.as_ref().ok());
+    let cf_stats = aggregate_connection_and_flight_stats(
+        conn_res.as_ref().ok(),
+        flight_res.as_ref().ok(),
+        dev_stats.active_connections,
+        &tag_display_map,
+        &store_snap,
+        &mut tag_cache,
+    );
+    let (failover_any_backup, failover_groups) = collect_failover_and_balancer_groups(
+        failover_res.as_ref().ok(),
+        proxies_res.as_ref().ok(),
+        &store_snap,
+        &tag_display_map,
+        &mut tag_cache,
+    );
+    let leak = enrich_leak_telemetry(leak_res.ok(), &tag_display_map, &store_snap, &mut tag_cache);
 
     json!({
         "success": true,
         "memory": memory,
         "traffic": {
-            "upload_bps": upload_bps,
-            "download_bps": download_bps,
-            "upload_total": upload_total,
-            "download_total": download_total,
-            "proxied_upload": proxied_upload,
-            "proxied_download": proxied_download,
-            "direct_upload": direct_upload,
-            "direct_download": direct_download,
-            "total_devices": total_devices,
-            "active_connections": active_connections,
-            "history": history_points,
+            "upload_bps": dev_stats.upload_bps,
+            "download_bps": dev_stats.download_bps,
+            "upload_total": dev_stats.upload_total,
+            "download_total": dev_stats.download_total,
+            "proxied_upload": dev_stats.proxied_upload,
+            "proxied_download": dev_stats.proxied_download,
+            "direct_upload": dev_stats.direct_upload,
+            "direct_download": dev_stats.direct_download,
+            "total_devices": dev_stats.total_devices,
+            "active_connections": cf_stats.active_connections,
+            "history": dev_stats.history_points,
         },
         "protocols": {
-            "tcp": tcp_count,
-            "udp": udp_count,
-            "quic": quic_count,
+            "tcp": cf_stats.tcp_count,
+            "udp": cf_stats.udp_count,
+            "quic": cf_stats.quic_count,
         },
-        "outbounds": outbounds_json,
+        "outbounds": cf_stats.outbounds_json,
         "failover": {
             "any_on_backup": failover_any_backup,
             "groups": failover_groups,
         },
         "leak": leak,
         "flight": {
-            "count": flight_count,
-            "entries": flight_entries,
+            "count": cf_stats.flight_count,
+            "entries": cf_stats.flight_entries,
         },
         "health": health_res.unwrap_or_else(|_| json!({})),
         "anomalies": anomalies_res.unwrap_or_else(|_| json!({"count": 0, "hosts": []})),
@@ -9715,213 +10256,527 @@ fn is_public_routable_ip(ip_str: &str) -> bool {
     }
 }
 
+fn push_infra_endpoint(
+    raw: &str,
+    ips: &mut std::collections::HashSet<String>,
+    hosts: &mut std::collections::HashSet<String>,
+) {
+    let mut s = raw.trim();
+    if s.is_empty() {
+        return;
+    }
+    if let Some((_, after_scheme)) = s.split_once("://") {
+        s = after_scheme;
+    }
+    s = s.split(['/', '?', '#']).next().unwrap_or(s).trim();
+    if let Some((_, after_at)) = s.rsplit_once('@') {
+        s = after_at.trim();
+    }
+    let host = if let Some(rest) = s.strip_prefix('[') {
+        rest.split_once(']')
+            .map(|(ip6, _)| ip6)
+            .unwrap_or(rest)
+            .trim()
+    } else if s.parse::<std::net::IpAddr>().is_ok() {
+        s
+    } else if let Some((h, port_part)) = s.rsplit_once(':')
+        && port_part.chars().all(|c| c.is_ascii_digit())
+    {
+        h.trim()
+    } else {
+        s
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() || host == "localhost" {
+        return;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if !ip.is_loopback() && !ip.is_unspecified() {
+            ips.insert(ip.to_string());
+        }
+    } else {
+        hosts.insert(host);
+    }
+}
+
+fn collect_infra_from_json_value(
+    val: &Value,
+    ips: &mut std::collections::HashSet<String>,
+    hosts: &mut std::collections::HashSet<String>,
+) {
+    match val {
+        Value::Object(map) => {
+            for key in ["server", "address", "server_address", "endpoint"] {
+                if let Some(s) = map.get(key).and_then(Value::as_str) {
+                    push_infra_endpoint(s, ips, hosts);
+                }
+            }
+            if let Some(peers) = map.get("peers").and_then(Value::as_array) {
+                for peer in peers {
+                    collect_infra_from_json_value(peer, ips, hosts);
+                }
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                collect_infra_from_json_value(item, ips, hosts);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn collect_infra_outbound_endpoints(
+    d: &crate::store::RouterStoreData,
+) -> (
+    std::collections::HashSet<String>,
+    std::collections::HashSet<String>,
+) {
+    let mut ips = std::collections::HashSet::new();
+    let mut hosts = std::collections::HashSet::new();
+    for ip in crate::config_gen::extract_fptn_server_ips(d) {
+        push_infra_endpoint(&ip, &mut ips, &mut hosts);
+    }
+    for src in d.outbound_sources.iter().filter(|s| s.enabled) {
+        for field in [
+            &src.server,
+            &src.wg_endpoint,
+            &src.warp_server,
+            &src.fptn_preferred_server,
+            &src.csqtt_server,
+            &src.csqtt_turn_server,
+        ] {
+            push_infra_endpoint(field, &mut ips, &mut hosts);
+        }
+        for node in &src.cached_nodes {
+            push_infra_endpoint(&node.server, &mut ips, &mut hosts);
+        }
+        for link in &src.proxy_links {
+            if let Some(parsed) = crate::config_gen::parse_proxy_uri(link, 0) {
+                push_infra_endpoint(&parsed.server, &mut ips, &mut hosts);
+            } else {
+                push_infra_endpoint(link, &mut ips, &mut hosts);
+            }
+        }
+        for raw_conf in src
+            .amnezia_configs
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(src.amnezia_conf_text.as_str()))
+        {
+            for line in raw_conf.lines() {
+                if let Some((k, v)) = line.split_once('=')
+                    && k.trim().eq_ignore_ascii_case("endpoint")
+                {
+                    push_infra_endpoint(v, &mut ips, &mut hosts);
+                }
+            }
+        }
+        for raw_json in src
+            .outbound_jsons
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(src.custom_json.as_str()))
+        {
+            if !raw_json.trim().is_empty()
+                && let Ok(val) = serde_json::from_str::<Value>(raw_json)
+            {
+                collect_infra_from_json_value(&val, &mut ips, &mut hosts);
+            }
+        }
+    }
+    (ips, hosts)
+}
+
+fn is_loopback_ip_str(ip: &str) -> bool {
+    let t = ip.trim().trim_start_matches('[').trim_end_matches(']');
+    t.is_empty()
+        || t == "127.0.0.1"
+        || t == "::1"
+        || t == "0.0.0.0"
+        || t == "::"
+        || t.starts_with("127.")
+}
+
+fn is_dns_only_core_connection(obj: &serde_json::Map<String, Value>) -> bool {
+    let meta = obj.get("metadata").and_then(Value::as_object);
+    if meta
+        .and_then(|m| m.get("type"))
+        .and_then(Value::as_str)
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("dns"))
+    {
+        return true;
+    }
+    if let Some(chains) = obj.get("chains").and_then(Value::as_array)
+        && !chains.is_empty()
+        && chains.iter().all(|c| {
+            c.as_str()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .is_some_and(|s| s == "dns" || s == "dns-out")
+        })
+    {
+        return true;
+    }
+    false
+}
+
+pub(crate) fn filter_core_connections_array(
+    conns: &mut Vec<Value>,
+    show_router_connections: bool,
+    infra_ips: &std::collections::HashSet<String>,
+    infra_hosts: &std::collections::HashSet<String>,
+) {
+    if show_router_connections {
+        return;
+    }
+    conns.retain(|item| {
+        let Some(obj) = item.as_object() else {
+            return false;
+        };
+        if is_dns_only_core_connection(obj) {
+            return false;
+        }
+        let Some(meta) = obj.get("metadata").and_then(Value::as_object) else {
+            return true;
+        };
+        let src_ip = meta.get("sourceIP").and_then(Value::as_str).unwrap_or("");
+        if is_loopback_ip_str(src_ip) {
+            return false;
+        }
+        if meta
+            .get("inbound")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("service-mixed-in"))
+        {
+            return false;
+        }
+        let dst_ip = meta
+            .get("destinationIP")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if !dst_ip.is_empty() && infra_ips.contains(&dst_ip.to_ascii_lowercase()) {
+            return false;
+        }
+        let host = meta
+            .get("host")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        host.is_empty() || (!infra_hosts.contains(&host) && !infra_ips.contains(&host))
+    });
+}
+
+pub(crate) async fn filter_core_connections_for_state(
+    state: &Arc<AppState>,
+    clash_val: &mut Value,
+) {
+    let (show_router_connections, infra_ips, infra_hosts) = {
+        let d = state.data.read().await;
+        let (ips, hosts) = collect_infra_outbound_endpoints(&d);
+        (d.settings.show_router_connections, ips, hosts)
+    };
+    if let Some(conns) = clash_val
+        .get_mut("connections")
+        .and_then(Value::as_array_mut)
+    {
+        filter_core_connections_array(conns, show_router_connections, &infra_ips, &infra_hosts);
+    }
+}
+
+#[cfg(test)]
 fn parse_conntrack_connections_text(
     raw: &str,
     ip_host_map: &std::collections::HashMap<String, String>,
     seen_tuples: &std::collections::HashSet<String>,
     seen_client_sockets: &std::collections::HashSet<String>,
     fakeip_cidr: Option<&str>,
+    show_router_connections: bool,
     max_entries: usize,
 ) -> Vec<Value> {
-    let fakeip_cidr = fakeip_cidr.map(str::trim).filter(|c| !c.is_empty());
-    for allow_self_src in [false, true] {
-        let mut result = Vec::new();
-        let mut local_seen = seen_tuples.clone();
-
-        for line in raw.lines() {
-            let mut proto = "";
-            let mut tcp_closed = false;
-            let mut in_meta = false;
-            let mut orig_src = "";
-            let mut orig_dst = "";
-            let mut orig_sport = "";
-            let mut orig_dport = "";
-            let mut orig_bytes = 0u64;
-            let mut reply_dst = "";
-            let mut reply_bytes = 0u64;
-            let mut src_seen = 0usize;
-            let mut dst_seen = 0usize;
-            let mut sport_seen = 0usize;
-            let mut dport_seen = 0usize;
-            let mut bytes_seen = 0usize;
-            let mut mark_val = 0u32;
-
-            for (idx, tok) in line.split_ascii_whitespace().enumerate() {
-                if idx == 2 {
-                    proto = tok;
-                    if !proto.eq_ignore_ascii_case("tcp") && !proto.eq_ignore_ascii_case("udp") {
-                        break;
-                    }
-                } else if idx >= 3 {
-                    if !in_meta {
-                        if tok.starts_with("src=") {
-                            in_meta = true;
-                        } else if proto.eq_ignore_ascii_case("tcp")
-                            && matches!(
-                                tok,
-                                "TIME_WAIT"
-                                    | "CLOSE"
-                                    | "CLOSE_WAIT"
-                                    | "LAST_ACK"
-                                    | "FIN_WAIT"
-                                    | "FIN_WAIT2"
-                            )
-                        {
-                            tcp_closed = true;
-                            break;
-                        }
-                    }
-                    if in_meta {
-                        if let Some(v) = tok.strip_prefix("src=") {
-                            src_seen += 1;
-                            if src_seen == 1 {
-                                orig_src = v;
-                            }
-                        } else if let Some(v) = tok.strip_prefix("dst=") {
-                            dst_seen += 1;
-                            if dst_seen == 1 {
-                                orig_dst = v;
-                            } else if dst_seen == 2 {
-                                reply_dst = v;
-                            }
-                        } else if let Some(v) = tok.strip_prefix("sport=") {
-                            sport_seen += 1;
-                            if sport_seen == 1 {
-                                orig_sport = v;
-                            }
-                        } else if let Some(v) = tok.strip_prefix("dport=") {
-                            dport_seen += 1;
-                            if dport_seen == 1 {
-                                orig_dport = v;
-                            }
-                        } else if let Some(v) = tok.strip_prefix("bytes=") {
-                            bytes_seen += 1;
-                            if bytes_seen == 1 {
-                                orig_bytes = v.parse::<u64>().unwrap_or(0);
-                            } else if bytes_seen == 2 {
-                                reply_bytes = v.parse::<u64>().unwrap_or(0);
-                            }
-                        } else if let Some(v) = tok.strip_prefix("mark=") {
-                            mark_val = if let Some(hex) = v.strip_prefix("0x") {
-                                u32::from_str_radix(hex, 16).unwrap_or(0)
-                            } else {
-                                v.parse::<u32>().unwrap_or(0)
-                            };
-                        }
-                    }
-                }
-            }
-            if tcp_closed
-                || (!proto.eq_ignore_ascii_case("tcp") && !proto.eq_ignore_ascii_case("udp"))
-            {
-                continue;
-            }
-            let proto = if proto.eq_ignore_ascii_case("tcp") {
-                "tcp"
-            } else {
-                "udp"
-            };
-            if orig_src.is_empty()
-                || orig_dst.is_empty()
-                || orig_sport.is_empty()
-                || orig_dport.is_empty()
-            {
-                continue;
-            }
-            if let Some(cidr) = fakeip_cidr
-                && crate::store::ip_in_cidr(orig_dst, cidr)
-            {
-                continue;
-            }
-            let src_is_ts = is_tailscale_ip(orig_src);
-            let dst_is_ts = is_tailscale_ip(orig_dst);
-            let any_ts = src_is_ts || dst_is_ts;
-            if (!is_public_routable_ip(orig_dst) && !any_ts)
-                || is_public_routable_ip(orig_src)
-                || orig_src.starts_with("127.")
-                || orig_src == "::1"
-            {
-                continue;
-            }
-            if (mark_val & 0x5c00_0000) != 0 {
-                continue;
-            }
-            if !allow_self_src && !reply_dst.is_empty() && reply_dst == orig_src {
-                continue;
-            }
-            let tkey = format!("{proto}|{orig_src}|{orig_sport}|{orig_dst}|{orig_dport}");
-            if !local_seen.insert(tkey) {
-                continue;
-            }
-            let skey = format!("{proto}|{orig_src}|{orig_sport}|{orig_dport}");
-            if seen_client_sockets.contains(&skey) {
-                continue;
-            }
-            let route_tag = if any_ts {
-                if dst_is_ts {
-                    "tailscale-out"
-                } else {
-                    "tailscale-in"
-                }
-            } else if orig_dport == "53" {
-                "dns-out"
-            } else {
-                "direct-out"
-            };
-            let rule_str = format!("conntrack => {route_tag}");
-            let resolved_host = ip_host_map.get(orig_dst).cloned().unwrap_or_default();
-            let mut meta = serde_json::Map::new();
-            meta.insert("network".into(), json!(proto));
-            meta.insert(
-                "type".into(),
-                json!(if any_ts { "tailscale" } else { "conntrack" }),
-            );
-            if any_ts {
-                meta.insert("inbound".into(), json!("tailscale-ep"));
-            }
-            meta.insert("sourceIP".into(), json!(orig_src));
-            meta.insert("sourcePort".into(), json!(orig_sport));
-            meta.insert("destinationIP".into(), json!(orig_dst));
-            meta.insert("destinationPort".into(), json!(orig_dport));
-            meta.insert("host".into(), json!(resolved_host));
-            result.push(json!({
-                "id": format!("ct:{proto}:{orig_src}:{orig_sport}:{orig_dst}:{orig_dport}"),
-                "dataSource": "conntrack",
-                "upload": orig_bytes,
-                "download": reply_bytes,
-                "chains": [route_tag],
-                "rule": rule_str,
-                "rulePayload": "",
-                "metadata": Value::Object(meta)
-            }));
-            if result.len() >= max_entries {
-                break;
-            }
-        }
-        if allow_self_src || !result.is_empty() {
-            return result;
-        }
-    }
-    Vec::new()
+    parse_conntrack_connections_text_with_infra(
+        raw,
+        ip_host_map,
+        seen_tuples,
+        seen_client_sockets,
+        fakeip_cidr,
+        show_router_connections,
+        &std::collections::HashSet::new(),
+        &std::collections::HashSet::new(),
+        max_entries,
+    )
 }
 
-fn read_pure_rust_conntrack_connections(
+#[allow(clippy::too_many_arguments)]
+fn parse_conntrack_connections_text_with_infra(
+    raw: &str,
     ip_host_map: &std::collections::HashMap<String, String>,
     seen_tuples: &std::collections::HashSet<String>,
     seen_client_sockets: &std::collections::HashSet<String>,
     fakeip_cidr: Option<&str>,
+    show_router_connections: bool,
+    infra_ips: &std::collections::HashSet<String>,
+    infra_hosts: &std::collections::HashSet<String>,
+    max_entries: usize,
+) -> Vec<Value> {
+    let fakeip_cidr = fakeip_cidr.map(str::trim).filter(|c| !c.is_empty());
+    let mut result = Vec::new();
+    let mut local_seen = seen_tuples.clone();
+
+    for line in raw.lines() {
+        let mut proto = "";
+        let mut tcp_closed = false;
+        let mut in_meta = false;
+        let mut orig_src = "";
+        let mut orig_dst = "";
+        let mut orig_sport = "";
+        let mut orig_dport = "";
+        let mut orig_bytes = 0u64;
+        let mut reply_dst = "";
+        let mut reply_bytes = 0u64;
+        let mut src_seen = 0usize;
+        let mut dst_seen = 0usize;
+        let mut sport_seen = 0usize;
+        let mut dport_seen = 0usize;
+        let mut bytes_seen = 0usize;
+        let mut mark_val = 0u32;
+
+        for (idx, tok) in line.split_ascii_whitespace().enumerate() {
+            if idx == 2 {
+                proto = tok;
+                if !proto.eq_ignore_ascii_case("tcp") && !proto.eq_ignore_ascii_case("udp") {
+                    break;
+                }
+            } else if idx >= 3 {
+                if !in_meta {
+                    if tok.starts_with("src=") {
+                        in_meta = true;
+                    } else if proto.eq_ignore_ascii_case("tcp")
+                        && matches!(
+                            tok,
+                            "TIME_WAIT"
+                                | "CLOSE"
+                                | "CLOSE_WAIT"
+                                | "LAST_ACK"
+                                | "FIN_WAIT"
+                                | "FIN_WAIT2"
+                        )
+                    {
+                        tcp_closed = true;
+                        break;
+                    }
+                }
+                if in_meta {
+                    if let Some(v) = tok.strip_prefix("src=") {
+                        src_seen += 1;
+                        if src_seen == 1 {
+                            orig_src = v;
+                        }
+                    } else if let Some(v) = tok.strip_prefix("dst=") {
+                        dst_seen += 1;
+                        if dst_seen == 1 {
+                            orig_dst = v;
+                        } else if dst_seen == 2 {
+                            reply_dst = v;
+                        }
+                    } else if let Some(v) = tok.strip_prefix("sport=") {
+                        sport_seen += 1;
+                        if sport_seen == 1 {
+                            orig_sport = v;
+                        }
+                    } else if let Some(v) = tok.strip_prefix("dport=") {
+                        dport_seen += 1;
+                        if dport_seen == 1 {
+                            orig_dport = v;
+                        }
+                    } else if let Some(v) = tok.strip_prefix("bytes=") {
+                        bytes_seen += 1;
+                        if bytes_seen == 1 {
+                            orig_bytes = v.parse::<u64>().unwrap_or(0);
+                        } else if bytes_seen == 2 {
+                            reply_bytes = v.parse::<u64>().unwrap_or(0);
+                        }
+                    } else if let Some(v) = tok.strip_prefix("mark=") {
+                        mark_val = if let Some(hex) = v.strip_prefix("0x") {
+                            u32::from_str_radix(hex, 16).unwrap_or(0)
+                        } else {
+                            v.parse::<u32>().unwrap_or(0)
+                        };
+                    }
+                }
+            }
+        }
+        if tcp_closed || (!proto.eq_ignore_ascii_case("tcp") && !proto.eq_ignore_ascii_case("udp"))
+        {
+            continue;
+        }
+        let proto = if proto.eq_ignore_ascii_case("tcp") {
+            "tcp"
+        } else {
+            "udp"
+        };
+        if orig_src.is_empty()
+            || orig_dst.is_empty()
+            || orig_sport.is_empty()
+            || orig_dport.is_empty()
+        {
+            continue;
+        }
+        if let Some(cidr) = fakeip_cidr
+            && crate::store::ip_in_cidr(orig_dst, cidr)
+        {
+            continue;
+        }
+        let src_is_ts = is_tailscale_ip(orig_src);
+        let dst_is_ts = is_tailscale_ip(orig_dst);
+        let any_ts = src_is_ts || dst_is_ts;
+        // Locally originated traffic is SNATed, so the reply destination equals the
+        // original source. Such flows belong to the router itself and stay hidden
+        // unless the user opted in.
+        let router_origin = !reply_dst.is_empty() && reply_dst == orig_src;
+        if (!is_public_routable_ip(orig_dst) && !any_ts)
+            || (is_public_routable_ip(orig_src) && !router_origin)
+            || orig_src.starts_with("127.")
+            || orig_src == "::1"
+            || (router_origin && !show_router_connections)
+        {
+            continue;
+        }
+        let is_infra_mark = (mark_val & 0x5c00_0000) != 0
+            || mark_val == 0x2022
+            || (mark_val & 0x0008_0000) != 0
+            || (mark_val & 0x00ff_0000) == 0x0030_0000;
+        if is_infra_mark {
+            continue;
+        }
+        let resolved_host = ip_host_map.get(orig_dst).cloned().unwrap_or_default();
+        if !show_router_connections
+            && (orig_dport == "53"
+                || infra_ips.contains(&orig_dst.to_ascii_lowercase())
+                || (!resolved_host.is_empty()
+                    && infra_hosts
+                        .contains(&resolved_host.trim_end_matches('.').to_ascii_lowercase())))
+        {
+            continue;
+        }
+        let tkey = format!("{proto}|{orig_src}|{orig_sport}|{orig_dst}|{orig_dport}");
+        if !local_seen.insert(tkey) {
+            continue;
+        }
+        let skey = format!("{proto}|{orig_src}|{orig_sport}|{orig_dport}");
+        if seen_client_sockets.contains(&skey) {
+            continue;
+        }
+        let route_tag = if any_ts {
+            if dst_is_ts {
+                "tailscale-out"
+            } else {
+                "tailscale-in"
+            }
+        } else if orig_dport == "53" {
+            "dns-out"
+        } else {
+            "direct-out"
+        };
+        let rule_str = format!("conntrack => {route_tag}");
+        let mut meta = serde_json::Map::new();
+        meta.insert("network".into(), json!(proto));
+        meta.insert(
+            "type".into(),
+            json!(if any_ts { "tailscale" } else { "conntrack" }),
+        );
+        if any_ts {
+            meta.insert("inbound".into(), json!("tailscale-ep"));
+        }
+        meta.insert("sourceIP".into(), json!(orig_src));
+        meta.insert("sourcePort".into(), json!(orig_sport));
+        meta.insert("destinationIP".into(), json!(orig_dst));
+        meta.insert("destinationPort".into(), json!(orig_dport));
+        meta.insert("host".into(), json!(resolved_host));
+        result.push(json!({
+            "id": format!("ct:{proto}:{orig_src}:{orig_sport}:{orig_dst}:{orig_dport}"),
+            "dataSource": "conntrack",
+            "upload": orig_bytes,
+            "download": reply_bytes,
+            "chains": [route_tag],
+            "rule": rule_str,
+            "rulePayload": "",
+            "metadata": Value::Object(meta)
+        }));
+        if result.len() >= max_entries {
+            break;
+        }
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_pure_rust_conntrack_connections_with_infra(
+    ip_host_map: &std::collections::HashMap<String, String>,
+    seen_tuples: &std::collections::HashSet<String>,
+    seen_client_sockets: &std::collections::HashSet<String>,
+    fakeip_cidr: Option<&str>,
+    show_router_connections: bool,
+    infra_ips: &std::collections::HashSet<String>,
+    infra_hosts: &std::collections::HashSet<String>,
     max_entries: usize,
 ) -> Vec<Value> {
     let Ok(raw) = std::fs::read_to_string("/proc/net/nf_conntrack") else {
         return Vec::new();
     };
-    parse_conntrack_connections_text(
+    parse_conntrack_connections_text_with_infra(
         &raw,
         ip_host_map,
         seen_tuples,
         seen_client_sockets,
         fakeip_cidr,
+        show_router_connections,
+        infra_ips,
+        infra_hosts,
         max_entries,
+    )
+}
+
+pub(crate) async fn read_filtered_conntrack_for_state(
+    state: &Arc<AppState>,
+    limit: usize,
+) -> Vec<Value> {
+    let mut ip_host_map: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    if let Ok(raw_hosts) = std::fs::read_to_string("/tmp/tachyon_dns_hosts.json")
+        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw_hosts)
+    {
+        for (ip, dom) in map {
+            if let Some(d) = dom.as_str()
+                && !ip.is_empty()
+                && !d.is_empty()
+            {
+                ip_host_map.insert(ip, d.to_string());
+            }
+        }
+    }
+    let (fakeip_cidr_owned, show_router_connections, infra_ips, infra_hosts) = {
+        let d = state.data.read().await;
+        let (ips, hosts) = collect_infra_outbound_endpoints(&d);
+        (
+            d.settings.fakeip_inet4_range.clone(),
+            d.settings.show_router_connections,
+            ips,
+            hosts,
+        )
+    };
+    let fakeip_cidr = (!fakeip_cidr_owned.trim().is_empty()).then_some(fakeip_cidr_owned.trim());
+    read_pure_rust_conntrack_connections_with_infra(
+        &ip_host_map,
+        &std::collections::HashSet::new(),
+        &std::collections::HashSet::new(),
+        fakeip_cidr,
+        show_router_connections,
+        &infra_ips,
+        &infra_hosts,
+        limit,
     )
 }
 
@@ -10180,6 +11035,139 @@ fn execute_cli_part_routes_state_boxed<'a>(
     ))
 }
 
+fn read_log_tail(path: &Path, max_bytes: u64) -> String {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+
+    let Ok(meta) = std::fs::metadata(path) else {
+        return String::new();
+    };
+    if !meta.is_file() || meta.len() == 0 {
+        return String::new();
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let start = meta.len().saturating_sub(max_bytes);
+    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
+        return String::new();
+    }
+    let mut buf = Vec::new();
+    if file.take(max_bytes).read_to_end(&mut buf).is_err() {
+        return String::new();
+    }
+    let mut text = String::from_utf8_lossy(&buf).into_owned();
+    // The first line is usually cut mid-way when starting from an offset.
+    if start > 0
+        && let Some(pos) = text.find('\n')
+    {
+        text.drain(..=pos);
+    }
+    text
+}
+
+fn core_log_file_path(state: &Arc<AppState>) -> PathBuf {
+    if cfg!(all(target_os = "linux", not(test))) {
+        PathBuf::from("/tmp/tachyon-core/tachyon-core.log")
+    } else {
+        state
+            .path
+            .parent()
+            .unwrap_or_else(|| Path::new("data"))
+            .join("logs/tachyon-core.log")
+    }
+}
+
+fn panel_log_file_path() -> PathBuf {
+    crate::store::runtime_state_dir().join("daemon.log")
+}
+
+const UI_LOG_TAIL_BYTES: u64 = 96 * 1024;
+
+/// Logs are plain files and syslog, not live core state: they must stay
+/// readable while tachyon-core is stopped, crashing or still starting.
+fn build_ui_logs_text(
+    state: &Arc<AppState>,
+    live: &crate::store::LiveTelemetry,
+    core_only: bool,
+) -> String {
+    let mut out = String::new();
+    let core_state = if live.core_running {
+        match live.core_pid {
+            Some(pid) => format!("running (pid {pid}, v{})", live.core_version),
+            None => format!("running (v{})", live.core_version),
+        }
+    } else {
+        "not running".to_string()
+    };
+
+    if core_only {
+        out.push_str(&format!("=== tachyon-core: {core_state} ===\n"));
+    } else {
+        out.push_str(&format!(
+            "=== Tachyon logs ===\ntachyon-core: {core_state}\n"
+        ));
+    }
+
+    let core_log_path = core_log_file_path(state);
+    let core_log = read_log_tail(&core_log_path, UI_LOG_TAIL_BYTES);
+    if !core_log.trim().is_empty() {
+        out.push_str(&format!("\n--- {} ---\n", core_log_path.display()));
+        out.push_str(core_log.trim_end());
+        out.push('\n');
+    }
+
+    if core_only {
+        if core_log.trim().is_empty() {
+            if !live.recent_logs.is_empty() {
+                out.push_str("\n--- recent tachyon-core output ---\n");
+                out.push_str(&live.recent_logs.join("\n"));
+                out.push('\n');
+            } else {
+                out.push_str("\nNo tachyon-core log entries yet.\n");
+            }
+        }
+        return out;
+    }
+
+    let panel_log_path = panel_log_file_path();
+    let panel_log = read_log_tail(&panel_log_path, UI_LOG_TAIL_BYTES);
+    if !panel_log.trim().is_empty() {
+        out.push_str(&format!("\n--- {} ---\n", panel_log_path.display()));
+        out.push_str(panel_log.trim_end());
+        out.push('\n');
+    }
+
+    if !live.recent_logs.is_empty() {
+        out.push_str("\n--- recent tachyon-core output ---\n");
+        out.push_str(&live.recent_logs.join("\n"));
+        out.push('\n');
+    }
+
+    out
+}
+
+/// `logread` is part of the router image but is absent on dev hosts; call it
+/// through a short timeout so a hung syslog never blocks the UI.
+async fn read_syslog_tachyon_lines() -> String {
+    let bin = if Path::new("/sbin/logread").exists() {
+        "/sbin/logread"
+    } else if Path::new("/usr/sbin/logread").exists() {
+        "/usr/sbin/logread"
+    } else {
+        return String::new();
+    };
+    let args = ["-e", "tachyon", "-l", "500"];
+    match tokio::time::timeout(
+        Duration::from_secs(2),
+        Command::new(bin).args(args).output(),
+    )
+    .await
+    {
+        Ok(Ok(out)) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
+        _ => String::new(),
+    }
+}
+
 async fn execute_cli_part_early(
     method: &str,
     rest: &[String],
@@ -10195,14 +11183,19 @@ async fn execute_cli_part_early(
             return Some((code, text, String::new()));
         }
         "check_logs" | "check_sing_box_logs" | "check_tachyon_core_logs" => {
-            let text = if live.recent_logs.is_empty() {
-                format!(
-                    "[INFO] tachyon-core {} active on 127.0.0.1:9090\n[INFO] nftables inet TachyonTable active\n",
-                    live.core_version
-                )
-            } else {
-                format!("{}\n", live.recent_logs.join("\n"))
-            };
+            let core_only = method != "check_logs";
+            let mut text = build_ui_logs_text(state, live, core_only);
+            if !core_only {
+                let syslog = read_syslog_tachyon_lines().await;
+                if !syslog.trim().is_empty() {
+                    text.push_str("\n--- syslog (tachyon) ---\n");
+                    text.push_str(syslog.trim_end());
+                    text.push('\n');
+                }
+            }
+            if text.trim_end().lines().count() <= 2 {
+                text.push_str("\nNo log entries yet.\n");
+            }
             return Some((0, text, String::new()));
         }
         "component_action_log" => {
@@ -11037,6 +12030,17 @@ fn validate_and_compile_store_sync(
     let plan = transaction::analyze_config_plan(d);
     let mut errors = plan.errors;
     let warnings = plan.warnings;
+    for cond in &d.conditions {
+        let raw_tw = cond.time_window.trim();
+        if !raw_tw.is_empty()
+            && let Err(reason) = config_gen::normalize_and_validate_time_window(raw_tw)
+        {
+            errors.push(format!(
+                "condition '{}' has invalid time_window '{}': {}",
+                cond.id, raw_tw, reason
+            ));
+        }
+    }
     let compiled = match config_gen::compile_core_config(d) {
         Ok(cfg) => Some(cfg),
         Err(e) => {
@@ -11047,13 +12051,30 @@ fn validate_and_compile_store_sync(
     (errors, warnings, compiled)
 }
 
+/// Balancer outbounds actually materialized in the compiled core config
+/// (`bal-*` tags). Store-level balancer entries may be enabled while no
+/// section references them, so the store count diverges from the config.
+fn count_generated_balancer_outbounds(cfg: &Value) -> usize {
+    cfg.get("outbounds")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter(|ob| {
+                    ob.get("tag")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| t.starts_with("bal-"))
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
 async fn handle_config_validate(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
     let d = Box::new(state.data.read().await.clone());
-    let (sections_len, outbounds_len, conditions_len, balancers_len) = (
+    let (sections_len, outbounds_len, conditions_len) = (
         d.sections.len(),
         d.outbound_sources.len(),
         d.conditions.len(),
-        d.balancers.len(),
     );
     let (mut errors, mut warnings, compiled) =
         tokio::task::spawn_blocking(move || validate_and_compile_store_sync(&d))
@@ -11066,6 +12087,9 @@ async fn handle_config_validate(state: &Arc<AppState>, core: &Arc<CoreManager>) 
                 )
             });
 
+    let balancers_len = compiled
+        .as_ref()
+        .map_or(0, count_generated_balancer_outbounds);
     if let Some(cfg) = compiled {
         let bin_path = core.resolve_bin_path().await;
         if cfg!(target_os = "linux") && !bin_path.is_empty() && Path::new(&bin_path).exists() {
@@ -12507,6 +13531,57 @@ async fn execute_cli_part_dns_fuzzer(
         }
         "fuzzer_status" => crate::fuzzer::get_status(),
         "fuzzer_stop" => crate::fuzzer::stop().await,
+        "desync_scoreboard" => Box::pin(crate::diagnostics::build_desync_scoreboard(core)).await,
+        "speedtest_start" => {
+            let size_mb = rest
+                .first()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(25);
+            let section = rest.get(1).map(String::as_str).unwrap_or("direct");
+            let mirror = rest.get(2).map(String::as_str).unwrap_or("cloudflare");
+            Box::pin(crate::diagnostics::start_speedtest_job(
+                state, size_mb, section, mirror,
+            ))
+            .await
+        }
+        "speedtest_status" => crate::diagnostics::get_speedtest_status(),
+        "speedtest_cancel" => crate::diagnostics::cancel_speedtest_job(),
+        "mtu_auto_scan" => {
+            let target = rest
+                .first()
+                .map(String::as_str)
+                .filter(|s| !s.trim().is_empty());
+            Box::pin(crate::diagnostics::run_mtu_auto_scan(target)).await
+        }
+        "ticket_export" => Box::pin(crate::snapshots::build_client_transfer_ticket(state)).await,
+        "ticket_import" => {
+            let cur_secs = get_json_sections_snapshot();
+            let raw_ticket = rest.first().map(String::as_str).unwrap_or("");
+            match Box::pin(crate::snapshots::import_client_transfer_ticket(
+                state, &cur_secs, raw_ticket,
+            ))
+            .await
+            {
+                crate::snapshots::ImportOutcome::ResponseOnly(v) => v,
+                crate::snapshots::ImportOutcome::AppliedState {
+                    response,
+                    new_sections,
+                } => {
+                    set_json_sections_snapshot(new_sections);
+                    {
+                        let cur = state.data.read().await;
+                        sync_section_cache(&cur);
+                    }
+                    let _ = Box::pin(core.apply_or_reload()).await;
+                    state.live.write().await.push_event(
+                        "info",
+                        "snapshots",
+                        "Применён клиентский билет переноса конфигурации",
+                    );
+                    response
+                }
+            }
+        }
         "fuzzer_apply" | "fuzzer_auto_apply" => {
             let bin_path = core.resolve_bin_path().await;
             if method == "fuzzer_apply" {
@@ -14021,6 +15096,7 @@ pub async fn handle_uci_http_action(
                 .and_then(|g| g.as_ref().map(|(t, _, _)| t.clone()))
                 .unwrap_or_else(|| crypto_gen::generate_hex(16));
             if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+                clear_uci_rollback_baseline();
                 return (400, Some(json!({ "error": err })));
             }
             (200, Some(json!({ "token": token })))
@@ -14553,6 +15629,14 @@ async fn call_router_ubus_cli(object: &str, method: &str, args: &Value) -> Optio
 }
 
 async fn handle_fallback_system_ubus(object: &str, method: &str) -> Value {
+    let obj = object.to_string();
+    let meth = method.to_string();
+    tokio::task::spawn_blocking(move || handle_fallback_system_ubus_sync(&obj, &meth))
+        .await
+        .unwrap_or_else(|_| json!([0, {}]))
+}
+
+fn handle_fallback_system_ubus_sync(object: &str, method: &str) -> Value {
     match (object, method) {
         ("luci-rpc", "getHostHints") => {
             let mut map = Map::new();
@@ -14918,10 +16002,15 @@ async fn handle_pure_rust_uci_with_sync(
                 let d = state.data.read().await.clone();
                 sync_from_store_to_json_and_cache(&d);
             }
-            let store = json_sections_store()
+            let rt_tags = {
+                let d = state.data.read().await;
+                crate::config_gen::resolve_section_outbound_tags(&d)
+            };
+            let mut store = json_sections_store()
                 .read()
                 .map(|g| g.clone())
                 .unwrap_or_default();
+            attach_runtime_outbound_tags_to_uci_store(&mut store, &rt_tags);
             if let Some(sec_name) = args.get("section").and_then(Value::as_str) {
                 if let Some(sec_val) = store.get(sec_name) {
                     if let Some(opt_name) = args.get("option").and_then(Value::as_str) {
@@ -17066,6 +18155,33 @@ mod tests {
     use crate::store::{OutboundSource, RoutingSection};
 
     #[test]
+    fn read_log_tail_returns_last_lines_even_when_file_is_large() {
+        let path = std::env::temp_dir().join(format!(
+            "tachyon-log-tail-{}-{}.log",
+            std::process::id(),
+            crate::store::unix_now_u64()
+        ));
+        let mut body = String::from("old-line-that-must-be-skipped\n");
+        body.push_str(&"x".repeat(4096));
+        body.push('\n');
+        body.push_str("kept-tail-line\n");
+        std::fs::write(&path, body).unwrap();
+
+        let tail = read_log_tail(&path, 128);
+        let _ = std::fs::remove_file(&path);
+
+        assert!(tail.contains("kept-tail-line"));
+        assert!(!tail.contains("old-line-that-must-be-skipped"));
+    }
+
+    #[test]
+    fn read_log_tail_handles_missing_file() {
+        let path = std::env::temp_dir().join("tachyon-log-tail-missing-file.log");
+        let _ = std::fs::remove_file(&path);
+        assert!(read_log_tail(&path, 4096).is_empty());
+    }
+
+    #[test]
     fn service_health_targets_skip_block_sections_and_detect_desync() {
         let sections = vec![
             RoutingSection {
@@ -17676,6 +18792,15 @@ mod tests {
     }
 
     #[test]
+    fn serve_luci_shell_uses_viewport_fit_cover_and_modern_mobile_media_query() {
+        let html = serve_luci_shell(None, "ru");
+        assert!(html.contains("viewport-fit=cover"));
+        assert!(html.contains("media=\"only screen and (max-width: 854px)\""));
+        assert!(!html.contains("max-device-width"));
+        assert!(html.contains("env(safe-area-inset-bottom)"));
+    }
+
+    #[test]
     fn outbound_and_subscription_metadata_populate_from_store() {
         let mut store = crate::store::RouterStoreData::default();
         store.outbound_sources.push(crate::store::OutboundSource {
@@ -17812,6 +18937,49 @@ mod tests {
             "[\"Alpha\",\"Beta\",\"Alpha\"]",
         );
         assert_eq!(json_tags, vec!["Alpha".to_string(), "Beta".to_string()]);
+    }
+
+    #[test]
+    fn resolve_latency_targets_section_expands_all_selector_and_balancer_members() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.sections.push(crate::store::RoutingSection {
+            id: "AI".to_string(),
+            enabled: true,
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            balancer_refs: vec!["bal_ai".to_string()],
+            ..Default::default()
+        });
+        let mut proxies = Map::new();
+        proxies.insert(
+            "bal-AI-bal_ai".to_string(),
+            json!({
+                "type": "URLTest",
+                "all": ["Node B1", "Node B2"]
+            }),
+        );
+        proxies.insert(
+            "sel-AI".to_string(),
+            json!({
+                "type": "Selector",
+                "all": ["bal-AI-bal_ai", "Node S1", "Node S2", "Node S3"]
+            }),
+        );
+
+        let (tags, eff) =
+            resolve_latency_targets(&store, Some(&proxies), "proxy_list", "AI", "@section:AI");
+        assert_eq!(eff, "@section:AI");
+        assert_eq!(
+            tags.len(),
+            5,
+            "all selector + balancer nodes must be included: {tags:?}"
+        );
+        for expected in ["Node B1", "Node B2", "Node S1", "Node S2", "Node S3"] {
+            assert!(
+                tags.contains(&expected.to_string()),
+                "missing {expected} in {tags:?}"
+            );
+        }
     }
 
     #[test]
@@ -18099,6 +19267,7 @@ ipv4 2 udp 17 120 src=192.168.1.50 dst=1.1.1.1 sport=60123 dport=443 packets=3 b
             &seen_tuples,
             &seen_client_sockets,
             Some("198.18.0.0/15"),
+            false,
             50,
         );
         assert_eq!(conns.len(), 1, "unexpected conntrack entries: {conns:?}");
@@ -18119,10 +19288,156 @@ ipv4 2 udp 17 120 src=192.168.1.50 dst=1.1.1.1 sport=60123 dport=443 packets=3 b
             &seen_tuples_multi,
             &seen_client_sockets_multi,
             Some("198.18.0.0/15"),
+            false,
             50,
         );
         assert_eq!(udp_conns.len(), 1);
         assert_eq!(udp_conns[0]["id"], "ct:udp:192.168.1.50:60123:1.1.1.1:443");
+    }
+
+    #[test]
+    fn conntrack_parser_shows_router_flows_only_when_enabled() {
+        let raw = "\
+ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.34 sport=41000 dport=443 packets=5 bytes=100 src=93.184.216.34 dst=203.0.113.5 sport=443 dport=41000 packets=5 bytes=200 [ASSURED] mark=0 use=1
+ipv4 2 tcp 6 431999 ESTABLISHED src=203.0.113.5 dst=93.184.216.35 sport=41001 dport=443 packets=5 bytes=100 src=93.184.216.35 dst=203.0.113.5 sport=443 dport=41001 packets=5 bytes=200 [ASSURED] mark=0 use=1
+ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.1 dst=93.184.216.36 sport=41002 dport=443 packets=5 bytes=100 src=93.184.216.36 dst=192.168.1.1 sport=443 dport=41002 packets=5 bytes=200 [ASSURED] mark=0 use=1
+ipv4 2 tcp 6 431999 ESTABLISHED src=203.0.113.5 dst=8.8.8.8 sport=41003 dport=443 packets=5 bytes=100 src=8.8.8.8 dst=203.0.113.5 sport=443 dport=41003 packets=5 bytes=200 [ASSURED] mark=0x04000000 use=1
+ipv4 2 tcp 6 431999 ESTABLISHED src=203.0.113.5 dst=1.1.1.1 sport=41004 dport=443 packets=5 bytes=100 src=1.1.1.1 dst=203.0.113.5 sport=443 dport=41004 packets=5 bytes=200 [ASSURED] mark=0 use=1
+";
+        let ip_host_map = std::collections::HashMap::new();
+        let seen_tuples = std::collections::HashSet::new();
+        let mut seen_client_sockets = std::collections::HashSet::new();
+        seen_client_sockets.insert("tcp|203.0.113.5|41004|443".to_string());
+
+        let ids = |show_router: bool| -> Vec<String> {
+            parse_conntrack_connections_text(
+                raw,
+                &ip_host_map,
+                &seen_tuples,
+                &seen_client_sockets,
+                None,
+                show_router,
+                50,
+            )
+            .iter()
+            .map(|c| c["id"].as_str().unwrap_or_default().to_string())
+            .collect()
+        };
+
+        let hidden = ids(false);
+        assert_eq!(
+            hidden,
+            vec!["ct:tcp:192.168.1.50:41000:93.184.216.34:443".to_string()],
+            "router-origin flows must stay hidden by default"
+        );
+
+        let shown = ids(true);
+        assert_eq!(
+            shown,
+            vec![
+                "ct:tcp:192.168.1.50:41000:93.184.216.34:443".to_string(),
+                "ct:tcp:203.0.113.5:41001:93.184.216.35:443".to_string(),
+                "ct:tcp:192.168.1.1:41002:93.184.216.36:443".to_string(),
+            ],
+            "only user router flows appear; marked and core-owned sockets stay hidden"
+        );
+    }
+
+    #[test]
+    fn conntrack_parser_filters_tun_mark_and_infra_vps_endpoints() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.outbound_sources.clear();
+        store.outbound_sources.push(crate::store::OutboundSource {
+            id: "src_vps".to_string(),
+            enabled: true,
+            source_type: "vless".to_string(),
+            server: "198.51.100.77".to_string(),
+            server_port: 443,
+            proxy_links: vec![
+                "vless://11111111-1111-1111-1111-111111111111@vps.example.org:443#VPS".to_string(),
+            ],
+            amnezia_conf_text: "[Peer]\nEndpoint = 203.0.113.99:51820\n".to_string(),
+            ..Default::default()
+        });
+        let (infra_ips, infra_hosts) = collect_infra_outbound_endpoints(&store);
+        assert!(infra_ips.contains("198.51.100.77"));
+        assert!(infra_ips.contains("203.0.113.99"));
+        assert!(infra_hosts.contains("vps.example.org"));
+
+        let mut ip_host_map = std::collections::HashMap::new();
+        ip_host_map.insert("198.51.100.88".to_string(), "vps.example.org".to_string());
+        let seen_tuples = std::collections::HashSet::new();
+        let seen_client_sockets = std::collections::HashSet::new();
+
+        let raw = "\
+ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=198.51.100.77 sport=51000 dport=443 packets=5 bytes=100 src=198.51.100.77 dst=203.0.113.5 sport=443 dport=51000 packets=5 bytes=200 [ASSURED] mark=0 use=1
+ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=198.51.100.88 sport=51001 dport=443 packets=5 bytes=100 src=198.51.100.88 dst=203.0.113.5 sport=443 dport=51001 packets=5 bytes=200 [ASSURED] mark=0 use=1
+ipv4 2 udp 17 120 src=192.168.1.50 dst=8.8.8.8 sport=51002 dport=53 packets=2 bytes=80 src=8.8.8.8 dst=203.0.113.5 sport=53 dport=51002 packets=2 bytes=160 [ASSURED] mark=0 use=1
+ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.34 sport=51003 dport=443 packets=5 bytes=100 src=93.184.216.34 dst=203.0.113.5 sport=443 dport=51003 packets=5 bytes=200 [ASSURED] mark=0x2022 use=1
+ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.35 sport=51004 dport=443 packets=5 bytes=100 src=93.184.216.35 dst=203.0.113.5 sport=443 dport=51004 packets=5 bytes=200 [ASSURED] mark=0x00080000 use=1
+ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 dport=443 packets=5 bytes=100 src=93.184.216.36 dst=203.0.113.5 sport=443 dport=51005 packets=5 bytes=200 [ASSURED] mark=0 use=1
+";
+        let hidden = parse_conntrack_connections_text_with_infra(
+            raw,
+            &ip_host_map,
+            &seen_tuples,
+            &seen_client_sockets,
+            None,
+            false,
+            &infra_ips,
+            &infra_hosts,
+            50,
+        );
+        assert_eq!(hidden.len(), 1, "unexpected conntrack: {hidden:?}");
+        assert_eq!(
+            hidden[0]["id"],
+            "ct:tcp:192.168.1.50:51005:93.184.216.36:443"
+        );
+    }
+
+    #[test]
+    fn filter_core_connections_drops_loopback_service_dns_and_vps_when_router_hidden() {
+        let mut infra_ips = std::collections::HashSet::new();
+        infra_ips.insert("198.51.100.77".to_string());
+        let mut infra_hosts = std::collections::HashSet::new();
+        infra_hosts.insert("vps.example.org".to_string());
+
+        let original = vec![
+            json!({
+                "id": "bot-loopback",
+                "chains": ["sec_tg-out"],
+                "metadata": { "sourceIP": "127.0.0.1", "destinationIP": "149.154.167.220", "host": "api.telegram.org", "inbound": "service-mixed-in", "type": "socks" }
+            }),
+            json!({
+                "id": "dns-flow",
+                "chains": ["dns-out"],
+                "metadata": { "sourceIP": "192.168.1.50", "destinationIP": "8.8.8.8", "host": "dns.google", "type": "dns" }
+            }),
+            json!({
+                "id": "vps-flow",
+                "chains": ["direct-out"],
+                "metadata": { "sourceIP": "192.168.1.50", "destinationIP": "198.51.100.77", "host": "vps.example.org", "type": "tproxy" }
+            }),
+            json!({
+                "id": "client-direct",
+                "chains": ["direct-out"],
+                "metadata": { "sourceIP": "192.168.1.50", "destinationIP": "93.184.216.34", "host": "example.com", "type": "tproxy" }
+            }),
+            json!({
+                "id": "client-vpn",
+                "chains": ["sel-Main", "Node1"],
+                "metadata": { "sourceIP": "192.168.1.50", "destinationIP": "162.159.135.42", "host": "discord.com", "type": "tproxy" }
+            }),
+        ];
+
+        let mut filtered = original.clone();
+        filter_core_connections_array(&mut filtered, false, &infra_ips, &infra_hosts);
+        let ids: Vec<&str> = filtered.iter().filter_map(|v| v["id"].as_str()).collect();
+        assert_eq!(ids, vec!["client-direct", "client-vpn"]);
+
+        let mut shown = original;
+        filter_core_connections_array(&mut shown, true, &infra_ips, &infra_hosts);
+        assert_eq!(shown.len(), 5);
     }
 
     #[tokio::test]
@@ -18416,6 +19731,37 @@ ipv4 2 udp 17 120 src=192.168.1.50 dst=1.1.1.1 sport=60123 dport=443 packets=3 b
         let invalid_dns = dns_speed_test_error_json(None, "invalid DNS response");
         assert_eq!(invalid_dns["kind"], "dns");
         assert_eq!(invalid_dns["code"], 0);
+    }
+
+    #[test]
+    fn truncate_telemetry_rule_handles_multibyte_utf8_boundaries_and_preserves_ascii() {
+        let ascii_72 = "a".repeat(72);
+        assert_eq!(truncate_telemetry_rule(&ascii_72), ascii_72);
+
+        let ascii_73 = "b".repeat(73);
+        assert_eq!(
+            truncate_telemetry_rule(&ascii_73),
+            format!("{}...", "b".repeat(69))
+        );
+
+        let cyr = format!("{}бвг", "a".repeat(68));
+        assert!(cyr.len() > 72);
+        assert!(!cyr.is_char_boundary(69));
+        let cyr_trunc = truncate_telemetry_rule(&cyr);
+        assert_eq!(cyr_trunc, format!("{}...", "a".repeat(68)));
+        assert!(cyr_trunc.len() <= 72);
+
+        let cjk = format!("{}中文规则", "a".repeat(67));
+        assert!(!cjk.is_char_boundary(69));
+        let cjk_trunc = truncate_telemetry_rule(&cjk);
+        assert_eq!(cjk_trunc, format!("{}...", "a".repeat(67)));
+        assert!(cjk_trunc.len() <= 72);
+
+        let emoji = format!("{}🛡tail", "a".repeat(68));
+        assert!(!emoji.is_char_boundary(69));
+        let emoji_trunc = truncate_telemetry_rule(&emoji);
+        assert_eq!(emoji_trunc, format!("{}...", "a".repeat(68)));
+        assert!(emoji_trunc.len() <= 72);
     }
 
     #[test]
@@ -18957,6 +20303,125 @@ config interface 'wg_peer'
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn config_validate_counts_only_generated_balancer_outbounds() {
+        let dir = std::env::temp_dir().join(format!("tachyon_cv_bal_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let state = AppState::load_or_create(dir.join("tachyon.json")).expect("load state");
+        let core = CoreManager::new(Arc::clone(&state));
+
+        {
+            let mut d = state.data.write().await;
+            d.outbound_sources.clear();
+            d.outbound_sources.push(crate::store::OutboundSource {
+                id: "src_1".to_string(),
+                enabled: true,
+                source_type: "proxy_links".to_string(),
+                proxy_links: vec![
+                    "vless://11111111-1111-1111-1111-111111111111@198.51.100.10:443#NodeA"
+                        .to_string(),
+                    "vless://22222222-2222-2222-2222-222222222222@198.51.100.11:443#NodeB"
+                        .to_string(),
+                ],
+                ..Default::default()
+            });
+            d.sections.clear();
+            d.sections.push(crate::store::RoutingSection {
+                id: "Sec".to_string(),
+                enabled: true,
+                outbound_source_refs: vec!["src_1".to_string()],
+                balancer_refs: vec!["bal_used".to_string()],
+                ..Default::default()
+            });
+            d.balancers.clear();
+            d.balancers.push(crate::store::BalancerConfig {
+                id: "bal_used".to_string(),
+                enabled: true,
+                ..Default::default()
+            });
+            // Enabled, but no section references it → no `bal-*` outbound in
+            // the generated core config.
+            d.balancers.push(crate::store::BalancerConfig {
+                id: "bal_unused".to_string(),
+                enabled: true,
+                ..Default::default()
+            });
+        }
+
+        let (cv_code, cv_out, _) = Box::pin(execute_tachyon_cli(
+            &["config_validate".to_string()],
+            &state,
+            &core,
+        ))
+        .await;
+        assert_eq!(cv_code, 0);
+        let cv_val: Value = serde_json::from_str(cv_out.trim()).expect("config_validate JSON");
+
+        let d = state.data.read().await.clone();
+        let compiled = crate::config_gen::compile_core_config(&d).expect("compile core config");
+        let expected = count_generated_balancer_outbounds(&compiled);
+        assert_eq!(
+            cv_val.get("balancers").and_then(Value::as_u64),
+            Some(expected as u64),
+            "balancers counter must match the generated core config (store has {})",
+            d.balancers.len()
+        );
+        // Fixture sanity: the unreferenced balancer inflates the store count,
+        // so a store-based counter would report a different number.
+        assert_eq!(d.balancers.len(), 2);
+        assert_ne!(
+            expected, 2,
+            "fixture must generate fewer bal-* outbounds than store balancers"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn config_validate_reports_invalid_condition_time_window() {
+        let dir = std::env::temp_dir().join(format!("tachyon_cv_tw_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let state = AppState::load_or_create(dir.join("tachyon.json")).expect("load state");
+        let core = CoreManager::new(Arc::clone(&state));
+
+        {
+            let mut d = state.data.write().await;
+            d.conditions.push(crate::store::TrafficCondition {
+                id: "cond_bad_tw".to_string(),
+                enabled: true,
+                time_window: "invalid-schedule".to_string(),
+                ..Default::default()
+            });
+        }
+
+        let (cv_code, cv_out, _) = Box::pin(execute_tachyon_cli(
+            &["config_validate".to_string()],
+            &state,
+            &core,
+        ))
+        .await;
+        assert_eq!(cv_code, 0);
+        let cv_val: Value = serde_json::from_str(cv_out.trim()).expect("config_validate JSON");
+        assert_eq!(cv_val.get("valid").and_then(Value::as_bool), Some(false));
+        let errors = cv_val
+            .get("errors")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            errors.iter().any(|e| {
+                e.as_str()
+                    .is_some_and(|s| s.contains("cond_bad_tw") && s.contains("time_window"))
+            }),
+            "expected invalid time_window error, got {:?}",
+            errors
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn parse_cloudflare_trace_extracts_valid_ip_and_iso_country() {
         let trace_v4 = "\
@@ -19021,6 +20486,278 @@ tls=TLSv1.3
         assert!(!entry.is_valid_for("NL-01", true, ttl));
         // Zero TTL simulates expiry.
         assert!(!entry.is_valid_for("NL-01", false, Duration::ZERO));
+    }
+
+    #[test]
+    fn exit_country_per_node_cache_isolates_nodes_and_evicts_stale_or_excess_entries() {
+        let mut cache = ExitCountryCacheMap::new();
+        let ttl = Duration::from_secs(EXIT_COUNTRY_CACHE_TTL_SECS);
+        let now = std::time::Instant::now();
+
+        let make_entry =
+            |node: &str, cc: &str, ip: &str, cached_at: std::time::Instant| ExitCountryCache {
+                active_node: node.to_string(),
+                country_code: cc.to_string(),
+                ip: ip.to_string(),
+                source: "clash-exit".to_string(),
+                checked_at: 1_700_000_000,
+                cached_at,
+            };
+
+        assert_eq!(exit_country_cache_key(""), EXIT_COUNTRY_DEFAULT_CACHE_KEY);
+        assert_eq!(exit_country_cache_key("node-a"), "node-a");
+
+        exit_country_cache_insert(
+            &mut cache,
+            make_entry(
+                "node-a",
+                "NL",
+                "198.51.100.1",
+                now - Duration::from_secs(30),
+            ),
+            1,
+            1,
+            ttl,
+            EXIT_COUNTRY_CACHE_MAX_ENTRIES,
+        );
+        exit_country_cache_insert(
+            &mut cache,
+            make_entry("node-b", "DE", "203.0.113.2", now - Duration::from_secs(20)),
+            1,
+            1,
+            ttl,
+            EXIT_COUNTRY_CACHE_MAX_ENTRIES,
+        );
+        exit_country_cache_insert(
+            &mut cache,
+            make_entry("", "US", "192.0.2.3", now - Duration::from_secs(10)),
+            1,
+            1,
+            ttl,
+            EXIT_COUNTRY_CACHE_MAX_ENTRIES,
+        );
+
+        assert_eq!(cache.len(), 3);
+        let hit_a = exit_country_cache_get(&cache, "node-a", 1, 1, false, ttl).expect("node-a hit");
+        assert_eq!(hit_a.country_code, "NL");
+        assert_eq!(hit_a.ip, "198.51.100.1");
+
+        let hit_b = exit_country_cache_get(&cache, "node-b", 1, 1, false, ttl).expect("node-b hit");
+        assert_eq!(hit_b.country_code, "DE");
+        assert_eq!(hit_b.ip, "203.0.113.2");
+
+        let hit_default =
+            exit_country_cache_get(&cache, "", 1, 1, false, ttl).expect("default hit");
+        assert_eq!(hit_default.country_code, "US");
+        assert_eq!(hit_default.ip, "192.0.2.3");
+
+        assert!(exit_country_cache_get(&cache, "node-a", 1, 1, true, ttl).is_none());
+        assert!(exit_country_cache_get(&cache, "node-a", 2, 1, false, ttl).is_none());
+        assert!(exit_country_cache_get(&cache, "node-a", 1, 2, false, ttl).is_none());
+
+        // Inserting with a bounded size evicts the oldest entry first.
+        exit_country_cache_insert(
+            &mut cache,
+            make_entry("node-c", "FI", "198.51.100.4", now),
+            1,
+            1,
+            ttl,
+            3,
+        );
+        assert_eq!(cache.len(), 3);
+        assert!(exit_country_cache_get(&cache, "node-a", 1, 1, false, ttl).is_none());
+        assert!(exit_country_cache_get(&cache, "node-b", 1, 1, false, ttl).is_some());
+        assert!(exit_country_cache_get(&cache, "", 1, 1, false, ttl).is_some());
+        assert!(exit_country_cache_get(&cache, "node-c", 1, 1, false, ttl).is_some());
+
+        // Bumping store_gen or cred_epoch purges stale entries on insert.
+        exit_country_cache_insert(
+            &mut cache,
+            make_entry("node-d", "GB", "203.0.113.5", now),
+            2,
+            1,
+            ttl,
+            EXIT_COUNTRY_CACHE_MAX_ENTRIES,
+        );
+        assert_eq!(cache.len(), 1);
+        assert!(exit_country_cache_get(&cache, "node-d", 2, 1, false, ttl).is_some());
+    }
+
+    #[tokio::test]
+    async fn exit_country_explicit_node_skips_curl_fallback_and_caches_per_node() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let clash_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock clash api");
+        let clash_addr = clash_listener.local_addr().expect("mock clash addr");
+
+        let clash_task = tokio::spawn(async move {
+            for _ in 0..16 {
+                let Ok((mut stream, _)) = clash_listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("");
+                let body = if path == "/proxies" {
+                    json!({
+                        "proxies": {
+                            "sel-Main": { "type": "Selector", "now": "node-a" },
+                            "node-a": { "type": "VLESS" },
+                            "node-b": { "type": "VLESS" },
+                            "node-fail": { "type": "VLESS" }
+                        }
+                    })
+                    .to_string()
+                } else if path.starts_with("/proxies/node-a/exit") {
+                    json!({
+                        "outbound": "node-a",
+                        "ipv4": { "address": "198.51.100.11", "country": "NL" }
+                    })
+                    .to_string()
+                } else if path.starts_with("/proxies/node-b/exit") {
+                    json!({
+                        "outbound": "node-b",
+                        "ipv4": { "address": "203.0.113.22", "country": "DE" }
+                    })
+                    .to_string()
+                } else if path.starts_with("/proxies/node-fail/exit") {
+                    json!({
+                        "ok": false,
+                        "error": "probe failed for node-fail"
+                    })
+                    .to_string()
+                } else {
+                    json!({ "ok": false, "error": format!("unexpected path: {path}") }).to_string()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+
+        // Dummy section mixed proxy listener to prove curl fallback is never attempted on explicit node failure.
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind dummy proxy");
+        let proxy_port = proxy_listener
+            .local_addr()
+            .expect("dummy proxy addr")
+            .port();
+        let proxy_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let proxy_hits_srv = Arc::clone(&proxy_hits);
+        let proxy_task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = proxy_listener.accept().await {
+                proxy_hits_srv.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = stream.shutdown().await;
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_exit_country_test_{}_{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let cfg_path = dir.join("config.json");
+        std::fs::write(
+            &cfg_path,
+            json!({
+                "experimental": {
+                    "clash_api": {
+                        "external_controller": clash_addr.to_string(),
+                        "secret": ""
+                    }
+                },
+                "inbounds": [
+                    {
+                        "type": "mixed",
+                        "tag": "mixed-sec-Main",
+                        "listen": "127.0.0.1",
+                        "listen_port": proxy_port
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("write mock config.json");
+
+        let state = AppState::load_or_create(dir.join("tachyon.json")).expect("load state");
+        {
+            let mut d = state.data.write().await;
+            d.settings.core_config_path = cfg_path.to_string_lossy().into_owned();
+            d.settings.clash_api_addr = clash_addr.to_string();
+            d.sections = vec![crate::store::RoutingSection {
+                id: "Main".to_string(),
+                enabled: true,
+                action: "proxy".to_string(),
+                connection_type: "vless".to_string(),
+                active_selected_tag: "node-a".to_string(),
+                mixed_proxy_enabled: true,
+                mixed_proxy_port: proxy_port,
+                ..Default::default()
+            }];
+        }
+        state.bump_generation();
+        let core = CoreManager::new(Arc::clone(&state));
+
+        assert_eq!(
+            resolve_active_exit_node_tag(&state, &core, None).await,
+            "node-a"
+        );
+        assert_eq!(
+            resolve_active_exit_node_tag(&state, &core, Some("node-fail")).await,
+            "node-fail"
+        );
+
+        let res_a = get_exit_country(&state, &core, true, Some("node-a")).await;
+        assert_eq!(res_a["ok"], true);
+        assert_eq!(res_a["active_node"], "node-a");
+        assert_eq!(res_a["country_code"], "NL");
+        assert_eq!(res_a["ip"], "198.51.100.11");
+        assert_eq!(res_a["cached"], false);
+
+        let res_b = get_exit_country(&state, &core, true, Some("node-b")).await;
+        assert_eq!(res_b["ok"], true);
+        assert_eq!(res_b["active_node"], "node-b");
+        assert_eq!(res_b["country_code"], "DE");
+        assert_eq!(res_b["ip"], "203.0.113.22");
+        assert_eq!(res_b["cached"], false);
+
+        // Per-node cache must keep node-a intact after querying node-b.
+        let res_a_cached = get_exit_country(&state, &core, false, Some("node-a")).await;
+        assert_eq!(res_a_cached["ok"], true);
+        assert_eq!(res_a_cached["active_node"], "node-a");
+        assert_eq!(res_a_cached["country_code"], "NL");
+        assert_eq!(res_a_cached["ip"], "198.51.100.11");
+        assert_eq!(res_a_cached["cached"], true);
+
+        // Explicit requested node failure must NOT fall back to curl via active section mixed proxy.
+        let res_fail = get_exit_country(&state, &core, false, Some("node-fail")).await;
+        assert_eq!(res_fail["ok"], false);
+        assert_eq!(res_fail["country_code"], "");
+        assert_eq!(res_fail["ip"], "");
+        assert_eq!(res_fail["active_node"], "node-fail");
+        assert_eq!(res_fail["error"], "probe failed for node-fail");
+        assert_eq!(
+            proxy_hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "curl fallback must not run when explicit requested_node fails"
+        );
+
+        clash_task.abort();
+        proxy_task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -19717,6 +21454,100 @@ tls=TLSv1.3
             "fallback"
         );
 
+        let store_636 = crate::store::RouterStoreData {
+            sections: vec![
+                crate::store::RoutingSection {
+                    id: "Hosts".to_string(),
+                    enabled: true,
+                    action: "hosts".to_string(),
+                    connection_type: "hosts".to_string(),
+                    ..Default::default()
+                },
+                crate::store::RoutingSection {
+                    id: "Desync".to_string(),
+                    enabled: true,
+                    action: "desync".to_string(),
+                    connection_type: "desync".to_string(),
+                    ..Default::default()
+                },
+                crate::store::RoutingSection {
+                    id: "VPN_Dead".to_string(),
+                    enabled: true,
+                    action: "proxy".to_string(),
+                    connection_type: "vless".to_string(),
+                    ..Default::default()
+                },
+                crate::store::RoutingSection {
+                    id: "VPN_Live".to_string(),
+                    enabled: true,
+                    action: "proxy".to_string(),
+                    connection_type: "vless".to_string(),
+                    active_selected_tag: "NL-Node-1".to_string(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let proxies_636_val = json!({
+            "sel-VPN_Live": { "type": "Selector", "now": "NL-Node-1" },
+            "NL-Node-1": { "type": "VLESS" }
+        });
+        let proxies_636 = proxies_636_val.as_object().expect("proxies object");
+        assert_eq!(
+            resolve_primary_exit_section_id(&store_636, None),
+            "VPN_Dead"
+        );
+        assert_eq!(
+            resolve_primary_exit_section_id_with_proxies(&store_636, Some(proxies_636), None),
+            "VPN_Live"
+        );
+        assert_eq!(
+            resolve_active_exit_node_tag_from_proxies(&store_636, Some(proxies_636), None),
+            "NL-Node-1"
+        );
+        assert_eq!(
+            resolve_active_exit_node_tag_from_proxies(
+                &store_636,
+                Some(proxies_636),
+                Some("sel-Custom")
+            ),
+            "sel-Custom"
+        );
+
+        let simple_order = crate::store::RouterStoreData {
+            sections: vec![
+                crate::store::RoutingSection {
+                    id: "Hosts".to_string(),
+                    enabled: true,
+                    connection_type: "hosts".to_string(),
+                    ..Default::default()
+                },
+                crate::store::RoutingSection {
+                    id: "Desync".to_string(),
+                    enabled: true,
+                    connection_type: "desync".to_string(),
+                    ..Default::default()
+                },
+                crate::store::RoutingSection {
+                    id: "VPN".to_string(),
+                    enabled: true,
+                    action: "proxy".to_string(),
+                    connection_type: "vless".to_string(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let simple_proxies_val = json!({
+            "sel-VPN": { "type": "Selector", "now": "DE-Node-1" },
+            "DE-Node-1": { "type": "VLESS" }
+        });
+        let simple_proxies = simple_proxies_val.as_object().expect("simple proxies");
+        assert_eq!(
+            resolve_active_exit_node_tag_from_proxies(&simple_order, Some(simple_proxies), None),
+            "DE-Node-1"
+        );
+
         let cfg_with_service_only = json!({
             "inbounds": [
                 { "type": "mixed", "tag": "service-mixed-in", "listen": "127.0.0.1", "listen_port": 4534 }
@@ -20131,6 +21962,584 @@ tls=TLSv1.3
                 Some("http://127.0.0.1:4535")
             );
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn test_get_tachyon_core_status_canonical_lock_order_no_deadlock() {
+        let dir = std::env::temp_dir().join(format!("tachyon-bug001-{}", std::process::id()));
+        let state = Arc::new(AppState {
+            path: dir.join("tachyon.json"),
+            lkg_path: dir.join("tachyon.known_good.json"),
+            data: tokio::sync::RwLock::new(crate::store::RouterStoreData::factory_defaults()),
+            live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
+            sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            local_ipc_token: "test-ipc-token".to_string(),
+            dirty: std::sync::atomic::AtomicBool::new(false),
+            last_telemetry_access_ts: crate::store::PortableAtomicU64::new(0),
+            last_disk_mtime_ns: crate::store::PortableAtomicU64::new(0),
+            last_disk_sha256: std::sync::RwLock::new(String::new()),
+            store_generation: crate::store::PortableAtomicU64::new(1),
+        });
+        let core = CoreManager::new(Arc::clone(&state));
+
+        // Hold canonical first lock (`data.write`) while `get_tachyon_core_status` starts
+        let data_write = state.data.write().await;
+        let st_task = Arc::clone(&state);
+        let core_task = Arc::clone(&core);
+        let cli_fut = tokio::spawn(async move {
+            execute_tachyon_cli(
+                &["get_tachyon_core_status".to_string()],
+                &st_task,
+                &core_task,
+            )
+            .await
+        });
+
+        // Let `get_tachyon_core_status` reach its first lock acquisition
+        tokio::task::yield_now().await;
+
+        // Canonical second lock (`live.write`): deadlocks if `get_tachyon_core_status` holds `live.read` before `data.read`
+        let live_write = tokio::time::timeout(Duration::from_millis(250), state.live.write())
+            .await
+            .expect("BUG-001 AB-BA deadlock: get_tachyon_core_status acquired live before data");
+        drop(live_write);
+        drop(data_write);
+
+        let (code, out, _) = tokio::time::timeout(Duration::from_millis(500), cli_fut)
+            .await
+            .expect("get_tachyon_core_status timed out after releasing locks")
+            .unwrap();
+        assert_eq!(code, 0);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert!(v.get("lite_mode").is_some());
+    }
+
+    #[test]
+    fn test_resolve_telemetry_tags_batch_and_aggregation_helpers() {
+        let store = crate::store::RouterStoreData {
+            balancers: vec![crate::store::BalancerConfig {
+                id: "bal_00".to_string(),
+                enabled: true,
+                name: "FastBal".to_string(),
+                balancer_type: "urltest".to_string(),
+                mode: "least_test".to_string(),
+                ..Default::default()
+            }],
+            sections: vec![crate::store::RoutingSection {
+                id: "sec_000".to_string(),
+                enabled: true,
+                label: "MainSec".to_string(),
+                connection_type: "proxy".to_string(),
+                action: "proxy".to_string(),
+                balancer_refs: vec!["bal_00".to_string()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let display_map = build_telemetry_tag_display_map(&store);
+
+        // Varied tag distributions: skewed (hot repeat), uniform mixed, and all-unique
+        let skewed: Vec<String> = (0..120)
+            .map(|i| {
+                if i % 10 == 0 {
+                    format!("bal-sec_000-bal_{i:02}")
+                } else {
+                    "sel-sec_000".to_string()
+                }
+            })
+            .collect();
+        let uniform: Vec<String> = [
+            "sel-sec_000",
+            "bal-sec_000-bal_00",
+            "awgconf-src_rtest-1",
+            "direct-out",
+        ]
+        .iter()
+        .cycle()
+        .take(80)
+        .map(|s| (*s).to_string())
+        .collect();
+        let all_unique: Vec<String> = (0..50).map(|i| format!("awgconf-src_u-{i}")).collect();
+
+        for batch_tags in [skewed, uniform, all_unique] {
+            let batch = resolve_telemetry_tags_batch(&batch_tags, &display_map, &store);
+            let direct: Vec<String> = batch_tags
+                .iter()
+                .map(|t| resolve_telemetry_tag_display_name(t, &display_map, &store))
+                .collect();
+            assert_eq!(batch, direct);
+        }
+
+        let dev_json = json!({
+            "summary": { "upload_bps": 100, "download_bps": 200, "active_connections": 2 },
+            "devices": [{ "history": [[10, 20], [30, 40]] }]
+        });
+        let dev_stats = aggregate_device_traffic_and_history(Some(&dev_json));
+        assert_eq!(dev_stats.upload_bps, 100);
+        assert_eq!(dev_stats.history_points.len(), 60);
+        assert_eq!(dev_stats.history_points[59], json!([30, 40]));
+
+        let conn_json = json!({
+            "connections": [
+                {"upload": 10, "download": 20, "chains": ["sel-sec_000"], "metadata": {"network": "tcp", "destinationPort": "443"}},
+                {"upload": 5, "download": 15, "chains": ["bal-sec_000-bal_00"], "metadata": {"network": "udp", "destinationPort": "443"}}
+            ]
+        });
+        let flight_json = json!({
+            "count": 1,
+            "entries": [{
+                "id": 1,
+                "timestamp_ms": 1700000000000u64,
+                "network": "tcp",
+                "inbound": "tproxy-in",
+                "source": "192.168.1.10",
+                "host": "example.com",
+                "destination": "198.51.100.1:443",
+                "outbound": "sel-sec_000",
+                "rule": format!("{}бвг", "a".repeat(68)),
+                "upload": 1,
+                "download": 2,
+                "duration_ms": 10,
+                "status": "ok"
+            }]
+        });
+        let mut cache = std::collections::HashMap::new();
+        let cf = aggregate_connection_and_flight_stats(
+            Some(&conn_json),
+            Some(&flight_json),
+            dev_stats.active_connections,
+            &display_map,
+            &store,
+            &mut cache,
+        );
+        assert_eq!(cf.tcp_count, 1);
+        assert_eq!(cf.quic_count, 1);
+        assert_eq!(cf.outbounds_json.len(), 2);
+        assert_eq!(
+            cf.flight_entries[0]["rule"].as_str(),
+            Some(format!("{}...", "a".repeat(68)).as_str())
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn test_build_pure_rust_ui_state_schema_and_blocking_offload() {
+        let tmp = std::env::temp_dir().join(format!("tachyon_ui_state_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let state = crate::store::AppState::load_or_create(tmp.join("tachyon.json")).unwrap();
+        {
+            let mut d = state.data.write().await;
+            d.settings.lite_mode = true;
+            d.settings.lang = "ru".into();
+        }
+        {
+            let mut live = state.live.write().await;
+            live.core_running = true;
+            live.core_pid = Some(12345);
+            live.core_version = "0.6.9".into();
+            live.dns_healthy = true;
+        }
+
+        let ui = build_pure_rust_ui_state(&state).await;
+        assert_eq!(ui["active_engine"], "tachyon-core");
+        assert_eq!(ui["service"]["tachyon"]["running"], 1);
+        assert_eq!(ui["service"]["tachyon"]["lite_mode"], 1);
+        assert_eq!(ui["service"]["tachyon"]["dns_configured"], 1);
+        assert_eq!(ui["service"]["tachyon_core"]["pid"], 12345);
+        assert_eq!(ui["service"]["tachyon_core"], ui["service"]["sing_box"]);
+        assert_eq!(ui["capabilities"]["luci_lang"], "ru");
+        assert!(ui["ui_prefs"].is_object());
+        assert!(ui["actions"]["component"].is_array());
+        assert!(ui["actions"]["subscription"].is_array());
+
+        let direct_caps = {
+            let d = state.data.read().await;
+            build_capabilities_json(&d, ui["ui_prefs"].clone())
+        };
+        assert_eq!(ui["capabilities"], direct_caps);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn test_build_pure_rust_ui_state_concurrent_snapshot_consistency() {
+        let tmp = std::env::temp_dir().join(format!("tachyon_ui_conc_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let state = crate::store::AppState::load_or_create(tmp.join("tachyon.json")).unwrap();
+
+        let st_writer = Arc::clone(&state);
+        let writer = tokio::spawn(async move {
+            for round in 0..40u32 {
+                let active = round % 2 == 0;
+                {
+                    let mut d = st_writer.data.write().await;
+                    let mut live = st_writer.live.write().await;
+                    d.settings.lite_mode = active;
+                    d.settings.enable_watchdog = active;
+                    live.core_running = active;
+                    live.dns_healthy = active;
+                    live.core_pid = active.then_some(10_000 + round);
+                }
+                tokio::task::yield_now().await;
+            }
+        });
+
+        let mut reader_futs = Vec::new();
+        for _ in 0..8 {
+            let st_reader = Arc::clone(&state);
+            reader_futs.push(tokio::spawn(async move {
+                for _ in 0..10 {
+                    let ui = build_pure_rust_ui_state(&st_reader).await;
+                    let running = ui["service"]["tachyon"]["running"].as_i64().unwrap_or(-1);
+                    let wd = ui["service"]["watchdog"]["running"].as_i64().unwrap_or(-1);
+                    let lite = ui["service"]["tachyon"]["lite_mode"].as_i64().unwrap_or(-1);
+                    let core_running = ui["service"]["tachyon_core"]["running"]
+                        .as_i64()
+                        .unwrap_or(-1);
+                    assert_eq!(running, wd);
+                    assert_eq!(running, lite);
+                    assert_eq!(running, core_running);
+                }
+            }));
+        }
+
+        writer.await.unwrap();
+        for rf in reader_futs {
+            rf.await.unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_sync_section_cache_with_prepared_matches_individual_builders() {
+        let store = crate::store::RouterStoreData {
+            outbound_sources: vec![crate::store::OutboundSource {
+                id: "sub_prep".to_string(),
+                enabled: true,
+                name: "Prep Sub".to_string(),
+                source_type: "subscription".to_string(),
+                subscription_urls: vec!["https://example.invalid/prep.txt".to_string()],
+                cached_nodes: vec![crate::store::ParsedProxyNode {
+                    tag: "DE-Sub1".to_string(),
+                    protocol: "vless".to_string(),
+                    server: "203.0.113.50".to_string(),
+                    server_port: 443,
+                    country: "DE".to_string(),
+                    raw_uri: "vless://11111111-2222-4333-8444-555555555555@203.0.113.50:443?encryption=none#DE-Sub1".to_string(),
+                    outbound_json: json!({"type":"vless","tag":"DE-Sub1","server":"203.0.113.50","server_port":443,"uuid":"11111111-2222-4333-8444-555555555555"}),
+                }],
+                ..Default::default()
+            }],
+            balancers: vec![crate::store::BalancerConfig {
+                id: "bal_p".to_string(),
+                enabled: true,
+                name: "BalP".to_string(),
+                balancer_type: "urltest".to_string(),
+                mode: "least_test".to_string(),
+                ..Default::default()
+            }],
+            sections: vec![crate::store::RoutingSection {
+                id: "MainPrep".to_string(),
+                enabled: true,
+                label: "MainPrep".to_string(),
+                connection_type: "proxy".to_string(),
+                action: "proxy".to_string(),
+                outbound_source_refs: vec!["sub_prep".to_string()],
+                balancer_refs: vec!["bal_p".to_string()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let prepared = crate::config_gen::PreparedSources::build(&store);
+        assert_eq!(
+            build_outbound_metadata_and_links(&store, "MainPrep", true),
+            build_outbound_metadata_and_links_with_prepared(&store, "MainPrep", true, &prepared)
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links(&store, "_sources", true),
+            build_outbound_metadata_and_links_with_prepared(&store, "_sources", true, &prepared)
+        );
+        assert_eq!(
+            read_pure_rust_subscription_metadata(&store, "MainPrep"),
+            read_pure_rust_subscription_metadata_with_prepared(&store, "MainPrep", Some(&prepared))
+        );
+    }
+
+    fn make_synthetic_vless_node(tag: &str, ip_last: u8) -> crate::store::ParsedProxyNode {
+        let raw_uri = format!(
+            "vless://11111111-2222-4333-8444-{ip_last:012}@203.0.113.{ip_last}:443?encryption=none#{}",
+            tag.replace(' ', "%20")
+        );
+        crate::store::ParsedProxyNode {
+            tag: tag.to_string(),
+            protocol: "vless".to_string(),
+            server: format!("203.0.113.{ip_last}"),
+            server_port: 443,
+            country: tag.split_whitespace().next().unwrap_or("").to_string(),
+            raw_uri,
+            outbound_json: json!({
+                "type": "vless",
+                "tag": tag,
+                "server": format!("203.0.113.{ip_last}"),
+                "server_port": 443,
+                "uuid": format!("11111111-2222-4333-8444-{ip_last:012}")
+            }),
+        }
+    }
+
+    fn make_synthetic_multi_sub_store() -> crate::store::RouterStoreData {
+        let mut store = crate::store::RouterStoreData::default();
+        store.outbound_sources = vec![
+            crate::store::OutboundSource {
+                id: "ps1".to_string(),
+                enabled: true,
+                name: "PS1".to_string(),
+                source_type: "subscription".to_string(),
+                subscription_urls: vec!["https://example.invalid/ps1".to_string()],
+                sub_title: "StealthSurf VPN".to_string(),
+                show_dashboard_metadata: true,
+                cached_nodes: vec![
+                    make_synthetic_vless_node("DE Alpha", 11),
+                    make_synthetic_vless_node("NL Beta", 12),
+                    make_synthetic_vless_node("FI Gamma", 13),
+                    make_synthetic_vless_node("US Delta", 14),
+                    make_synthetic_vless_node("SG Epsilon", 15),
+                    make_synthetic_vless_node("JP Zeta", 16),
+                ],
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "sn".to_string(),
+                enabled: true,
+                name: "sn".to_string(),
+                source_type: "subscription".to_string(),
+                subscription_urls: vec!["https://example.invalid/sn".to_string()],
+                sub_title: "South Networks".to_string(),
+                show_dashboard_metadata: true,
+                cached_nodes: vec![
+                    make_synthetic_vless_node("SN Edge 1", 21),
+                    make_synthetic_vless_node("SN Edge 2", 22),
+                ],
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "agg".to_string(),
+                enabled: true,
+                name: "Aggregated".to_string(),
+                source_type: "subscription".to_string(),
+                subscription_urls: vec!["https://example.invalid/agg".to_string()],
+                sub_title: "Aggregated Pool".to_string(),
+                show_dashboard_metadata: true,
+                cached_nodes: vec![
+                    make_synthetic_vless_node("DE Alpha", 31),
+                    make_synthetic_vless_node("NL Beta", 32),
+                    make_synthetic_vless_node("FI Gamma", 33),
+                    make_synthetic_vless_node("FR Unique", 34),
+                ],
+                ..Default::default()
+            },
+        ];
+        store.sections = vec![
+            crate::store::RoutingSection {
+                id: "Main".to_string(),
+                enabled: true,
+                label: "Main".to_string(),
+                connection_type: "proxy".to_string(),
+                action: "proxy".to_string(),
+                outbound_source_refs: vec!["ps1".to_string(), "sn".to_string(), "agg".to_string()],
+                ..Default::default()
+            },
+            crate::store::RoutingSection {
+                id: "OnlySN".to_string(),
+                enabled: true,
+                label: "OnlySN".to_string(),
+                connection_type: "proxy".to_string(),
+                action: "proxy".to_string(),
+                outbound_source_refs: vec!["sn".to_string()],
+                ..Default::default()
+            },
+        ];
+        store
+    }
+
+    #[tokio::test]
+    async fn test_multi_subscription_grouping_with_shared_source_and_name_collisions() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let mut store = make_synthetic_multi_sub_store();
+
+        let prepared = crate::config_gen::PreparedSources::build(&store);
+        assert_eq!(
+            prepared.raw_source_tag_map.get("ps1").map(Vec::len),
+            Some(6)
+        );
+        assert_eq!(prepared.raw_source_tag_map.get("sn").map(Vec::len), Some(2));
+        assert_eq!(
+            prepared.raw_source_tag_map.get("agg").map(Vec::len),
+            Some(4)
+        );
+
+        let all_meta = read_pure_rust_outbound_metadata(&store, "all");
+        assert_eq!(all_meta["source_ids"]["DE Alpha"], json!("ps1"));
+        assert_eq!(all_meta["source_ids"]["SN Edge 1"], json!("sn"));
+        assert_eq!(all_meta["source_ids"]["SN Edge 2"], json!("sn"));
+        assert_eq!(all_meta["source_ids"]["DE Alpha-1"], json!("agg"));
+        assert_eq!(all_meta["source_ids"]["FR Unique"], json!("agg"));
+        assert_eq!(
+            all_meta["sources"]["DE Alpha"],
+            json!("ps1"),
+            "bulk metadata must preserve source_id instead of colliding sub:1"
+        );
+        assert_eq!(
+            all_meta["sources"]["SN Edge 1"],
+            json!("sn"),
+            "shared source sn must not be overwritten with sub:1 in bulk metadata"
+        );
+        assert_eq!(all_meta["sources"]["SN Edge 2"], json!("sn"));
+        assert_eq!(all_meta["sources"]["DE Alpha-1"], json!("agg"));
+
+        let main_meta = read_pure_rust_outbound_metadata(&store, "Main");
+        assert_eq!(main_meta["sources"]["DE Alpha"], json!("sub:1"));
+        assert_eq!(main_meta["sources"]["SN Edge 1"], json!("sub:2"));
+        assert_eq!(main_meta["sources"]["SN Edge 2"], json!("sub:2"));
+        assert_eq!(main_meta["sources"]["DE Alpha-1"], json!("sub:3"));
+        assert_eq!(main_meta["sources"]["FR Unique"], json!("sub:3"));
+
+        let only_sn_meta = read_pure_rust_outbound_metadata(&store, "OnlySN");
+        assert_eq!(only_sn_meta["sources"]["SN Edge 1"], json!("sub:1"));
+        assert_eq!(only_sn_meta["sources"]["SN Edge 2"], json!("sub:1"));
+
+        let main_sub_meta = read_pure_rust_subscription_metadata(&store, "Main");
+        let sub_arr = main_sub_meta.as_array().expect("sub meta array");
+        assert_eq!(sub_arr.len(), 3);
+        assert_eq!(sub_arr[0]["sourceId"], json!("ps1"));
+        assert_eq!(sub_arr[0]["sourceIndex"], json!(1));
+        assert_eq!(sub_arr[0]["nodeCount"], json!(6));
+        assert_eq!(sub_arr[1]["sourceId"], json!("sn"));
+        assert_eq!(sub_arr[1]["sourceIndex"], json!(2));
+        assert_eq!(sub_arr[1]["nodeCount"], json!(2));
+        assert_eq!(sub_arr[2]["sourceId"], json!("agg"));
+        assert_eq!(sub_arr[2]["sourceIndex"], json!(3));
+        assert_eq!(sub_arr[2]["nodeCount"], json!(4));
+
+        sync_section_cache(&store);
+        let sub_dir = virtual_sub_cache_dir();
+        let pool_ps1: Value = serde_json::from_str(
+            &std::fs::read_to_string(sub_dir.join("Pool_ps1-subscription-1.json")).unwrap(),
+        )
+        .unwrap();
+        let pool_sn: Value = serde_json::from_str(
+            &std::fs::read_to_string(sub_dir.join("Pool_sn-subscription-1.json")).unwrap(),
+        )
+        .unwrap();
+        let pool_agg: Value = serde_json::from_str(
+            &std::fs::read_to_string(sub_dir.join("Pool_agg-subscription-1.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(pool_ps1["outbounds"].as_array().unwrap().len(), 6);
+        assert_eq!(pool_sn["outbounds"].as_array().unwrap().len(), 2);
+        assert_eq!(pool_agg["outbounds"].as_array().unwrap().len(), 4);
+        assert!(
+            pool_agg["outbounds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["tag"] == "DE Alpha-1")
+        );
+        assert_eq!(store.outbound_sources[2].cached_nodes[0].tag, "DE Alpha");
+
+        // Toggling show_dashboard_metadata must not alter config generation or balancer members.
+        let cfg_on = crate::config_gen::compile_core_config(&store).unwrap();
+        store.outbound_sources[0].show_dashboard_metadata = false;
+        let cfg_off = crate::config_gen::compile_core_config(&store).unwrap();
+        assert_eq!(cfg_on["outbounds"], cfg_off["outbounds"]);
+    }
+
+    #[tokio::test]
+    async fn test_subscription_metadata_cache_invalidation_on_reorder_rename_disable_and_update() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_sub_meta_inval_{}_{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
+        {
+            let mut d = state.data.write().await;
+            *d = make_synthetic_multi_sub_store();
+            sync_section_cache(&d);
+        }
+        state.bump_generation();
+
+        let all_before = get_outbound_metadata_cached_json(&state, "all").await;
+        let all_before_val: Value = serde_json::from_str(all_before.trim()).unwrap();
+        assert_eq!(all_before_val["sources"]["SN Edge 1"], json!("sn"));
+
+        let main_before = get_outbound_metadata_cached_json(&state, "Main").await;
+        let main_before_val: Value = serde_json::from_str(main_before.trim()).unwrap();
+        assert_eq!(main_before_val["sources"]["DE Alpha"], json!("sub:1"));
+        assert_eq!(main_before_val["sources"]["SN Edge 1"], json!("sub:2"));
+
+        // Reorder sources in Main and rename ps1
+        {
+            let mut d = state.data.write().await;
+            d.sections[0].outbound_source_refs =
+                vec!["sn".to_string(), "ps1".to_string(), "agg".to_string()];
+            d.outbound_sources[0].name = "PS1 Renamed".to_string();
+            d.outbound_sources[0].sub_title = "StealthSurf Pro".to_string();
+            sync_section_cache(&d);
+        }
+        state.bump_generation();
+
+        let main_reordered = get_outbound_metadata_cached_json(&state, "Main").await;
+        let main_reordered_val: Value = serde_json::from_str(main_reordered.trim()).unwrap();
+        assert_eq!(main_reordered_val["sources"]["SN Edge 1"], json!("sub:1"));
+        assert_eq!(main_reordered_val["sources"]["DE Alpha"], json!("sub:2"));
+        assert_eq!(
+            main_reordered_val["source_names"]["DE Alpha"],
+            json!("PS1 Renamed")
+        );
+
+        let sub_reordered = get_subscription_metadata_cached_json(&state, "Main").await;
+        let sub_arr: Vec<Value> = serde_json::from_str(sub_reordered.trim()).unwrap();
+        assert_eq!(sub_arr[0]["sourceId"], json!("sn"));
+        assert_eq!(sub_arr[0]["sourceIndex"], json!(1));
+        assert_eq!(sub_arr[1]["sourceId"], json!("ps1"));
+        assert_eq!(sub_arr[1]["title"], json!("StealthSurf Pro"));
+
+        // Disable sn and add a 7th node to ps1
+        {
+            let mut d = state.data.write().await;
+            d.outbound_sources[1].enabled = false;
+            d.outbound_sources[0]
+                .cached_nodes
+                .push(make_synthetic_vless_node("UK Theta", 17));
+            sync_section_cache(&d);
+        }
+        state.bump_generation();
+
+        let main_updated = get_outbound_metadata_cached_json(&state, "Main").await;
+        let main_updated_val: Value = serde_json::from_str(main_updated.trim()).unwrap();
+        assert!(main_updated_val["names"].get("UK Theta").is_some());
+        assert!(main_updated_val["names"].get("SN Edge 1").is_none());
+
+        let sub_updated = get_subscription_metadata_cached_json(&state, "Main").await;
+        let sub_updated_arr: Vec<Value> = serde_json::from_str(sub_updated.trim()).unwrap();
+        let ps1_meta = sub_updated_arr
+            .iter()
+            .find(|m| m["sourceId"] == "ps1")
+            .expect("ps1 meta");
+        let sn_meta = sub_updated_arr
+            .iter()
+            .find(|m| m["sourceId"] == "sn")
+            .expect("sn meta");
+        assert_eq!(ps1_meta["nodeCount"], json!(7));
+        assert_eq!(sn_meta["nodeCount"], json!(2));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

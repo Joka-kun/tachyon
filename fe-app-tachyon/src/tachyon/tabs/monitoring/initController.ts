@@ -32,9 +32,13 @@ import {
   getConnectionDataSource,
   mergeCoreAndConntrackConnections,
   isExcludedRoutingName,
+  isInternalOrRouterConnection,
   buildRouteDisplayNames,
   getRouteDisplayNameByTag,
   getRouteSections,
+  hasExplicitDirectSection,
+  shouldShowRouterConnections,
+  isDirectOrDnsCoreRoute,
   getRoute,
   getRouteTooltip,
   formatMatchedRuleSummary,
@@ -51,15 +55,108 @@ import {
 import { handleMonitoringValueCopy } from './clipboard';
 import { normalizeString, parseStartedAt } from './formatters';
 import { subscribeDashboardLayoutChanges } from '../dashboard/dashboardLayout';
+import { nextPollDelayMs } from '../../helpers/adaptivePoll';
 
 interface MonitoringControllerDependencies {
   loadLocalDeviceChoices?: () => Promise<LocalDeviceChoices>;
 }
 
-const RENDER_INTERVAL_MS = 500;
+export const RENDER_INTERVAL_MS = 1000;
 const CONNECTIONS_RPC_POLL_INTERVAL_MS = 3000;
 const CLOSED_CONNECTION_LIMIT = 300;
+const DEFAULT_VISIBLE_ROWS_LIMIT = 250;
+const HTTP_CONNECTIONS_TIMEOUT_MS = 9000;
+const UBUS_TRUNCATION_BYTE_THRESHOLD = 52_000;
+const TRUNCATED_GRACE_MS = 12_000;
 const ALL_FILTER_VALUE = 'all';
+const DESYNC_DOMAINS_POLL_INTERVAL_MS = 6000;
+
+interface DesyncDomainStrategyEntry {
+  host: string;
+  tier: number;
+  recipe_id: number;
+  mode: string;
+  recipe_label: string;
+  verified_32k: boolean;
+  consecutive_fails: number;
+  banned_mask: number;
+  transport_class?: string;
+}
+
+const desyncDomainStrategyMap = new Map<string, DesyncDomainStrategyEntry>();
+let desyncRouteTransportClass = '';
+let lastDesyncDomainsFetchAt = 0;
+let fetchingDesyncDomains = false;
+
+function lookupDesyncDomainStrategy(
+  host: string,
+): DesyncDomainStrategyEntry | null {
+  const clean = String(host || '')
+    .trim()
+    .replace(/:\d+$/, '')
+    .toLowerCase();
+  if (!clean || desyncDomainStrategyMap.size === 0) return null;
+  const exact = desyncDomainStrategyMap.get(clean);
+  if (exact) return exact;
+  const parts = clean.split('.');
+  for (let i = 1; i <= parts.length - 2; i++) {
+    const parent = parts.slice(i).join('.');
+    const hit = desyncDomainStrategyMap.get(parent);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function refreshDesyncDomainStrategiesIfStale() {
+  if (
+    typeof fetch !== 'function' ||
+    fetchingDesyncDomains ||
+    !monitoringMounted ||
+    serviceAvailability !== 'running'
+  ) {
+    return;
+  }
+  const now = Date.now();
+  if (now - lastDesyncDomainsFetchAt < DESYNC_DOMAINS_POLL_INTERVAL_MS) {
+    return;
+  }
+  fetchingDesyncDomains = true;
+  lastDesyncDomainsFetchAt = now;
+  try {
+    const res = await fetch('/api/diagnostics/desync/domains', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!res.ok) return;
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      profile?: { transport_class?: string };
+      domains?: DesyncDomainStrategyEntry[];
+    } | null;
+    if (!data) return;
+    if (typeof data.profile?.transport_class === 'string') {
+      desyncRouteTransportClass = data.profile.transport_class;
+    }
+    if (Array.isArray(data.domains)) {
+      desyncDomainStrategyMap.clear();
+      for (const item of data.domains) {
+        const key = String(item?.host || '')
+          .trim()
+          .toLowerCase();
+        if (!key) continue;
+        desyncDomainStrategyMap.set(key, {
+          ...item,
+          transport_class: desyncRouteTransportClass,
+        });
+      }
+    }
+  } catch {
+    // Graceful degradation when core API is unavailable
+  } finally {
+    fetchingDesyncDomains = false;
+  }
+}
 
 let dependencies: MonitoringControllerDependencies = {};
 let monitoringMounted = false;
@@ -67,7 +164,18 @@ let monitoringMountId = 0;
 let monitoringLifecycleRegistered = false;
 let monitoringControllerInitialized = false;
 let blockedTotalCount = 0;
+let lastConnectionsPayloadTruncated = false;
+let lastHttpConnectionsAvailable: boolean | null = null;
+let visibleRowsLimit = DEFAULT_VISIBLE_ROWS_LIMIT;
 const dnsBlockStatsController = createDnsBlockStatsController(undefined, {
+  isPanelActive: () => monitoringMounted && activeTab === 'blocked',
+  onError: (msg) => {
+    showToast(
+      msg ||
+        tr('Не удалось очистить статистику DNS', 'Failed to clear DNS stats'),
+      'error',
+    );
+  },
   onData: (data) => {
     blockedTotalCount = data.total_blocked || 0;
     const blockedButton = document.getElementById(
@@ -87,6 +195,8 @@ let serviceStateUnsubscribe: (() => void) | null = null;
 let layoutChangeUnsubscribe: (() => void) | null = null;
 let renderTimer: ReturnType<typeof setInterval> | null = null;
 let connectionsPollTimer: ReturnType<typeof setInterval> | null = null;
+let lastConnectionsPollAt = 0;
+let lastConnectionsPollMs = 0;
 let connectionsSocketUrl = '';
 // Unsubscribe by callback identity, never by URL: monitoring and dashboard
 // both listen on the same /connections URL, and socket.disconnect(url) wiped
@@ -137,9 +247,12 @@ let renderSkippedForSelection = false;
 let pendingConnectionsPayload: ClashConnectionsPayload | null = null;
 let pollingConnections = false;
 let pollingConntrackSupplement = false;
+let lastConntrackPollAt = 0;
+let lastConntrackPollMs = 0;
 let conntrackSupplementTimer: ReturnType<typeof setInterval> | null = null;
 let latestConntrackConnections: ClashConnection[] = [];
 let latestCoreConnections: ClashConnection[] = [];
+let conntrackLoaded = false;
 
 let activeTab: MonitoringTabId = 'active';
 let selectedDataSourceFilter: ConnectionSourceFilter = 'all';
@@ -151,6 +264,8 @@ let searchQuery = '';
 let localDeviceChoices: LocalDeviceChoices = {};
 let lastDeviceFilterSignature = '';
 let lastRouteFilterSignature = '';
+let lastControlsSignature = '';
+let lastDataSourceFilterSignature = '';
 let loading = true;
 let failed = false;
 let closingAll = false;
@@ -216,6 +331,13 @@ function getCurrentTabConnections(): MonitoredConnection[] {
   if (selectedDataSourceFilter === 'all') {
     return all;
   }
+  if (selectedDataSourceFilter === 'core' && !hasExplicitDirectSection()) {
+    return all.filter(
+      (c) =>
+        (c.dataSource || getConnectionDataSource(c)) === 'core' &&
+        !isDirectOrDnsCoreRoute(getRoute(c)),
+    );
+  }
   return all.filter(
     (c) =>
       (c.dataSource || getConnectionDataSource(c)) === selectedDataSourceFilter,
@@ -228,6 +350,8 @@ function getVisibleConnections(): MonitoredConnection[] {
     deviceFilters: selectedDeviceFilters,
     routeFilters: selectedRouteFilters,
     networkFilters: selectedNetworkFilters,
+    hideUnmatchedDirectInCore: !hasExplicitDirectSection(),
+    hideInternalRouterConnections: !shouldShowRouterConnections(),
     searchQuery,
     tab: activeTab,
     activeConnections: Array.from(activeConnections.values()),
@@ -245,13 +369,6 @@ function setDataSourceFilter(next: ConnectionSourceFilter) {
   selectedDataSourceFilter = next;
   if (next === 'conntrack' || next === 'all') {
     void pollConntrackSupplement();
-  } else if (connectionsSocketUrl) {
-    latestConntrackConnections = [];
-    for (const [id, conn] of Array.from(activeConnections.entries())) {
-      if (getConnectionDataSource(conn) === 'conntrack') {
-        activeConnections.delete(id);
-      }
-    }
   }
   renderControls();
   renderConnections();
@@ -276,6 +393,17 @@ function trimClosedConnections() {
   });
 }
 
+function applyCoreAndConntrackSnapshot(
+  clash: ClashConnectionsPayload,
+  conntrack: ClashConnection[] | null,
+) {
+  if (conntrack !== null) {
+    conntrackLoaded = true;
+    latestConntrackConnections = conntrack;
+  }
+  applyConnectionsPayload(clash);
+}
+
 function applyConnectionsPayload(payload: ClashConnectionsPayload) {
   if (monitoringPaused) {
     pendingConnectionsPayload = payload;
@@ -285,12 +413,15 @@ function applyConnectionsPayload(payload: ClashConnectionsPayload) {
   const mountId = monitoringMountId;
   const now = Date.now();
   const incomingIds = new Set<string>();
-  const baseConnections = Array.isArray(payload.connections)
+  const baseConnectionsRaw = Array.isArray(payload.connections)
     ? payload.connections
     : [];
+  const baseConnections = shouldShowRouterConnections()
+    ? baseConnectionsRaw
+    : baseConnectionsRaw.filter((c) => !isInternalOrRouterConnection(c));
   latestCoreConnections = baseConnections;
   const rawConnections =
-    selectedDataSourceFilter !== 'core' && latestConntrackConnections.length > 0
+    latestConntrackConnections.length > 0
       ? mergeCoreAndConntrackConnections(
           baseConnections,
           latestConntrackConnections,
@@ -321,6 +452,13 @@ function applyConnectionsPayload(payload: ClashConnectionsPayload) {
 
   Array.from(activeConnections.entries()).forEach(([id, connection]) => {
     if (!incomingIds.has(id)) {
+      if (
+        lastConnectionsPayloadTruncated &&
+        getConnectionDataSource(connection) === 'core' &&
+        now - connection.lastSeenAt < TRUNCATED_GRACE_MS
+      ) {
+        return;
+      }
       activeConnections.delete(id);
       moveConnectionToClosed(connection, now);
     }
@@ -342,6 +480,7 @@ function setTab(tab: MonitoringTabId) {
   }
 
   activeTab = tab;
+  visibleRowsLimit = DEFAULT_VISIBLE_ROWS_LIMIT;
   renderControls();
   if (tab === 'blocked') {
     void dnsBlockStatsController.refresh();
@@ -379,27 +518,59 @@ function getKnownSourceIps(): string[] {
   });
 }
 
+function isFilterableRouteName(name: string): boolean {
+  const normalized = normalizeString(name);
+  if (!normalized || normalized === '-') return false;
+  const lower = normalized.toLowerCase();
+  if (lower === 'direct') return true;
+  const sections = getRouteSections();
+  if (sections.length > 0) {
+    return sections.some(
+      (s) => normalizeString(s.displayName).toLowerCase() === lower,
+    );
+  }
+  return !isExcludedRoutingName(normalized);
+}
+
 function getAvailableRoutes(): string[] {
   const uniqueRoutes = new Set<string>();
+  const sections = getRouteSections();
 
-  getRouteSections().forEach(({ displayName }) => {
+  sections.forEach(({ displayName }) => {
     if (displayName) uniqueRoutes.add(displayName);
   });
 
-  activeConnections.forEach((connection) => {
+  let hasDirectConnection = false;
+  const collectConnectionRoute = (connection: MonitoredConnection) => {
     const route = getRoute(connection);
-    if (route && route !== '-') uniqueRoutes.add(route);
-  });
+    if (!route || route === '-') return;
+    if (route.toLowerCase() === 'direct') {
+      hasDirectConnection = true;
+      return;
+    }
+    if (sections.length === 0 && isFilterableRouteName(route)) {
+      uniqueRoutes.add(route);
+    }
+  };
 
-  closedConnections.forEach((connection) => {
-    const route = getRoute(connection);
-    if (route && route !== '-') uniqueRoutes.add(route);
+  activeConnections.forEach(collectConnectionRoute);
+  closedConnections.forEach(collectConnectionRoute);
+
+  if (
+    hasExplicitDirectSection() ||
+    (hasDirectConnection && selectedDataSourceFilter !== 'core')
+  ) {
+    uniqueRoutes.add('direct');
+  }
+
+  selectedRouteFilters.forEach((route) => {
+    if (route && route !== '-' && isFilterableRouteName(route)) {
+      uniqueRoutes.add(route);
+    }
   });
 
   return Array.from(uniqueRoutes)
-    .filter(
-      (name) => name.toLowerCase() === 'direct' || !isExcludedRoutingName(name),
-    )
+    .filter((name) => isFilterableRouteName(name))
     .sort((a, b) => {
       const aDirect = a.toLowerCase() === 'direct';
       const bDirect = b.toLowerCase() === 'direct';
@@ -522,12 +693,6 @@ function renderRouteFilterOptions() {
 
   const routes = getAvailableRoutes();
   const routeCounts = getRouteConnectionCounts();
-
-  Array.from(selectedRouteFilters).forEach((selected) => {
-    if (!routes.includes(selected)) {
-      selectedRouteFilters.delete(selected);
-    }
-  });
 
   if (selectedRouteFilters.size === 0) {
     labelEl.textContent = _('All Routes');
@@ -671,13 +836,12 @@ function renderDeviceFilterOptions() {
   }
 
   const sourceIps = getKnownSourceIps();
-  const deviceCounts = getDeviceConnectionCounts();
-
-  Array.from(selectedDeviceFilters).forEach((selected) => {
-    if (!sourceIps.includes(selected)) {
-      selectedDeviceFilters.delete(selected);
+  selectedDeviceFilters.forEach((ip) => {
+    if (ip && !sourceIps.includes(ip)) {
+      sourceIps.push(ip);
     }
   });
+  const deviceCounts = getDeviceConnectionCounts();
 
   if (selectedDeviceFilters.size === 0) {
     labelEl.textContent = _('All sources');
@@ -859,11 +1023,17 @@ function setButtonActive(button: HTMLElement | null, active: boolean) {
   button.classList.toggle('tachyon_monitoring-page__tab--active', active);
 }
 
-function renderTabButtonContent(label: string, count: number) {
-  return [
-    E('span', { class: 'tachyon_monitoring-page__tab-label' }, label),
-    E('span', { class: 'tachyon_monitoring-page__tab-badge' }, String(count)),
-  ];
+function renderTabButtonContent(label: string, count: number | null) {
+  return count === null
+    ? [E('span', { class: 'tachyon_monitoring-page__tab-label' }, label)]
+    : [
+        E('span', { class: 'tachyon_monitoring-page__tab-label' }, label),
+        E(
+          'span',
+          { class: 'tachyon_monitoring-page__tab-badge' },
+          String(count),
+        ),
+      ];
 }
 
 function renderDataSourceFilterControls() {
@@ -880,34 +1050,55 @@ function renderDataSourceFilterControls() {
   const allTabList = Array.from(
     (activeTab === 'active' ? activeConnections : closedConnections).values(),
   );
+  const allowDirectInCore = hasExplicitDirectSection();
   let coreCount = 0;
   let ctCount = 0;
   allTabList.forEach((c) => {
     if (getConnectionDataSource(c) === 'conntrack') {
       ctCount++;
-    } else {
+    } else if (allowDirectInCore || !isDirectOrDnsCoreRoute(getRoute(c))) {
       coreCount++;
     }
   });
+  const totalDisplayCount = allTabList.length;
 
-  if (allBtn) {
-    allBtn.replaceChildren(
-      ...renderTabButtonContent(_('All'), allTabList.length),
-    );
-    setButtonActive(allBtn, selectedDataSourceFilter === 'all');
+  const signature = [
+    activeTab,
+    selectedDataSourceFilter,
+    totalDisplayCount,
+    coreCount,
+    ctCount,
+    conntrackLoaded ? '1' : '0',
+    allowDirectInCore ? '1' : '0',
+  ].join('|');
+
+  if (signature !== lastDataSourceFilterSignature) {
+    lastDataSourceFilterSignature = signature;
+
+    if (allBtn) {
+      allBtn.replaceChildren(
+        ...renderTabButtonContent(_('All'), totalDisplayCount),
+      );
+    }
+    if (coreBtn) {
+      coreBtn.replaceChildren(
+        ...renderTabButtonContent(_('Tachyon Core'), coreCount),
+      );
+    }
+    if (ctBtn) {
+      const ctBadgeCount =
+        conntrackLoaded || ctCount > 0 || selectedDataSourceFilter !== 'core'
+          ? ctCount
+          : null;
+      ctBtn.replaceChildren(
+        ...renderTabButtonContent(_('Router Conntrack'), ctBadgeCount),
+      );
+    }
   }
-  if (coreBtn) {
-    coreBtn.replaceChildren(
-      ...renderTabButtonContent(_('Tachyon Core'), coreCount),
-    );
-    setButtonActive(coreBtn, selectedDataSourceFilter === 'core');
-  }
-  if (ctBtn) {
-    ctBtn.replaceChildren(
-      ...renderTabButtonContent(_('Router Conntrack'), ctCount),
-    );
-    setButtonActive(ctBtn, selectedDataSourceFilter === 'conntrack');
-  }
+
+  setButtonActive(allBtn, selectedDataSourceFilter === 'all');
+  setButtonActive(coreBtn, selectedDataSourceFilter === 'core');
+  setButtonActive(ctBtn, selectedDataSourceFilter === 'conntrack');
 }
 
 function renderControls() {
@@ -932,28 +1123,67 @@ function renderControls() {
   const isBlockedTab = activeTab === 'blocked';
   const isCoreOnlyStopped =
     serviceAvailability === 'stopped' && selectedDataSourceFilter === 'core';
+  const hasActiveCoreConnections = Array.from(activeConnections.values()).some(
+    (c) => getConnectionDataSource(c) === 'core',
+  );
+  const controlsSignature = [
+    activeTab,
+    activeConnections.size,
+    closedConnections.size,
+    blockedTotalCount,
+    monitoringPaused ? '1' : '0',
+    serviceAvailability,
+    selectedDataSourceFilter,
+    closingAll ? '1' : '0',
+    hasActiveCoreConnections ? '1' : '0',
+    isCoreOnlyStopped ? '1' : '0',
+  ].join('|');
+  const shouldRewriteControls = controlsSignature !== lastControlsSignature;
+
+  if (shouldRewriteControls) {
+    lastControlsSignature = controlsSignature;
+
+    if (activeButton) {
+      activeButton.replaceChildren(
+        ...renderTabButtonContent(_('Active'), activeConnections.size),
+      );
+    }
+
+    if (closedButton) {
+      closedButton.replaceChildren(
+        ...renderTabButtonContent(_('Closed'), closedConnections.size),
+      );
+    }
+
+    if (blockedButton) {
+      blockedButton.replaceChildren(
+        ...renderTabButtonContent(
+          tr('Заблокированные', 'Blocked'),
+          blockedTotalCount,
+        ),
+      );
+    }
+
+    if (closeAllButton) {
+      closeAllButton.replaceChildren(renderXIcon24());
+    }
+
+    if (pauseToggleButton) {
+      pauseToggleButton.replaceChildren(
+        monitoringPaused ? renderPlayIcon24() : renderPauseIcon24(),
+      );
+    }
+  }
 
   if (activeButton) {
-    activeButton.replaceChildren(
-      ...renderTabButtonContent(_('Active'), activeConnections.size),
-    );
     activeButton.disabled = isCoreOnlyStopped;
   }
 
   if (closedButton) {
-    closedButton.replaceChildren(
-      ...renderTabButtonContent(_('Closed'), closedConnections.size),
-    );
     closedButton.disabled = isCoreOnlyStopped;
   }
 
   if (blockedButton) {
-    blockedButton.replaceChildren(
-      ...renderTabButtonContent(
-        tr('Заблокированные', 'Blocked'),
-        blockedTotalCount,
-      ),
-    );
     blockedButton.disabled = false;
   }
 
@@ -983,12 +1213,7 @@ function renderControls() {
       !isBlockedTab,
     );
 
-  const hasActiveCoreConnections = Array.from(activeConnections.values()).some(
-    (c) => getConnectionDataSource(c) === 'core',
-  );
-
   if (closeAllButton) {
-    closeAllButton.replaceChildren(renderXIcon24());
     closeAllButton.disabled =
       serviceAvailability === 'stopped' ||
       !hasActiveCoreConnections ||
@@ -997,9 +1222,6 @@ function renderControls() {
 
   if (pauseToggleButton) {
     const title = monitoringPaused ? _('Resume updates') : _('Pause updates');
-    pauseToggleButton.replaceChildren(
-      monitoringPaused ? renderPlayIcon24() : renderPauseIcon24(),
-    );
     pauseToggleButton.title = title;
     pauseToggleButton.setAttribute('aria-label', title);
     pauseToggleButton.disabled = isCoreOnlyStopped;
@@ -1137,15 +1359,56 @@ function renderConnectionRow(connection: MonitoredConnection) {
   const routeClass = ['tachyon_monitoring-page__route', routeModifier]
     .filter(Boolean)
     .join(' ');
-  const routeTooltip = getRouteTooltip(connection, route);
+  const rawRouteTooltip = getRouteTooltip(connection, route);
+  const isDesyncRoute =
+    route.toLowerCase().includes('desync') ||
+    (Array.isArray(connection.chains) &&
+      connection.chains.some((c) =>
+        String(c).toLowerCase().includes('desync'),
+      ));
+  const dsEntry = isDesyncRoute
+    ? lookupDesyncDomainStrategy(
+        target.primary || connection.metadata?.host || '',
+      )
+    : null;
+  const routeTooltip = dsEntry
+    ? [
+        rawRouteTooltip,
+        `${tr('Стратегия Desync', 'Desync Strategy')}: ${dsEntry.recipe_label || dsEntry.mode || '-'}`,
+        `${tr('Уровень подбора', 'Tier')}: L${dsEntry.tier} (${dsEntry.verified_32k ? tr('подтверждено 32 КБ', '32 KB verified') : `${tr('отказы', 'fails')}: ${dsEntry.consecutive_fails}`})`,
+        dsEntry.transport_class
+          ? `${tr('Профиль канала', 'Channel Profile')}: ${dsEntry.transport_class}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : rawRouteTooltip;
 
   const networkBadge = renderValue(network, networkClass);
   if (networkLower) {
     networkBadge.setAttribute('data-filter-network', networkLower);
   }
   const routeBadge = renderValue(route, routeClass, routeTooltip);
-  if (route && route !== '-' && !isExcludedRoutingName(route)) {
+  if (isFilterableRouteName(route)) {
     routeBadge.setAttribute('data-filter-route', route);
+  }
+  const routeCellChildren: HTMLElement[] = [routeBadge];
+  if (dsEntry) {
+    const shortStrat = dsEntry.recipe_label || dsEntry.mode || '';
+    if (shortStrat) {
+      routeCellChildren.push(
+        E(
+          'span',
+          {
+            class: 'tachyon_monitoring-page__route',
+            title: routeTooltip,
+            style:
+              'margin-left: 4px; font-size: 10px; opacity: 0.85; border: 1px solid currentColor; padding: 1px 5px; border-radius: 4px;',
+          },
+          `L${dsEntry.tier}: ${shortStrat}`,
+        ),
+      );
+    }
   }
 
   const row = E(
@@ -1156,7 +1419,7 @@ function renderConnectionRow(connection: MonitoredConnection) {
     [
       renderTableCell(_('Host'), [renderValue(target.primary)]),
       renderTableCell(_('Type'), [networkBadge]),
-      renderTableCell(_('Route'), [routeBadge]),
+      renderTableCell(_('Route'), routeCellChildren),
       renderTableCell(_('Time'), [
         renderValue(formatConnectionDuration(connection)),
       ]),
@@ -1198,6 +1461,140 @@ function renderStateRow(text: string, className = '') {
       ],
     ),
   ]);
+}
+
+export function sliceMonitoringWindowRows<T>(
+  rows: readonly T[],
+  limit: number,
+): T[] {
+  if (!Number.isFinite(limit) || limit < 0) {
+    return rows.slice();
+  }
+  return limit >= rows.length ? rows.slice() : rows.slice(0, limit);
+}
+
+export interface MonitoringWindowBarOptions {
+  totalCount: number;
+  displayedCount: number;
+  defaultLimit: number;
+  truncated: boolean;
+  onShowMore: () => void;
+  onShowAll: () => void;
+  onCollapse: () => void;
+}
+
+export function buildMonitoringWindowBar(
+  options: MonitoringWindowBarOptions,
+): HTMLElement | null {
+  const {
+    totalCount,
+    displayedCount,
+    defaultLimit,
+    truncated,
+    onShowMore,
+    onShowAll,
+    onCollapse,
+  } = options;
+  if (
+    !truncated &&
+    totalCount <= displayedCount &&
+    displayedCount <= defaultLimit
+  ) {
+    return null;
+  }
+  const parts: (HTMLElement | string)[] = [];
+  if (truncated) {
+    parts.push(
+      E(
+        'span',
+        {
+          class: 'tachyon_monitoring-page__trunc-warn',
+          style:
+            'font-size:12px;color:var(--orange,#ff9f0a);margin-right:auto;',
+        },
+        tr(
+          'Ответ UBUS ограничен 56 КБ — показана часть активных соединений.',
+          'UBUS response is capped at 56 KiB — showing a partial snapshot.',
+        ),
+      ),
+    );
+  }
+  if (totalCount > displayedCount || displayedCount > defaultLimit) {
+    parts.push(
+      E(
+        'span',
+        {
+          class: 'tachyon_monitoring-page__window-count',
+          style: 'font-size:12px;color:var(--text2,#a1a1a6);',
+        },
+        `${tr('Показано', 'Showing')} ${displayedCount} ${tr('из', 'of')} ${totalCount}`,
+      ),
+    );
+  }
+  if (totalCount > displayedCount) {
+    parts.push(
+      E(
+        'button',
+        {
+          type: 'button',
+          class: 'btn cbi-button tachyon_monitoring-page__tab',
+          click: onShowMore,
+        },
+        `+${defaultLimit}`,
+      ),
+      E(
+        'button',
+        {
+          type: 'button',
+          class: 'btn cbi-button tachyon_monitoring-page__tab',
+          click: onShowAll,
+        },
+        tr('Показать все', 'Show all'),
+      ),
+    );
+  } else if (displayedCount > defaultLimit) {
+    parts.push(
+      E(
+        'button',
+        {
+          type: 'button',
+          class: 'btn cbi-button tachyon_monitoring-page__tab',
+          click: onCollapse,
+        },
+        `${tr('Свернуть', 'Collapse')} (${defaultLimit})`,
+      ),
+    );
+  }
+  return E(
+    'div',
+    {
+      class: 'tachyon_monitoring-page__window-bar',
+      style:
+        'display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 4px;',
+    },
+    parts,
+  );
+}
+
+function renderWindowBar(totalCount: number, displayedCount: number) {
+  return buildMonitoringWindowBar({
+    totalCount,
+    displayedCount,
+    defaultLimit: DEFAULT_VISIBLE_ROWS_LIMIT,
+    truncated: lastConnectionsPayloadTruncated,
+    onShowMore: () => {
+      visibleRowsLimit += DEFAULT_VISIBLE_ROWS_LIMIT;
+      renderConnections({ force: true });
+    },
+    onShowAll: () => {
+      visibleRowsLimit = Number.MAX_SAFE_INTEGER;
+      renderConnections({ force: true });
+    },
+    onCollapse: () => {
+      visibleRowsLimit = DEFAULT_VISIBLE_ROWS_LIMIT;
+      renderConnections({ force: true });
+    },
+  });
 }
 
 function renderConnectionsTable(
@@ -1248,6 +1645,26 @@ function isTextSelectionInsideMonitoring(): boolean {
   );
 }
 
+function syncMonitoringWindowBar(
+  container: HTMLElement,
+  totalCount: number,
+  displayedCount: number,
+) {
+  const existing = container.querySelector(
+    '.tachyon_monitoring-page__window-bar',
+  );
+  const next = renderWindowBar(totalCount, displayedCount);
+  if (!next) {
+    existing?.remove();
+    return;
+  }
+  if (existing) {
+    existing.replaceWith(next);
+  } else {
+    container.appendChild(next);
+  }
+}
+
 function renderConnections(options: { force?: boolean } = {}) {
   if (activeTab === 'blocked') {
     return;
@@ -1263,7 +1680,15 @@ function renderConnections(options: { force?: boolean } = {}) {
   }
 
   renderSkippedForSelection = false;
-  const previousScrollLeft = container.scrollLeft;
+  const scrollWrapBefore = container.querySelector(
+    '.tachyon_monitoring-page__table-wrap',
+  ) as HTMLElement | null;
+  const previousScrollLeft = scrollWrapBefore
+    ? scrollWrapBefore.scrollLeft
+    : container.scrollLeft;
+  const previousScrollTop = scrollWrapBefore
+    ? scrollWrapBefore.scrollTop
+    : container.scrollTop;
 
   if (
     serviceAvailability === 'stopped' &&
@@ -1299,9 +1724,9 @@ function renderConnections(options: { force?: boolean } = {}) {
     return;
   }
 
-  const visibleConnections = getVisibleConnections();
+  const allVisible = getVisibleConnections();
 
-  if (visibleConnections.length === 0) {
+  if (allVisible.length === 0) {
     container.replaceChildren(
       renderConnectionsTable([], {
         text:
@@ -1310,11 +1735,23 @@ function renderConnections(options: { force?: boolean } = {}) {
             : _('No closed connections'),
       }),
     );
+    syncMonitoringWindowBar(container, 0, 0);
     return;
   }
 
-  patchConnectionRows(visibleConnections);
-  container.scrollLeft = previousScrollLeft;
+  const windowed = sliceMonitoringWindowRows(allVisible, visibleRowsLimit);
+  patchConnectionRows(windowed);
+  syncMonitoringWindowBar(container, allVisible.length, windowed.length);
+
+  const scrollWrapAfter = container.querySelector(
+    '.tachyon_monitoring-page__table-wrap',
+  ) as HTMLElement | null;
+  if (scrollWrapAfter) {
+    scrollWrapAfter.scrollLeft = previousScrollLeft;
+    scrollWrapAfter.scrollTop = previousScrollTop;
+  } else {
+    container.scrollLeft = previousScrollLeft;
+  }
 }
 
 // Structural parts of a row: when only duration/bytes change the row is
@@ -1634,7 +2071,6 @@ function bindControls() {
   if (pauseToggleButton) {
     pauseToggleButton.onclick = () => {
       setMonitoringPaused(!monitoringPaused);
-      pauseToggleButton.blur();
     };
   }
 
@@ -1695,7 +2131,7 @@ function bindControls() {
       const routeBadge = target?.closest<HTMLElement>('[data-filter-route]');
       if (routeBadge) {
         const routeValue = routeBadge.getAttribute('data-filter-route') || '';
-        if (routeValue && !isExcludedRoutingName(routeValue)) {
+        if (isFilterableRouteName(routeValue)) {
           if (selectedRouteFilters.has(routeValue)) {
             selectedRouteFilters.delete(routeValue);
           } else {
@@ -1741,7 +2177,34 @@ async function loadLocalDevices() {
 
 async function loadRouteDisplayNames() {
   try {
-    buildRouteDisplayNames(await CustomTachyonMethods.getConfigSections());
+    const [sections, outMetaRes] = await Promise.all([
+      CustomTachyonMethods.getConfigSections(),
+      typeof TachyonShellMethods.getOutboundMetadata === 'function'
+        ? TachyonShellMethods.getOutboundMetadata('all').catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    buildRouteDisplayNames(
+      sections,
+      outMetaRes && outMetaRes.success ? outMetaRes.data : undefined,
+    );
+    if (!shouldShowRouterConnections()) {
+      for (const [id, conn] of Array.from(activeConnections.entries())) {
+        if (
+          getConnectionDataSource(conn) === 'core' &&
+          isInternalOrRouterConnection(conn)
+        ) {
+          activeConnections.delete(id);
+        }
+      }
+      for (const [id, conn] of Array.from(closedConnections.entries())) {
+        if (
+          getConnectionDataSource(conn) === 'core' &&
+          isInternalOrRouterConnection(conn)
+        ) {
+          closedConnections.delete(id);
+        }
+      }
+    }
   } catch (error) {
     logger.warn('[MONITORING]', 'loadRouteDisplayNames: failed', error);
     buildRouteDisplayNames([]);
@@ -1762,18 +2225,20 @@ async function pollConntrackSupplement() {
     return;
   }
   pollingConntrackSupplement = true;
+  const pollStartedAt = Date.now();
+  lastConntrackPollAt = pollStartedAt;
   try {
     const res = await TachyonShellMethods.getConntrackConnections();
     if (res.success) {
       const normalized = normalizeConnectionsPayload(res.data);
+      conntrackLoaded = true;
       latestConntrackConnections = Array.isArray(normalized.connections)
         ? normalized.connections
         : [];
       if (
         monitoringMounted &&
         !monitoringPaused &&
-        serviceAvailability === 'running' &&
-        connectionsSocketUrl
+        serviceAvailability === 'running'
       ) {
         applyConnectionsPayload({ connections: latestCoreConnections });
       }
@@ -1781,6 +2246,7 @@ async function pollConntrackSupplement() {
   } catch (_err) {
     // Ignore supplement polling errors
   } finally {
+    lastConntrackPollMs = Date.now() - pollStartedAt;
     pollingConntrackSupplement = false;
   }
 }
@@ -1791,8 +2257,192 @@ function startConntrackSupplementPolling() {
   }
   void pollConntrackSupplement();
   conntrackSupplementTimer = setInterval(() => {
+    if (
+      Date.now() - lastConntrackPollAt <
+      nextPollDelayMs(lastConntrackPollMs, CONNECTIONS_RPC_POLL_INTERVAL_MS)
+    ) {
+      return;
+    }
     void pollConntrackSupplement();
   }, CONNECTIONS_RPC_POLL_INTERVAL_MS);
+}
+
+export function extractClashPayloadFromCoreConnections(
+  raw: unknown,
+): ClashConnectionsPayload | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  if ('clash' in rec) {
+    const clash = rec.clash;
+    if (
+      !clash ||
+      typeof clash !== 'object' ||
+      Array.isArray(clash) ||
+      !Array.isArray((clash as Record<string, unknown>).connections)
+    ) {
+      return null;
+    }
+    return clash as ClashConnectionsPayload;
+  }
+  if (!Array.isArray(rec.connections)) {
+    return null;
+  }
+  if (rec.connections.length === 0) {
+    return 'uploadTotal' in rec || 'downloadTotal' in rec
+      ? (rec as ClashConnectionsPayload)
+      : null;
+  }
+  const sample = rec.connections.find((item): item is Record<string, unknown> =>
+    Boolean(item && typeof item === 'object' && !Array.isArray(item)),
+  );
+  if (
+    sample &&
+    'metadata' in sample &&
+    typeof sample.metadata === 'object' &&
+    sample.metadata !== null
+  ) {
+    return rec as ClashConnectionsPayload;
+  }
+  return null;
+}
+
+export function extractConntrackFromCoreConnections(
+  raw: unknown,
+): ClashConnection[] | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  if (!Array.isArray(rec.conntrack)) {
+    return null;
+  }
+  const result: ClashConnection[] = [];
+  rec.conntrack.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return;
+    }
+    const item = entry as Record<string, unknown>;
+    if (
+      'metadata' in item &&
+      typeof item.metadata === 'object' &&
+      item.metadata !== null
+    ) {
+      result.push({
+        ...(item as ClashConnection),
+        dataSource: 'conntrack',
+      });
+      return;
+    }
+    const srcIp =
+      typeof item.client_ip === 'string'
+        ? item.client_ip
+        : typeof item.src === 'string'
+          ? item.src
+          : typeof item.src_ip === 'string'
+            ? item.src_ip
+            : '';
+    const dstIp =
+      typeof item.target_host === 'string'
+        ? item.target_host
+        : typeof item.dst === 'string'
+          ? item.dst
+          : typeof item.dst_ip === 'string'
+            ? item.dst_ip
+            : '';
+    const srcPort = item.client_port ?? item.sport ?? '';
+    const dstPort = item.target_port ?? item.dport ?? item.dst_port ?? '';
+    const network =
+      typeof item.network === 'string'
+        ? item.network
+        : typeof item.proto === 'string'
+          ? item.proto
+          : 'tcp';
+    const rawChain =
+      typeof item.chain === 'string' && item.chain
+        ? item.chain
+        : typeof item.state === 'string' && item.state
+          ? item.state
+          : 'direct-out';
+    const rawChainLower = rawChain.trim().toLowerCase();
+    const chain =
+      !rawChainLower ||
+      rawChainLower === 'kernel-conntrack' ||
+      rawChainLower === 'conntrack' ||
+      rawChainLower === 'nf_conntrack'
+        ? 'direct-out'
+        : rawChain;
+    const srcPortStr = srcPort != null ? String(srcPort) : '';
+    const dstPortStr = dstPort != null ? String(dstPort) : '';
+    const stableId =
+      srcIp && dstIp
+        ? `ct:${network}:${srcIp}:${srcPortStr}:${dstIp}:${dstPortStr}`
+        : typeof item.id === 'string' && item.id
+          ? item.id
+          : `ct:${idx}`;
+    result.push({
+      id: stableId,
+      dataSource: 'conntrack',
+      metadata: {
+        network,
+        type: 'conntrack',
+        sourceIP: srcIp,
+        sourcePort: srcPortStr,
+        destinationIP: dstIp,
+        destinationPort: dstPortStr,
+        host: dstIp,
+      },
+      upload: typeof item.upload === 'number' ? item.upload : 0,
+      download: typeof item.download === 'number' ? item.download : 0,
+      chains: [chain],
+      rule: typeof item.rule === 'string' ? item.rule : 'nf_conntrack',
+    });
+  });
+  return result;
+}
+
+async function fetchHttpCoreConnections(): Promise<{
+  clash: ClashConnectionsPayload;
+  conntrack: ClashConnection[] | null;
+} | null> {
+  if (typeof fetch !== 'function' || lastHttpConnectionsAvailable === false) {
+    return null;
+  }
+  const controller =
+    typeof AbortController === 'function' ? new AbortController() : null;
+  const timeoutId = controller
+    ? setTimeout(() => controller.abort(), HTTP_CONNECTIONS_TIMEOUT_MS)
+    : null;
+  try {
+    const res = await fetch('/api/core/connections', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined,
+    });
+    if (res.status === 404 || res.status === 405 || res.status === 501) {
+      lastHttpConnectionsAvailable = false;
+      return null;
+    }
+    if (!res.ok) {
+      return null;
+    }
+    const rawJson = (await res.json().catch(() => null)) as unknown;
+    const clash = extractClashPayloadFromCoreConnections(rawJson);
+    if (!clash) {
+      return null;
+    }
+    const conntrack = extractConntrackFromCoreConnections(rawJson);
+    lastHttpConnectionsAvailable = true;
+    return { clash, conntrack };
+  } catch {
+    return null;
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
+  }
 }
 
 async function pollConnectionsSnapshot() {
@@ -1807,8 +2457,37 @@ async function pollConnectionsSnapshot() {
 
   const mountId = monitoringMountId;
   pollingConnections = true;
+  const pollStartedAt = Date.now();
+  lastConnectionsPollAt = pollStartedAt;
 
   try {
+    if (serviceAvailability === 'running') {
+      void refreshDesyncDomainStrategiesIfStale();
+      const httpResult = await fetchHttpCoreConnections();
+      if (
+        !monitoringMounted ||
+        mountId !== monitoringMountId ||
+        serviceAvailability !== 'running'
+      ) {
+        return;
+      }
+      if (httpResult) {
+        lastConnectionsPayloadTruncated = false;
+        applyCoreAndConntrackSnapshot(
+          normalizeConnectionsPayload(httpResult.clash),
+          httpResult.conntrack,
+        );
+        if (
+          httpResult.conntrack === null &&
+          selectedDataSourceFilter !== 'core' &&
+          !conntrackSupplementTimer
+        ) {
+          startConntrackSupplementPolling();
+        }
+        return;
+      }
+    }
+
     const response =
       serviceAvailability === 'stopped'
         ? await TachyonShellMethods.getConntrackConnections()
@@ -1829,7 +2508,30 @@ async function pollConnectionsSnapshot() {
       return;
     }
 
-    latestConntrackConnections = [];
+    if (serviceAvailability === 'stopped') {
+      lastConnectionsPayloadTruncated = false;
+      conntrackLoaded = true;
+      latestConntrackConnections = [];
+    } else {
+      const rawData = response.data as Record<string, unknown> | undefined;
+      const connsArr = Array.isArray(rawData?.connections)
+        ? rawData.connections
+        : [];
+      let approxBytes = 0;
+      if (connsArr.length >= 25) {
+        try {
+          approxBytes = JSON.stringify(rawData).length;
+        } catch {
+          approxBytes = 0;
+        }
+      }
+      lastConnectionsPayloadTruncated =
+        Boolean(rawData?.truncated) ||
+        approxBytes >= UBUS_TRUNCATION_BYTE_THRESHOLD;
+      if (selectedDataSourceFilter !== 'core' && !conntrackSupplementTimer) {
+        startConntrackSupplementPolling();
+      }
+    }
     applyConnectionsPayload(normalizeConnectionsPayload(response.data));
   } catch (error) {
     if (
@@ -1845,6 +2547,7 @@ async function pollConnectionsSnapshot() {
     loading = false;
     renderConnections();
   } finally {
+    lastConnectionsPollMs = Date.now() - pollStartedAt;
     pollingConnections = false;
   }
 }
@@ -1856,6 +2559,12 @@ function startConnectionsPolling() {
 
   void pollConnectionsSnapshot();
   connectionsPollTimer = setInterval(() => {
+    if (
+      Date.now() - lastConnectionsPollAt <
+      nextPollDelayMs(lastConnectionsPollMs, CONNECTIONS_RPC_POLL_INTERVAL_MS)
+    ) {
+      return;
+    }
     void pollConnectionsSnapshot();
   }, CONNECTIONS_RPC_POLL_INTERVAL_MS);
 }
@@ -2018,6 +2727,10 @@ function watchServiceState() {
 function resetMonitoringState() {
   activeTab = 'active';
   selectedDataSourceFilter = 'all';
+  visibleRowsLimit = DEFAULT_VISIBLE_ROWS_LIMIT;
+  lastConnectionsPayloadTruncated = false;
+  lastHttpConnectionsAvailable = null;
+  conntrackLoaded = false;
   latestConntrackConnections = [];
   selectedDeviceFilters.clear();
   selectedRouteFilters.clear();
@@ -2026,6 +2739,8 @@ function resetMonitoringState() {
   searchQuery = '';
   lastDeviceFilterSignature = '';
   lastRouteFilterSignature = '';
+  lastControlsSignature = '';
+  lastDataSourceFilterSignature = '';
   loading = true;
   failed = false;
   closingAll = false;
@@ -2087,7 +2802,12 @@ async function onPageMount() {
   document.addEventListener('keydown', handleDocumentKeyDown);
 
   renderTimer = setInterval(() => {
-    if (monitoringPaused) {
+    if (
+      monitoringPaused ||
+      activeTab !== 'active' ||
+      activeConnections.size === 0 ||
+      (typeof document !== 'undefined' && document.hidden)
+    ) {
       return;
     }
 
@@ -2115,7 +2835,12 @@ function resumeMonitoringUpdates() {
   }
   if (!renderTimer) {
     renderTimer = setInterval(() => {
-      if (monitoringPaused) {
+      if (
+        monitoringPaused ||
+        activeTab !== 'active' ||
+        activeConnections.size === 0 ||
+        (typeof document !== 'undefined' && document.hidden)
+      ) {
         return;
       }
       renderConnections();
@@ -2198,26 +2923,40 @@ export async function initController(
   registerLifecycleListeners();
 
   if (monitoringControllerInitialized) {
-    onMount('monitoring-status').then(() => {
-      if (monitoringMounted) {
-        bindControls();
-        renderControls();
-        renderConnections();
-      }
-    });
+    onMount('monitoring-status')
+      .then(() => {
+        if (monitoringMounted) {
+          bindControls();
+          renderControls();
+          renderConnections();
+        }
+      })
+      .catch((error) => {
+        logger.error('[MONITORING]', 'initController refresh failed', error);
+      });
     return;
   }
 
   monitoringControllerInitialized = true;
 
-  onMount('monitoring-status').then(() => {
-    if (
-      store.get().tabService.current === 'monitoring' ||
-      isActiveLuciTab('monitoring')
-    ) {
-      onPageMount();
-    }
-  });
+  onMount('monitoring-status')
+    .then(() => {
+      if (
+        store.get().tabService.current === 'monitoring' ||
+        isActiveLuciTab('monitoring')
+      ) {
+        return onPageMount();
+      }
+    })
+    .catch((error) => {
+      logger.error('[MONITORING]', 'initController failed', error);
+    });
 }
 
-export { buildRouteDisplayNames, getRouteDisplayNameByTag, getRoute };
+export {
+  applyCoreAndConntrackSnapshot,
+  buildRouteDisplayNames,
+  getRouteDisplayNameByTag,
+  getRoute,
+  renderControls,
+};

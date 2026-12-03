@@ -1074,8 +1074,8 @@ export const styles = `
 }
 
 .tachyon_proto-popover--mac {
-    min-width: 340px;
-    max-width: min(440px, 90vw);
+    min-width: min(340px, calc(100vw - 32px));
+    max-width: min(440px, calc(100vw - 24px));
     width: max-content;
 }
 
@@ -1769,6 +1769,39 @@ body.dark-theme .tachyon_proto-popover__desc {
 .tachyon-dashboard-nodes-table__cell--name {
     font-weight: 600;
     word-break: break-word;
+}
+
+.tachyon-dashboard-nodes-table__cell--exit-country {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.tachyon-dashboard-nodes-table__cell--exit-country-clickable {
+    cursor: pointer;
+}
+
+.tachyon-dashboard-nodes-table__cell--exit-country-clickable:hover {
+    background: color-mix(in srgb, var(--tachyon-accent) 8%, transparent);
+}
+
+.tachyon-dashboard-nodes-table__exit-country-value {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    line-height: 1.2;
+}
+
+.tachyon-dashboard-nodes-table__exit-country-value.is-idle,
+.tachyon-dashboard-nodes-table__exit-country-value.is-error {
+    opacity: 0.65;
+}
+
+.tachyon-dashboard-nodes-table__exit-country-value svg.lucide-loader-circle {
+    width: 12px;
+    height: 12px;
+    display: block;
+    flex: 0 0 auto;
 }
 
 .tachyon-dashboard-nodes-table__th--actions,
@@ -2889,7 +2922,7 @@ body.dark-theme .tachyon_proto-popover__desc {
 .tachyon-inbound-clients-modal__table th {
     position: sticky;
     top: 0;
-    background: var(--background-color, #18181e);
+    background: var(--surface, var(--background-color, #18181e));
     z-index: 1;
     font-size: 11.5px;
     font-weight: 600;

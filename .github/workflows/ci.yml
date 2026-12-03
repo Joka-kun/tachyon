@@ -192,7 +192,7 @@ jobs:
   product_arm64:
     name: Exact product ARM64 package candidate
     needs: [rust, frontend, shellcheck]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     permissions:
@@ -262,3 +262,55 @@ jobs:
           path: ${{ runner.temp }}/product-arm64-candidate
           if-no-files-found: error
           retention-days: 14
+
+  product_sync_generated:
+    name: Sync generated frontend assets for qualification branch
+    needs: [frontend]
+    if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-') && needs.frontend.result == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - name: Checkout exact candidate commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: true
+
+      - name: Download and verify generated frontend artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name "product-generated-frontend-$GITHUB_SHA" --dir "$RUNNER_TEMP/generated"
+          cd "$RUNNER_TEMP/generated"
+          sha256sum -c SHA256SUMS
+          test "$(cat source-commit.txt)" = "$GITHUB_SHA"
+
+      - name: Apply only generated frontend files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply --check "$RUNNER_TEMP/generated/generated.patch"
+          git apply "$RUNNER_TEMP/generated/generated.patch"
+          git diff --check
+          unexpected="$(git diff --name-only | grep -Ev '^(fe-app-tachyon/locales/|fe-app-tachyon/src/contracts/generated/|luci-app-tachyon/po/|luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/)' || true)"
+          if [[ -n "$unexpected" ]]; then
+            printf 'Unexpected generated paths:\\n%s\\n' "$unexpected" >&2
+            exit 1
+          fi
+          git add -- fe-app-tachyon/locales fe-app-tachyon/src/contracts/generated luci-app-tachyon/po luci-app-tachyon/htdocs/luci-static/resources/view/tachyon
+          if git diff --cached --quiet; then
+            echo "Generated assets already match; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "build(frontend): sync generated assets for qualification"
+          branch="${GITHUB_REF#refs/heads/}"
+          git push origin "HEAD:refs/heads/$branch"
+          gh workflow run ci.yml --ref "$branch"

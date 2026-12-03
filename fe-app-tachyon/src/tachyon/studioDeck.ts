@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { parseValueList } from '../helpers/parseValueList';
+import { writeLocalStorageIfChanged } from '../helpers/storage';
 import { formatSubscriptionBytes } from '../helpers/prettyBytes';
 import { getProxyUrlTransport } from '../helpers/getProxyUrlTransport';
 import { formatOutboundType } from '../helpers/formatOutboundType';
@@ -10,6 +11,9 @@ import { tr } from './helpers/i18n';
 import { getRouterUiPrefs, setRouterUiPrefs } from './helpers/uiPrefs';
 import { ensureOutboundDisplayFlag } from './helpers/country';
 import { renderFlagEmojis } from './tabs/dashboard/partials/renderFlagEmojis';
+import { TachyonShellMethods } from './methods';
+import { qrSvgDataUri } from '../helpers/qr';
+import { showToast } from '../helpers/showToast';
 import {
   openServerInfoModalForSection,
   openServerSubscriptionModal,
@@ -276,13 +280,7 @@ function getStudioViewMode(type: StudioEntityType): StudioViewMode {
 }
 
 function setStudioViewMode(type: StudioEntityType, mode: StudioViewMode): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(`tachyon_studio_view_${type}_v1`, mode);
-    }
-  } catch {
-    // ignore
-  }
+  writeLocalStorageIfChanged(`tachyon_studio_view_${type}_v1`, mode);
   setRouterUiPrefs({ studio_views: { [type]: mode } });
 }
 
@@ -323,9 +321,23 @@ function sanitizeStaleUciDeletes(targetSectionId?: string): void {
   }
 }
 
-let pendingUciSaveChain: Promise<unknown> = Promise.resolve(null);
+const STUDIO_APPLY_DEBOUNCE_MS = 350;
 
-function notifyUciChanged(): Promise<unknown> {
+export interface StudioUciSyncController {
+  notifyChanged: () => Promise<unknown>;
+  whenSaved: () => Promise<unknown>;
+  flushForTests: () => Promise<unknown>;
+  resetForTests: () => void;
+}
+
+export function createStudioUciSync(
+  debounceMs = STUDIO_APPLY_DEBOUNCE_MS,
+): StudioUciSyncController {
+  let pendingUciSaveChain: Promise<unknown> = Promise.resolve(null);
+  let pendingApplyChain: Promise<unknown> = Promise.resolve(null);
+  let applyTimer: ReturnType<typeof setTimeout> | null = null;
+  let applyEpoch = 0;
+
   const showSaveError = (err: unknown) => {
     const detail =
       err instanceof Error ? err.message : typeof err === 'string' ? err : '';
@@ -346,33 +358,121 @@ function notifyUciChanged(): Promise<unknown> {
       );
     }
   };
-  const runSave = () => {
-    try {
-      sanitizeStaleUciDeletes();
-      if (typeof uci !== 'undefined' && typeof uci.save === 'function') {
-        return Promise.resolve(uci.save())
+
+  const applySavedChanges = async () => {
+    const uiChanges = typeof ui !== 'undefined' ? (ui as any).changes : null;
+    if (uiChanges && typeof uiChanges.apply === 'function') {
+      await Promise.resolve(uiChanges.apply(true));
+      return;
+    }
+    if (typeof fetch !== 'function') return;
+    const res = await fetch('/cgi-bin/luci/admin/uci/apply_unchecked', {
+      method: 'POST',
+    });
+    const rawBody =
+      typeof res.text === 'function' ? await res.text().catch(() => '') : '';
+    let payload: any = null;
+    if (rawBody) {
+      try {
+        payload = JSON.parse(rawBody);
+      } catch {
+        payload = null;
+      }
+    }
+    if (!res.ok || (payload && payload.success === false)) {
+      const detail =
+        payload?.error ||
+        payload?.message ||
+        (rawBody ? String(rawBody).trim() : '') ||
+        `HTTP ${res.status ?? 'error'}`;
+      throw new Error(String(detail));
+    }
+    if (uiChanges && typeof uiChanges.init === 'function') {
+      await Promise.resolve(uiChanges.init()).catch(() => null);
+    }
+  };
+
+  const scheduleApply = (epoch: number) => {
+    if (epoch !== applyEpoch) return;
+    if (applyTimer !== null) {
+      clearTimeout(applyTimer);
+    }
+    applyTimer = setTimeout(() => {
+      applyTimer = null;
+      if (epoch !== applyEpoch) return;
+      const runApply = () =>
+        pendingUciSaveChain
           .then(() => {
-            if (
-              typeof ui !== 'undefined' &&
-              (ui as any).changes &&
-              typeof (ui as any).changes.init === 'function'
-            ) {
-              return (ui as any).changes.init();
-            }
-            return null;
+            if (epoch !== applyEpoch) return null;
+            return applySavedChanges();
           })
           .catch((err) => {
             showSaveError(err);
             return null;
           });
-      }
-    } catch (err) {
-      showSaveError(err);
-    }
-    return Promise.resolve(null);
+      pendingApplyChain = pendingApplyChain.then(runApply, runApply);
+    }, debounceMs);
   };
-  pendingUciSaveChain = pendingUciSaveChain.then(runSave, runSave);
-  return pendingUciSaveChain;
+
+  const notifyChanged = (): Promise<unknown> => {
+    const epoch = ++applyEpoch;
+    if (applyTimer !== null) {
+      clearTimeout(applyTimer);
+      applyTimer = null;
+    }
+    const runSave = () => {
+      try {
+        sanitizeStaleUciDeletes();
+        if (typeof uci !== 'undefined' && typeof uci.save === 'function') {
+          return Promise.resolve(uci.save())
+            .then(() => {
+              if (
+                typeof ui !== 'undefined' &&
+                (ui as any).changes &&
+                typeof (ui as any).changes.init === 'function'
+              ) {
+                return (ui as any).changes.init();
+              }
+              return null;
+            })
+            .then((res) => {
+              scheduleApply(epoch);
+              return res;
+            })
+            .catch((err) => {
+              showSaveError(err);
+              return null;
+            });
+        }
+      } catch (err) {
+        showSaveError(err);
+      }
+      return Promise.resolve(null);
+    };
+    pendingUciSaveChain = pendingUciSaveChain.then(runSave, runSave);
+    return pendingUciSaveChain;
+  };
+
+  return {
+    notifyChanged,
+    whenSaved: () => pendingUciSaveChain,
+    flushForTests: () => pendingApplyChain,
+    resetForTests: () => {
+      applyEpoch += 1;
+      if (applyTimer !== null) {
+        clearTimeout(applyTimer);
+        applyTimer = null;
+      }
+      pendingUciSaveChain = Promise.resolve(null);
+      pendingApplyChain = Promise.resolve(null);
+    },
+  };
+}
+
+const defaultStudioUciSync = createStudioUciSync();
+
+function notifyUciChanged(): Promise<unknown> {
+  return defaultStudioUciSync.notifyChanged();
 }
 
 function sanitizeUciId(raw: string, fallbackPrefix: string): string {
@@ -500,8 +600,11 @@ function resolveSectionTelemetry(sid: string): {
       if (!serviceTags.includes(tag)) serviceTags.push(tag);
     });
     const doms = [
+      ...asArray(cObj.user_domains),
       ...asArray(cObj.domain),
       ...asArray(cObj.domain_suffix),
+      ...asArray(cObj.domain_keyword),
+      ...asArray(cObj.user_subnets),
       ...asArray(cObj.ip_cidr),
     ];
     return {
@@ -895,6 +998,16 @@ function getQuickCreateTemplates(
           'Dedicated UDP gaming ports route via native desync (GT1-GT4) automatically placed at priority #1',
         ),
         defaults: { enabled: '1', action: 'connection' },
+      },
+      {
+        id: 'discord_desync',
+        icon: () => renderGamepad2Icon(20),
+        title: 'Discord Desync (TCP + UDP)',
+        desc: tr(
+          'TCP (multi_disorder) для discord с Anycast IP-переопределениями медиа-доменов и приоритетный UDP (gt3) для голоса и стримов',
+          'TCP (multi_disorder) for discord with Anycast IP overrides for media domains and higher-priority UDP (gt3) for voice and streams',
+        ),
+        defaults: { enabled: '1', action: 'desync' },
       },
       {
         id: 'bypass',
@@ -1765,7 +1878,7 @@ function openStudioCreateModal(
       schedule: 'sched',
     };
 
-    pendingUciSaveChain.finally(() => {
+    defaultStudioUciSync.whenSaved().finally(() => {
       let uciId = /^[A-Za-z0-9_]+$/.test(rawName)
         ? rawName
         : sanitizeUciId(rawName, prefixMap[type] || 'item');
@@ -1849,6 +1962,68 @@ function openStudioCreateModal(
           ) {
             try {
               (uci as any).move(UCI_PACKAGE, uciId, firstExistingSection);
+            } catch {
+              // ignore move failure
+            }
+          }
+        } else if (
+          type === 'section' &&
+          selectedTemplate.id === 'discord_desync'
+        ) {
+          uci.set(UCI_PACKAGE, uciId, 'desync_preset', 'multi_disorder');
+          uci.set(UCI_PACKAGE, uciId, 'community_lists', ['discord']);
+          uci.set(UCI_PACKAGE, uciId, 'anycast_ip_overrides', [
+            'media.discordapp.net=162.159.135.232',
+            'images-ext-1.discordapp.net=162.159.136.232',
+            'images-ext-2.discordapp.net=162.159.137.232',
+            'cdn.discordapp.com=162.159.135.233',
+            'discordapp.com=162.159.134.233',
+          ]);
+
+          let udpSecId = `${uciId}_udp`;
+          let udpSecIdx = 1;
+          while (uci.get(UCI_PACKAGE, udpSecId)) {
+            udpSecIdx += 1;
+            udpSecId = `${uciId}_udp_${udpSecIdx}`;
+          }
+          if (typeof dataStore.add === 'function') {
+            dataStore.add(
+              UCI_PACKAGE,
+              sectionRef.sectiontype || type,
+              udpSecId,
+            );
+          } else {
+            uci.add(UCI_PACKAGE, sectionRef.sectiontype || type, udpSecId);
+          }
+          sanitizeStaleUciDeletes(udpSecId);
+          uci.set(UCI_PACKAGE, udpSecId, 'enabled', '1');
+          uci.set(UCI_PACKAGE, udpSecId, 'action', 'desync');
+          uci.set(UCI_PACKAGE, udpSecId, 'label', `${rawName} (UDP)`);
+          uci.set(UCI_PACKAGE, udpSecId, 'desync_preset', 'gt3');
+
+          let condId = `cond_${udpSecId}`;
+          let condIdx = 1;
+          while (uci.get(UCI_PACKAGE, condId)) {
+            condIdx += 1;
+            condId = `cond_${udpSecId}_${condIdx}`;
+          }
+          uci.add(UCI_PACKAGE, 'condition', condId);
+          sanitizeStaleUciDeletes(condId);
+          uci.set(UCI_PACKAGE, condId, 'enabled', '1');
+          uci.set(
+            UCI_PACKAGE,
+            condId,
+            'name',
+            `${rawName} (UDP 19294-19344, 50000-50100)`,
+          );
+          uci.set(UCI_PACKAGE, condId, 'condition_type', 'atomic');
+          uci.set(UCI_PACKAGE, condId, 'l4_proto', 'udp');
+          uci.set(UCI_PACKAGE, condId, 'ports', ['19294-19344', '50000-50100']);
+          uci.set(UCI_PACKAGE, udpSecId, 'condition_refs', [condId]);
+
+          if (typeof (uci as any).move === 'function') {
+            try {
+              (uci as any).move(UCI_PACKAGE, udpSecId, uciId);
             } catch {
               // ignore move failure
             }
@@ -3236,6 +3411,242 @@ export function mountTachyonStudioDeck(options: StudioDeckMountOptions): void {
         ),
       );
     }
+    if (type === 'section') {
+      const acId = 'sec_anticheat_bypass';
+      const acExisting = uci.get(UCI_PACKAGE, acId);
+      const acEnabled = acExisting && String(acExisting.enabled ?? '1') !== '0';
+      extraButtons.push(
+        E(
+          'button',
+          {
+            type: 'button',
+            class: 'tachyon-studio-btn tachyon-studio-btn--ghost',
+            click: () => {
+              if (!uci.get(UCI_PACKAGE, acId)) {
+                uci.add(UCI_PACKAGE, sectionRef.sectiontype || 'section', acId);
+              }
+              sanitizeStaleUciDeletes(acId);
+              if (acEnabled) {
+                uci.set(UCI_PACKAGE, acId, 'enabled', '0');
+                showToast(
+                  tr(
+                    'Исключение игровых античитов отключено',
+                    'Gaming anti-cheat bypass disabled',
+                  ),
+                );
+              } else {
+                uci.set(UCI_PACKAGE, acId, 'enabled', '1');
+                uci.set(
+                  UCI_PACKAGE,
+                  acId,
+                  'label',
+                  tr('Исключить игровые античиты', 'Bypass Gaming Anti-Cheat'),
+                );
+                uci.set(UCI_PACKAGE, acId, 'action', 'bypass');
+                uci.set(UCI_PACKAGE, acId, 'community_lists', [
+                  'gaming_mods_stats',
+                  'faceit',
+                  'epicgames',
+                  'riot',
+                  'cs2_dota2',
+                ]);
+                showToast(
+                  tr(
+                    'Добавлено правило Direct для игровых античитов',
+                    'Gaming anti-cheat direct bypass enabled',
+                  ),
+                );
+              }
+              void notifyUciChanged();
+              renderDeck();
+            },
+          },
+          [
+            renderGamepad2Icon(14),
+            E(
+              'span',
+              {},
+              acEnabled
+                ? tr('Античиты: Direct вкл.', 'Anti-Cheat: Direct On')
+                : tr('Исключить игровые античиты', 'Bypass Gaming Anti-Cheat'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (type === 'section' || type === 'outbound_source') {
+      extraButtons.push(
+        E(
+          'button',
+          {
+            type: 'button',
+            class: 'tachyon-studio-btn tachyon-studio-btn--ghost',
+            click: async () => {
+              const statusEl = E(
+                'div',
+                { style: 'font-size: 12px; opacity: 0.75;' },
+                tr(
+                  'Формирование билета переноса...',
+                  'Generating transfer ticket...',
+                ),
+              );
+              const qrWrap = E('div', {
+                style:
+                  'display: flex; justify-content: center; padding: 8px 0;',
+              });
+              const exportTextarea = E('textarea', {
+                readOnly: true,
+                rows: 4,
+                style:
+                  'width: 100%; font-family: monospace; font-size: 11px; padding: 8px; border-radius: 6px; border: 1px solid var(--border-color-medium, rgba(128,128,128,0.25)); box-sizing: border-box;',
+              }) as HTMLTextAreaElement;
+              const importTextarea = E('textarea', {
+                rows: 3,
+                placeholder: 'tachyon://ticket/...',
+                style:
+                  'width: 100%; font-family: monospace; font-size: 11px; padding: 8px; border-radius: 6px; border: 1px solid var(--border-color-medium, rgba(128,128,128,0.25)); box-sizing: border-box;',
+              }) as HTMLTextAreaElement;
+
+              ui.showModal(
+                tr(
+                  'Билет переноса (QR / tachyon://)',
+                  'Transfer Ticket (QR / tachyon://)',
+                ),
+                [
+                  E('div', { class: 'tachyon-studio-create' }, [
+                    statusEl,
+                    qrWrap,
+                    E('div', { class: 'tachyon-studio-create__field' }, [
+                      E(
+                        'label',
+                        { class: 'tachyon-studio-create__label' },
+                        tr(
+                          'Экспорт конфигурации (URI)',
+                          'Export Configuration URI',
+                        ),
+                      ),
+                      exportTextarea,
+                    ]),
+                    E(
+                      'div',
+                      { style: 'display: flex; gap: 8px; flex-wrap: wrap;' },
+                      [
+                        E(
+                          'button',
+                          {
+                            type: 'button',
+                            class: 'btn cbi-button cbi-button-action',
+                            click: () => {
+                              if (exportTextarea.value) {
+                                void navigator.clipboard?.writeText(
+                                  exportTextarea.value,
+                                );
+                                showToast(
+                                  tr('Билет скопирован', 'Ticket copied'),
+                                );
+                              }
+                            },
+                          },
+                          tr('Копировать URI', 'Copy URI'),
+                        ),
+                      ],
+                    ),
+                    E('div', { class: 'tachyon-studio-create__field' }, [
+                      E(
+                        'label',
+                        { class: 'tachyon-studio-create__label' },
+                        tr('Импорт билета переноса', 'Import Transfer Ticket'),
+                      ),
+                      importTextarea,
+                    ]),
+                    E('div', { class: 'tachyon-studio-create__footer' }, [
+                      E(
+                        'button',
+                        {
+                          type: 'button',
+                          class: 'btn cbi-button cbi-button-positive',
+                          click: async () => {
+                            const val = importTextarea.value.trim();
+                            if (!val) return;
+                            const imp =
+                              await TachyonShellMethods.importTransferTicket(
+                                val,
+                              );
+                            if (imp.success) {
+                              showToast(
+                                tr(
+                                  'Билет импортирован, перезагрузите страницу',
+                                  'Transfer ticket imported',
+                                ),
+                              );
+                              ui.hideModal();
+                              window.location.reload();
+                            } else {
+                              showToast(
+                                imp.error ||
+                                  tr('Ошибка импорта билета', 'Import failed'),
+                                'error',
+                              );
+                            }
+                          },
+                        },
+                        tr('Импортировать', 'Import'),
+                      ),
+                      E(
+                        'button',
+                        {
+                          type: 'button',
+                          class: 'btn cbi-button',
+                          click: () => ui.hideModal(),
+                        },
+                        tr('Закрыть', 'Close'),
+                      ),
+                    ]),
+                  ]),
+                ],
+              );
+
+              const res = await TachyonShellMethods.exportTransferTicket();
+              if (!res.success || !res.data?.ticket) {
+                statusEl.textContent =
+                  res.error ||
+                  tr('Не удалось экспортировать билет', 'Export failed');
+                return;
+              }
+              const ticket = String(res.data.ticket);
+              exportTextarea.value = ticket;
+              const counts = (res.data.counts as Record<string, unknown>) || {};
+              statusEl.textContent = tr(
+                `Подписок: ${Number(counts.subscriptions || 0)}, узлов: ${Number(counts.nodes || 0)}, списков: ${Number(counts.trs_lists || 0)}`,
+                `Subscriptions: ${Number(counts.subscriptions || 0)}, nodes: ${Number(counts.nodes || 0)}, lists: ${Number(counts.trs_lists || 0)}`,
+              );
+              try {
+                const svgUri = qrSvgDataUri(ticket);
+                qrWrap.replaceChildren(
+                  E('img', {
+                    src: svgUri,
+                    alt: 'QR',
+                    width: 220,
+                    height: 220,
+                    style:
+                      'background: #ffffff; padding: 8px; border-radius: 8px;',
+                  }),
+                );
+              } catch {
+                qrWrap.textContent = tr(
+                  'Билет слишком большой для QR — используйте текстовый URI ниже.',
+                  'Ticket too large for QR — copy URI below.',
+                );
+              }
+            },
+          },
+          [
+            renderQrCodeIcon(14),
+            E('span', {}, tr('Билет переноса (QR / URI)', 'Transfer Ticket')),
+          ],
+        ),
+      );
+    }
 
     const viewSwitchEl = E('div', { class: 'tachyon-studio-view-switch' }, [
       E(
@@ -3688,7 +4099,7 @@ export function mountTachyonStudioDeck(options: StudioDeckMountOptions): void {
         ev.stopPropagation();
       }
       if (typeof sectionRef.renderMoreOptionsModal === 'function') {
-        pendingUciSaveChain.finally(() => {
+        defaultStudioUciSync.whenSaved().finally(() => {
           sanitizeStaleUciDeletes(sid);
           sectionRef.renderMoreOptionsModal(sid);
         });
@@ -4146,16 +4557,14 @@ export function mountTachyonStudioDeck(options: StudioDeckMountOptions): void {
           id: s['.name'],
           name: s.label || s.name || s['.name'],
         }));
+      // #576: show only explicit membership — an empty group pool ("all
+      // sources" in config gen) must not look like an assigned group here.
       const usedInGroups = !isDpiSource
         ? (uci.sections(UCI_PACKAGE, 'outbound_group') || [])
-            .filter((g: any) => {
-              const grefs = asArray(g.source_refs);
-              return grefs.length === 0 || grefs.includes(sid);
-            })
+            .filter((g: any) => asArray(g.source_refs).includes(sid))
             .map((g: any) => ({
               id: g['.name'],
               name: g.name || g.label || g['.name'],
-              explicit: asArray(g.source_refs).includes(sid),
             }))
         : [];
 
@@ -4614,9 +5023,7 @@ export function mountTachyonStudioDeck(options: StudioDeckMountOptions): void {
           'span',
           {
             class: 'tachyon-studio-chip tachyon-studio-chip--balancer',
-            title: g.explicit
-              ? `${tr('В группе серверов', 'In Outbound Group')}: ${g.name}`
-              : `${tr('Доступен в группе (все источники)', 'Included in Group (all sources)')}: ${g.name}`,
+            title: `${tr('В группе серверов', 'In Outbound Group')}: ${g.name}`,
           },
           [renderTagIcon(11), E('span', {}, g.name)],
         ),
@@ -5365,11 +5772,12 @@ export function mountTachyonStudioDeck(options: StudioDeckMountOptions): void {
 
       const comm = asArray(raw.community_lists);
       const doms = [
+        ...asArray(raw.user_domains),
         ...asArray(raw.domain),
         ...asArray(raw.domain_suffix),
         ...asArray(raw.domain_keyword),
       ];
-      const ips = asArray(raw.ip_cidr);
+      const ips = [...asArray(raw.user_subnets), ...asArray(raw.ip_cidr)];
       const geos = asArray(raw.geoip_country);
       const ports = asArray(raw.ports);
       const inbounds = asArray(raw.source_inbounds);
@@ -5446,6 +5854,15 @@ export function mountTachyonStudioDeck(options: StudioDeckMountOptions): void {
           ),
         );
       });
+      if (ips.length > 3) {
+        ruleChips.push(
+          E(
+            'span',
+            { class: 'tachyon-studio-chip tachyon-studio-chip--muted' },
+            `+${ips.length - 3} ${tr('подсетей', 'subnets')}`,
+          ),
+        );
+      }
       geos.forEach((g) => {
         ruleChips.push(
           E(
@@ -5520,7 +5937,7 @@ export function mountTachyonStudioDeck(options: StudioDeckMountOptions): void {
                           class:
                             'tachyon-studio-badge tachyon-studio-badge--block',
                         },
-                        'NOT (ИНВЕРСИЯ)',
+                        tr('NOT (ИНВЕРСИЯ)', 'NOT (INVERTED)'),
                       )
                     : E('span'),
                   condIssueParts.length > 0

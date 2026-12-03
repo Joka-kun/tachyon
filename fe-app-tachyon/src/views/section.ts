@@ -1916,15 +1916,15 @@ function loadOutboundNameChoices(section_id) {
         }
 
         const isDuplicateName = (nameCounts.get(name) || 0) > 1;
-        let choiceValue = name;
+        let choiceValue = isDuplicateName && tag ? tag : name;
         let choiceLabel = srcBadge ? `[${srcBadge}] ${name}` : name;
 
         if (typeLabel) {
           choiceLabel = `${choiceLabel} [${typeLabel}]`;
-          if (isDuplicateName) {
+          if (isDuplicateName && !tag) {
             choiceValue = choiceLabel;
           }
-        } else if (isDuplicateName && srcBadge) {
+        } else if (isDuplicateName && !tag && srcBadge) {
           choiceValue = choiceLabel;
         }
 
@@ -1932,7 +1932,9 @@ function loadOutboundNameChoices(section_id) {
           const count = seenLabels.get(choiceLabel) + 1;
           seenLabels.set(choiceLabel, count);
           choiceLabel = `${choiceLabel} (#${count})`;
-          choiceValue = choiceLabel;
+          if (!tag) {
+            choiceValue = choiceLabel;
+          }
         } else {
           seenLabels.set(choiceLabel, 1);
         }
@@ -2852,6 +2854,21 @@ function configureLiveDynamicListChoices(option, getChoices, options = {}) {
       refreshChoices();
     };
     if (
+      options?.orderedPriorityTiers &&
+      typeof main !== 'undefined' &&
+      main &&
+      typeof main.attachPriorityTiersEditor === 'function'
+    ) {
+      msHandle = main.attachPriorityTiersEditor(widget, node, {
+        choices,
+        allowCustom: Boolean(options?.allowCustom || this.custom),
+        placeholder: this.placeholder,
+        disabled: this.readonly != null ? this.readonly : this.map.readonly,
+        option: this,
+        sectionId: section_id,
+        onBeforeOpen: refreshBeforeOpening,
+      });
+    } else if (
       typeof main !== 'undefined' &&
       main &&
       typeof main.attachSearchableCheckboxMultiSelect === 'function'
@@ -3261,11 +3278,11 @@ function currentSectionPriorityTierChoices(section_id, selectedValues = []) {
   }
   const seen = new Set();
   const result = [];
-  const pushChoice = (value, label) => {
+  const pushChoice = (value, label, extra = {}) => {
     const v = `${value || ''}`.trim();
     if (!v || seen.has(v)) return;
     seen.add(v);
-    result.push({ value: v, label: `${label || v}`.trim() });
+    result.push({ value: v, label: `${label || v}`.trim(), ...extra });
   };
 
   const dpiTypes = new Set(['desync']);
@@ -3277,7 +3294,11 @@ function currentSectionPriorityTierChoices(section_id, selectedValues = []) {
   const appendGroup = (g) => {
     const gid = g && g['.name'];
     if (!gid || g.enabled === '0') return;
-    pushChoice(gid, `${_('Group')}: ${g.name || g.label || gid}`);
+    const tierName = `${g.name || g.label || gid}`.trim();
+    pushChoice(gid, `${_('Group')}: ${tierName}`, {
+      tierKind: 'group',
+      tierName,
+    });
   };
   allGroups.forEach((g) => {
     if (g && secGroupRefs.has(g['.name'])) appendGroup(g);
@@ -3293,7 +3314,11 @@ function currentSectionPriorityTierChoices(section_id, selectedValues = []) {
     if (!bid || b.enabled === '0') return;
     const btype = String(b.balancer_type || 'urltest').toLowerCase();
     if (btype === 'priority') return;
-    pushChoice(bid, `${_('Balancer')}: ${b.name || b.label || bid} [URLTEST]`);
+    const tierName = `${b.name || b.label || bid}`.trim();
+    pushChoice(bid, `${_('Balancer')}: ${tierName} [URLTEST]`, {
+      tierKind: 'balancer',
+      tierName: `${tierName} [URLTEST]`,
+    });
   };
   allBalancers.forEach((b) => {
     if (b && secBalancerRefs.has(b['.name'])) appendUrlTestBalancer(b);
@@ -3311,7 +3336,11 @@ function currentSectionPriorityTierChoices(section_id, selectedValues = []) {
     if (dpiTypes.has(stypeLower)) return;
     const stype = stypeLower.toUpperCase();
     const pfx = src.node_prefix ? ` [${src.node_prefix}]` : ` [${stype}]`;
-    pushChoice(sid, `${_('Source')}: ${src.name || src.label || sid}${pfx}`);
+    const tierName = `${src.name || src.label || sid}`.trim();
+    pushChoice(sid, `${_('Source')}: ${tierName}${pfx}`, {
+      tierKind: 'source',
+      tierName: `${tierName}${pfx}`,
+    });
   };
   allSources.forEach((src) => {
     if (src && secSourceRefs.has(src['.name'])) appendSource(src);
@@ -3320,18 +3349,32 @@ function currentSectionPriorityTierChoices(section_id, selectedValues = []) {
 
   currentOutboundNameChoices(section_id, []).forEach((s) => {
     if (!s || !s.value) return;
-    pushChoice(`srv:${s.value}`, `${_('Server')}: ${s.label || s.value}`);
+    const tierName = `${s.label || s.value}`.trim();
+    pushChoice(`srv:${s.value}`, `${_('Server')}: ${tierName}`, {
+      tierKind: 'server',
+      tierName,
+    });
   });
 
-  pushChoice('direct', _('Direct Connection (Fallback)'));
+  pushChoice('direct', _('Direct Connection (Fallback)'), {
+    tierKind: 'direct',
+    tierName: _('Direct Connection (Fallback)'),
+  });
 
   normalizeDynamicListItems(selectedValues).forEach((rawVal) => {
     const val = `${rawVal || ''}`.trim();
     if (!val || seen.has(val)) return;
     if (val === 'direct') {
-      pushChoice('direct', _('Direct Connection (Fallback)'));
+      pushChoice('direct', _('Direct Connection (Fallback)'), {
+        tierKind: 'direct',
+        tierName: _('Direct Connection (Fallback)'),
+      });
     } else if (val.startsWith('srv:')) {
-      pushChoice(val, `${_('Server')}: ${val.slice(4)}`);
+      const rawName = val.slice(4);
+      pushChoice(val, `${_('Server')}: ${rawName}`, {
+        tierKind: 'server',
+        tierName: rawName,
+      });
     } else {
       const secType = uci.get(UCI_PACKAGE, val, '.type');
       const name =
@@ -3339,13 +3382,22 @@ function currentSectionPriorityTierChoices(section_id, selectedValues = []) {
         uci.get(UCI_PACKAGE, val, 'label') ||
         val;
       if (secType === 'outbound_group') {
-        pushChoice(val, `${_('Group')}: ${name}`);
+        pushChoice(val, `${_('Group')}: ${name}`, {
+          tierKind: 'group',
+          tierName: name,
+        });
       } else if (secType === 'balancer') {
-        pushChoice(val, `${_('Balancer')}: ${name} [URLTEST]`);
+        pushChoice(val, `${_('Balancer')}: ${name} [URLTEST]`, {
+          tierKind: 'balancer',
+          tierName: `${name} [URLTEST]`,
+        });
       } else if (secType === 'outbound_source') {
-        pushChoice(val, `${_('Source')}: ${name}`);
+        pushChoice(val, `${_('Source')}: ${name}`, {
+          tierKind: 'source',
+          tierName: name,
+        });
       } else {
-        pushChoice(val, name);
+        pushChoice(val, name, { tierKind: 'other', tierName: name });
       }
     }
   });
@@ -3574,20 +3626,26 @@ function isConnectionNetworkInterfaceAllowed(deviceName, _device) {
   return true;
 }
 
-function renderNetworkInterfaceChoice(device) {
-  const name = device.getName();
-  const type = device.getType();
-
-  return E([
-    E('img', {
-      title: device.getI18n(),
-      src: L.resource(
-        'icons/%s%s.svg'.format(type, device.isUp() ? '' : '_disabled'),
-      ),
-    }),
-    E('span', { class: 'hide-open' }, [name]),
-    E('span', { class: 'hide-close' }, [device.getI18n()]),
-  ]);
+function formatNetworkInterfaceChoiceLabel(device) {
+  const name = String(
+    (device && typeof device.getName === 'function' ? device.getName() : '') ||
+      '',
+  ).trim();
+  const i18n = String(
+    (device && typeof device.getI18n === 'function' ? device.getI18n() : '') ||
+      '',
+  ).trim();
+  const downSuffix =
+    device && typeof device.isUp === 'function' && !device.isUp()
+      ? ` (${_('down')})`
+      : '';
+  if (!name) return i18n ? `${i18n}${downSuffix}` : '';
+  if (i18n && i18n !== name) {
+    return i18n.includes(name)
+      ? `${i18n}${downSuffix}`
+      : `${name} (${i18n})${downSuffix}`;
+  }
+  return `${name}${downSuffix}`;
 }
 
 function renderNetworkInterfaceListItem(device, fallbackName) {
@@ -3622,7 +3680,7 @@ function refreshNetworkInterfaceOptionValues(option) {
       return;
     }
 
-    option.value(name, renderNetworkInterfaceChoice(device));
+    option.value(name, formatNetworkInterfaceChoiceLabel(device));
     option.interfaceChoiceMap[name] = true;
     option.interfaceDeviceMap[name] = device;
   });
@@ -3653,7 +3711,8 @@ function refreshNetworkInterfaceOptionValues(option) {
 
   try {
     (uci.sections(UCI_PACKAGE, 'outbound_source') || []).forEach((src) => {
-      const ifname = String((src && src.interface_name) || '').trim();
+      if (!src || src.enabled === '0') return;
+      const ifname = String(src.interface_name || '').trim();
       if (ifname && !option.interfaceChoiceMap[ifname]) {
         option.value(ifname, `${ifname} (${src.name || src.label || 'Pool'})`);
         option.interfaceChoiceMap[ifname] = true;
@@ -3688,20 +3747,68 @@ const InterfaceSettingsDynamicList = SettingsDynamicList.extend({
           refreshNetworkInterfaceOptionValues(this);
         } catch (_e) {}
 
-        return this.super('load', section_id);
+        const loaded = this.super('load', section_id);
+        if (!this.childType) {
+          return loaded;
+        }
+        const ownerId = this.childOwner(section_id);
+        const mapValues = (raw) => {
+          const seen = new Set();
+          return L.toArray(raw)
+            .map((itemId) =>
+              childItemInputValue(
+                ownerId,
+                `${itemId || ''}`,
+                'section_interface',
+                'name',
+                this.ownerOption,
+              ).trim(),
+            )
+            .filter((val) => {
+              if (!val || seen.has(val)) return false;
+              seen.add(val);
+              return true;
+            });
+        };
+        return loaded && typeof loaded.then === 'function'
+          ? loaded.then(mapValues)
+          : mapValues(loaded);
       }, this),
     );
   },
 
   renderWidget(section_id, option_index, cfgvalue) {
     refreshNetworkInterfaceOptionValues(this);
+    const normalizedCfgValue =
+      this.childType && cfgvalue != null
+        ? L.toArray(cfgvalue).map((itemId) =>
+            childItemInputValue(
+              this.childOwner(section_id),
+              `${itemId || ''}`,
+              this.childType,
+              this.childValueOption,
+              this.ownerOption,
+            ),
+          )
+        : cfgvalue;
     const node = SettingsDynamicList.prototype.renderWidget.call(
       this,
       section_id,
       option_index,
-      cfgvalue,
+      normalizedCfgValue,
     );
     let msHandle = null;
+    const syncLiveChoices = () => {
+      refreshNetworkInterfaceOptionValues(this);
+      if (msHandle && Array.isArray(this.keylist)) {
+        msHandle.refreshChoices(
+          this.keylist.map((val, idx) => ({
+            value: val,
+            label: (this.vallist && this.vallist[idx]) || val,
+          })),
+        );
+      }
+    };
     if (
       typeof main !== 'undefined' &&
       main &&
@@ -3733,6 +3840,18 @@ const InterfaceSettingsDynamicList = SettingsDynamicList.extend({
         option: this,
         sectionId: section_id,
         validateItem: (val) => this.validate(section_id, val),
+        onBeforeOpen: () => {
+          syncLiveChoices();
+          if (network && typeof network.getDevices === 'function') {
+            return Promise.resolve(network.getDevices())
+              .then((devices) => {
+                this.devices = Array.isArray(devices) ? devices : [];
+                syncLiveChoices();
+              })
+              .catch(() => {});
+          }
+          return undefined;
+        },
       });
     }
     if (
@@ -3743,15 +3862,7 @@ const InterfaceSettingsDynamicList = SettingsDynamicList.extend({
       Promise.resolve(network.getDevices())
         .then((devices) => {
           this.devices = devices || [];
-          refreshNetworkInterfaceOptionValues(this);
-          if (msHandle && Array.isArray(this.keylist)) {
-            msHandle.refreshChoices(
-              this.keylist.map((val, idx) => ({
-                value: val,
-                label: (this.vallist && this.vallist[idx]) || val,
-              })),
-            );
-          }
+          syncLiveChoices();
         })
         .catch(() => {});
     }
@@ -4923,8 +5034,8 @@ function addSubscriptionUrlItemOptions(itemSection, options = {}) {
   const isRu =
     _('Add prefix to nodes') !== 'Add prefix to nodes' ||
     (typeof document !== 'undefined' &&
-      document.documentElement &&
-      document.documentElement.lang === 'ru');
+      Boolean(document.documentElement) &&
+      (document.documentElement.lang || '').toLowerCase().startsWith('ru'));
   const tr = (en, ru) => (isRu ? ru : _(en));
 
   const prefixTextOption = itemSection.option(
@@ -5025,7 +5136,7 @@ function addSubscriptionUrlItemOptions(itemSection, options = {}) {
         style:
           'display:inline-flex;align-items:center;padding:3px 9px;border-radius:6px;font-size:11px;font-weight: 600;letter-spacing:0.03em;border:1px solid rgba(147,197,253,0.45);background:#1e3a8a;color:#93c5fd;box-shadow:0 1px 2px rgba(0,0,0,0.2);',
       },
-      'Префикс',
+      tr('Prefix', 'Префикс'),
     );
 
     const bgColorInput = E('input', {
@@ -6499,15 +6610,17 @@ function renderStackedJsonSettingsModal(title, map, onSave) {
 
 function showChildItemSettingsModal(section_id, itemValue, option, settings) {
   const value = `${itemValue || ''}`.trim();
+  const resolvedItemId =
+    findChildItemForInput(section_id, settings, value) || value;
   const existing = isExistingChildItem(
     section_id,
-    value,
+    resolvedItemId,
     settings.typeName,
     settings.ownerOption,
   );
   const inputValue = childItemInputValue(
     section_id,
-    value,
+    resolvedItemId,
     settings.typeName,
     settings.valueOption,
     settings.ownerOption,
@@ -6517,7 +6630,7 @@ function showChildItemSettingsModal(section_id, itemValue, option, settings) {
       ? settings.defaults(inputValue)
       : Object.assign({}, settings.defaults || {});
   const initialSettings = existing
-    ? readChildSettings(value, settings.keys, defaults)
+    ? readChildSettings(resolvedItemId, settings.keys, defaults)
     : Object.assign(
         {},
         pendingChildSettings(option, section_id, inputValue, defaults),
@@ -6531,7 +6644,7 @@ function showChildItemSettingsModal(section_id, itemValue, option, settings) {
   itemSection.addremove = false;
   settings.addOptions(itemSection, {
     parentSectionId: () => section_id,
-    ownerId: () => value || section_id,
+    ownerId: () => resolvedItemId || section_id,
   });
 
   return renderStackedJsonSettingsModal(
@@ -6545,10 +6658,15 @@ function showChildItemSettingsModal(section_id, itemValue, option, settings) {
           settings.keys,
         );
         if (hasChangedSettings(diff)) {
-          applyChildItemSettings(value, diff);
+          applyChildItemSettings(resolvedItemId, diff);
         }
         if (typeof settings.afterSave === 'function') {
-          settings.afterSave(value, inputValue, nextSettings, existing);
+          settings.afterSave(
+            resolvedItemId,
+            inputValue,
+            nextSettings,
+            existing,
+          );
         }
         return;
       }
@@ -6561,7 +6679,12 @@ function showChildItemSettingsModal(section_id, itemValue, option, settings) {
       }
       store[nextInputValue] = nextSettings;
       if (typeof settings.afterSave === 'function') {
-        settings.afterSave(value, nextInputValue, nextSettings, existing);
+        settings.afterSave(
+          resolvedItemId,
+          nextInputValue,
+          nextSettings,
+          existing,
+        );
       }
     },
   );
@@ -9366,10 +9489,16 @@ function analyzeDomainConditionText(value, allowDomainPrefix = false) {
         };
       }
 
-      const validation = validateRegex(null, body);
-      return validation === true
+      const validation =
+        typeof main.validateCoreRegex === 'function'
+          ? main.validateCoreRegex(body)
+          : {
+              valid: validateRegex(null, body) === true,
+              message: _('Invalid regular expression'),
+            };
+      return validation.valid
         ? { valid: true, message: _('Valid') }
-        : { valid: false, message: validation };
+        : { valid: false, message: validation.message };
     },
     _('At least one valid domain must be specified.'),
     {
@@ -9380,6 +9509,12 @@ function analyzeDomainConditionText(value, allowDomainPrefix = false) {
 
 function analyzeDomainSuffixText(value) {
   return analyzeDomainConditionText(value, false);
+}
+
+function normalizeDomainText(value) {
+  return typeof main.normalizeDomainRuleText === 'function'
+    ? main.normalizeDomainRuleText(value)
+    : value;
 }
 
 function analyzeExcludedDomainsText(value) {
@@ -9867,7 +10002,11 @@ function addTextConditionField(section, config) {
   };
 
   o.write = function (section_id, value) {
-    const normalized = value ? `${value}`.trim() : '';
+    const input = value ? `${value}`.trim() : '';
+    const normalized =
+      typeof config.textNormalize === 'function'
+        ? config.textNormalize(input)
+        : input;
 
     if (normalized.length) {
       if (
@@ -14163,6 +14302,40 @@ function createSectionContent(section) {
 
   o = section.taboption(
     'settings',
+    form.DummyValue,
+    '_clienthello_preview',
+    _('ClientHello Slice Preview'),
+    _(
+      'Live preview of how TLS ClientHello and SNI bytes are segmented by the current parameters.',
+    ),
+  );
+  o.modalonly = true;
+  o.depends({ action: 'desync' });
+  o.cfgvalue = function (section_id: string) {
+    const mode = String(
+      uci.get(UCI_PACKAGE, section_id, 'desync_mode') || 'fake_split',
+    );
+    const splitPos = String(
+      uci.get(UCI_PACKAGE, section_id, 'desync_split_pos') || 'midsld',
+    );
+    const seqovl = Number(
+      uci.get(UCI_PACKAGE, section_id, 'desync_seqovl') || 0,
+    );
+    const tlsrecFirst =
+      uci.get(UCI_PACKAGE, section_id, 'desync_tlsrec') === '1';
+    if (typeof main.renderClientHelloSliceVisualizer === 'function') {
+      return main.renderClientHelloSliceVisualizer({
+        mode,
+        splitPos,
+        seqovl,
+        tlsrecFirst,
+      });
+    }
+    return E('span', {}, `${mode} (${splitPos})`);
+  };
+
+  o = section.taboption(
+    'settings',
     form.Flag,
     'desync_syndata',
     _('TCP Fast Open SYN Data (syndata)'),
@@ -14343,6 +14516,185 @@ function createSectionContent(section) {
   o.rmempty = true;
   o.depends({ action: 'desync', desync_preset: 'custom' });
   attachSectionStrategyScannerButton(o, 'desync', 'desync_opts');
+
+  o = section.taboption(
+    'settings',
+    form.DummyValue,
+    'desync_domains_panel',
+    _tr(
+      'Применённые стратегии по доменам (Adaptive Desync)',
+      'Per-Domain Applied Strategies (Adaptive Desync)',
+    ),
+  );
+  o.modalonly = true;
+  o.depends('action', 'desync');
+  o.renderWidget = function () {
+    const wrapper = E('div', {
+      style:
+        'border: 1px solid var(--border-color, #30363d); border-radius: 6px; padding: 10px; font-size: 12px;',
+    });
+    const headerRow = E('div', {
+      style:
+        'display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;',
+    });
+    const profileBadge = E(
+      'span',
+      {
+        style:
+          'font-family: monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border-color, #444c56);',
+      },
+      _tr('Профиль канала: —', 'Channel profile: —'),
+    );
+    const searchInput = E('input', {
+      type: 'text',
+      class: 'cbi-input-text',
+      placeholder: _tr('Фильтр по домену...', 'Filter by domain...'),
+      style: 'min-width: 180px; flex: 1 1 180px;',
+    }) as HTMLInputElement;
+    const refreshBtn = E(
+      'button',
+      { type: 'button', class: 'btn cbi-button' },
+      _tr('Обновить', 'Refresh'),
+    );
+    const resetAllBtn = E(
+      'button',
+      { type: 'button', class: 'btn cbi-button-negative' },
+      _tr('Сбросить всё', 'Reset All'),
+    );
+    const bodyBox = E('div', { style: 'max-height: 240px; overflow-y: auto;' });
+
+    let loadedDomains: Array<{
+      host: string;
+      tier: number;
+      mode: string;
+      recipe_label: string;
+      verified_32k: boolean;
+      consecutive_fails: number;
+    }> = [];
+
+    const drawTable = () => {
+      const q = searchInput.value.trim().toLowerCase();
+      const filtered = q
+        ? loadedDomains.filter((d) =>
+            String(d.host || '')
+              .toLowerCase()
+              .includes(q),
+          )
+        : loadedDomains;
+      if (filtered.length === 0) {
+        bodyBox.replaceChildren(
+          E(
+            'div',
+            { style: 'opacity: 0.75; padding: 6px 0;' },
+            _tr(
+              'Нет активных привязок стратегий к доменам.',
+              'No learned per-domain strategies recorded yet.',
+            ),
+          ),
+        );
+        return;
+      }
+      bodyBox.replaceChildren(
+        E(
+          'table',
+          {
+            class: 'table',
+            style: 'width: 100%; font-variant-numeric: tabular-nums;',
+          },
+          [
+            E('tr', { class: 'tr table-titles' }, [
+              E('th', { class: 'th' }, _tr('Домен', 'Domain')),
+              E('th', { class: 'th' }, _tr('Уровень', 'Tier')),
+              E('th', { class: 'th' }, _tr('Стратегия', 'Strategy')),
+              E('th', { class: 'th' }, _tr('Статус', 'Status')),
+              E('th', { class: 'th' }, ''),
+            ]),
+            ...filtered.map((item) => {
+              const resetBtn = E(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn cbi-button-negative',
+                  click: () => {
+                    void (async () => {
+                      await fetch(
+                        `/api/diagnostics/desync/domains?host=${encodeURIComponent(item.host)}`,
+                        { method: 'DELETE', credentials: 'same-origin' },
+                      );
+                      await fetchDomains();
+                    })();
+                  },
+                },
+                _tr('Сбросить', 'Reset'),
+              );
+              const statusText = item.verified_32k
+                ? _tr('Подтверждено (32 КБ)', 'Verified (32 KB)')
+                : `${_tr('Отказы', 'Fails')}: ${item.consecutive_fails ?? 0}`;
+              return E('tr', { class: 'tr' }, [
+                E('td', { class: 'td' }, item.host),
+                E('td', { class: 'td' }, `L${item.tier}`),
+                E(
+                  'td',
+                  { class: 'td' },
+                  E('code', {}, item.recipe_label || item.mode || '—'),
+                ),
+                E('td', { class: 'td' }, statusText),
+                E('td', { class: 'td' }, resetBtn),
+              ]);
+            }),
+          ],
+        ),
+      );
+    };
+
+    const fetchDomains = async () => {
+      try {
+        const res = await fetch('/api/diagnostics/desync/domains', {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const data = (await res.json().catch(() => null)) as {
+          profile?: { transport_class?: string };
+          domains?: typeof loadedDomains;
+        } | null;
+        if (!data) return;
+        const tc = data.profile?.transport_class || 'unknown';
+        profileBadge.textContent = `${_tr('Профиль канала', 'Channel profile')}: ${tc}`;
+        loadedDomains = Array.isArray(data.domains) ? data.domains : [];
+        drawTable();
+      } catch {
+        bodyBox.replaceChildren(
+          E(
+            'div',
+            { style: 'opacity: 0.75; padding: 6px 0;' },
+            _tr('API ядра недоступно.', 'Core API unavailable.'),
+          ),
+        );
+      }
+    };
+
+    searchInput.addEventListener('input', drawTable);
+    refreshBtn.addEventListener('click', () => void fetchDomains());
+    resetAllBtn.addEventListener('click', () => {
+      void (async () => {
+        await fetch('/api/diagnostics/desync/domains', {
+          method: 'DELETE',
+          credentials: 'same-origin',
+        });
+        await fetchDomains();
+      })();
+    });
+
+    headerRow.appendChild(profileBadge);
+    headerRow.appendChild(searchInput);
+    headerRow.appendChild(refreshBtn);
+    headerRow.appendChild(resetAllBtn);
+    wrapper.appendChild(headerRow);
+    wrapper.appendChild(bodyBox);
+    void fetchDomains();
+    return wrapper;
+  };
 
   // ── ShadowTLS (tachyon-core) ──────────────────────────────────────────────
 
@@ -15841,7 +16193,11 @@ function createSectionContent(section) {
             tiersOpt,
             (_itemId, vals) =>
               currentSectionPriorityTierChoices(targetSectionId, vals),
-            { targetSectionId, skipPerRuleDnsRegistry: true },
+            {
+              targetSectionId,
+              skipPerRuleDnsRegistry: true,
+              orderedPriorityTiers: true,
+            },
           );
         } else {
           let fOpt = itemSection.option(
@@ -16086,36 +16442,8 @@ function createSectionContent(section) {
             );
             nextMap[balId] = nextSettings || {};
             writeItemSettingsMap(targetSectionId, 'balancer_settings', nextMap);
-            if (balType === 'priority') {
-              const savedLevels = normalizeDynamicListItems(
-                (nextSettings && nextSettings.outbound_group_levels) || [],
-              );
-              if (!savedLevels.length) {
-                const prioRefs = normalizeOptionValues(
-                  uci.get(UCI_PACKAGE, targetSectionId, 'balancer_refs'),
-                ).filter(
-                  (id) =>
-                    String(
-                      uci.get(UCI_PACKAGE, id, 'balancer_type') || 'urltest',
-                    ).toLowerCase() === 'priority',
-                );
-                if (prioRefs.length <= 1) {
-                  unsetIfPresent(targetSectionId, 'outbound_group_levels');
-                }
-                const usingSecs = (
-                  uci.sections(UCI_PACKAGE, 'section') || []
-                ).filter((s) =>
-                  normalizeOptionValues(s && s.balancer_refs).includes(balId),
-                );
-                if (
-                  usingSecs.length <= 1 &&
-                  (!usingSecs.length ||
-                    usingSecs[0]['.name'] === targetSectionId)
-                ) {
-                  unsetIfPresent(balId, 'outbound_group_levels');
-                }
-              }
-            }
+            // Do not erase shared section/balancer outbound_group_levels when clearing
+            // only a section-specific balancer_settings override.
             if (itemNode && typeof itemNode.querySelector === 'function') {
               const summaryNode = itemNode.querySelector(
                 '.tachyon-balancer-item-summary',
@@ -16273,7 +16601,9 @@ function createSectionContent(section) {
   };
   o.write = function () {};
   o.remove = function () {};
-  configureLiveDynamicListChoices(o, currentSectionPriorityTierChoices);
+  configureLiveDynamicListChoices(o, currentSectionPriorityTierChoices, {
+    orderedPriorityTiers: true,
+  });
 
   o = section.taboption(
     'settings',
@@ -17465,6 +17795,7 @@ function createSectionContent(section) {
       'The rule applies to the domain and all its subdomains. Use full:, keyword:, or regex: prefixes for exact match, keyword match, or regular expression.',
     ),
     textAnalyze: analyzeDomainSuffixText,
+    textNormalize: normalizeDomainText,
     loadText: loadCombinedDomainText,
     afterWrite: function (section_id) {
       [
@@ -17495,6 +17826,7 @@ function createSectionContent(section) {
       'Domains automatically detected by Smart Detect for this proxy section or added via Telegram bot. You can manually edit or remove them here.',
     ),
     textAnalyze: analyzeDomainSuffixText,
+    textNormalize: normalizeDomainText,
   });
   [
     'connection',
@@ -18024,6 +18356,7 @@ function createSectionContent(section) {
       'Domains excluded from this section even if matched by its domain lists or rules (useful e.g. with Block lists). Use full: for exact host, domain: or bare domain for suffix, keyword: for substring, regex: for regular expression.',
     ),
     textAnalyze: analyzeExcludedDomainsText,
+    textNormalize: normalizeDomainText,
   });
   dependsOnRoutingAction(excludedDomainsOption);
 
@@ -18289,6 +18622,35 @@ function createSectionContent(section) {
     syncLinkedConditionOption(section_id, 'server_domain_rules', null);
   };
 
+  const anycastIpOverridesOption = section.taboption(
+    'conditions',
+    form.DynamicList,
+    'anycast_ip_overrides',
+    _('Anycast IP Overrides (domain=IP)'),
+    _(
+      'Bind specific domains to target IP addresses (format: domain=IP or IP domain). Applied via local hosts DNS with route priority and selective capture, without excluding these domains from section routing.',
+    ),
+  );
+  anycastIpOverridesOption.modalonly = true;
+  anycastIpOverridesOption.rmempty = true;
+  anycastIpOverridesOption.optional = true;
+  anycastIpOverridesOption.custom = true;
+  anycastIpOverridesOption.placeholder = 'media.discordapp.net=162.159.135.232';
+  dependsOnRoutingAction(anycastIpOverridesOption);
+  anycastIpOverridesOption.load = function (section_id) {
+    return getConfigListValues(section_id, 'anycast_ip_overrides');
+  };
+  anycastIpOverridesOption.cfgvalue = function (section_id) {
+    return getConfigListValues(section_id, 'anycast_ip_overrides');
+  };
+  anycastIpOverridesOption.write = function (section_id, value) {
+    writeListOption(section_id, 'anycast_ip_overrides', value);
+  };
+  anycastIpOverridesOption.remove = function (section_id) {
+    unsetIfPresent(section_id, 'anycast_ip_overrides');
+    syncLinkedConditionOption(section_id, 'anycast_ip_overrides', null);
+  };
+
   addDashboardServerFilterOptions(section);
 
   globalRuleExclusivityTargets.forEach(({ option, kind }) =>
@@ -18311,12 +18673,16 @@ function loadSectionTableOptions(sectionRef) {
       }
 
       tasks.push(
-        Promise.resolve(option.load.call(option, sectionId)).then((value) => {
-          option.cfgvalue(
-            sectionId,
-            value !== undefined && value !== null ? value : option.default,
-          );
-        }),
+        Promise.resolve(option.load.call(option, sectionId))
+          .then((value) => {
+            option.cfgvalue(
+              sectionId,
+              value !== undefined && value !== null ? value : option.default,
+            );
+          })
+          // One failing field (an unavailable RPC, a missing file) must not
+          // reject map.render() and take the entire panel down with it.
+          .catch(() => null),
       );
     }
   }
@@ -19283,6 +19649,12 @@ async function performTraceRules(query, rulesetSnapshots) {
   if (type === 'ip' && query.indexOf('/') !== -1) {
     queryForMatching = query.split('/')[0];
   } else if (type === 'domain') {
+    if (
+      typeof main !== 'undefined' &&
+      typeof main.toAsciiDomain === 'function'
+    ) {
+      queryForMatching = main.toAsciiDomain(queryForMatching);
+    }
     queryForMatching = queryForMatching.toLowerCase();
   }
 
@@ -20558,6 +20930,8 @@ function cascadeDeleteSection(section_id) {
       'download_lists_via_proxy_section',
       'download_components_via_proxy_section',
       'warp_proxy_section',
+      'route_router_traffic_section',
+      'default_tunnel_section',
     ].forEach((opt) => {
       if (uci.get(UCI_PACKAGE, 'settings', opt) === section_id) {
         uci.set(UCI_PACKAGE, 'settings', opt, '');

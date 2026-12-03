@@ -49,6 +49,9 @@ import {
   renderRouteExplainModal,
   renderStabilityModal,
   renderAiDoctorModal,
+  renderAddressesModal,
+  renderSpeedtestModal,
+  renderMtuScanModal,
   saveAiDoctorHistory,
   updateDiagnosticsModalIfOpen,
 } from './partials';
@@ -625,9 +628,26 @@ async function handleClearCoreFlight() {
         'success',
       );
       void refreshCoreTelemetryWidget();
+    } else {
+      showToast(
+        res.error ||
+          tr(
+            'Не удалось очистить бортовой самописец',
+            'Failed to clear flight recorder',
+          ),
+        'error',
+      );
     }
-  } catch {
-    // ignore
+  } catch (e: unknown) {
+    showToast(
+      e instanceof Error
+        ? e.message
+        : tr(
+            'Не удалось очистить бортовой самописец',
+            'Failed to clear flight recorder',
+          ),
+      'error',
+    );
   }
 }
 
@@ -674,6 +694,16 @@ async function refreshCoreTelemetryWidget() {
   }
 }
 
+let coreTelemetryVisibilityHandler: (() => void) | null = null;
+
+function isDiagnosticTabVisible(): boolean {
+  return (
+    typeof document === 'undefined' ||
+    (!document.hidden &&
+      (!document.visibilityState || document.visibilityState === 'visible'))
+  );
+}
+
 function startCoreTelemetryWatcher() {
   if (coreTelemetryTimer) {
     clearInterval(coreTelemetryTimer);
@@ -681,16 +711,42 @@ function startCoreTelemetryWatcher() {
   renderCoreTelemetryWidget();
   void refreshCoreTelemetryWidget();
   coreTelemetryTimer = setInterval(() => {
-    if (diagnosticMounted) {
+    if (diagnosticMounted && isDiagnosticTabVisible()) {
       void refreshCoreTelemetryWidget();
     }
   }, 3000);
+  if (
+    typeof document !== 'undefined' &&
+    typeof document.addEventListener === 'function' &&
+    !coreTelemetryVisibilityHandler
+  ) {
+    coreTelemetryVisibilityHandler = () => {
+      if (diagnosticMounted && isDiagnosticTabVisible()) {
+        void refreshCoreTelemetryWidget();
+      }
+    };
+    document.addEventListener(
+      'visibilitychange',
+      coreTelemetryVisibilityHandler,
+    );
+  }
 }
 
 function stopCoreTelemetryWatcher() {
   if (coreTelemetryTimer) {
     clearInterval(coreTelemetryTimer);
     coreTelemetryTimer = null;
+  }
+  if (
+    coreTelemetryVisibilityHandler &&
+    typeof document !== 'undefined' &&
+    typeof document.removeEventListener === 'function'
+  ) {
+    document.removeEventListener(
+      'visibilitychange',
+      coreTelemetryVisibilityHandler,
+    );
+    coreTelemetryVisibilityHandler = null;
   }
 }
 
@@ -768,6 +824,12 @@ async function handleServiceRuntimeAction({
     await waitForTachyonRunningState(expectedRunning);
   } catch (e) {
     logger.error('[DIAGNOSTIC]', `handleServiceRuntimeAction(${action})`, e);
+    showToast(
+      e instanceof Error && e.message
+        ? e.message
+        : tr('Ошибка управления сервисом', 'Service action failed'),
+      'error',
+    );
   } finally {
     if (!delegatedToWatcher) {
       if (ownsJobFollow) {
@@ -778,7 +840,6 @@ async function handleServiceRuntimeAction({
       await refreshDiagnosticServicesInfo({ force: true, allowInactive: true });
       if (jobId) {
         handledServiceActionJobs.add(jobId);
-        capSetSize(handledServiceActionJobs);
         capSetSize(handledServiceActionJobs);
         void TachyonShellMethods.uiActionAck('service', jobId);
       }
@@ -1002,36 +1063,37 @@ async function handleRunDoctor(fixParam: boolean | unknown = false) {
 async function handleViewLogs() {
   setDiagnosticActionLoading('viewLogs', true);
 
-  try {
-    const viewLogs = await TachyonShellMethods.checkLogs();
-
-    if (viewLogs.success) {
-      const getLatestLogs = async () => {
-        const latestLogs = await TachyonShellMethods.checkLogs();
-
-        if (!latestLogs.success) {
-          throw latestLogs;
-        }
-
-        return (latestLogs.data as string) ?? '';
-      };
-
-      ui.showModal(
-        _('View logs'),
-        renderModal(viewLogs.data as string, 'view_logs', {
-          getText: getLatestLogs,
-          refreshMs: 2000,
-          initialAutoRefresh: true,
-          showAutoRefreshToggle: true,
-          startAtEnd: true,
-        }),
-      );
-    } else {
-      notifyActionFailure('handleViewLogs', viewLogs, _('View logs failed'));
+  const unavailableText = _('Logs are unavailable');
+  const readLogs = async () => {
+    try {
+      const response = await TachyonShellMethods.checkLogs();
+      return response.success ? String(response.data ?? '') : unavailableText;
+    } catch (error) {
+      logger.error('[DIAGNOSTIC]', 'checkLogs failed', error);
+      return unavailableText;
     }
+  };
+
+  let initialText = '';
+  try {
+    initialText = await readLogs();
   } finally {
     setDiagnosticActionLoading('viewLogs', false);
   }
+
+  // The log source is independent from tachyon-core, so the modal always
+  // opens: an empty or failed read is shown as text instead of silently
+  // doing nothing.
+  ui.showModal(
+    _('View logs'),
+    renderModal(initialText || _('No log entries yet'), 'view_logs', {
+      getText: readLogs,
+      refreshMs: 2000,
+      initialAutoRefresh: true,
+      showAutoRefreshToggle: true,
+      startAtEnd: true,
+    }),
+  );
 }
 
 async function handleRunAiDoctor() {
@@ -1441,15 +1503,28 @@ async function handleGenerateBugReport() {
       return filtered.join('\n');
     };
 
+    let coreLogsRaw = coreLogsResult.code === 0 ? coreLogsResult.stdout : '';
+    if (!coreLogsRaw.trim()) {
+      for (const fallbackLogPath of [
+        '/tmp/tachyon-core/tachyon-core.log',
+        '/tmp/tachyon-core.log',
+      ]) {
+        const fileLog = await fs.read(fallbackLogPath).catch(() => '');
+        if (fileLog && fileLog.trim()) {
+          coreLogsRaw = fileLog.slice(-32768);
+          break;
+        }
+      }
+    }
+
     const maskedTachyonLogs =
       logsResult.code === 0
         ? maskLogText(maskGlobalCheckText(filterUdpErrors(logsResult.stdout)))
         : 'Failed to fetch tachyon logs';
-    const maskedCoreLogs =
-      coreLogsResult.code === 0
-        ? maskLogText(
-            maskGlobalCheckText(filterUdpErrors(coreLogsResult.stdout)),
-          )
+    const maskedCoreLogs = coreLogsRaw.trim()
+      ? maskLogText(maskGlobalCheckText(filterUdpErrors(coreLogsRaw)))
+      : coreLogsResult.code === 0
+        ? ''
         : 'Failed to fetch tachyon-core logs';
 
     const maskedReport = [
@@ -1650,6 +1725,12 @@ function renderDiagnosticAvailableActionsWidget() {
       disabled: false,
       onClick: () => renderRouteExplainModal(),
     },
+    addressesHealth: {
+      visible: true,
+      loading: false,
+      disabled: false,
+      onClick: () => renderAddressesModal(),
+    },
     stabilityReport: {
       visible: true,
       loading: false,
@@ -1657,6 +1738,20 @@ function renderDiagnosticAvailableActionsWidget() {
       onClick: () => {
         void renderStabilityModal();
       },
+    },
+    speedtest: {
+      visible: true,
+      loading: false,
+      disabled: false,
+      text: _('Speedtest (10–100 MB)'),
+      onClick: () => renderSpeedtestModal(),
+    },
+    mtuScan: {
+      visible: true,
+      loading: false,
+      disabled: false,
+      text: _('MtuAutoScan (1460..1280)'),
+      onClick: () => renderMtuScanModal(),
     },
     viewLogs: {
       loading: diagnosticsActions.viewLogs.loading,
@@ -2383,14 +2478,18 @@ export async function initController(): Promise<void> {
 
   diagnosticControllerInitialized = true;
 
-  onMount('diagnostic-status').then(() => {
-    logger.debug('[DIAGNOSTIC]', 'initController', 'onMount');
-    registerLifecycleListeners();
-    if (
-      store.get().tabService.current === 'diagnostic' ||
-      isActiveLuciTab('diagnostic')
-    ) {
-      onPageMount();
-    }
-  });
+  onMount('diagnostic-status')
+    .then(() => {
+      logger.debug('[DIAGNOSTIC]', 'initController', 'onMount');
+      registerLifecycleListeners();
+      if (
+        store.get().tabService.current === 'diagnostic' ||
+        isActiveLuciTab('diagnostic')
+      ) {
+        return onPageMount();
+      }
+    })
+    .catch((error) => {
+      logger.error('[DIAGNOSTIC]', 'initController failed', error);
+    });
 }

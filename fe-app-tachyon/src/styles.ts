@@ -723,7 +723,7 @@ input[type="submit"].cbi-button,
     color: var(--text) !important;
     box-shadow: none !important;
     text-shadow: none !important;
-    outline: none !important;
+    outline: none;
     user-select: none;
     white-space: nowrap;
     flex-shrink: 0;
@@ -956,23 +956,32 @@ input.cbi-button-action:hover:not(:disabled),
 /* Override LuCI Bootstrap default cyan/blue button hover & focus border/shadow on custom Tachyon buttons */
 [id^="cbi-${TACHYON_CBI_PREFIX}"] button:not(.cbi-button),
 [id^="cbi-${TACHYON_CBI_PREFIX}"] button:not(.cbi-button):hover,
-[id^="cbi-${TACHYON_CBI_PREFIX}"] button:not(.cbi-button):focus,
+[id^="cbi-${TACHYON_CBI_PREFIX}"] button:not(.cbi-button):focus:not(:focus-visible),
 [id^="cbi-${TACHYON_CBI_PREFIX}"] button:not(.cbi-button):active,
 .tachyon-sidebar button,
 .tachyon-sidebar button:hover,
-.tachyon-sidebar button:focus,
+.tachyon-sidebar button:focus:not(:focus-visible),
 .tachyon-sidebar button:active,
 #modal_overlay button:not(.cbi-button),
 #modal_overlay button:not(.cbi-button):hover,
-#modal_overlay button:not(.cbi-button):focus,
+#modal_overlay button:not(.cbi-button):focus:not(:focus-visible),
 #modal_overlay button:not(.cbi-button):active,
 .cbi-modal button:not(.cbi-button),
 .cbi-modal button:not(.cbi-button):hover,
-.cbi-modal button:not(.cbi-button):focus,
+.cbi-modal button:not(.cbi-button):focus:not(:focus-visible),
 .cbi-modal button:not(.cbi-button):active {
-    
-    outline: none !important;
     box-shadow: none !important;
+}
+
+[id^="cbi-${TACHYON_CBI_PREFIX}"] button:not(.cbi-button):focus:not(:focus-visible),
+[id^="cbi-${TACHYON_CBI_PREFIX}"] button:not(.cbi-button):active:not(:focus-visible),
+.tachyon-sidebar button:focus:not(:focus-visible),
+.tachyon-sidebar button:active:not(:focus-visible),
+#modal_overlay button:not(.cbi-button):focus:not(:focus-visible),
+#modal_overlay button:not(.cbi-button):active:not(:focus-visible),
+.cbi-modal button:not(.cbi-button):focus:not(:focus-visible),
+.cbi-modal button:not(.cbi-button):active:not(:focus-visible) {
+    outline: none !important;
 }
 
 .tachyon-mode-switcher__btn:hover,
@@ -1122,6 +1131,16 @@ input.cbi-button-action:hover:not(:disabled),
     z-index: 2147483647 !important;
     pointer-events: none !important;
     font-family: var(--sans, system-ui, sans-serif) !important;
+}
+
+@media (max-width: 640px) {
+    .toast-container {
+        left: 12px !important;
+        right: 12px !important;
+        bottom: max(14px, env(safe-area-inset-bottom)) !important;
+        max-width: calc(100vw - 24px) !important;
+        align-items: stretch !important;
+    }
 }
 
 .toast {
@@ -1365,14 +1384,22 @@ input.cbi-button-action:hover:not(:disabled),
     box-sizing: border-box !important;
 }
 
-[id^="cbi-${TACHYON_CBI_PREFIX}"] .cbi-dropdown:not([open]) > ul:not(.dropdown) > li,
-.tachyon-view .cbi-dropdown:not([open]) > ul:not(.dropdown) > li,
-#modal_overlay .cbi-dropdown:not([open]) > ul:not(.dropdown) > li,
-.cbi-modal .cbi-dropdown:not([open]) > ul:not(.dropdown) > li,
-[id^="cbi-${TACHYON_CBI_PREFIX}"] .cbi-dropdown > ul.preview > li,
-.tachyon-view .cbi-dropdown > ul.preview > li,
-#modal_overlay .cbi-dropdown > ul.preview > li,
-.cbi-modal .cbi-dropdown > ul.preview > li {
+[id^="cbi-${TACHYON_CBI_PREFIX}"] .cbi-dropdown:not([open]) > ul:not(.dropdown) > li[display],
+.tachyon-view .cbi-dropdown:not([open]) > ul:not(.dropdown) > li[display],
+#modal_overlay .cbi-dropdown:not([open]) > ul:not(.dropdown) > li[display],
+.cbi-modal .cbi-dropdown:not([open]) > ul:not(.dropdown) > li[display],
+[id^="cbi-${TACHYON_CBI_PREFIX}"] .cbi-dropdown[empty]:not([open]) > ul:not(.dropdown) > li[placeholder],
+.tachyon-view .cbi-dropdown[empty]:not([open]) > ul:not(.dropdown) > li[placeholder],
+#modal_overlay .cbi-dropdown[empty]:not([open]) > ul:not(.dropdown) > li[placeholder],
+.cbi-modal .cbi-dropdown[empty]:not([open]) > ul:not(.dropdown) > li[placeholder],
+[id^="cbi-${TACHYON_CBI_PREFIX}"] .cbi-dropdown > ul.preview > li[display],
+.tachyon-view .cbi-dropdown > ul.preview > li[display],
+#modal_overlay .cbi-dropdown > ul.preview > li[display],
+.cbi-modal .cbi-dropdown > ul.preview > li[display],
+[id^="cbi-${TACHYON_CBI_PREFIX}"] .cbi-dropdown[empty] > ul.preview > li[placeholder],
+.tachyon-view .cbi-dropdown[empty] > ul.preview > li[placeholder],
+#modal_overlay .cbi-dropdown[empty] > ul.preview > li[placeholder],
+.cbi-modal .cbi-dropdown[empty] > ul.preview > li[placeholder] {
     position: static !important;
     display: block !important;
     flex: 1 1 auto !important;
@@ -1386,6 +1413,25 @@ input.cbi-button-action:hover:not(:disabled),
     white-space: nowrap !important;
     transform: none !important;
     box-sizing: border-box !important;
+}
+
+[id^="cbi-${TACHYON_CBI_PREFIX}"] .cbi-dropdown:not([open]) > ul:not(.dropdown) > li:not([display]):not([placeholder]),
+.tachyon-view .cbi-dropdown:not([open]) > ul:not(.dropdown) > li:not([display]):not([placeholder]),
+#modal_overlay .cbi-dropdown:not([open]) > ul:not(.dropdown) > li:not([display]):not([placeholder]),
+.cbi-modal .cbi-dropdown:not([open]) > ul:not(.dropdown) > li:not([display]):not([placeholder]),
+[id^="cbi-${TACHYON_CBI_PREFIX}"] .cbi-dropdown:not([open]):not([empty]) > ul:not(.dropdown) > li[placeholder]:not([display]),
+.tachyon-view .cbi-dropdown:not([open]):not([empty]) > ul:not(.dropdown) > li[placeholder]:not([display]),
+#modal_overlay .cbi-dropdown:not([open]):not([empty]) > ul:not(.dropdown) > li[placeholder]:not([display]),
+.cbi-modal .cbi-dropdown:not([open]):not([empty]) > ul:not(.dropdown) > li[placeholder]:not([display]),
+[id^="cbi-${TACHYON_CBI_PREFIX}"] .cbi-dropdown > ul.preview > li:not([display]):not([placeholder]),
+.tachyon-view .cbi-dropdown > ul.preview > li:not([display]):not([placeholder]),
+#modal_overlay .cbi-dropdown > ul.preview > li:not([display]):not([placeholder]),
+.cbi-modal .cbi-dropdown > ul.preview > li:not([display]):not([placeholder]),
+[id^="cbi-${TACHYON_CBI_PREFIX}"] .cbi-dropdown:not([empty]) > ul.preview > li[placeholder]:not([display]),
+.tachyon-view .cbi-dropdown:not([empty]) > ul.preview > li[placeholder]:not([display]),
+#modal_overlay .cbi-dropdown:not([empty]) > ul.preview > li[placeholder]:not([display]),
+.cbi-modal .cbi-dropdown:not([empty]) > ul.preview > li[placeholder]:not([display]) {
+    display: none !important;
 }
 
 [id^="cbi-${TACHYON_CBI_PREFIX}"] .cbi-dropdown input[type="text"],
@@ -1476,9 +1522,12 @@ input.cbi-button-action:hover:not(:disabled),
     width: auto !important;
 }
 
-#modal_overlay .cbi-dropdown[open] > ul.preview > li,
-.cbi-modal .cbi-dropdown[open] > ul.preview > li,
-.tachyon-view .cbi-dropdown[open] > ul.preview > li {
+#modal_overlay .cbi-dropdown[open] > ul.preview > li[display],
+.cbi-modal .cbi-dropdown[open] > ul.preview > li[display],
+.tachyon-view .cbi-dropdown[open] > ul.preview > li[display],
+#modal_overlay .cbi-dropdown[open][empty] > ul.preview > li[placeholder],
+.cbi-modal .cbi-dropdown[open][empty] > ul.preview > li[placeholder],
+.tachyon-view .cbi-dropdown[open][empty] > ul.preview > li[placeholder] {
     display: block !important;
     flex: 1 1 auto !important;
     min-width: 0 !important;
@@ -2390,6 +2439,8 @@ body > header .dropdown-menu {
 .tachyon-subnav-actions {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
+    max-width: 100%;
     gap: 8px;
     margin-left: auto;
 }
@@ -3864,7 +3915,8 @@ body > header .dropdown-menu {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    min-width: min(520px, 90vw);
+    min-width: min(520px, calc(100vw - 32px));
+    max-width: 100%;
 }
 
 .tachyon-section-types-list {
@@ -6686,6 +6738,22 @@ body[data-tachyon-ui-mode="simple"] [data-name="_prefix_color_presets"] {
     .tachyon-topbar.tachyon-topbar--subnav {
         padding: 6px 8px !important;
     }
+    .tachyon-subnav-actions,
+    .tachyon-pane-quickbar__actions {
+        width: 100%;
+        max-width: 100%;
+        flex-wrap: wrap !important;
+        justify-content: flex-end;
+        margin-left: 0;
+        box-sizing: border-box;
+    }
+    .tachyon-subnav-actions > button,
+    .tachyon-pane-quickbar__actions > button,
+    .tachyon-pane-quickbar__save-btn {
+        max-width: 100%;
+        white-space: normal !important;
+        text-align: center;
+    }
     .tachyon-topbar__sidebar-pos-btn,
     .tachyon-topbar__collapse-btn,
     .tachyon-sidebar__collapse-btn {
@@ -6843,9 +6911,7 @@ body[data-tachyon-ui-mode="simple"] [data-name="_prefix_color_presets"] {
         font-size: 12.5px !important;
         box-sizing: border-box !important;
     }
-    .tachyon-sidebar.is-mobile-open .tachyon-sidebar__footer {
-        display: none !important;
-    }
+    .tachyon-sidebar.is-mobile-open .tachyon-sidebar__footer,
     .tachyon-shell-layout[data-sidebar-pos="top"] .tachyon-sidebar.is-mobile-open .tachyon-sidebar__footer,
     #cbi-tachyon[data-sidebar-pos="top"] .tachyon-sidebar.is-mobile-open .tachyon-sidebar__footer {
         order: 0 !important;
@@ -11541,9 +11607,17 @@ html body #modal_overlay .cbi-button-positive:hover:not(:disabled) {
     opacity: 1;
 }
 
+@media (max-width: 640px) and (pointer: coarse) {
+    #cbi-tachyon input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    #cbi-tachyon select,
+    #cbi-tachyon textarea {
+        font-size: max(16px, 1em) !important;
+    }
+}
+
 @media (max-width: 640px) {
     #cbi-tachyon {
-        padding: 4px 4px 64px !important;
+        padding: 4px 4px max(64px, calc(52px + env(safe-area-inset-bottom))) !important;
     }
     .tachyon-workspace-body .cbi-section.tachyon-has-studio-deck {
         padding: 0 !important;
@@ -13096,7 +13170,12 @@ html[data-tachyon-theme-scheme="light"] body #modal_overlay .cbi-button-action:h
     box-shadow: var(--shadow-modal, 0 18px 42px rgba(15, 23, 42, 0.18)) !important;
 }
 
-[data-tachyon-theme-scheme="light"] :where(button, a, select, input):focus-visible {
+#cbi-tachyon :is(button, a, select, input, textarea, [tabindex]):focus-visible,
+#modal_overlay :is(button, a, select, input, textarea, [tabindex]):focus-visible,
+.tachyon-sidebar :is(button, a, select, input, textarea, [tabindex]):focus-visible,
+.tachyon-cmdk-overlay :is(button, a, select, input, textarea, [tabindex]):focus-visible,
+.tachyon-theme-modal-overlay :is(button, a, select, input, textarea, [tabindex]):focus-visible,
+.tachyon-nested-fuzzer-overlay :is(button, a, select, input, textarea, [tabindex]):focus-visible {
     outline: 2px solid var(--accent, #0a84ff) !important;
     outline-offset: 2px !important;
 }
@@ -13510,10 +13589,14 @@ html[data-tachyon-theme-scheme="light"] body #modal_overlay .cbi-button-action:h
     box-sizing: border-box;
 }
 
-.tachyon-ms__option:hover,
+.tachyon-ms__option:hover {
+    background: var(--hover, #1c1c1f);
+}
+
 .tachyon-ms__option:focus-visible {
     background: var(--hover, #1c1c1f);
-    outline: none;
+    outline: 2px solid var(--accent, #0a84ff);
+    outline-offset: -2px;
 }
 
 .tachyon-ms__option.is-selected {

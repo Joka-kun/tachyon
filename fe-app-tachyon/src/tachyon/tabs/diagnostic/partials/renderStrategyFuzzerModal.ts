@@ -15,6 +15,7 @@ import {
   renderGlobeIcon,
 } from '../../../../icons';
 import { showToast } from '../../../../helpers/showToast';
+import { renderClientHelloSliceVisualizer } from '../../../../helpers/clientHelloVisualizer';
 import { Tachyon } from '../../../types';
 
 export interface FuzzerRuleSection {
@@ -148,8 +149,13 @@ export function renderStrategyFuzzerModal(
   const isEngineAvailable = (): boolean => Boolean(availableEngines.desync);
 
   // Modal State
-  let activeTab: 'benchmark' | 'patterns' | 'custom' | 'ai' | 'history' =
-    'benchmark';
+  let activeTab:
+    | 'benchmark'
+    | 'patterns'
+    | 'custom'
+    | 'ai'
+    | 'history'
+    | 'scoreboard' = 'benchmark';
   const selectedEngine: Tachyon.FuzzerEngine = 'desync';
   const initialCustomList = (options.initialCustomDomains || [])
     .map((d) => String(d || '').trim())
@@ -196,7 +202,7 @@ export function renderStrategyFuzzerModal(
   const tabButtons: Record<string, HTMLElement> = {};
 
   const createTabButton = (
-    id: 'benchmark' | 'patterns' | 'custom' | 'ai' | 'history',
+    id: 'benchmark' | 'patterns' | 'custom' | 'ai' | 'history' | 'scoreboard',
     iconRenderer: (size?: number) => SVGElement,
     label: string,
   ) => {
@@ -230,6 +236,7 @@ export function renderStrategyFuzzerModal(
       createTabButton('custom', renderPlusIcon, _('My Strategies')),
       createTabButton('ai', renderBrainIcon, _('AI Doctor RAG')),
       createTabButton('history', renderFileTextIcon, _('History')),
+      createTabButton('scoreboard', renderShieldIcon, _('L3 Scoreboard')),
     ],
   );
 
@@ -248,6 +255,9 @@ export function renderStrategyFuzzerModal(
   const tabContentHistory = E('div', {
     style: 'display: none; flex-direction: column; gap: 14px;',
   });
+  const tabContentScoreboard = E('div', {
+    style: 'display: none; flex-direction: column; gap: 14px;',
+  });
 
   const updateTabVisibility = () => {
     for (const key in tabButtons) {
@@ -261,10 +271,13 @@ export function renderStrategyFuzzerModal(
     tabContentCustom.style.display = activeTab === 'custom' ? 'flex' : 'none';
     tabContentAi.style.display = activeTab === 'ai' ? 'flex' : 'none';
     tabContentHistory.style.display = activeTab === 'history' ? 'flex' : 'none';
+    tabContentScoreboard.style.display =
+      activeTab === 'scoreboard' ? 'flex' : 'none';
 
     if (activeTab === 'patterns') renderPatternsTab();
     if (activeTab === 'custom') renderCustomTab();
     if (activeTab === 'history') renderHistoryTab();
+    if (activeTab === 'scoreboard') renderScoreboardTab();
   };
 
   // ═════════════════════════════════════════════════════════════════════════════
@@ -903,7 +916,7 @@ export function renderStrategyFuzzerModal(
   // Results Table
   const resultsContainer = E('div', {
     style:
-      'max-height: 380px; overflow-y: auto; overflow-x: hidden; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 6px; width: 100%; box-sizing: border-box; background: #121215;',
+      'max-height: 380px; overflow-y: auto; overflow-x: hidden; border: 1px solid var(--border, rgba(128, 128, 128, 0.18)); border-radius: 6px; width: 100%; box-sizing: border-box; background: var(--bg, #121215);',
   });
 
   const tableEl = E(
@@ -919,7 +932,7 @@ export function renderStrategyFuzzerModal(
         {
           class: 'cbi-section-table-titles',
           style:
-            'background: #16161a; color: #a1a1aa; position: sticky; top: 0; z-index: 2; border-bottom: 1px solid rgba(255, 255, 255, 0.08);',
+            'background: var(--surface, #16161a); color: var(--text2, #a1a1aa); position: sticky; top: 0; z-index: 2; border-bottom: 1px solid var(--border, rgba(128, 128, 128, 0.18));',
         },
         [
           E('tr', { class: 'cbi-section-table-titles' }, [
@@ -1002,6 +1015,11 @@ export function renderStrategyFuzzerModal(
 
   let nestedOverlayEl: HTMLElement | null = null;
   let onEscKey: ((e: KeyboardEvent) => void) | null = null;
+  const prevFuzzerFocus =
+    typeof document !== 'undefined'
+      ? (document.activeElement as HTMLElement | null)
+      : null;
+  let restoredFuzzerFocus = false;
 
   const closeModal = () => {
     isDisposed = true;
@@ -1017,6 +1035,12 @@ export function renderStrategyFuzzerModal(
       }
     } else if (typeof ui?.hideModal === 'function') {
       ui.hideModal();
+    }
+    if (!restoredFuzzerFocus) {
+      restoredFuzzerFocus = true;
+      if (prevFuzzerFocus && prevFuzzerFocus.isConnected !== false) {
+        prevFuzzerFocus.focus?.();
+      }
     }
   };
 
@@ -1726,6 +1750,125 @@ export function renderStrategyFuzzerModal(
     tabContentHistory.append(historyHeader, historyContainer);
   };
 
+  // ── L3 Scoreboard Tab ─────────────────────────────────────────────────────
+  const renderScoreboardTab = async () => {
+    tabContentScoreboard.replaceChildren(
+      E(
+        'div',
+        { style: 'font-size: 12px; opacity: 0.7; padding: 12px 0;' },
+        _('Loading L3 packet telemetry...'),
+      ),
+    );
+    const res = await TachyonShellMethods.getDesyncScoreboard();
+    tabContentScoreboard.replaceChildren();
+
+    if (!res.success || !res.data) {
+      tabContentScoreboard.append(
+        E(
+          'div',
+          { class: 'alert-message warning', style: 'padding: 12px;' },
+          res.error || _('Failed to load L3 scoreboard'),
+        ),
+      );
+      return;
+    }
+
+    const headerRow = E(
+      'div',
+      {
+        style:
+          'display: flex; justify-content: space-between; align-items: center; gap: 8px;',
+      },
+      [
+        E(
+          'div',
+          { style: 'font-size: 13px; font-weight: 600;' },
+          _('Adaptive L3 Desync & Address Scoreboard'),
+        ),
+        renderButton({
+          text: _('Refresh'),
+          classNames: ['cbi-button-neutral'],
+          onClick: () => void renderScoreboardTab(),
+        }),
+      ],
+    );
+
+    const bestSummary =
+      (res.data.fuzzer_summary as Record<string, unknown>) || {};
+    const bestStrat =
+      (bestSummary.best_strategy as Record<string, unknown>) || null;
+    const previewMode = String(bestStrat?.preset || 'fake_split');
+    const previewSplit = String(bestStrat?.split_pos || 'midsld');
+    const previewSeqovl = Number(bestStrat?.seqovl || 0);
+
+    tabContentScoreboard.append(
+      headerRow,
+      renderClientHelloSliceVisualizer({
+        mode: previewMode,
+        splitPos: previewSplit,
+        seqovl: previewSeqovl,
+        tlsrecFirst: Boolean(bestStrat?.tlsrec),
+      }),
+    );
+
+    const rows = Array.isArray(res.data.rows)
+      ? (res.data.rows as Array<Record<string, unknown>>)
+      : [];
+
+    if (!rows.length) {
+      tabContentScoreboard.append(
+        E(
+          'div',
+          {
+            style:
+              'padding: 20px; text-align: center; opacity: 0.7; font-size: 12px;',
+          },
+          _('No active L3 domain/address observations yet.'),
+        ),
+      );
+      return;
+    }
+
+    const table = E('table', { class: 'table cbi-section-table' }, [
+      E('tr', { class: 'tr table-titles' }, [
+        E('th', { class: 'th' }, _('Source')),
+        E('th', { class: 'th' }, _('Target')),
+        E('th', { class: 'th' }, _('Strategy / State')),
+        E('th', { class: 'th' }, _('Wins / Fails')),
+        E('th', { class: 'th' }, _('Latency')),
+      ]),
+      ...rows.slice(0, 60).map((r) => {
+        const wins = Number(r.wins || 0);
+        const fails = Number(r.fails || 0);
+        const rtt = Number(r.latency_ms || 0);
+        const healthy = Boolean(r.healthy);
+        return E('tr', { class: 'tr' }, [
+          E('td', { class: 'td' }, String(r.source || '')),
+          E(
+            'td',
+            { class: 'td', style: 'font-family: monospace;' },
+            String(r.target || ''),
+          ),
+          E('td', { class: 'td' }, String(r.recipe || '')),
+          E(
+            'td',
+            {
+              class: 'td',
+              style: `font-variant-numeric: tabular-nums; color: ${healthy ? 'inherit' : 'var(--tachyon-danger, #c62828)'};`,
+            },
+            `${wins} / ${fails}`,
+          ),
+          E(
+            'td',
+            { class: 'td', style: 'font-variant-numeric: tabular-nums;' },
+            rtt > 0 ? `${rtt} ms` : '-',
+          ),
+        ]);
+      }),
+    ]);
+    tabContentScoreboard.append(table);
+  };
+
   // ── Results Rendering ─────────────────────────────────────────────────────
   const renderResults = (state: Tachyon.FuzzerState) => {
     const tbody = document.getElementById('tachyon-fuzzer-results-tbody');
@@ -1860,10 +2003,35 @@ export function renderStrategyFuzzerModal(
       }
 
       if (item.verified) {
+        const tlsBadge =
+          item.tls_support === 'tls12+13'
+            ? { label: 'TLS 1.2 + 1.3', cls: 'badge-success' }
+            : item.tls_support === 'tls13_only_srv' ||
+                item.tls_support === 'tls13_only'
+              ? {
+                  label: 'TLS 1.3',
+                  cls:
+                    item.tls_support === 'tls13_only_srv'
+                      ? 'badge-success'
+                      : 'badge-warning',
+                }
+              : item.tls_support === 'tls12_only_srv' ||
+                  item.tls_support === 'tls12_only'
+                ? {
+                    label: 'TLS 1.2',
+                    cls:
+                      item.tls_support === 'tls12_only_srv'
+                        ? 'badge-success'
+                        : 'badge-warning',
+                  }
+                : null;
         statusChildren.push(
           E(
             'div',
-            { style: 'font-size: 10px; opacity: 0.85; margin-top: 2px;' },
+            {
+              style:
+                'font-size: 10px; opacity: 0.85; margin-top: 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px;',
+            },
             [
               E(
                 'span',
@@ -1875,10 +2043,22 @@ export function renderStrategyFuzzerModal(
                         ? 'badge-warning'
                         : 'badge-neutral'
                   }`,
-                  style: 'font-size: 9px; padding: 1px 4px; margin-right: 4px;',
+                  style: 'font-size: 9px; padding: 1px 4px;',
                 },
                 item.confidence ? item.confidence.toUpperCase() : 'VERIFIED',
               ),
+              ...(tlsBadge
+                ? [
+                    E(
+                      'span',
+                      {
+                        class: `badge ${tlsBadge.cls}`,
+                        style: 'font-size: 9px; padding: 1px 4px;',
+                      },
+                      tlsBadge.label,
+                    ),
+                  ]
+                : []),
               E(
                 'span',
                 {},
@@ -2184,11 +2364,28 @@ export function renderStrategyFuzzerModal(
   let isDisposed = false;
   let hasMounted = false;
 
+  const isOverlayModalStillOpen = () => {
+    if (!modalContainer.isConnected) return false;
+    if (
+      typeof modalContainer.closest === 'function' &&
+      modalContainer.closest('#modal_overlay') &&
+      typeof document !== 'undefined' &&
+      document.body &&
+      document.body.classList &&
+      typeof document.body.classList.contains === 'function' &&
+      !document.body.classList.contains('modal-overlay-active')
+    ) {
+      return false;
+    }
+    return true;
+  };
+
   const pollStatus = async () => {
-    if (modalContainer.isConnected) {
+    if (isOverlayModalStillOpen()) {
       hasMounted = true;
     }
-    if (isDisposed || (hasMounted && !modalContainer.isConnected)) {
+    if (isDisposed || (hasMounted && !isOverlayModalStillOpen())) {
+      isDisposed = true;
       stopPolling();
       return;
     }
@@ -2200,7 +2397,8 @@ export function renderStrategyFuzzerModal(
       if (myEpoch !== pollEpoch) {
         return;
       }
-      if (isDisposed || (hasMounted && !modalContainer.isConnected)) {
+      if (isDisposed || (hasMounted && !isOverlayModalStillOpen())) {
+        isDisposed = true;
         stopPolling();
         return;
       }
@@ -2242,8 +2440,19 @@ export function renderStrategyFuzzerModal(
         updateProgressUI(res.data);
 
         if (res.data.dpi_detection) {
-          currentDpiDetection = res.data.dpi_detection;
-          updateDpiBanner(res.data.dpi_detection);
+          const mergedDet: Tachyon.FuzzerDpiDetection = {
+            ...res.data.dpi_detection,
+            filter_diagnosis:
+              (
+                res.data as unknown as {
+                  filter_diagnosis?: Tachyon.FuzzerFilterDiagnosis | null;
+                }
+              ).filter_diagnosis ??
+              res.data.dpi_detection.filter_diagnosis ??
+              null,
+          };
+          currentDpiDetection = mergedDet;
+          updateDpiBanner(mergedDet);
         }
 
         // Re-render results when new results arrive, benchmark finishes, or error state changes
@@ -2347,6 +2556,10 @@ export function renderStrategyFuzzerModal(
         alertClass: 'danger',
         iconRenderer: (s = 14) => renderXIcon(s),
       },
+      sandbox_error: {
+        alertClass: 'danger',
+        iconRenderer: (s = 14) => renderAlertTriangleIcon(s),
+      },
       unknown: {
         alertClass: 'notice',
         iconRenderer: (s = 14) => renderAlertTriangleIcon(s),
@@ -2362,6 +2575,7 @@ export function renderStrategyFuzzerModal(
       throttle: _('Stream Degradation / Throttling'),
       dns_block: _('DNS Resolution Filtering'),
       ip_block: _('IP Unreachable (TCP SYN Timeout)'),
+      sandbox_error: _('Sandbox Execution Error'),
       unknown: _('Unclassified Transit Filtering'),
       none: _('Direct Connectivity Verified'),
     };
@@ -2386,6 +2600,13 @@ export function renderStrategyFuzzerModal(
         case 'throttle':
           return _(
             'Stream throughput degradation detected during payload transfer.',
+          );
+        case 'sandbox_error':
+          return (
+            det.details ||
+            _(
+              'Isolated sandbox failed to probe external WAN (check DNS and nftables routing mark).',
+            )
           );
         case 'none':
           return _('Target endpoint reachable directly without packet desync.');
@@ -2435,7 +2656,201 @@ export function renderStrategyFuzzerModal(
 
     const bannerChildren: HTMLElement[] = [topRow, detailsEl];
 
-    if (detection.type === 'ip_block') {
+    const diag = detection.filter_diagnosis;
+    if (diag) {
+      const traitLabels: Record<string, string> = {
+        control_sni_ok: _('Control SNI OK'),
+        control_sni_failed: _('Control SNI Failed'),
+        tls13_ok: _('TLS 1.3 OK'),
+        tls13_filtered: _('TLS 1.3 Limited'),
+        tls12_ok: _('TLS 1.2 OK'),
+        tls12_filtered: _('TLS 1.2 Limited'),
+        tls12_only_snifilter: _('TLS 1.2 Only SNI Filtering'),
+        tls12_not_supported_by_server: _('TLS 1.2 Unsupported by Server'),
+        tls13_not_supported_by_server: _('TLS 1.3 Unsupported by Server'),
+        ip_level_loss: _('IP-Level Loss'),
+        post_handshake_cap: _('Post-Handshake Cap (16-32 KB)'),
+        adaptive_repeat_failed: _('Adaptive Repeat Restriction'),
+        tls13_only_snifilter: _('TLS 1.3 Only SNI Filtering'),
+        active_tcp_rst: _('Active TCP RST'),
+        post_sni_stall: _('ServerHello Timeout'),
+        sni_filtered_both_tls: _('TLS 1.2 + 1.3 SNI Filtering'),
+        http_path_interference: _('HTTP Post-Handshake Drop'),
+        dns_failed: _('DNS Resolution Failed'),
+        sandbox_error: _('Sandbox Probe Failed'),
+        filter_class_l0_minus: _('Class L0-: Direct Split (No Fake)'),
+        filter_class_l0: _('Class L0: Reverse Disorder (No Fake)'),
+        filter_class_l0_seqovl: _('Class L0-seqovl: Sequence Overlap'),
+        filter_class_l2: _('Class L2: Split + Fake Injection'),
+        filter_class_window: _('Class Window: TCP Window Clamp'),
+        direct_clean: _('Direct Clean'),
+      };
+      const probes = diag.probes;
+      const probeParts: string[] = [];
+      if (probes) {
+        const msSuffix = (ms?: number) => (ms && ms > 0 ? ` (${ms} ms)` : '');
+        probeParts.push(
+          `Phase 0 (${probes.control_sni || 'control'}): ${probes.phase0_ok ? 'OK' : 'FAIL'}${probes.phase0_ok ? msSuffix(probes.phase0_ms) : ''}`,
+        );
+        const tls13Status = probes.tls13_server_unsupported
+          ? 'N/A'
+          : probes.tls13_ok
+            ? 'OK'
+            : 'FAIL';
+        probeParts.push(
+          `TLS 1.3: ${tls13Status}${probes.tls13_ok ? msSuffix(probes.tls13_ms) : ''}`,
+        );
+        const tls12Status = probes.tls12_server_unsupported
+          ? 'N/A'
+          : probes.tls12_ok
+            ? 'OK'
+            : 'FAIL';
+        probeParts.push(
+          `TLS 1.2: ${tls12Status}${probes.tls12_ok ? msSuffix(probes.tls12_ms) : ''}`,
+        );
+        if (typeof probes.repeat_ok === 'boolean') {
+          probeParts.push(
+            `${_('Repeat')}: ${probes.repeat_ok ? 'OK' : 'FAIL'}`,
+          );
+        }
+      }
+      const tClass = String(diag.transport_class || 'unknown').toUpperCase();
+      const fClass = diag.filter_class ? String(diag.filter_class) : '';
+      const classBadgeText =
+        fClass && fClass.toUpperCase() !== tClass
+          ? `${tClass} / ${fClass} · ${diag.class_label}`
+          : `${tClass} · ${diag.class_label}`;
+      const canQuickApplyRec =
+        Boolean(diag.minimal_recommended_strategy) &&
+        diag.minimal_recommended_strategy !== 'none' &&
+        (Boolean(selectedRuleSection) || Boolean(options.onApplyStrategy));
+      const quickApplyRecBtn = canQuickApplyRec
+        ? renderButton({
+            text: _('Apply Recommended'),
+            classNames: ['cbi-button-action'],
+            onClick: () =>
+              void handleApplySingle({
+                id: 'diagnosis_recommended',
+                name:
+                  diag.recommended_strategy_name || _('Recommended Strategy'),
+                engine: selectedEngine,
+                args: diag.minimal_recommended_strategy,
+                description: diag.recommendation_reason || '',
+                success: true,
+                http_code: 200,
+                handshake_ms: 0,
+                ttfb_ms: 0,
+                speed_kbps: 0,
+                score: 0,
+              }),
+          })
+        : null;
+      if (quickApplyRecBtn) {
+        quickApplyRecBtn.style.marginLeft = '8px';
+        quickApplyRecBtn.style.padding = '2px 8px';
+        quickApplyRecBtn.style.fontSize = '11px';
+      }
+      const traitsList = Array.isArray(diag.traits) ? diag.traits : [];
+      const diagCard = E(
+        'div',
+        {
+          class: 'tachyon-fuzzer-filter-diagnosis',
+          style:
+            'margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border-color, #30363d); border-radius: 6px; background: var(--card-bg, rgba(255,255,255,0.03));',
+        },
+        [
+          E(
+            'div',
+            {
+              style:
+                'display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 4px;',
+            },
+            [
+              E(
+                'strong',
+                { style: 'font-size: 12px;' },
+                _('Network Filter Diagnosis'),
+              ),
+              E(
+                'span',
+                {
+                  style:
+                    'font-family: monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border-color, #444c56); font-weight: 600;',
+                },
+                classBadgeText,
+              ),
+            ],
+          ),
+          E(
+            'div',
+            { style: 'font-size: 11px; opacity: 0.9; margin-bottom: 6px;' },
+            diag.summary,
+          ),
+          ...(probeParts.length > 0
+            ? [
+                E(
+                  'div',
+                  {
+                    style:
+                      'font-family: monospace; font-size: 11px; opacity: 0.85; margin-bottom: 6px; font-variant-numeric: tabular-nums;',
+                  },
+                  probeParts.join('  |  '),
+                ),
+              ]
+            : []),
+          ...(traitsList.length > 0
+            ? [
+                E(
+                  'div',
+                  {
+                    style:
+                      'display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px;',
+                  },
+                  traitsList.map((trait) =>
+                    E(
+                      'span',
+                      {
+                        style:
+                          'font-size: 10px; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border-color, #30363d);',
+                      },
+                      traitLabels[trait] || trait,
+                    ),
+                  ),
+                ),
+              ]
+            : []),
+          E(
+            'div',
+            {
+              style:
+                'font-size: 11px; border-top: 1px solid var(--border-color, #30363d); padding-top: 6px;',
+            },
+            [
+              E('strong', {}, `${_('Minimal Recommended Strategy')}: `),
+              E(
+                'code',
+                { style: 'font-size: 11px;' },
+                diag.minimal_recommended_strategy || 'preset=auto',
+              ),
+              ...(quickApplyRecBtn ? [quickApplyRecBtn] : []),
+              diag.recommendation_reason
+                ? E(
+                    'div',
+                    { style: 'margin-top: 3px; opacity: 0.85;' },
+                    diag.recommendation_reason,
+                  )
+                : document.createTextNode(''),
+            ],
+          ),
+        ],
+      );
+      bannerChildren.push(diagCard);
+    }
+
+    if (
+      detection.type === 'ip_block' &&
+      (!diag || diag.transport_class === 'ipdrop')
+    ) {
       const ipNotice = E(
         'div',
         {
@@ -2822,6 +3237,7 @@ export function renderStrategyFuzzerModal(
     tabContentCustom,
     tabContentAi,
     tabContentHistory,
+    tabContentScoreboard,
   );
 
   if (options.nestedModal && typeof document !== 'undefined' && document.body) {
@@ -2830,6 +3246,7 @@ export function renderStrategyFuzzerModal(
       {
         type: 'button',
         class: 'cbi-button cbi-button-neutral',
+        'aria-label': _('Close'),
         style:
           'padding: 2px 10px; font-size: 16px; line-height: 1.2; cursor: pointer;',
       },
@@ -2840,6 +3257,8 @@ export function renderStrategyFuzzerModal(
     const dialogCard = E(
       'div',
       {
+        role: 'dialog',
+        'aria-label': _('Strategy Fuzzer & Auto-Tuner'),
         style:
           'max-width: 980px; width: 100%; background: var(--tachyon-bg-card, var(--background-color-high, #fff)); color: var(--tachyon-text-main, var(--text-color-high, inherit)); border-radius: 10px; padding: 18px 20px; border: 1px solid var(--tachyon-border-subtle, var(--border-color-medium, rgba(128,128,128,0.22))); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35); box-sizing: border-box; display: flex; flex-direction: column; gap: 12px;',
       },
@@ -2862,6 +3281,7 @@ export function renderStrategyFuzzerModal(
         modalContainer,
       ],
     );
+    dialogCard.setAttribute('aria-modal', 'true');
 
     nestedOverlayEl = E(
       'div',
@@ -2881,11 +3301,14 @@ export function renderStrategyFuzzerModal(
 
     onEscKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation?.();
         closeModal();
       }
     };
     document.addEventListener('keydown', onEscKey);
     document.body.appendChild(nestedOverlayEl);
+    setTimeout(() => closeIconBtn.focus?.(), 0);
     pollStatus();
   } else {
     pollStatus();

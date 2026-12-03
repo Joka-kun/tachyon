@@ -793,8 +793,9 @@ function hydrateConfigSections(configSections: Tachyon.ConfigSection[]) {
         }
       } else if (stype === 'tor') {
         const port = (src.tor_socks_port || '9050').trim() || '9050';
+        const thost = (src.server || '').trim() || '127.0.0.1';
         const tname = (src.name || 'Tor').trim() || 'Tor';
-        pushSourceLink(src, `socks5://127.0.0.1:${port}#${tname}`);
+        pushSourceLink(src, `socks5://${thost}:${port}#${tname}`);
       } else if (stype === 'interface') {
         const iname = (src.interface_name || src.interface || '').trim();
         if (iname) extraInterfaces.push(iname);
@@ -2306,15 +2307,30 @@ async function readDashboardSectionCache(
 // One flat map { section: reason } from the runtime's quarantine record.
 export async function readSectionErrors(): Promise<Record<string, string>> {
   try {
-    const raw = await fs.read(SECTION_ERRORS_FILE).catch(async () => {
-      const directFs = fs as unknown as {
-        read_direct?: (p: string, type?: string) => Promise<string>;
-      };
-      if (typeof directFs.read_direct === 'function') {
-        return directFs.read_direct(SECTION_ERRORS_FILE, 'text');
+    const raw = await fs
+      .read(SECTION_ERRORS_FILE)
+      .catch(async (err: unknown) => {
+        if (isFsNotFoundError(err)) {
+          return '';
+        }
+        const directFs = fs as unknown as {
+          read_direct?: (p: string, type?: string) => Promise<string>;
+        };
+        if (typeof directFs.read_direct === 'function') {
+          return directFs.read_direct(SECTION_ERRORS_FILE, 'text');
+        }
+        return '';
+      });
+    if (!raw) {
+      if (typeof window !== 'undefined') {
+        (
+          window as unknown as {
+            __tachyonSectionErrors?: Record<string, string>;
+          }
+        ).__tachyonSectionErrors = {};
       }
-      return '';
-    });
+      return {};
+    }
     const parsed = JSON.parse(raw) as unknown;
 
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -2970,11 +2986,33 @@ function buildPriorityInfo({
       configuredPrefixes,
     });
 
+    const childTelemetry =
+      entry?.value?.telemetry?.[childCode] ||
+      entry?.value?.telemetry?.[effectiveCode];
+    const historyArr = childEntry?.value?.history;
+    const historyDelay =
+      Array.isArray(historyArr) && historyArr.length > 0
+        ? Number(historyArr[0]?.delay)
+        : NaN;
+    const telemetryDelay = Number(
+      childTelemetry?.rtt_ms ?? childTelemetry?.ewma_rtt_ms,
+    );
+    const childLatency =
+      Number.isFinite(historyDelay) && historyDelay > 0
+        ? historyDelay
+        : Number.isFinite(telemetryDelay) && telemetryDelay > 0
+          ? Math.round(telemetryDelay)
+          : Array.isArray(historyArr) &&
+              historyArr.length > 0 &&
+              historyDelay === 0
+            ? -1
+            : 0;
+
     return {
       code: effectiveCode,
       displayName: resolved.displayName,
       prefix: resolved.prefix,
-      latency: childEntry?.value?.history?.[0]?.delay || 0,
+      latency: childLatency,
       type: dashboardOutboundType(
         childCode,
         childEntry?.value?.type,
@@ -2991,6 +3029,7 @@ function buildPriorityInfo({
       country: showDetectedCountries
         ? lookupMetadataField(outboundMetadata?.countries, childCode)
         : undefined,
+      telemetry: childTelemetry,
       levelIndex,
       levelName,
       levelId,
@@ -3223,6 +3262,9 @@ function buildProxyGroupOutbounds(
       ? groupCodes[0]
       : undefined);
 
+  const sectionSubUrls = getListValues(section.subscription_urls);
+  const sectionSubSettings = itemSettingsMap(section.subscription_url_settings);
+
   const outbounds = uniqueCodes(groupCodes).flatMap((code) => {
     if (hiddenOutboundTags[code]) {
       return [];
@@ -3388,15 +3430,21 @@ function buildProxyGroupOutbounds(
     let sourceGroup = isGroupType
       ? undefined
       : outboundMetadata?.sources?.[code];
+    if (!isGroupType && sourceId && sectionSubUrls.length > 0) {
+      const matchedBySid = sectionSubUrls.findIndex(
+        (u) => sectionSubSettings[u]?.source_id === sourceId,
+      );
+      if (matchedBySid >= 0) {
+        sourceGroup = `sub:${matchedBySid + 1}`;
+      }
+    }
     if (
       sourceGroup &&
       sourceGroup !== 'manual' &&
       !sourceGroup.startsWith('sub:')
     ) {
-      const subUrls = getListValues(section.subscription_urls);
-      const subSettings = itemSettingsMap(section.subscription_url_settings);
-      const matchedSubIdx = subUrls.findIndex((u) => {
-        const sid = subSettings[u]?.source_id;
+      const matchedSubIdx = sectionSubUrls.findIndex((u) => {
+        const sid = sectionSubSettings[u]?.source_id;
         return sid && (sid === sourceGroup || sid === sourceId);
       });
       if (matchedSubIdx >= 0) {
@@ -3408,24 +3456,17 @@ function buildProxyGroupOutbounds(
       if (findManualLink(manualLinkByCode, code)) {
         sourceGroup = 'manual';
       } else {
-        const subUrls = getListValues(section.subscription_urls);
-        if (sourceId && subUrls.length > 0) {
-          const subSettings = itemSettingsMap(
-            section.subscription_url_settings,
-          );
-          const matchedBySid = subUrls.findIndex(
-            (u) => subSettings[u]?.source_id === sourceId,
+        if (sourceId && sectionSubUrls.length > 0) {
+          const matchedBySid = sectionSubUrls.findIndex(
+            (u) => sectionSubSettings[u]?.source_id === sourceId,
           );
           if (matchedBySid >= 0) {
             sourceGroup = `sub:${matchedBySid + 1}`;
           }
         }
-        if (!sourceGroup && prefix && subUrls.length > 0) {
-          const subSettings = itemSettingsMap(
-            section.subscription_url_settings,
-          );
-          const matchedIdx = subUrls.findIndex((u) => {
-            const st = subSettings[u];
+        if (!sourceGroup && prefix && sectionSubUrls.length > 0) {
+          const matchedIdx = sectionSubUrls.findIndex((u) => {
+            const st = sectionSubSettings[u];
             return (
               st?.prefix_nodes === '1' &&
               typeof st.node_prefix === 'string' &&
@@ -3436,7 +3477,7 @@ function buildProxyGroupOutbounds(
             sourceGroup = `sub:${matchedIdx + 1}`;
           }
         }
-        if (!sourceGroup && subUrls.length === 1) {
+        if (!sourceGroup && sectionSubUrls.length === 1) {
           sourceGroup = 'sub:1';
         }
       }
@@ -3455,12 +3496,9 @@ function buildProxyGroupOutbounds(
       }
       if (sourceGroup && sourceGroup.startsWith('sub:')) {
         const subIdx = Number.parseInt(sourceGroup.slice(4), 10);
-        const subUrls = getListValues(section.subscription_urls);
-        const subUrl = subIdx >= 1 ? subUrls[subIdx - 1] : undefined;
+        const subUrl = subIdx >= 1 ? sectionSubUrls[subIdx - 1] : undefined;
         if (subUrl) {
-          const subSt = itemSettingsMap(section.subscription_url_settings)[
-            subUrl
-          ];
+          const subSt = sectionSubSettings[subUrl];
           if (
             !sourceId &&
             typeof subSt?.source_id === 'string' &&
@@ -3628,25 +3666,82 @@ function getSubscriptionMetadataSourceIndex(
   return sourceCount <= 1 ? 1 : undefined;
 }
 
-function isSubscriptionMetadataVisible(
+function findSubscriptionSettingsForMetadata(
   section: Tachyon.ConfigSection,
   sourceCount: number,
   metadata: Tachyon.SubscriptionMetadata,
-) {
+): {
+  sourceIndex?: number;
+  settings?: ItemSettings;
+  metaSourceId?: string;
+} {
+  const settingsMap = itemSettingsMap(section.subscription_url_settings);
+  const subUrls = getListValues(section.subscription_urls);
+  const metaAny = metadata as Tachyon.SubscriptionMetadata & {
+    sourceId?: string;
+    source_id?: string;
+  };
+  const metaSourceId = String(
+    metaAny.sourceId || metaAny.source_id || '',
+  ).trim();
+
+  if (metaSourceId) {
+    const matchedIdx = subUrls.findIndex(
+      (u) => settingsMap[u]?.source_id === metaSourceId,
+    );
+    if (matchedIdx >= 0) {
+      return {
+        sourceIndex: matchedIdx + 1,
+        settings: settingsMap[subUrls[matchedIdx]],
+        metaSourceId,
+      };
+    }
+    const matchedSettings = Object.values(settingsMap).find(
+      (st) => st?.source_id === metaSourceId,
+    );
+    if (matchedSettings) {
+      return {
+        sourceIndex: getSubscriptionMetadataSourceIndex(
+          section['.name'],
+          sourceCount,
+          metadata,
+        ),
+        settings: matchedSettings,
+        metaSourceId,
+      };
+    }
+  }
+
   const sourceIndex = getSubscriptionMetadataSourceIndex(
     section['.name'],
     sourceCount,
     metadata,
   );
-
   if (!sourceIndex || sourceIndex < 1 || sourceIndex > sourceCount) {
-    return true;
+    return {
+      sourceIndex,
+      settings: undefined,
+      metaSourceId: metaSourceId || undefined,
+    };
   }
+  const sourceEntry = subUrls[sourceIndex - 1];
+  return {
+    sourceIndex,
+    settings: sourceEntry ? settingsMap[sourceEntry] : undefined,
+    metaSourceId: metaSourceId || undefined,
+  };
+}
 
-  const sourceEntry = getListValues(section.subscription_urls)[sourceIndex - 1];
-  const settings = itemSettingsMap(section.subscription_url_settings)[
-    sourceEntry
-  ];
+function isSubscriptionMetadataVisible(
+  section: Tachyon.ConfigSection,
+  sourceCount: number,
+  metadata: Tachyon.SubscriptionMetadata,
+) {
+  const { settings } = findSubscriptionSettingsForMetadata(
+    section,
+    sourceCount,
+    metadata,
+  );
 
   return settings?.show_dashboard_metadata !== '0';
 }
@@ -3664,8 +3759,6 @@ function getSubscriptionMetadata(
   const metadataItems = Array.isArray(dashboardCache.subscriptionMetadata)
     ? dashboardCache.subscriptionMetadata
     : [dashboardCache.subscriptionMetadata];
-  const settingsMap = itemSettingsMap(section.subscription_url_settings);
-  const subUrls = getListValues(section.subscription_urls);
   const visibleMetadataItems = metadataItems
     .filter(
       (metadata) =>
@@ -3675,19 +3768,13 @@ function getSubscriptionMetadata(
         isSubscriptionMetadataVisible(section, sourceCount, metadata),
     )
     .map((metadata) => {
-      const sourceIndex = getSubscriptionMetadataSourceIndex(
-        section['.name'],
-        sourceCount,
-        metadata,
-      );
-      const sourceEntry =
-        sourceIndex && sourceIndex >= 1 ? subUrls[sourceIndex - 1] : undefined;
-      const srcSettings = sourceEntry ? settingsMap[sourceEntry] : undefined;
+      const { settings: srcSettings, metaSourceId } =
+        findSubscriptionSettingsForMetadata(section, sourceCount, metadata);
       const sourceId =
-        typeof srcSettings?.source_id === 'string' &&
+        (typeof srcSettings?.source_id === 'string' &&
         srcSettings.source_id.trim()
           ? srcSettings.source_id.trim()
-          : undefined;
+          : undefined) || metaSourceId;
       const isHidden =
         srcSettings?.hidden === '1' ||
         Boolean(sourceId && hiddenSourceIds.has(sourceId));
@@ -4051,7 +4138,17 @@ async function loadDashboardSectionCacheWithRpc(
       : Promise.resolve(undefined),
   ]);
 
-  const effectiveRpcOrBulkOut = hasBulkOut ? filteredBulkOut : rpcOutMeta;
+  const effectiveRpcOrBulkOut = hasBulkOut
+    ? fileCache?.outboundMetadata?.sources && filteredBulkOut
+      ? {
+          ...filteredBulkOut,
+          sources: {
+            ...filteredBulkOut.sources,
+            ...fileCache.outboundMetadata.sources,
+          },
+        }
+      : filteredBulkOut
+    : rpcOutMeta;
   const mergedOutMeta = mergeOutboundMetaRecords(
     fileCache?.outboundMetadata,
     effectiveRpcOrBulkOut,

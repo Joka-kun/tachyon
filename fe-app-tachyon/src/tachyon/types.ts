@@ -257,6 +257,17 @@ export namespace Tachyon {
     RESET_SETTINGS = 'reset_settings',
     // resolve
     RESOLVE_DOMAIN = 'resolve_domain',
+    // fuzzer
+    DESYNC_SCOREBOARD = 'desync_scoreboard',
+    // mtu
+    MTU_AUTO_SCAN = 'mtu_auto_scan',
+    // speedtest
+    SPEEDTEST_CANCEL = 'speedtest_cancel',
+    SPEEDTEST_START = 'speedtest_start',
+    SPEEDTEST_STATUS = 'speedtest_status',
+    // ticket
+    TICKET_EXPORT = 'ticket_export',
+    TICKET_IMPORT = 'ticket_import',
     // restart
     RESTART = 'restart',
     // restore
@@ -563,6 +574,7 @@ export namespace Tachyon {
     label?: string;
     enabled?: string;
     action?: RuleAction;
+    runtime_outbound_tag?: string;
     connection_type?: LegacyConnectionType;
     proxy_config_type?: ProxyConfigType;
     geoip_country?: string | string[];
@@ -616,6 +628,7 @@ export namespace Tachyon {
     selector_amnezia_configs?: string[];
     subscription_urls?: string[];
     interfaces?: string[];
+    anycast_ip_overrides?: string[];
     outbound_jsons?: string[];
     subscription_url_settings?: string;
     urltests?: string[];
@@ -640,6 +653,7 @@ export namespace Tachyon {
     awg_server_address?: string;
     interface_name?: string;
     tor_socks_port?: string;
+    server?: string;
     source_refs?: string | string[];
     group_refs?: string | string[];
     balancer_type?: 'urltest' | 'priority' | string;
@@ -811,6 +825,7 @@ export namespace Tachyon {
     show_tab_diagnostic?: '0' | '1';
     show_tab_updates?: '0' | '1';
     show_tab_telegram?: '0' | '1';
+    show_router_connections?: '0' | '1';
     ai_graceful_degradation_enabled?: '0' | '1';
     ai_persistent_smart_detect?: '0' | '1';
     ai_adaptive_intervals_enabled?: '0' | '1';
@@ -1208,6 +1223,7 @@ export namespace Tachyon {
     section: string;
     tag: string;
     progress?: LatencyActionProgress;
+    results?: Record<string, number>;
   }
 
   export interface UiState {
@@ -1442,6 +1458,18 @@ export namespace Tachyon {
     p25_speed_kbps?: number;
     confidence?: string;
     verified?: boolean;
+    tls13_ok?: boolean;
+    tls12_ok?: boolean;
+    tls13_ms?: number;
+    tls12_ms?: number;
+    tls_support?:
+      | 'tls12+13'
+      | 'tls13_only'
+      | 'tls13_only_srv'
+      | 'tls12_only'
+      | 'tls12_only_srv'
+      | 'none'
+      | string;
     error?: string;
     badge?: string;
     passed_endpoints?: number;
@@ -1553,11 +1581,52 @@ export namespace Tachyon {
     urls: FuzzerTargetSuiteItem[];
   }
 
+  export interface FuzzerFilterDiagnosis {
+    transport_class:
+      | 'pass'
+      | 'sni'
+      | 'ipdrop'
+      | 'freeze'
+      | 'adaptive'
+      | 'dns'
+      | 'sandbox_error'
+      | string;
+    filter_class?: string;
+    class_label: string;
+    summary: string;
+    traits?: string[];
+    probes?: {
+      host?: string;
+      resolved_ip?: string;
+      control_sni?: string;
+      phase0_ok?: boolean;
+      phase0_ms?: number;
+      tls13_ok?: boolean;
+      tls13_ms?: number;
+      tls12_ok?: boolean;
+      tls12_ms?: number;
+      tls13_server_unsupported?: boolean;
+      tls12_server_unsupported?: boolean;
+      repeat_ok?: boolean;
+    };
+    minimal_recommended_strategy: string;
+    recommended_strategy_name?: string;
+    recommendation_reason: string;
+  }
+
   export interface FuzzerDpiDetection {
-    type: 'rst' | 'throttle' | 'dns_block' | 'ip_block' | 'unknown' | 'none';
+    type:
+      | 'rst'
+      | 'throttle'
+      | 'dns_block'
+      | 'ip_block'
+      | 'sandbox_error'
+      | 'unknown'
+      | 'none';
     confidence: number;
     details: string;
     recommended_engines: string[];
+    filter_diagnosis?: FuzzerFilterDiagnosis | null;
     probe_metrics: {
       http_code: number;
       handshake_ms: number;
@@ -1573,6 +1642,7 @@ export namespace Tachyon {
     engine: string;
     target: string;
     mode: string;
+    filter_diagnosis?: FuzzerFilterDiagnosis | null;
     best_strategy: {
       id: string;
       name: string;

@@ -26,6 +26,7 @@ import {
   sortConnections,
   normalizeSearchValue,
   getSearchValues,
+  isInternalOrRouterConnection,
   filterVisibleConnections,
   MonitoredConnection,
 } from '../filters';
@@ -776,5 +777,302 @@ describe('monitoring filters and resolution', () => {
       searchQuery: '',
     });
     expect(filtered.map((c) => c.id)).toEqual(['core-direct-1']);
+  });
+
+  it('does not leak shared outbound_source names into routeDisplayNames and normalizes kernel-conntrack to direct', () => {
+    const { routeDisplayNames, routeSections } = buildRouteDisplayNames([
+      {
+        '.name': 'meta',
+        '.type': 'section',
+        label: 'Meta',
+        enabled: '1',
+        outbound_source_refs: ['src_shared'],
+      },
+      {
+        '.name': 'youtube',
+        '.type': 'section',
+        label: 'YouTube',
+        enabled: '1',
+        outbound_source_refs: ['src_shared'],
+      },
+      {
+        '.name': 'src_shared',
+        '.type': 'outbound_source',
+        enabled: '1',
+        name: 'Shared VLESS Finland',
+      },
+    ]);
+
+    expect(routeSections.map((s) => s.displayName)).toEqual([
+      'YouTube',
+      'Meta',
+    ]);
+    expect(routeDisplayNames['vless-src_shared']).toBeUndefined();
+
+    expect(
+      getRoute({
+        id: 'c-shared',
+        lastSeenAt: 1000,
+        chains: ['sel-meta', 'vless-src_shared'],
+        metadata: { network: 'tcp', sourceIP: '192.168.1.50' },
+      }),
+    ).toBe('Meta');
+
+    expect(
+      getRoute({
+        id: 'ct-raw',
+        dataSource: 'conntrack',
+        lastSeenAt: 1000,
+        chains: ['kernel-conntrack'],
+        metadata: {
+          network: 'tcp',
+          type: 'conntrack',
+          sourceIP: '10.121.160.41',
+        },
+      }),
+    ).toBe('direct');
+  });
+
+  it('hides unmatched direct/DNS core traffic when hideUnmatchedDirectInCore is set unless explicit direct route filter or explicit direct section exists', () => {
+    const resNoDirect = buildRouteDisplayNames([
+      {
+        '.name': 'main',
+        '.type': 'section',
+        label: 'Main',
+        action: 'proxy',
+        enabled: '1',
+      },
+    ]);
+    expect(resNoDirect.hasExplicitDirectSection).toBe(false);
+
+    const coreDirect = {
+      id: 'core-direct',
+      dataSource: 'core' as const,
+      lastSeenAt: 1000,
+      chains: ['direct'],
+      metadata: { network: 'tcp', sourceIP: '192.168.1.10' },
+    };
+    const coreDns = {
+      id: 'core-dns',
+      dataSource: 'core' as const,
+      lastSeenAt: 1000,
+      chains: ['dns-out'],
+      metadata: { network: 'udp', sourceIP: '192.168.1.10' },
+    };
+    const coreSection = {
+      id: 'core-main',
+      dataSource: 'core' as const,
+      lastSeenAt: 1000,
+      chains: ['sel-main'],
+      metadata: { network: 'tcp', sourceIP: '192.168.1.10' },
+    };
+
+    const hidden = filterVisibleConnections({
+      dataSourceFilter: 'core',
+      hideUnmatchedDirectInCore: true,
+      tab: 'active',
+      activeConnections: [coreDirect, coreDns, coreSection],
+      closedConnections: [],
+      searchQuery: '',
+    });
+    expect(hidden.map((c) => c.id)).toEqual(['core-main']);
+
+    const explicitFilter = filterVisibleConnections({
+      dataSourceFilter: 'core',
+      hideUnmatchedDirectInCore: true,
+      routeFilters: new Set(['direct']),
+      tab: 'active',
+      activeConnections: [coreDirect, coreDns, coreSection],
+      closedConnections: [],
+      searchQuery: '',
+    });
+    expect(explicitFilter.map((c) => c.id)).toEqual(['core-direct']);
+
+    const resWithDirect = buildRouteDisplayNames([
+      {
+        '.name': 'main',
+        '.type': 'section',
+        label: 'Main',
+        action: 'proxy',
+        enabled: '1',
+      },
+      {
+        '.name': 'direct',
+        '.type': 'section',
+        label: 'RU Direct',
+        enabled: '1',
+      },
+    ]);
+    expect(resWithDirect.hasExplicitDirectSection).toBe(true);
+  });
+
+  it('maps runtime_outbound_tag and unique outboundMetadata source owners onto the routing section (e.g. WARPv1_28 -> sec_discord_warp)', () => {
+    buildRouteDisplayNames(
+      [
+        {
+          '.name': 'sec_discord_warp',
+          '.type': 'section',
+          label: 'sec_discord_warp',
+          action: 'proxy',
+          enabled: '1',
+          outbound_source_refs: ['AWARP'],
+          runtime_outbound_tag: 'WARPv1_28',
+        },
+        {
+          '.name': 'sec_other',
+          '.type': 'section',
+          label: 'sec_other',
+          action: 'proxy',
+          enabled: '1',
+          outbound_source_refs: ['SRC_OTHER'],
+        },
+        {
+          '.name': 'AWARP',
+          '.type': 'outbound_source',
+          source_type: 'amnezia_config',
+          enabled: '1',
+        },
+      ],
+      {
+        sources: {
+          WARPv1_28: 'AWARP',
+          'WARPv1_28-alt': 'AWARP',
+        },
+      },
+    );
+
+    const connPrimary = {
+      id: 'warp-1',
+      dataSource: 'core' as const,
+      lastSeenAt: 1000,
+      chains: ['WARPv1_28'],
+      rule: 'rule_set=trs-discord => route(WARPv1_28)',
+      metadata: { network: 'udp', sourceIP: '192.168.1.249' },
+    };
+    const connAlt = {
+      id: 'warp-2',
+      dataSource: 'core' as const,
+      lastSeenAt: 1000,
+      chains: ['WARPv1_28-alt'],
+      metadata: { network: 'tcp', sourceIP: '192.168.1.249' },
+    };
+
+    expect(getRoute(connPrimary)).toBe('sec_discord_warp');
+    expect(getRoute(connAlt)).toBe('sec_discord_warp');
+
+    const filtered = filterVisibleConnections({
+      dataSourceFilter: 'core',
+      hideUnmatchedDirectInCore: true,
+      routeFilters: new Set(['sec_discord_warp']),
+      tab: 'active',
+      activeConnections: [connPrimary, connAlt],
+      closedConnections: [],
+      searchQuery: '',
+    });
+    expect(filtered.map((c) => c.id)).toEqual(['warp-1', 'warp-2']);
+  });
+
+  it('hides loopback, service-mixed-in, dns-out and VPS infra endpoints when hideInternalRouterConnections is enabled', () => {
+    buildRouteDisplayNames([
+      {
+        '.name': 'vps_src',
+        '.type': 'outbound_source',
+        source_type: 'vless',
+        enabled: '1',
+        server: '198.51.100.77',
+        proxy_links: [
+          'vless://11111111-1111-1111-1111-111111111111@vps.example.org:443#Node',
+        ],
+      } as any,
+      {
+        '.name': 'sec_vpn',
+        '.type': 'section',
+        label: 'sec_vpn',
+        action: 'proxy',
+        enabled: '1',
+      } as any,
+    ]);
+
+    const conns: MonitoredConnection[] = [
+      {
+        id: 'loopback-bot',
+        dataSource: 'core',
+        lastSeenAt: 1000,
+        chains: ['sec_vpn-out'],
+        metadata: {
+          network: 'tcp',
+          sourceIP: '127.0.0.1',
+          inbound: 'service-mixed-in',
+          host: 'api.telegram.org',
+        },
+      },
+      {
+        id: 'dns-out-flow',
+        dataSource: 'core',
+        lastSeenAt: 1000,
+        chains: ['dns-out'],
+        metadata: {
+          network: 'udp',
+          sourceIP: '192.168.1.50',
+          destinationIP: '8.8.8.8',
+          type: 'dns',
+        },
+      },
+      {
+        id: 'vps-tunnel',
+        dataSource: 'core',
+        lastSeenAt: 1000,
+        chains: ['direct-out'],
+        metadata: {
+          network: 'tcp',
+          sourceIP: '192.168.1.50',
+          destinationIP: '198.51.100.77',
+          host: 'vps.example.org',
+        },
+      },
+      {
+        id: 'client-direct',
+        dataSource: 'core',
+        lastSeenAt: 1000,
+        chains: ['direct-out'],
+        metadata: {
+          network: 'tcp',
+          sourceIP: '192.168.1.50',
+          destinationIP: '93.184.216.34',
+          host: 'example.com',
+        },
+      },
+      {
+        id: 'client-vpn',
+        dataSource: 'core',
+        lastSeenAt: 1000,
+        chains: ['sec_vpn-out'],
+        metadata: {
+          network: 'tcp',
+          sourceIP: '192.168.1.50',
+          destinationIP: '162.159.135.42',
+          host: 'discord.com',
+        },
+      },
+    ];
+
+    expect(isInternalOrRouterConnection(conns[0])).toBe(true);
+    expect(isInternalOrRouterConnection(conns[1])).toBe(true);
+    expect(isInternalOrRouterConnection(conns[2])).toBe(true);
+    expect(isInternalOrRouterConnection(conns[3])).toBe(false);
+    expect(isInternalOrRouterConnection(conns[4])).toBe(false);
+
+    const visibleInAll = filterVisibleConnections({
+      dataSourceFilter: 'all',
+      hideInternalRouterConnections: true,
+      tab: 'active',
+      activeConnections: conns,
+      closedConnections: [],
+      searchQuery: '',
+    });
+    expect(visibleInAll.map((c) => c.id)).toEqual([
+      'client-direct',
+      'client-vpn',
+    ]);
   });
 });

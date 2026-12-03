@@ -42,7 +42,10 @@ interface IRenderAvailableActionsProps {
   checkServices: ActionProps;
   testLeaks?: ActionProps;
   routeExplain?: ActionProps;
+  addressesHealth?: ActionProps;
   stabilityReport?: ActionProps;
+  speedtest?: ActionProps;
+  mtuScan?: ActionProps;
 }
 
 function renderActionBentoGroup(
@@ -84,7 +87,10 @@ export function renderAvailableActions({
   checkServices,
   testLeaks,
   routeExplain,
+  addressesHealth,
   stabilityReport,
+  speedtest,
+  mtuScan,
 }: IRenderAvailableActionsProps) {
   // 1. Service Control Group
   const serviceButtons: HTMLElement[] = [
@@ -182,6 +188,16 @@ export function renderAvailableActions({
         disabled: routeExplain!.disabled,
       }),
     ]),
+    ...insertIf(!!addressesHealth?.visible, [
+      renderButton({
+        classNames: ['cbi-button-action'],
+        onClick: addressesHealth!.onClick,
+        icon: renderGlobeIcon,
+        text: _('Addresses (Address Health)'),
+        loading: addressesHealth!.loading,
+        disabled: addressesHealth!.disabled,
+      }),
+    ]),
     ...insertIf(!!stabilityReport?.visible, [
       renderButton({
         classNames: ['cbi-button-action'],
@@ -190,6 +206,26 @@ export function renderAvailableActions({
         text: _('Stability & Fleet Report'),
         loading: stabilityReport!.loading,
         disabled: stabilityReport!.disabled,
+      }),
+    ]),
+    ...insertIf(!!speedtest?.visible, [
+      renderButton({
+        classNames: ['cbi-button-action'],
+        onClick: speedtest!.onClick,
+        icon: renderZapIcon,
+        text: speedtest!.text || 'Speedtest (10–100 MB)',
+        loading: speedtest!.loading,
+        disabled: speedtest!.disabled,
+      }),
+    ]),
+    ...insertIf(!!mtuScan?.visible, [
+      renderButton({
+        classNames: ['cbi-button-action'],
+        onClick: mtuScan!.onClick,
+        icon: renderGlobeIcon,
+        text: mtuScan!.text || 'MtuAutoScan (1460..1280)',
+        loading: mtuScan!.loading,
+        disabled: mtuScan!.disabled,
       }),
     ]),
   ];

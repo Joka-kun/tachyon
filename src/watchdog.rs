@@ -764,6 +764,27 @@ where
     }
 }
 
+fn l5_binary_rollback_outcome(
+    start_res: &anyhow::Result<()>,
+) -> (Option<&'static str>, Option<&'static str>) {
+    if start_res.is_ok() {
+        (
+            Some("L5_binary_rollback"),
+            Some("recovered_binary_rollback"),
+        )
+    } else {
+        (None, None)
+    }
+}
+
+fn l4_dns_rollback_action(res: &anyhow::Result<bool>) -> Option<&'static str> {
+    if matches!(res, Ok(true)) {
+        Some("L4_dns_lkg_rollback")
+    } else {
+        None
+    }
+}
+
 pub(crate) fn watchdog_dns_probe_target_for(
     platform: crate::platform::PlatformKind,
     settings: &crate::store::GlobalSettings,
@@ -796,7 +817,14 @@ pub async fn run_watchdog_tick(core: &CoreManager, core_alive: bool, _tick_count
         let wd = core.watchdog.lock().await;
         wd.cached_digest_if_valid(store_gen, wan6_available)
     };
-    let (desired_digest, enable_watchdog, core_config_path, dns_target, recomputed) = {
+    let (
+        desired_digest,
+        enable_watchdog,
+        core_config_path,
+        dns_target,
+        memory_limit_mb,
+        recomputed,
+    ) = {
         let store_guard = core.state.data.read().await;
         let enable = store_guard.settings.enable_watchdog;
         let (digest, did_recompute) = if core_alive && enable {
@@ -817,6 +845,7 @@ pub async fn run_watchdog_tick(core: &CoreManager, core_alive: bool, _tick_count
             enable,
             store_guard.settings.core_config_path.clone(),
             target,
+            store_guard.settings.memory_limit_mb,
             did_recompute,
         )
     };
@@ -1175,9 +1204,17 @@ pub async fn run_watchdog_tick(core: &CoreManager, core_alive: bool, _tick_count
                 })
                 .await;
                 if matches!(res, Ok(Ok(_))) {
-                    let _ = boxed_core_start(core).await;
-                    action_taken = Some("L5_binary_rollback");
-                    wd_state_label = "recovered_binary_rollback".to_string();
+                    let start_res = boxed_core_start(core).await;
+                    if let (Some(act), Some(lbl)) = l5_binary_rollback_outcome(&start_res) {
+                        action_taken = Some(act);
+                        wd_state_label = lbl.to_string();
+                    } else if let Err(err) = start_res {
+                        core.state.live.write().await.push_event(
+                            "warn",
+                            "watchdog",
+                            &format!("L5 binary rollback core start failed: {err}"),
+                        );
+                    }
                 }
             }
         } else if (lkg_observing
@@ -1248,6 +1285,22 @@ pub async fn run_watchdog_tick(core: &CoreManager, core_alive: bool, _tick_count
             }
         }
     } else if core_alive {
+        // A legacy notrack table silently breaks every core dial (DNS, DoH, rule-sets,
+        // proxy upstream). Purge it before any restart/flush so it cannot escalate.
+        let allow_purge =
+            core.watchdog
+                .lock()
+                .await
+                .cooldown_ready("l1_bypass_notrack_purge", now, 120);
+        if allow_purge && net_stack::purge_legacy_bypass_notrack().await {
+            core.state.live.write().await.push_event(
+                "warn",
+                "watchdog",
+                "Удалена устаревшая nft-таблица tachyon_raw: notrack обрывал исходящие соединения ядра",
+            );
+            action_taken = Some("L1_bypass_notrack_purge");
+        }
+
         if !reload_in_progress && should_trigger_drift_reload(config_drift, safe_minimal_active) {
             let (allow, prev_streak) = {
                 let mut wd = core.watchdog.lock().await;
@@ -1277,8 +1330,29 @@ pub async fn run_watchdog_tick(core: &CoreManager, core_alive: bool, _tick_count
             }
         }
 
+        let core_rss_bytes = core.state.live.read().await.core_rss_bytes;
+        let effective_limit_mb = crate::core_mgr::CoreManager::effective_core_memory_limit_mb(
+            memory_limit_mb,
+            crate::core_mgr::CoreManager::read_total_ram_kb(),
+        );
+        let limit_for_threshold_mb = if effective_limit_mb > 0 {
+            effective_limit_mb
+        } else {
+            memory_limit_mb
+        };
+        let rss_over_configured = core_rss_bytes > 0
+            && limit_for_threshold_mb > 0
+            && core_rss_bytes >= u64::from(limit_for_threshold_mb) * 1024 * 1024 * 80 / 100;
+        let rss_over_sys = if !rss_over_configured && core_rss_bytes >= 24 * 1024 * 1024 {
+            let sys = Box::pin(crate::sys_info::collect_system_info()).await;
+            sys.mem_total_bytes > 0 && sys.mem_used_bytes * 100 >= sys.mem_total_bytes * 85
+        } else {
+            false
+        };
+        let rss_over_limit = rss_over_configured || rss_over_sys;
         if pressure_level == "critical"
             || (pressure_level == "elevated" && (dns_cache_entries > 4096 || fakeip_v4_used > 3000))
+            || rss_over_limit
         {
             let allow = core
                 .watchdog
@@ -1291,6 +1365,17 @@ pub async fn run_watchdog_tick(core: &CoreManager, core_alive: bool, _tick_count
                     .is_ok()
             {
                 action_taken = Some("L1_memory_trim");
+                let msg = format_memory_trim_event_message(
+                    &pressure_level,
+                    core_rss_bytes,
+                    memory_limit_mb,
+                    limit_for_threshold_mb,
+                );
+                core.state
+                    .live
+                    .write()
+                    .await
+                    .push_event("info", "watchdog", &msg);
             }
         }
 
@@ -1337,15 +1422,15 @@ pub async fn run_watchdog_tick(core: &CoreManager, core_alive: bool, _tick_count
                         .lock()
                         .await
                         .cooldown_ready("l4_dns_lkg_rollback", now, 60);
-                if allow
-                    && boxed_rollback_lkg(
+                if allow {
+                    let rb_res = boxed_rollback_lkg(
                         core,
                         "Автооткат watchdog: сбой DNS после изменения конфига",
                     )
-                    .await
-                    .is_ok()
-                {
-                    action_taken = Some("L4_dns_lkg_rollback");
+                    .await;
+                    if let Some(act) = l4_dns_rollback_action(&rb_res) {
+                        action_taken = Some(act);
+                    }
                 }
             } else {
                 let allow =
@@ -1472,6 +1557,24 @@ pub async fn check_and_repair_nft_drift(
 
 fn should_trigger_drift_reload(config_drift: bool, safe_minimal_active: bool) -> bool {
     config_drift && !safe_minimal_active
+}
+
+pub(crate) fn format_memory_trim_event_message(
+    pressure_level: &str,
+    core_rss_bytes: u64,
+    configured_limit_mb: u32,
+    effective_limit_mb: u32,
+) -> String {
+    let rss_mb = core_rss_bytes / (1024 * 1024);
+    if configured_limit_mb == 0 && effective_limit_mb > 0 {
+        format!(
+            "Сжатие памяти ядра (pressure={pressure_level}, core_rss={rss_mb} МБ, limit={effective_limit_mb} МБ авто)"
+        )
+    } else {
+        format!(
+            "Сжатие памяти ядра (pressure={pressure_level}, core_rss={rss_mb} МБ, limit={effective_limit_mb} МБ)"
+        )
+    }
 }
 
 pub(crate) fn should_allow_drift_reload(
@@ -2057,5 +2160,44 @@ mod tests {
         );
         assert_eq!(wd.cached_digest_if_valid(7, true), None);
         assert_eq!(wd.cached_digest_if_valid(8, false), None);
+    }
+
+    #[test]
+    fn test_bug006_l5_and_l4_dns_rollback_require_success() {
+        assert_eq!(
+            l5_binary_rollback_outcome(&Err(anyhow::anyhow!("exec failed"))),
+            (None, None)
+        );
+        assert_eq!(
+            l5_binary_rollback_outcome(&Ok(())),
+            (
+                Some("L5_binary_rollback"),
+                Some("recovered_binary_rollback")
+            )
+        );
+        assert_eq!(l4_dns_rollback_action(&Ok(false)), None);
+        assert_eq!(
+            l4_dns_rollback_action(&Err(anyhow::anyhow!("io err"))),
+            None
+        );
+        assert_eq!(
+            l4_dns_rollback_action(&Ok(true)),
+            Some("L4_dns_lkg_rollback")
+        );
+    }
+
+    #[test]
+    fn format_memory_trim_event_shows_effective_auto_limit() {
+        let msg = format_memory_trim_event_message("elevated", 101 * 1024 * 1024, 0, 135);
+        assert_eq!(
+            msg,
+            "Сжатие памяти ядра (pressure=elevated, core_rss=101 МБ, limit=135 МБ авто)"
+        );
+
+        let manual = format_memory_trim_event_message("critical", 120 * 1024 * 1024, 128, 128);
+        assert_eq!(
+            manual,
+            "Сжатие памяти ядра (pressure=critical, core_rss=120 МБ, limit=128 МБ)"
+        );
     }
 }

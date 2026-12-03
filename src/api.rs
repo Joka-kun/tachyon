@@ -597,7 +597,33 @@ async fn handle_conn(
         return send_plain(&mut stream, &payload).await;
     }
 
-    // Public auth status, login, and logout endpoints
+    // Public discovery, auth status, login, and logout endpoints
+    if method == "GET" && path == "/api/discovery" {
+        let d = state.data.read().await.clone();
+        let (lan_ip, _) = crate::sys_info::detect_router_ips();
+        let router_name = if !d.telegram.router_name.trim().is_empty() {
+            d.telegram.router_name.trim().to_string()
+        } else if !d.settings.server_subscription_title.trim().is_empty() {
+            d.settings.server_subscription_title.trim().to_string()
+        } else {
+            crate::sys_info::read_router_model()
+        };
+        return send_json(
+            &mut stream,
+            200,
+            &json!({
+                "service": "tachyon-router",
+                "version": crate::store::TACHYON_VERSION,
+                "router_name": router_name,
+                "fakeip_enabled": d.settings.fakeip_enabled,
+                "fakeip_inet4_range": d.settings.fakeip_inet4_range,
+                "fakeip_inet6_range": d.settings.fakeip_inet6_range,
+                "lan_ip": lan_ip,
+                "listen_port": d.settings.listen_port,
+            }),
+        )
+        .await;
+    }
     if method == "GET" && path == "/api/auth/status" {
         return handle_auth_status(
             &mut stream,
@@ -847,13 +873,14 @@ async fn dispatch_api(
         | ("GET", "/api/diagnostics/connections")
         | ("GET", "/api/conntrack") => {
             state.touch_telemetry_access();
-            let clash_conns = core
+            let mut clash_conns = core
                 .clash_request("GET", "/connections", None)
                 .await
                 .unwrap_or_else(
                     |_| json!({"connections": [], "uploadTotal": 0, "downloadTotal": 0}),
                 );
-            let conntrack = diagnostics::read_router_conntrack(150);
+            crate::ubus_bridge::filter_core_connections_for_state(state, &mut clash_conns).await;
+            let conntrack = crate::ubus_bridge::read_filtered_conntrack_for_state(state, 150).await;
             let honeypot = state.live.read().await.honeypot_hits.clone();
             let mut merged = Vec::new();
             if let Some(arr) = clash_conns.get("connections").and_then(Value::as_array) {
@@ -875,18 +902,41 @@ async fn dispatch_api(
                 }
             }
             for ct in &conntrack {
+                let meta = ct.get("metadata").unwrap_or(&Value::Null);
+                let dst_ip = meta
+                    .get("destinationIP")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let host = meta
+                    .get("host")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(dst_ip);
+                let dst_port = meta
+                    .get("destinationPort")
+                    .and_then(|v| {
+                        v.as_u64()
+                            .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+                    })
+                    .unwrap_or(0);
+                let outbound = ct
+                    .get("chains")
+                    .and_then(Value::as_array)
+                    .and_then(|ch| ch.first())
+                    .and_then(Value::as_str)
+                    .unwrap_or("direct-out");
                 merged.push(json!({
-                    "id": "",
+                    "id": ct.get("id").and_then(Value::as_str).unwrap_or(""),
                     "source": "conntrack",
-                    "network": ct.get("proto").and_then(Value::as_str).unwrap_or("tcp"),
-                    "src_ip": ct.get("src").and_then(Value::as_str).unwrap_or(""),
-                    "dst_ip": ct.get("dst").and_then(Value::as_str).unwrap_or(""),
-                    "dst_port": ct.get("dport").and_then(Value::as_u64).unwrap_or(0),
-                    "host": ct.get("dst").and_then(Value::as_str).unwrap_or(""),
-                    "outbound": ct.get("state").and_then(Value::as_str).unwrap_or("conntrack"),
-                    "rule": "nf_conntrack",
-                    "upload": ct.get("bytes").and_then(Value::as_u64).unwrap_or(0),
-                    "download": 0,
+                    "network": meta.get("network").and_then(Value::as_str).unwrap_or("tcp"),
+                    "src_ip": meta.get("sourceIP").and_then(Value::as_str).unwrap_or(""),
+                    "dst_ip": dst_ip,
+                    "dst_port": dst_port,
+                    "host": host,
+                    "outbound": outbound,
+                    "rule": ct.get("rule").and_then(Value::as_str).unwrap_or("nf_conntrack"),
+                    "upload": ct.get("upload").and_then(Value::as_u64).unwrap_or(0),
+                    "download": ct.get("download").and_then(Value::as_u64).unwrap_or(0),
                 }));
             }
             send_json(
@@ -1370,6 +1420,7 @@ async fn dispatch_api(
                 if sec.outbound_group_ref == id {
                     sec.outbound_group_ref.clear();
                 }
+                sec.outbound_group_refs.retain(|r| r != id);
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
@@ -1662,6 +1713,132 @@ async fn dispatch_api(
                 .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string(), "hosts": [] }));
             send_json(stream, 200, &res).await
         }
+        ("GET", "/api/diagnostics/addresses") | ("GET", "/api/addresses") => {
+            let fmt = query
+                .split('&')
+                .find_map(|p| p.strip_prefix("format="))
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            if fmt == "hosts" || fmt == "ipset" {
+                match core
+                    .clash_request_raw("GET", &format!("/tachyon/addresses?format={fmt}"), None)
+                    .await
+                {
+                    Ok(raw) => {
+                        send_bytes(stream, 200, "text/plain; charset=utf-8", raw.as_bytes()).await
+                    }
+                    Err(e) => {
+                        let msg = format!("# error: {e}\n");
+                        send_bytes(stream, 502, "text/plain; charset=utf-8", msg.as_bytes()).await
+                    }
+                }
+            } else {
+                let res = match core.clash_request("GET", "/tachyon/addresses", None).await {
+                    Ok(mut v) => {
+                        if let Some(m) = v.as_object_mut() {
+                            m.insert("ok".to_string(), json!(true));
+                        }
+                        v
+                    }
+                    Err(e) => {
+                        json!({ "ok": false, "error": e.to_string(), "addresses": [], "counters": {} })
+                    }
+                };
+                send_json(stream, 200, &res).await
+            }
+        }
+        ("DELETE", "/api/diagnostics/addresses")
+        | ("DELETE", "/api/addresses")
+        | ("POST", "/api/diagnostics/addresses/clear") => {
+            let ip_from_query = query
+                .split('&')
+                .find_map(|p| p.strip_prefix("ip="))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let ip_from_body = if ip_from_query.is_none() && !body.is_empty() {
+                serde_json::from_slice::<Value>(body)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("ip")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .map(String::from)
+                    })
+                    .filter(|s| !s.is_empty())
+            } else {
+                None
+            };
+            let target = match ip_from_query.or(ip_from_body) {
+                Some(ip) => format!("/tachyon/addresses?ip={ip}"),
+                None => "/tachyon/addresses".to_string(),
+            };
+            let res = core
+                .clash_request("DELETE", &target, None)
+                .await
+                .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+            send_json(stream, 200, &res).await
+        }
+        ("POST", "/api/diagnostics/address-check") | ("POST", "/api/address-check") => {
+            let body_str = std::str::from_utf8(body).unwrap_or("{}");
+            let req_body = if body_str.trim().is_empty() {
+                "{}"
+            } else {
+                body_str
+            };
+            let res = core
+                .clash_request("POST", "/tachyon/address-check", Some(req_body))
+                .await
+                .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string(), "results": [] }));
+            send_json(stream, 200, &res).await
+        }
+        ("GET", "/api/diagnostics/desync/domains") | ("GET", "/api/desync/domains") => {
+            let res = match core
+                .clash_request("GET", "/tachyon/desync/domains", None)
+                .await
+            {
+                Ok(mut v) => {
+                    if let Some(m) = v.as_object_mut() {
+                        m.insert("ok".to_string(), json!(true));
+                    }
+                    v
+                }
+                Err(e) => {
+                    json!({ "ok": false, "error": e.to_string(), "domains": [], "recipes": [], "profile": {} })
+                }
+            };
+            send_json(stream, 200, &res).await
+        }
+        ("POST", "/api/diagnostics/desync/domains") | ("POST", "/api/desync/domains") => {
+            let body_str = std::str::from_utf8(body).unwrap_or("{}");
+            let req_body = if body_str.trim().is_empty() {
+                "{}"
+            } else {
+                body_str
+            };
+            let res = core
+                .clash_request("POST", "/tachyon/desync/domains", Some(req_body))
+                .await
+                .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+            send_json(stream, 200, &res).await
+        }
+        ("DELETE", "/api/diagnostics/desync/domains") | ("DELETE", "/api/desync/domains") => {
+            let host_from_query = query
+                .split('&')
+                .find_map(|p| p.strip_prefix("host="))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let target = match host_from_query {
+                Some(h) => format!("/tachyon/desync/domains?host={h}"),
+                None => "/tachyon/desync/domains".to_string(),
+            };
+            let res = core
+                .clash_request("DELETE", &target, None)
+                .await
+                .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+            send_json(stream, 200, &res).await
+        }
         ("GET", "/api/diagnostics/flight-failures") => {
             let outbound = query.split('&').find_map(|p| p.strip_prefix("outbound="));
             let limit = query
@@ -1781,6 +1958,41 @@ async fn dispatch_api(
                 .and_then(Value::as_str)
                 .unwrap_or("1.1.1.1");
             let res = diagnostics::run_network_tool(tool, target).await;
+            send_json(stream, 200, &res).await
+        }
+        ("POST", "/api/diagnostics/speedtest/start") => {
+            let val = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+            let size_mb = val.get("size_mb").and_then(Value::as_u64).unwrap_or(25);
+            let section = val
+                .get("section")
+                .and_then(Value::as_str)
+                .unwrap_or("direct");
+            let mirror = val
+                .get("mirror")
+                .and_then(Value::as_str)
+                .unwrap_or("cloudflare");
+            let res = diagnostics::start_speedtest_job(state, size_mb, section, mirror).await;
+            send_json(stream, 200, &res).await
+        }
+        ("GET", "/api/diagnostics/speedtest/status") => {
+            let res = diagnostics::get_speedtest_status();
+            send_json(stream, 200, &res).await
+        }
+        ("POST", "/api/diagnostics/speedtest/cancel") => {
+            let res = diagnostics::cancel_speedtest_job();
+            send_json(stream, 200, &res).await
+        }
+        ("POST", "/api/diagnostics/mtu-scan") => {
+            let val = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+            let target = val
+                .get("target")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty());
+            let res = diagnostics::run_mtu_auto_scan(target).await;
+            send_json(stream, 200, &res).await
+        }
+        ("GET", "/api/diagnostics/desync/scoreboard") => {
+            let res = diagnostics::build_desync_scoreboard(core).await;
             send_json(stream, 200, &res).await
         }
         ("GET", "/api/diagnostics/flight") => {
@@ -1912,8 +2124,8 @@ async fn dispatch_api(
         }
         ("GET", "/api/diagnostics/config-plan") | ("POST", "/api/agent/v1/config/plan") => {
             let d = state.data.read().await;
-            let plan = transaction::analyze_config_plan(&d);
-            let core_cfg = config_gen::compile_core_config(&d).unwrap_or_else(|_| json!({}));
+            let (plan, compiled_core) = transaction::analyze_config_plan_with_compiled(&d);
+            let core_cfg = compiled_core.unwrap_or_else(|| json!({}));
             let nft_txt = net_stack::compile_nftables_ruleset(&d);
             send_json(
                 stream,
@@ -2205,6 +2417,32 @@ async fn dispatch_api(
                 }
             }
         }
+        ("GET", "/api/ticket/export") | ("POST", "/api/ticket/export") => {
+            let res = snapshots::build_client_transfer_ticket(state).await;
+            send_json(stream, 200, &res).await
+        }
+        ("POST", "/api/ticket/import") => {
+            let val = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+            let raw_ticket = val
+                .get("ticket")
+                .or_else(|| val.get("code"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let cur_secs = ubus_bridge::get_json_sections_snapshot();
+            match snapshots::import_client_transfer_ticket(state, &cur_secs, raw_ticket).await {
+                snapshots::ImportOutcome::ResponseOnly(v) => send_json(stream, 200, &v).await,
+                snapshots::ImportOutcome::AppliedState {
+                    response,
+                    new_sections,
+                } => {
+                    ubus_bridge::set_json_sections_snapshot(new_sections);
+                    let cur = state.data.read().await.clone();
+                    ubus_bridge::sync_section_cache(&cur);
+                    let _ = core.apply_or_reload().await;
+                    send_json(stream, 200, &response).await
+                }
+            }
+        }
         ("GET", "/api/config/history") => {
             let revisions = config_history::list_revisions();
             let lkg_available = state.lkg_path.exists();
@@ -2358,7 +2596,11 @@ async fn dispatch_api(
             {
                 candidate.settings.sidebar_pos = pos.to_string();
             }
-            if let Some(acc) = val.get("theme_accent").and_then(Value::as_str) {
+            if let Some(acc) = val
+                .get("accent_theme")
+                .or_else(|| val.get("theme_accent"))
+                .and_then(Value::as_str)
+            {
                 candidate.settings.accent_theme = acc.trim().to_string();
             }
             let ui_mode = candidate.settings.ui_mode.clone();
@@ -2972,6 +3214,7 @@ async fn handle_logout(
     if !token.is_empty() {
         state.sessions.write().await.remove(token);
         state.session_users.write().await.remove(token);
+        state.persist_sessions().await;
     }
     let body_bytes = serde_json::to_vec(&json!({"ok": true}))?;
     let head = format!(
@@ -3123,6 +3366,7 @@ async fn handle_update_credentials(
             users.insert(token.to_string(), eff_user.clone());
         }
     }
+    state.persist_sessions().await;
 
     send_json(
         stream,
@@ -3179,6 +3423,7 @@ async fn handle_login(
 
     let token = crypto_gen::generate_alnum(40);
     {
+        // Canonical lock order (`sessions` -> `session_users`) prevents AB-BA deadlocks under concurrent logins.
         let mut sessions = state.sessions.write().await;
         sessions.retain(|_, exp| *exp > now);
         if sessions.len() >= MAX_SESSIONS
@@ -3188,16 +3433,13 @@ async fn handle_login(
                 .map(|(k, _)| k.clone())
         {
             sessions.remove(&oldest);
-            state.session_users.write().await.remove(&oldest);
         }
         sessions.insert(token.clone(), now + session_ttl);
-    }
-    {
         let mut users = state.session_users.write().await;
-        let sessions = state.sessions.read().await;
         users.retain(|k, _| sessions.contains_key(k));
         users.insert(token.clone(), user.to_string());
     }
+    state.persist_sessions().await;
 
     let body_bytes = serde_json::to_vec(&json!({"ok": true, "token": token}))?;
     let head = format!(
@@ -4000,6 +4242,33 @@ fn apply_settings_save_payload(
         None
     };
 
+    // The UI writes `disable_quic` as the off/tunneled/all enum while the store keeps
+    // a boolean flag plus `disable_quic_mode`: map the enum instead of failing the whole
+    // settings schema, and reject unknown values naming the offending field.
+    let quic_pair = match src.get("disable_quic") {
+        None | Some(Value::Bool(_)) => None,
+        Some(Value::String(s)) => {
+            let Some(pair) = crate::store::disable_quic_pair_from_raw(s) else {
+                return Err(format!(
+                    "Unsupported disable_quic '{s}'. Expected off, tunneled, or all."
+                ));
+            };
+            Some(pair)
+        }
+        Some(_) => {
+            return Err(
+                "Invalid disable_quic: expected off, tunneled, all, or a boolean.".to_string(),
+            );
+        }
+    };
+    if let Some(mode_val) = src.get("disable_quic_mode")
+        && !mode_val.is_string()
+    {
+        return Err(
+            "Invalid disable_quic_mode: expected a string (off, tunneled, or all).".to_string(),
+        );
+    }
+
     let mut cur_json = serde_json::to_value(current).map_err(|e| e.to_string())?;
     let sent_ipv6_mode = src.contains_key("ipv6_mode");
     let sent_enable_ipv6 = src.contains_key("enable_ipv6");
@@ -4028,6 +4297,9 @@ fn apply_settings_save_payload(
                 if let Some(p) = parsed_entware_dns_port {
                     dst.insert("entware_dns_port".to_string(), json!(p));
                 }
+            } else if k == "disable_quic" && quic_pair.is_some() {
+                // Normalized after the merge: the explicit enum wins over a stale mode.
+                continue;
             } else if BLOCKED_SETTINGS_KEYS.contains(&k.as_str())
                 || (k == "ai_doctor_api_key"
                     && v.as_str().is_some_and(|s| s.trim() == "[REDACTED]"))
@@ -4036,6 +4308,20 @@ fn apply_settings_save_payload(
             } else {
                 dst.insert(k.clone(), v.clone());
             }
+        }
+        if let Some((flag, mode)) = quic_pair {
+            dst.insert("disable_quic".to_string(), json!(flag));
+            let eff_mode = match mode {
+                Some(m) => m.to_string(),
+                None => {
+                    let cur = dst
+                        .get("disable_quic_mode")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    crate::store::disable_quic_effective_mode(cur)
+                }
+            };
+            dst.insert("disable_quic_mode".to_string(), json!(eff_mode));
         }
     }
     let mut updated: crate::store::GlobalSettings =
@@ -4119,11 +4405,14 @@ fn apply_section_save_payload(
     body: &[u8],
 ) -> Result<RoutingSection, String> {
     let raw_val: Value = serde_json::from_slice(body).map_err(|_| "invalid section".to_string())?;
-    let has_ipv6_support_key = raw_val
-        .as_object()
-        .is_some_and(|obj| obj.contains_key("ipv6_support"));
+    let obj = raw_val.as_object();
+    let has_ipv6_support_key = obj.is_some_and(|o| o.contains_key("ipv6_support"));
+    let has_active_selected_tag_key = obj.is_some_and(|o| o.contains_key("active_selected_tag"));
     let mut sec: RoutingSection =
         serde_json::from_value(raw_val).map_err(|_| "invalid section".to_string())?;
+    if !has_active_selected_tag_key && let Some(prev) = existing {
+        sec.active_selected_tag = prev.active_selected_tag.clone();
+    }
     if !has_ipv6_support_key && let Some(prev) = existing {
         sec.ipv6_support = prev.ipv6_support.clone();
     } else {
@@ -4340,16 +4629,51 @@ fn rollback_config_history_boxed<'a>(
             }
         }
 
-        (
-            200,
-            json!({
-                "ok": true,
-                "success": true,
-                "restored_id": if is_lkg { "lkg" } else { id },
-                "lkg": is_lkg,
-            }),
-        )
+        if reload_ok {
+            (
+                200,
+                json!({
+                    "ok": true,
+                    "success": true,
+                    "reload_ok": true,
+                    "restored_id": if is_lkg { "lkg" } else { id },
+                    "lkg": is_lkg,
+                }),
+            )
+        } else {
+            (
+                500,
+                json!({
+                    "ok": false,
+                    "success": false,
+                    "reload_ok": false,
+                    "restored_id": if is_lkg { "lkg" } else { id },
+                    "lkg": is_lkg,
+                    "error": "Откат сохранён, но применение конфигурации ядром завершилось с ошибкой",
+                }),
+            )
+        }
     })
+}
+
+#[cfg(test)]
+mod p5_api_contract_tests {
+    use super::*;
+
+    #[test]
+    fn test_p5_e3_section_save_preserves_active_selected_tag_when_omitted() {
+        let prev = RoutingSection {
+            id: "sec_1".into(),
+            label: "Old".into(),
+            active_selected_tag: "NL-Fast-01".into(),
+            ..Default::default()
+        };
+        let updated =
+            apply_section_save_payload(Some(&prev), br#"{"id":"sec_1","label":"Renamed"}"#)
+                .expect("partial section save succeeds");
+        assert_eq!(updated.label, "Renamed");
+        assert_eq!(updated.active_selected_tag, "NL-Fast-01");
+    }
 }
 
 #[cfg(test)]
@@ -4486,6 +4810,41 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn test_settings_save_maps_ui_disable_quic_enum_and_rejects_unknown_value() {
+        let base = crate::store::GlobalSettings::default();
+
+        // The UI enum is the canonical value for this key; it must map onto the
+        // boolean flag plus `disable_quic_mode` instead of failing the whole schema.
+        let tunneled = apply_settings_save_payload(&base, &json!({"disable_quic": "tunneled"}))
+            .expect("UI enum value must be accepted");
+        assert!(tunneled.disable_quic);
+        assert_eq!(tunneled.disable_quic_mode, "tunneled");
+
+        let off = apply_settings_save_payload(&base, &json!({"disable_quic": "off"}))
+            .expect("UI off value must be accepted");
+        assert!(!off.disable_quic);
+        assert_eq!(off.disable_quic_mode, "off");
+
+        // Point rejection: the error names the offending field and no value is written.
+        let err = apply_settings_save_payload(&base, &json!({"disable_quic": "sometimes"}))
+            .expect_err("unknown enum value must be rejected");
+        assert!(
+            err.contains("disable_quic"),
+            "error must name the field: {err}"
+        );
+
+        let err = apply_settings_save_payload(&base, &json!({"disable_quic_mode": 5}))
+            .expect_err("non-string mode must be rejected");
+        assert!(
+            err.contains("disable_quic_mode"),
+            "error must name the field: {err}"
+        );
+
+        assert!(!base.disable_quic, "current settings must stay unchanged");
+        assert_eq!(base.disable_quic_mode, "off");
     }
 
     #[test]

@@ -75,6 +75,14 @@ function getVerdictMeta(verdict: string): {
           'background: #6c757d; color: #fff; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;',
         alertClass: 'alert-message info',
       };
+    case 'unknown':
+      // содержимое какого-то списка прочитать не удалось — исход не определён
+      return {
+        label: _('Unknown'),
+        badgeStyle:
+          'background: #6c757d; color: #fff; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;',
+        alertClass: 'alert-message warning',
+      };
     case 'direct':
     default:
       return {
@@ -333,7 +341,9 @@ export function renderRouteExplainModal(initialTarget = 'instagram.com') {
             s3.matched_section
               ? s3.action === 'dns' || s3.action === 'hosts'
                 ? '#17a2b8'
-                : '#28a745'
+                : s3.action === 'unknown'
+                  ? '#6c757d'
+                  : '#28a745'
               : '#6c757d',
           ),
         );
@@ -457,6 +467,20 @@ export function renderRouteExplainModal(initialTarget = 'instagram.com') {
           '',
       );
       const engOut = String(eng.effective_outbound || eng.outbound || '');
+      const sectionId = String(
+        data.matched_section_id || data.matched_section || '',
+      ).trim();
+      const expectedRuntimeTag = String(data.runtime_outbound_tag || '').trim();
+      const engOutLower = engOut.toLowerCase();
+      const matchesExpectedSectionRuntime =
+        Boolean(engOutLower) &&
+        ((Boolean(staticOut) && staticOut.toLowerCase() === engOutLower) ||
+          (Boolean(expectedRuntimeTag) &&
+            expectedRuntimeTag.toLowerCase() === engOutLower) ||
+          (Boolean(sectionId) &&
+            (engOutLower === `sel-${sectionId.toLowerCase()}` ||
+              engOutLower === `desync-sec-${sectionId.toLowerCase()}` ||
+              engOutLower.startsWith(`bal-${sectionId.toLowerCase()}-`))));
       const probe = eng.probe || undefined;
       const formatProbe = (
         label: string,
@@ -480,8 +504,8 @@ export function renderRouteExplainModal(initialTarget = 'instagram.com') {
       ].filter(Boolean) as string[];
       const mismatch =
         Boolean(staticOut && engOut) &&
-        staticOut.toLowerCase() !== engOut.toLowerCase() &&
-        engOut.toLowerCase() !== 'direct';
+        !matchesExpectedSectionRuntime &&
+        engOutLower !== 'direct';
 
       resultsContainer.appendChild(
         E(

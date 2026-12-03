@@ -325,8 +325,11 @@ pub struct ConfigPlanReport {
 }
 
 /// Validate semantic integrity of `RouterStoreData` (port collisions, dangling references,
-/// rule shadowing, and server section cascade invariants).
-pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
+/// rule shadowing, and server section cascade invariants) and return the compiled core JSON
+/// when compilation succeeds so callers do not have to recompile the identical snapshot.
+pub(crate) fn analyze_config_plan_with_compiled(
+    candidate: &RouterStoreData,
+) -> (ConfigPlanReport, Option<Value>) {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
 
@@ -342,6 +345,7 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
         .iter()
         .map(|g| g.id.as_str())
         .collect();
+    let sec_ids: HashSet<&str> = candidate.sections.iter().map(|s| s.id.as_str()).collect();
 
     for sec in &candidate.sections {
         for cref in &sec.condition_refs {
@@ -375,6 +379,27 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
                 sec.id, sec.outbound_group_ref
             ));
         }
+        for gref in &sec.outbound_group_refs {
+            if !gref.trim().is_empty() && !grp_ids.contains(gref.as_str()) {
+                errors.push(format!(
+                    "Section '{}' references missing outbound_group '{}'",
+                    sec.id, gref
+                ));
+            }
+        }
+        for sref in &sec.section_refs {
+            if sref == &sec.id {
+                errors.push(format!(
+                    "Section '{}' cannot reference itself in section_refs",
+                    sec.id
+                ));
+            } else if !sec_ids.contains(sref.as_str()) {
+                errors.push(format!(
+                    "Section '{}' references missing section '{}'",
+                    sec.id, sref
+                ));
+            }
+        }
         let raw_v6_sup = sec.ipv6_support.trim().to_ascii_lowercase();
         if !raw_v6_sup.is_empty() && raw_v6_sup != "auto" && !valid_bool_setting_text(&raw_v6_sup) {
             errors.push(format!(
@@ -398,7 +423,8 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
         }
     }
 
-    let group_tag_map = crate::config_gen::resolve_outbound_group_member_tags(candidate);
+    let prepared_sources = crate::config_gen::PreparedSources::build(candidate);
+    let group_tag_map = &prepared_sources.raw_group_tag_map;
     let src_by_id: std::collections::HashMap<&str, &crate::store::OutboundSource> = candidate
         .outbound_sources
         .iter()
@@ -432,7 +458,10 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
                     total_candidates += 1;
                     continue;
                 }
-                let cnt = crate::config_gen::build_source_outbounds(src).len();
+                let cnt = prepared_sources.all_built.get(&src.id).map_or_else(
+                    || crate::config_gen::build_source_outbounds(src).len(),
+                    Vec::len,
+                );
                 if cnt == 0 {
                     warnings.push(format!(
                         "Section '{}': source '{}' contributes 0 candidates",
@@ -471,8 +500,12 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
         }
         if has_refs {
             let effective_empty =
-                crate::config_gen::resolve_section_allowed_member_tags(candidate, sec)
-                    .map_or(total_candidates == 0, |set| set.is_empty());
+                crate::config_gen::resolve_section_allowed_member_tags_with_prepared(
+                    candidate,
+                    sec,
+                    &prepared_sources,
+                )
+                .map_or(total_candidates == 0, |set| set.is_empty());
             if effective_empty {
                 warnings.push(format!(
                     "Section '{}': effective outbound pool is empty (0 candidates)",
@@ -481,6 +514,7 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
             }
         }
     }
+    drop(prepared_sources);
 
     // Check inbound server port collisions and Tailscale network options
     let mut used_ports: HashSet<u16> = HashSet::new();
@@ -598,12 +632,31 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
 
     validate_local_ruleset_paths(candidate, &mut errors);
 
-    // Validate compiled `tachyon-core` JSON generation
-    if let Err(e) = config_gen::compile_core_config(candidate) {
-        errors.push(format!("Core config compilation error: {e}"));
+    let quic_mode = candidate
+        .settings
+        .disable_quic_mode
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        quic_mode.as_str(),
+        "" | "off" | "tunneled" | "proxied" | "all"
+    ) {
+        errors.push(format!(
+            "Invalid disable_quic_mode '{}' (expected off, tunneled, or all)",
+            candidate.settings.disable_quic_mode
+        ));
     }
 
-    ConfigPlanReport {
+    // Validate compiled `tachyon-core` JSON generation
+    let compiled_core = match config_gen::compile_core_config(candidate) {
+        Ok(cfg) => Some(cfg),
+        Err(e) => {
+            errors.push(format!("Core config compilation error: {e}"));
+            None
+        }
+    };
+
+    let report = ConfigPlanReport {
         valid: errors.is_empty(),
         restart_impact: "hot_reload".to_string(),
         errors,
@@ -618,7 +671,14 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
             "profiles_enabled": candidate.profiles.iter().filter(|p| p.enabled).count(),
             "schedules_enabled": candidate.schedules.iter().filter(|s| s.enabled).count(),
         }),
-    }
+    };
+    (report, compiled_core)
+}
+
+/// Validate semantic integrity of `RouterStoreData` (port collisions, dangling references,
+/// rule shadowing, and server section cascade invariants).
+pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
+    analyze_config_plan_with_compiled(candidate).0
 }
 
 /// Enforce the server-section cascade rule from `08_UCI_CONFIGURATION_SCHEMA.md`:
@@ -687,11 +747,14 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
             candidate.deduplicate_cloned_conditions();
             enforce_section_server_cascade(&mut candidate);
 
-            let plan = analyze_config_plan(&candidate);
+            let (plan, compiled_core) = analyze_config_plan_with_compiled(&candidate);
             if !plan.valid {
                 anyhow::bail!("Transaction validation failed: {}", plan.errors.join("; "));
             }
-            let core_cfg = config_gen::compile_core_config(&candidate)?;
+            let core_cfg = match compiled_core {
+                Some(cfg) => cfg,
+                None => config_gen::compile_core_config(&candidate)?,
+            };
             Ok::<_, anyhow::Error>((candidate, plan, core_cfg))
         })
         .await
@@ -822,6 +885,36 @@ pub async fn commit_transaction(
 }
 
 #[cfg(test)]
+mod bug005_transaction_tests {
+    use super::*;
+
+    #[test]
+    fn test_bug005_transaction_validates_outbound_group_refs_and_section_refs() {
+        let candidate = RouterStoreData {
+            sections: vec![crate::store::RoutingSection {
+                id: "sec_1".into(),
+                enabled: true,
+                label: "Sec1".into(),
+                action: "connection".into(),
+                connection_type: "proxy".into(),
+                outbound_group_refs: vec!["missing_grp".into()],
+                section_refs: vec!["sec_1".into(), "missing_sec".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let report = analyze_config_plan(&candidate);
+        assert!(
+            !report.valid,
+            "missing outbound_group_refs and invalid section_refs must fail validation"
+        );
+        assert!(report.errors.iter().any(|e| e.contains("missing_grp")));
+        assert!(report.errors.iter().any(|e| e.contains("missing_sec")));
+        assert!(report.errors.iter().any(|e| e.contains("sec_1")));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::{InboundServer, OutboundSource};
@@ -922,6 +1015,45 @@ mod tests {
         let core: Value = serde_json::from_slice(&std::fs::read(&core_path).expect("read core"))
             .expect("parse compiled core");
         assert!(core.is_object());
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_commit_rejects_invalid_disable_quic_mode_and_keeps_store() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_quic_mode_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let core_path = tmp_dir.join("tachyon-core-config.json");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        let mut candidate = {
+            let current = state.data.read().await;
+            clone_store_boxed(&current)
+        };
+        candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        candidate.settings.tun_inet4 = "172.19.0.1/30".into();
+        candidate.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        candidate.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        candidate.settings.fakeip_inet6_range = "fc00::/18".into();
+        candidate.settings.disable_quic_mode = "banana".into();
+        let original_bytes = std::fs::read(&store_path).expect("read original store");
+
+        let err = commit_transaction(&state, *candidate)
+            .await
+            .expect_err("invalid disable_quic_mode must be rejected before commit");
+        assert!(
+            err.to_string().contains("disable_quic_mode"),
+            "error must name the field: {err}"
+        );
+        assert_eq!(state.data.read().await.settings.disable_quic_mode, "off");
+        assert_eq!(
+            std::fs::read(&store_path).unwrap(),
+            original_bytes,
+            "store file must stay untouched"
+        );
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
@@ -1557,5 +1689,176 @@ mod tests {
             "expected empty pool warning, got {:?}",
             report.warnings
         );
+    }
+
+    #[test]
+    fn test_analyze_config_plan_with_compiled_matches_compile_core_config() {
+        let data = RouterStoreData::default();
+        let (plan, compiled) = analyze_config_plan_with_compiled(&data);
+        let standalone_plan = analyze_config_plan(&data);
+        assert_eq!(plan.valid, standalone_plan.valid);
+        assert_eq!(plan.errors, standalone_plan.errors);
+        assert_eq!(plan.warnings, standalone_plan.warnings);
+        assert_eq!(plan.summary, standalone_plan.summary);
+        let direct_core = config_gen::compile_core_config(&data).expect("compile core");
+        assert_eq!(compiled.expect("compiled core present"), direct_core);
+
+        let mut tdns_data = RouterStoreData::default();
+        tdns_data.settings.dns_servers = vec![
+            "tdns://0123456789abcdef:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA@203.0.113.53:853"
+                .into(),
+        ];
+        let (tdns_plan, tdns_compiled) = analyze_config_plan_with_compiled(&tdns_data);
+        assert!(tdns_plan.valid);
+        assert_eq!(
+            tdns_compiled.expect("tdns compiled core present"),
+            config_gen::compile_core_config(&tdns_data).expect("compile tdns core")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_commit_transaction_reuses_compiled_config_and_aborts_on_invalid() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_reuse_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let core_path = tmp_dir.join("core.json");
+        let history_dir = tmp_dir.join("history");
+
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        let mut candidate = {
+            let current = state.data.read().await;
+            clone_store_boxed(&current)
+        };
+        candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        candidate.settings.tun_inet4 = "172.19.0.1/30".into();
+        candidate.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        candidate.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        candidate.settings.fakeip_inet6_range = "fc00::/18".into();
+        candidate.sections[0].label = "Committed Reuse".into();
+
+        let report = commit_transaction_boxed_in_history_dir(
+            &state,
+            candidate,
+            "save",
+            Some(history_dir.clone()),
+        )
+        .await
+        .expect("commit should succeed");
+        assert!(report.valid);
+        let written_core: Value =
+            serde_json::from_slice(&std::fs::read(&core_path).expect("read written core"))
+                .expect("valid core json");
+        let expected_core = {
+            let committed = state.data.read().await;
+            config_gen::compile_core_config(&committed).expect("compile committed")
+        };
+        assert_eq!(written_core, expected_core);
+
+        let rev_count = crate::config_history::list_revisions_in(&history_dir).len();
+        assert_eq!(rev_count, 1);
+
+        let before_store = std::fs::read(&store_path).expect("read store");
+        let before_core = std::fs::read(&core_path).expect("read core");
+
+        let mut bad_candidate = {
+            let current = state.data.read().await;
+            clone_store_boxed(&current)
+        };
+        bad_candidate.settings.fakeip_inet4_range = "not-a-cidr".into();
+        bad_candidate.sections[0].label = "Must Abort".into();
+        let err = commit_transaction_boxed_in_history_dir(
+            &state,
+            bad_candidate,
+            "save",
+            Some(history_dir.clone()),
+        )
+        .await
+        .expect_err("invalid candidate must abort");
+        assert!(err.to_string().contains("Transaction validation failed"));
+        assert_eq!(std::fs::read(&store_path).expect("store"), before_store);
+        assert_eq!(std::fs::read(&core_path).expect("core"), before_core);
+        assert_eq!(
+            crate::config_history::list_revisions_in(&history_dir).len(),
+            1
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_analyze_config_plan_warnings_and_errors_with_prepared_sources() {
+        let mut store = RouterStoreData::default();
+        store.outbound_sources = vec![
+            crate::store::OutboundSource {
+                id: "src_empty".into(),
+                enabled: true,
+                name: "EmptySrc".into(),
+                source_type: "proxy_links".into(),
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "src_nonempty".into(),
+                enabled: true,
+                name: "FilledSrc".into(),
+                source_type: "proxy_links".into(),
+                proxy_links: vec![
+                    "vless://11111111-2222-4333-8444-555555555555@203.0.113.10:443?encryption=none#DE-N1".into(),
+                ],
+                ..Default::default()
+            },
+        ];
+        store.conditions = vec![crate::store::TrafficCondition {
+            id: "cond_1".into(),
+            enabled: true,
+            name: "Cond1".into(),
+            condition_type: "atomic".into(),
+            domains: vec!["example.org".into()],
+            ..Default::default()
+        }];
+        store.sections = vec![crate::store::RoutingSection {
+            id: "sec_empty_warn".into(),
+            enabled: true,
+            label: "WarnSec".into(),
+            connection_type: "proxy".into(),
+            action: "proxy".into(),
+            condition_refs: vec!["cond_1".into()],
+            outbound_source_refs: vec!["src_empty".into()],
+            ..Default::default()
+        }];
+        let plan = analyze_config_plan(&store);
+        assert!(plan.valid, "empty source produces warnings, not errors");
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|w| w.contains("contributes 0 candidates")),
+            "expected zero-candidates warning, got {:?}",
+            plan.warnings
+        );
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|w| w.contains("effective outbound pool is empty")),
+            "expected empty effective pool warning, got {:?}",
+            plan.warnings
+        );
+
+        // Switching ref to a populated source eliminates both empty-pool warnings
+        store.sections[0].outbound_source_refs = vec!["src_nonempty".into()];
+        let (clean_plan, compiled) = analyze_config_plan_with_compiled(&store);
+        assert!(clean_plan.valid);
+        assert!(
+            !clean_plan
+                .warnings
+                .iter()
+                .any(|w| w.contains("contributes 0 candidates")
+                    || w.contains("effective outbound pool is empty")),
+            "unexpected empty warnings: {:?}",
+            clean_plan.warnings
+        );
+        assert!(compiled.is_some());
     }
 }
