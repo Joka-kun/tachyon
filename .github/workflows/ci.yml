@@ -290,6 +290,8 @@ jobs:
           test "$(cat source-commit.txt)" = "$GITHUB_SHA"
 
       - name: Apply only generated frontend files
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
