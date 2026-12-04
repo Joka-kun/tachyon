@@ -7746,7 +7746,7 @@ fn collect_store_section_leaf_tags(
 ) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let all_built = crate::config_gen::build_all_source_outbounds(store);
+    let all_built = crate::config_gen::build_all_source_outbounds(&store.outbound_sources);
     for (owner_sec, src, _hidden) in collect_section_sources_with_owner(store, section) {
         let sec_owner = store.sections.iter().find(|s| s.id == owner_sec);
         if src.source_type == "subscription" {
@@ -15191,7 +15191,7 @@ async fn execute_cli_part_routes_state(
             let mut measured_cnt = 0usize;
             let mut seen_tags = std::collections::HashSet::new();
             let mut best_cand: Option<(String, u32, String, String)> = None;
-            let all_built = crate::config_gen::build_all_source_outbounds(d);
+            let all_built = crate::config_gen::build_all_source_outbounds(&d.outbound_sources);
 
             for (owner_sec, src, _) in collect_section_sources_with_owner(d, "all") {
                 let nodes = all_built.get(&src.id).map(Vec::as_slice).unwrap_or(&[]);
@@ -15388,7 +15388,7 @@ async fn execute_cli_part_routes_state(
             let test_url = url_encode_component(&d.settings.latency_test_url);
             let mut targets: Vec<(String, String, String)> = Vec::new();
             let mut seen = std::collections::HashSet::new();
-            let all_built = crate::config_gen::build_all_source_outbounds(d);
+            let all_built = crate::config_gen::build_all_source_outbounds(&d.outbound_sources);
             for (owner_sec, src, _) in collect_section_sources_with_owner(d, "all") {
                 for (tag, out_val, _) in all_built.get(&src.id).map(Vec::as_slice).unwrap_or(&[]) {
                     if seen.insert(tag.clone()) {
