@@ -16,9 +16,9 @@ Last updated: 2026-12-04
 ### 1. Parser and config-generation stack
 
 - #48 is the MASQUE extraction parent, current head `2f6194e9fb687caed05e97c09a578e4256c9219a`, Ready for review. Its earlier run `47352624272` passed four jobs, but its ARM64 artifact is not accepted as deployment evidence because source/artifact provenance was not independently valid. The current head includes later CI/frontend commits and still needs exact-head qualification.
-- #87 (WDTT/CSQTT) is based on the older #48 head `474badac6ce8da9f2d997a36170398a32a27931a`; comparison with current #48 is diverged 26 ahead / 2 behind. Run `47377349206` completed 4/4 SUCCESS, including ARM64 package qualification. This qualifies the exact code SHA, not the combined current #48 base; GitHub still reports the PR unmergeable.
+- #87 (WDTT/CSQTT) now targets current #48 head `2f6194e9fb687caed05e97c09a578e4256c9219a`. Its current head `73374c9044e212bce658ac250e4bd66333189e12` has no workflow run yet; the earlier `47377349206` 4/4 PASS belongs to a prior code head and does not qualify this commit. #95 remains based on the older #87 head `b96cf3b3e44d007c86165b565decec04cefb0553` and must be reconciled after #87 qualification.
 - #89 (geo allocation) and #92 (incremental HTTP header scan) are also based on the older #48 head: respectively 11/2 and 4/2 ahead/behind. Their earlier runs `47376023912` and `47376015091` passed four jobs, but both branches require base reconciliation and a new combined exact-head run.
-- #95 (URI dispatcher) is stacked on #87. `parse_proxy_uri` is isolated in `src/config_gen/proxy_uri.rs`; the parent keeps the compatible `pub use` entry point. Explicit imports replaced `use super::*` in code commit `50452c48c26e2d2c3639e6d8e97269e3693c66be` after review comment `7418022956`; branch head `5b84c2fded32477e29064376ed56e193a50ce4c9` adds generated locale files. Run `47380474142`: Frontend/ShellCheck PASS; Rust unit tests in progress. Keep Draft.
+- #95 (URI dispatcher) is stacked on #87. `parse_proxy_uri` is isolated in `src/config_gen/proxy_uri.rs`; the parent keeps the compatible `pub use` entry point. Explicit imports replaced `use super::*` in code commit `50452c48c26e2d2c3639e6d8e97269e3693c66be` after review comment `7418022956`; branch head `5b84c2fded32477e29064376ed56e193a50ce4c9` adds generated locale files. No workflow run is visible on the current head; its base is old #87 head `b96cf3b3e44d007c86165b565decec04cefb0553`, so reconcile after #87 qualification. Keep Draft.
 
 ### 2. Performance and snapshot stack
 
@@ -32,8 +32,8 @@ Last updated: 2026-12-04
 
 - Cleanup stack is now aligned: #80 head `0779925a6abcdf5900e64699ad1b2927b3097468` removes the obsolete compiled LuCI `.lmo` and has four-job CI PASS (`47375805717`); #82 is based on #80 and current head is `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`; #84 is based on #82 and current head is `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`.
 - Current #82 run `47379867917` and #84 run `47380146614`: Frontend/ShellCheck PASS; Rust cross-target qualification is still running.
-- #82 removes only the verified orphan divider SVG and stale SFTP `.env.example`. #93 (UBUS CLI extraction) is based on an older #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; comparison with current #84 is diverged 9 ahead / 3 behind. Run `47378354695` has Frontend/ShellCheck PASS and ARMv6/ARMv7 package build in progress. Review its broad `use super::*` imports before promotion; this is organization, not runtime optimization.
-- #94 duplicates the geo extraction already present in #39; do not merge or promote it separately.
+- #82 removes only the verified orphan divider SVG and stale SFTP `.env.example`. #93 (UBUS CLI extraction) is based on an older #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; comparison with current #84 is diverged 9 ahead / 3 behind. Run `47378354695` completed 4/4 SUCCESS, including ARM64 package qualification. Rebase onto current #84 and rerun combined CI. Review its broad `use super::*` imports before promotion; this is organization, not runtime optimization.
+- #94 duplicates the geo extraction already present in #39; run `47378623008` completed 4/4 SUCCESS, but this does not change the duplicate decision. Do not merge or promote it separately.
 
 ### 4. Updater and artifact provenance
 
