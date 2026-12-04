@@ -457,3 +457,10 @@ PRs #106/#108/#109 are closed as superseded; parental-profile projection and foc
 ### Cleanup and safety
 - PR #82 head `08bd414`, run `47390790507`: 4/4 SUCCESS including ARM64. Its two verified orphan/stale deletions are present in the #90/#105 stack, not yet in the integration baseline.
 - No additional file deletion this cycle. No merge, package promotion, install, release, router/Core/service change or deployment.
+
+
+## 2026-12-04 20:09 UTC — current exact-head CI
+
+- #99 head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`.
+- ShellCheck/Packager PASS; Frontend/Locale PASS; Rust job is currently at Clippy.
+- Formatting passed on this head. Unit tests, cross-target and ARM package qualification remain pending.
