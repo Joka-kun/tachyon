@@ -1786,3 +1786,67 @@ Previous #39/#43/#44/#45 artifacts remain quarantined because their payload bina
 - New [PR #88](https://github.com/Joka-kun/tachyon/pull/88), Beads hl4252bdf-pvqp depends on #75 task hl4252bdf-1d2k. Source now 58cba17b0fc8a037616fdc6aa6a541124649cfe6, parent includes #75 branch ac373f98776ecded4a16c8befa4e73af9176455c. It fixes manual LKG rollback false success: commit and apply receipts separated; commit/apply/load failures reported truthfully; core binary rollback requires stop/start success; daemon binary rollback advertises restart_required. Four pure response tests. First two CI runs failed only cargo fmt due helper indentation; formatting corrected in 58cba. Latest run 47369120049 queued at checkpoint; no functional test result yet. Draft, not merged.
 - Repository cleanup remains conservative: exact base inventory 634 tracked blobs / 29,675,522 bytes; no tracked build/target/node_modules/archive/temp/backup candidates by tree scan. Duplicate POT and PO pairs are identical blobs but actively used by generator, distribution, CI and runtime fallback; keep until a tested canonical-source migration. Do not remove docs, frontend prebuilt JS, Entware LuCI base or platform hooks based on size alone.
 - Next: qualify #88 latest SHA; finish #78 ARM64 package and independently verify artifact payload; investigate the one flaky UCI snapshot test; consolidate/rebase #73/#77/#79 after #78; continue APK/OPKG database-vs-binary rollback consistency. No merge, release, actual Core modification or router deployment.
+
+# First-principles architecture reassessment — evidence baseline (2026-12-04)
+
+## Scope and evidence quality
+
+This is a read-only source-backed baseline, not a target-architecture decision. Repository: `Joka-kun/tachyon`. The working documentation branch is `docs/project-source-of-truth-20261204` (PR #42 remains open and unmerged). The current qualification branch compared with upstream mirror `2.0` is reported as 90 commits ahead / 0 behind with 12 changed paths. The 12-path diff is confined to CI, package build/test tooling, dashboard/update UI and locale assets. This is evidence against assuming that the product fork needs a wholesale source rebase or a rewrite.
+
+The inspected qualification ref is `qualification/product-upstream-20261204`, base SHA recorded by PR #42 as `3820165767c77011d4fcd39957b8ed8322f09f80`. Individual source file SHAs should be refreshed before implementation because branch refs can move.
+
+## Measured source hotspots
+
+Line counts returned by GitHub for the inspected ref:
+
+| File | Lines | Initial review question |
+|---|---:|---|
+| `src/config_gen.rs` | 38,910 | Are protocol parsers, validation, normalization and Core config compilation separable by ownership and contracts? |
+| `src/ubus_bridge.rs` | 23,542 | Are UI/static assets, translations, UBUS RPC, UCI endpoints, CGI and CLI responsibilities sharing state or transport accidentally? |
+| `src/store.rs` | 16,531 | Is there one clear owner for persistent state, runtime caches, schemas and migration? |
+| `src/diagnostics.rs` | 13,246 | Which diagnostics are pure functions, platform probes, repair operations or orchestration? |
+| `src/core_mgr.rs` | 12,133 | Are Core lifecycle, subscription, probing, watchdog and component rollback boundaries explicit? |
+| `src/net_stack.rs` | 10,770 | Are firewall, policy routing, DNS integration and platform operations independently testable? |
+| `src/updater.rs` | 7,416 | Are download, verification, package install, backup, rollback and release discovery separate contracts? |
+| `src/api.rs` | 6,203 | Is HTTP parsing/serving separated cleanly from API behavior and MCP exposure? |
+
+These numbers identify where to investigate; file size alone is not a reason to split a module. A move-only extraction must prove reduced dependency coupling, clearer ownership or more effective testing, not just a smaller parent file.
+
+## Existing architecture facts
+
+- `Cargo.toml` declares nine direct Rust dependencies: `anyhow`, `base64`, `num-bigint`, `rand`, `serde`, `serde_json`, `sha2`, `tokio` and `x25519-dalek`. The manifest defines `full` and `light` feature sets.
+- `src/main.rs` declares a single Rust application with platform, storage, config generation, Core management, network stack, API, UBUS bridge, updater, diagnostics and optional feature modules.
+- `src/ubus_bridge.rs` header and imports describe LuCI HTTP/static asset handling, translation serving, JSON-RPC 2.0 UBUS, UCI endpoints and CGI helpers. `src/api.rs` is a separate Tokio HTTP/1.1 REST/MCP server. The exact relationship between listeners, routes, state and authorization must be mapped before choosing whether to keep or replace either.
+- `src/config_gen.rs` is a large protocol parser and Core configuration compiler. PR #87 extracts a WDTT/CSQTT parser block into `src/config_gen/wdtt.rs`; its patch is a structural move with compatibility re-exports, not evidence yet of a smaller dependency graph or changed runtime behavior.
+- PR #88 changes manager-side rollback result reporting so configuration commit/apply and Core stop/start failures are not falsely reported as successful. It does not modify Tachyon Core source, but it does change manager behavior for the Core binary lifecycle and must receive focused regression and target qualification.
+- The product's stated single-binary and Pure-Rust goals, Full/Light editions, OpenWrt and Entware support, and unchanged Tachyon Core are constraints to validate against implementation and tests, not reasons to assume every native OpenWrt alternative is unsuitable.
+
+## Alternatives to test rather than assume
+
+1. **OpenWrt management plane:** compare the embedded HTTP/UBUS/UCI implementation with native `uhttpd`, `rpcd`, ubus, UCI and procd. Evaluate LuCI integration, authentication/ACL semantics, Entware portability, package dependencies, service lifecycle, memory/flash cost and whether the product can remain one self-contained binary.
+2. **Packaging:** compare the custom Python packager and shell build orchestration with OpenWrt SDK/package recipes and standard APK/IPK tooling. Preserve Entware archive output and reproducible multi-architecture builds if the native route cannot cover all targets simply.
+3. **Protocol/configuration code:** compare existing upstream parsers, maintained crates and protocol-specific modules before introducing new dependencies. Do not replace protocol parsing without byte-for-byte/config-semantic fixtures and compatibility tests.
+4. **State and transactions:** evaluate existing platform-native atomic file APIs and current transaction contracts before creating new storage, lock, cache or migration layers.
+
+## Methods and tools
+
+- Git provenance: `git merge-base`, `git log --graph --left-right`, `git diff --stat`, `git range-diff`, exact SHA and PR-head comparisons; keep upstream mirror, qualification branch and product PR stacks distinct.
+- Dependency audit: `cargo metadata --locked`, `cargo tree -e features`, `cargo tree -d`, `cargo machete`, `cargo deny` and `cargo audit`. Any proposed dependency must be justified by maintenance, target support, license, binary size and security.
+- Rust quality: `cargo fmt --check`, `cargo clippy --all-targets --all-features`, Full/Light test matrices, coverage where useful, property/fuzz tests for untrusted protocol parsers, and regression tests for failure paths.
+- Frontend/build: `npm ci`, TypeScript checks, ESLint, Vitest, deterministic locale generation, Full/Light asset verification, ShellCheck and packaging fixtures.
+- OpenWrt qualification: official SDK builds for supported targets, inspect package control metadata and archive contents, extract the packaged ELF and verify its architecture, ABI, SHA-256 and exact source provenance; use a disposable OpenWrt VM/QEMU or staging device for procd/UCI/ubus install, upgrade, rollback and recovery tests.
+- Runtime/performance: compare cold start, steady-state RSS, peak memory, CPU, flash writes, file descriptors, startup/recovery time and service availability on the same hardware/firmware and traffic fixture. Do not infer router resource savings from source LOC or checkout size.
+
+## Independent acceptance evidence
+
+A target architecture is accepted only when:
+- clean-checkout builds are reproducible from pinned inputs;
+- Full and Light tests, frontend tests, lint, formatting and target-specific package jobs pass on the exact candidate SHA;
+- package contents contain the expected binary/assets and their checksums match the recorded source/artifact receipt;
+- installation, upgrade, failed-upgrade recovery and rollback pass on disposable OpenWrt and supported Entware fixtures;
+- Core lifecycle and router network invariants remain unchanged unless separately authorized;
+- replacing or updating one secondary adapter does not require changes to unrelated domains;
+- resource/performance measurements improve or remain within explicitly agreed budgets;
+- an independent reviewer can reproduce the evidence from the documented commands and artifacts.
+
+No architecture change, merge, release, deployment or router operation is authorized by this baseline alone.
