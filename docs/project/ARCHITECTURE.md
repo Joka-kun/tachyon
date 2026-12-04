@@ -269,7 +269,7 @@ PR #138 consolidates the overlapping device collection/detail snapshots into one
 
 The Core-config projection now copies only `telegram.bot_proxy_section` from Telegram configuration. Bot credentials, webhook secret, admin IDs and unrelated bot state are not part of the compiler input. Populated Full/Light-compatible fixtures verify that retained collections survive projection and that full-store and projected-store Core JSON match.
 
-This is structurally simpler and narrower; no runtime speedup is claimed. Exact-head PR #138 qualification is pending after a Clippy-only fixture correction.
+This is structurally simpler and narrower; no runtime speedup is claimed. Code-bearing head `b87645a3fa73eec425446de133386d70f4d93a3f` passed exact-head run `47429563614` 4/4, including the verified ARM64 artifact `15894500279`. After that terminal success, duplicate docs were removed from the feature branch. Current head `1a2ba68751059175ce50a1cd9dbb81349d33be49` has identical code-file blob SHAs; exact-head run `47432938522` is in progress.
 
 ### Geo and synchronization ownership
 
@@ -282,21 +282,19 @@ PR #119 contains the exact-head-qualified geo/sync implementation on an older te
 
 ### Current integration constraint
 
-The branch graph is now a first-order maintenance risk: 58 open PRs, at least 100 listed branches, and current #99 diverges from qualified #125 by 41/149 commits. Stop creating sibling optimization branches. Use range-diff, source-level conflict review and exact-head combined CI before integrating.
+The branch graph is now a first-order maintenance risk: dozens of open PRs and at least 100 listed branches. Current #99 diverges from #119 by 41/153 commits from merge base `33e61a5`; #119 itself is based on qualified #125. Stop creating sibling optimization branches. Use range-diff, source-level conflict review and exact-head combined CI before integrating.
 
 The remaining 23 full-store clones in Telegram menus are checked mutation/transaction candidates, not read-only views. Keep them until a separately designed transaction/delta mechanism proves equivalent concurrency, persistence and rollback guarantees.
 
 
-### Telegram LAN-device read model — PR #138 candidate
+### Telegram LAN-device read model — PR #138
 
-The current unmerged candidate is PR #138, head `b87645a3fa73eec425446de133386d70f4d93a3f`, based on parent PR #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`. It is not part of the qualified integration baseline yet.
+The code-bearing head `b87645a3fa73eec425446de133386d70f4d93a3f` passed exact-head run `47429563614` 4/4, including the separate ARM64 package. Artifact `15894500279` was independently inspected: source/tested SHA match, AArch64 static ELF, APK/IPK payloads byte-identical, and all manifest checksums valid.
 
-The candidate uses one detached `DeviceCollectionSnapshot` for the Telegram device list, detail, section assignment, block and Wake-on-LAN paths. It contains the registry overlay fields, first-match route-by-IP map, exclusion set, section-label map, and first six visible section entries. Read-only handlers acquire the store snapshot first, release the store guard, then copy only `LiveTelemetry.lan_devices`; the collection step owns the vector and runs after both locks are released. This shortens overlapping lock lifetime but means the store and live snapshots are not one atomic cross-store view: a store update can occur between reads. Treat the UI as eventually consistent only if that behavior is acceptable; otherwise add a revision check or bounded coherent snapshot, without moving discovery or rendering under locks.
+After that run completed, the three duplicate documentation files were removed from the feature branch. Current head `1a2ba68751059175ce50a1cd9dbb81349d33be49` is code-identical: blob SHAs for `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs` match the code-bearing head. New exact-head run `47432938522` is in progress; keep the PR Draft until it reaches terminal success.
 
-The two state-changing device handlers intentionally retain full checked store candidates because they mutate routing sections and commit through `commit_and_reload`. They are not candidates for replacing with the read-only projection.
+The projection uses one detached `DeviceCollectionSnapshot` for the Telegram device list, detail, section assignment, block and Wake-on-LAN paths. It contains registry overlay fields, first-match route-by-IP, exclusions, section labels and the first six visible sections. Read-only handlers snapshot store inputs, release the store guard, then copy only `LiveTelemetry.lan_devices`; discovery, reconciliation, sorting and rendering run after guards are released. The two state-changing device handlers retain checked full-store candidates and commit through `commit_and_reload`.
 
-The unified projection preserves source order for first-route precedence and visible sections, and tests cover registry-only devices, live MAC precedence, exclusions, sorting and the six-button limit. It adds no dependency or store-schema change.
+The unified projection preserves source order for first-route precedence and visible sections. Tests cover registry-only devices, live MAC precedence, exclusions, sorting and the six-button limit. It adds no dependency or store-schema change.
 
-One trade-off remains to validate: list/WOL paths construct detail-only exclusion/label/button indexes that they do not consume. Retain the shared model unless same-device allocation/latency measurements justify a narrower construction path. Structural copy reduction is not a measured runtime speedup.
-
-At the latest checkpoint, exact-head run `47429563614` had passed ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit and MIPS32. Musl cross-compilation was in progress; ARMv6/ARMv7 and package provenance remained pending. Keep the candidate Draft until the complete exact-head run and parent-stack qualification pass.
+One trade-off remains: list/WOL paths build detail-only exclusion/label/button indexes they do not consume. Retain the shared model unless same-device allocation/latency measurements justify a narrower construction path. Structural copy reduction is not a measured runtime speedup.
