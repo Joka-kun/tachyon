@@ -5138,6 +5138,52 @@ fn find_device_index_by_ip(devices: &[DeviceViewEntry], ip: &str) -> Option<usiz
     devices.iter().position(|device| device.ip == ip)
 }
 
+#[cfg(test)]
+mod device_callback_identity_tests {
+    use super::*;
+
+    fn entry(ip: &str) -> DeviceViewEntry {
+        DeviceViewEntry {
+            ip: ip.to_string(),
+            mac: String::new(),
+            hostname: String::new(),
+            custom_name: String::new(),
+            vendor: String::new(),
+            interface: String::new(),
+            reachable: true,
+            routed_section: String::new(),
+            upload_bytes: 0,
+            download_bytes: 0,
+            active_sessions: 0,
+        }
+    }
+
+    #[test]
+    fn device_callback_identity_survives_list_reordering_and_fails_closed() {
+        let rendered = vec![entry("192.168.1.20"), entry("192.168.1.40")];
+        let selected_ip = rendered[1].ip.clone();
+        let callback = format!("dev_view {selected_ip}");
+        let callback_ip = callback.strip_prefix("dev_view ").expect("device callback");
+
+        let reordered = vec![
+            entry("192.168.1.10"),
+            entry("192.168.1.20"),
+            entry("192.168.1.40"),
+        ];
+        assert_ne!(reordered[1].ip, selected_ip, "the old array index now points elsewhere");
+        let resolved = find_device_index_by_ip(&reordered, callback_ip)
+            .map(|index| reordered[index].ip.as_str());
+        assert_eq!(resolved, Some("192.168.1.40"));
+
+        let removed = vec![entry("192.168.1.10"), entry("192.168.1.20")];
+        assert!(
+            find_device_index_by_ip(&removed, callback_ip).is_none(),
+            "a stale callback must not fall through to another device"
+        );
+    }
+}
+
+
 async fn render_devices_list(
     state: &Arc<AppState>,
     page: usize,
