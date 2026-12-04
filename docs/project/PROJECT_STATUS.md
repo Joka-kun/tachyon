@@ -160,3 +160,15 @@ All active PRs remain Draft. No merge, release or router deployment has occurred
 | #98 | `a790daa3a7d937fdf0b9407293969824c28cbc8e` | `47388491973` active after formatting correction; base reconciliation remains. |
 
 These are Draft component branches. Earlier green runs do not qualify newer heads.
+
+
+## Latest head correction — 2026-12-04
+
+| PR | Latest head | CI |
+|---|---|---|
+| #90 | `21d3441c234a32f4d1d501a4d541d692c6959dee` | `47388789767` in progress. Projection settings now share `build_default(false, false)`; real defaults use `build_default(true, true)`. |
+| #93 | `79e9699471e939d3cf823eba63c9c881663928d8` | `47388440761` pending after feature-gated explicit imports. |
+| #96 | `94ff86a29607841047f9e948baf2807e1c6857de` | `47388640329` active. |
+| #97 | `9a009847cee28ca0df7964350963b47cfbacc28e` | `47388393386` active. |
+| #98 | `a790daa3a7d937fdf0b9407293969824c28cbc8e` | `47388491973` active. |
+
