@@ -5,10 +5,10 @@
 //! have strict capacity caps and automatic TTL eviction.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::ops::{Deref, DerefMut};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -11887,17 +11887,14 @@ impl DerefMut for StoreDataWriteGuard<'_> {
 impl Drop for StoreDataWriteGuard<'_> {
     fn drop(&mut self) {
         if self.mutated {
-            let next_revision = self
-                .revision
-                .fetch_add(1, Ordering::AcqRel)
-                .wrapping_add(1);
+            let next_revision = self.revision.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
             self.guard.base_revision = next_revision;
         }
     }
 }
 
 impl StoreDataLock {
-    fn new(mut data: RouterStoreData) -> Self {
+    pub(crate) fn new(mut data: RouterStoreData) -> Self {
         const INITIAL_REVISION: u64 = 1;
         data.base_revision = INITIAL_REVISION;
         Self {

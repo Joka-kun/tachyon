@@ -798,10 +798,15 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
     Box::pin(async move {
         let _commit_guard = commit_lock().lock().await;
         let expected_revision = candidate.base_revision;
-        if expected_revision != 0 && expected_revision != state.data.revision() {
+        if expected_revision == 0 {
             anyhow::bail!(
-                "Transaction conflict: candidate is based on store revision {expected_revision}, current revision is {}",
-                state.data.revision()
+                "Transaction candidate is missing its base revision; clone it from AppState or use the explicit replacement API with a revision captured before loading/importing it"
+            );
+        }
+        let current_revision = state.data.revision();
+        if expected_revision != current_revision {
+            anyhow::bail!(
+                "Transaction conflict: candidate is based on store revision {expected_revision}, current revision is {current_revision}"
             );
         }
 
@@ -829,7 +834,7 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
         // in-process writer may interleave with publication of these two files.
         let recorded_id = {
             let mut committed = state.data.write().await;
-            if expected_revision != 0 && expected_revision != committed.current_revision() {
+            if expected_revision != committed.current_revision() {
                 anyhow::bail!(
                     "Transaction conflict: store changed during validation (candidate revision {expected_revision}, current revision {})",
                     committed.current_revision()
@@ -942,6 +947,52 @@ pub fn commit_transaction_boxed<'a>(
     Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
 > {
     commit_transaction_boxed_in_history_dir(state, candidate, source, None)
+}
+
+/// Commit a candidate loaded from an external replacement source (snapshot, LKG,
+/// history or import). Capture `expected_revision` before reading/parsing that source;
+/// the normal transaction path then checks it both before validation and at publication.
+pub fn commit_transaction_boxed_replacement_in_history_dir<'a>(
+    state: &'a Arc<AppState>,
+    mut candidate: Box<RouterStoreData>,
+    expected_revision: u64,
+    source: &'a str,
+    hist_dir: Option<std::path::PathBuf>,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
+> {
+    candidate.base_revision = expected_revision;
+    commit_transaction_boxed_in_history_dir(state, candidate, source, hist_dir)
+}
+
+/// Boxed replacement commit without a custom history directory.
+pub fn commit_transaction_boxed_replacement<'a>(
+    state: &'a Arc<AppState>,
+    candidate: Box<RouterStoreData>,
+    expected_revision: u64,
+    source: &'a str,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
+> {
+    commit_transaction_boxed_replacement_in_history_dir(
+        state,
+        candidate,
+        expected_revision,
+        source,
+        None,
+    )
+}
+
+/// Unboxed replacement commit. The expected revision must be captured before the
+/// external replacement is loaded or parsed, not immediately before this call.
+pub async fn commit_transaction_replacement(
+    state: &Arc<AppState>,
+    candidate: RouterStoreData,
+    expected_revision: u64,
+    source: &str,
+) -> anyhow::Result<ConfigPlanReport> {
+    commit_transaction_boxed_replacement(state, Box::new(candidate), expected_revision, source)
+        .await
 }
 
 /// Execute an 8-phase atomic configuration transaction with LIFO rollback on failure,
@@ -1177,6 +1228,86 @@ mod tests {
         assert_eq!(
             state.data.read().await.sections[0].label,
             "first committed candidate"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn unstamped_json_and_lkg_candidates_require_explicit_revision_guard() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_replacement_revision_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let core_path = tmp_dir.join("tachyon-core-config.json");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        let expected_revision = state.data.revision();
+
+        let mut current = state.data.read().await.clone();
+        current.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        current.settings.tun_inet4 = "172.19.0.1/30".into();
+        current.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        current.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        current.settings.fakeip_inet6_range = "fc00::/18".into();
+
+        let serialized = serde_json::to_vec(&current).expect("serialize candidate");
+        let json_candidate: RouterStoreData =
+            serde_json::from_slice(&serialized).expect("deserialize candidate");
+        assert_eq!(json_candidate.base_revision, 0, "serde must not restore process-local revision");
+
+        let json_error = commit_transaction(&state, json_candidate.clone())
+            .await
+            .expect_err("ordinary commit must reject unstamped JSON candidates");
+        assert!(
+            json_error.to_string().contains("missing its base revision"),
+            "unexpected JSON candidate error: {json_error}"
+        );
+
+        promote_to_known_good(&state.lkg_path, &current).expect("write LKG fixture");
+        let lkg_candidate = load_known_good(&state.lkg_path).expect("load LKG fixture");
+        assert_eq!(lkg_candidate.base_revision, 0);
+        let lkg_error = commit_transaction(&state, lkg_candidate)
+            .await
+            .expect_err("ordinary commit must reject unstamped LKG candidates");
+        assert!(
+            lkg_error.to_string().contains("missing its base revision"),
+            "unexpected LKG candidate error: {lkg_error}"
+        );
+
+        let mut replacement = json_candidate;
+        replacement.sections[0].label = "explicitly guarded replacement".into();
+        commit_transaction_replacement(&state, replacement, expected_revision, "snapshot")
+            .await
+            .expect("replacement based on the captured current revision commits");
+        assert_eq!(
+            state.data.read().await.sections[0].label,
+            "explicitly guarded replacement"
+        );
+
+        let stale_revision = state.data.revision();
+        let stale_candidate = load_known_good(&state.lkg_path).expect("load stale LKG fixture");
+        {
+            let mut direct = state.data.write().await;
+            direct.settings.listen_port = direct.settings.listen_port.saturating_add(1);
+        }
+        let stale_error = commit_transaction_replacement(
+            &state,
+            stale_candidate,
+            stale_revision,
+            "snapshot",
+        )
+        .await
+        .expect_err("replacement must conflict when the store changes after revision capture");
+        assert!(
+            stale_error.to_string().contains("Transaction conflict"),
+            "unexpected stale replacement error: {stale_error}"
+        );
+        assert_eq!(
+            state.data.read().await.sections[0].label,
+            "explicitly guarded replacement"
         );
 
         let _ = std::fs::remove_dir_all(&tmp_dir);

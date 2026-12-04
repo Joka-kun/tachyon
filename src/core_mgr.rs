@@ -3430,45 +3430,47 @@ impl CoreManager {
         let candidate_opt: Option<Box<crate::store::RouterStoreData>> = {
             let cur_guard = self.state.data.read().await;
             let mut candidate_opt = {
-            #[cfg(feature = "config-history")]
-            {
-                if let Some((_, store)) =
-                    crate::config_history::load_last_working_store_in(&dir_buf, Some(&cur_guard))
+                #[cfg(feature = "config-history")]
                 {
-                    Some(store)
-                } else if let Ok(mut lkg) = transaction::load_known_good_boxed(&self.state.lkg_path)
-                {
-                    crate::config_history::preserve_live_cached_nodes(&mut lkg, Some(&cur_guard));
-                    Some(lkg)
-                } else if !failed_rev_id.trim().is_empty() {
-                    crate::config_history::load_revision_store_in(
+                    if let Some((_, store)) = crate::config_history::load_last_working_store_in(
                         &dir_buf,
-                        &failed_rev_id,
-                        "before",
                         Some(&cur_guard),
-                    )
-                    .ok()
-                } else {
-                    None
-                }
-            }
-            #[cfg(not(feature = "config-history"))]
-            {
-                let _ = (&hist_dir, failed_opt, reason);
-                if let Ok(mut lkg) = transaction::load_known_good_boxed(&self.state.lkg_path) {
-                    for src in &mut lkg.outbound_sources {
-                        if let Some(cur_src) =
-                            cur_guard.outbound_sources.iter().find(|s| s.id == src.id)
-                            && !cur_src.cached_nodes.is_empty()
-                        {
-                            src.cached_nodes = cur_src.cached_nodes.clone();
-                        }
+                    ) {
+                        Some(store)
+                    } else if let Ok(mut lkg) =
+                        transaction::load_known_good_boxed(&self.state.lkg_path)
+                    {
+                        crate::config_history::preserve_live_cached_nodes(&mut lkg, Some(&cur_guard));
+                        Some(lkg)
+                    } else if !failed_rev_id.trim().is_empty() {
+                        crate::config_history::load_revision_store_in(
+                            &dir_buf,
+                            &failed_rev_id,
+                            "before",
+                            Some(&cur_guard),
+                        )
+                        .ok()
+                    } else {
+                        None
                     }
-                    Some(lkg)
-                } else {
-                    None
                 }
-            }
+                #[cfg(not(feature = "config-history"))]
+                {
+                    let _ = (&hist_dir, failed_opt, reason);
+                    if let Ok(mut lkg) = transaction::load_known_good_boxed(&self.state.lkg_path) {
+                        for src in &mut lkg.outbound_sources {
+                            if let Some(cur_src) =
+                                cur_guard.outbound_sources.iter().find(|s| s.id == src.id)
+                                && !cur_src.cached_nodes.is_empty()
+                            {
+                                src.cached_nodes = cur_src.cached_nodes.clone();
+                            }
+                        }
+                        Some(lkg)
+                    } else {
+                        None
+                    }
+                }
             };
             if let Some(candidate) = candidate_opt.as_mut() {
                 candidate.base_revision = cur_guard.base_revision;
@@ -5920,9 +5922,6 @@ impl CoreManager {
 
         // Re-read fresh state right before committing so concurrent config edits are preserved.
         let finish_ts = unix_now_secs().max(now);
-        if fetched_results.is_empty() {
-            return Ok(0);
-        }
         let mut candidate = Box::new(self.state.data.read().await.clone());
         let mut updated_sources = 0usize;
         let mut persist_needed = false;
@@ -6011,26 +6010,32 @@ impl CoreManager {
             ));
         }
 
-        // Record retry attempts only after the result was actually applied.
-        let mut applied_attempts = Vec::new();
+        // A discarded response must not delay the next refresh of the edited source.
+        {
+            let mut attempts = self.sub_last_attempt.lock().await;
+            for (id, ..) in &mem_updates {
+                attempts.insert(id.clone(), finish_ts);
+            }
+        }
+
         if persist_needed {
-            if let Err(e) = transaction::commit_transaction_boxed(
-                &self.state,
-                candidate,
-                "subscription",
-            )
+            if let Err(e) = boxed_fut(|| {
+                transaction::commit_transaction_with_source(
+                    &self.state,
+                    (*candidate).clone(),
+                    "subscription",
+                )
+            })
             .await
             {
                 self.state.live.write().await.push_event(
                     "warn",
                     "subscription",
-                    &format!("Subscription state commit skipped: {e:#}"),
+                    &format!("Subscription state commit skipped (in-memory timestamp kept): {e:#}"),
                 );
                 return Err(e);
             }
-            applied_attempts.extend(mem_updates.into_iter().map(|(id, ..)| id));
-            let committed = self.state.data.read().await.clone();
-            crate::ubus_bridge::sync_from_store_to_json_and_cache(&committed);
+            crate::ubus_bridge::sync_from_store_to_json_and_cache(&candidate);
             if core_reload_needed
                 && !self.is_manually_stopped()
                 && let Err(err) = boxed_fut(|| self.apply_or_reload()).await
@@ -6059,21 +6064,11 @@ impl CoreManager {
                     src.sub_upload_bytes = up;
                     src.sub_download_bytes = down;
                     src.sub_preferred_user_agent = pref_ua;
-                    applied_attempts.push(id);
                 }
             }
-            if !applied_attempts.is_empty() {
-                drop(d);
-                self.state.bump_generation();
-                let committed = self.state.data.read().await.clone();
-                crate::ubus_bridge::sync_from_store_to_json_and_cache(&committed);
-            }
-        }
-        if !applied_attempts.is_empty() {
-            let mut attempts = self.sub_last_attempt.lock().await;
-            for id in applied_attempts {
-                attempts.insert(id, finish_ts);
-            }
+            crate::ubus_bridge::sync_from_store_to_json_and_cache(&d);
+            drop(d);
+            self.state.bump_generation();
         }
         Ok(updated_sources)
     }
