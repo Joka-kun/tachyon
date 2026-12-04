@@ -1098,3 +1098,12 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Telegram menu direct full-store clones: 23, all transactional (21 ordinary mutations + 2 device routing transactions); 0 read-only full-store clones. Full LiveTelemetry clones in menus: 0.
 - Three section read paths use `core_config_projection()`; LAN registry merge uses HashSet membership.
 - PR #99 remains Draft. No merge/deployment.
+
+
+## 2026-12-04 21:18 UTC — Clippy feature-gate correction
+
+- Parent PR #99 exact head: `4c5cb822391f2ab53b2caef223ab16d98bc49372`; run `47427285511` in progress.
+- Previous run `47426558104` passed rustfmt, then Clippy failed because `core_config_projection` is intentionally unused in non-Telegram production builds. Added `#[cfg(any(feature = "tg-bot", test))]`; Telegram and test builds retain the method.
+- PR #137 remains based on stale parent `30b46bf`; its compile errors must be resolved by rebasing onto #99 after exact-head qualification.
+- No production behavior change in the cfg-only correction. Menu full-store clone inventory remains 23; full LiveTelemetry clone inventory remains zero.
+
