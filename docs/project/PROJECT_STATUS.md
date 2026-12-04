@@ -1,5 +1,44 @@
 # Tachyon — текущее состояние проекта
 
+## Current checkpoint — 2026-12-04 15:57 UTC
+
+## Repository and branch facts
+
+- Repository: [`Joka-kun/tachyon`](https://github.com/Joka-kun/tachyon); GitHub connection confirms push/admin permissions. Default branch is `main`, but it is the old historical line and is not the Tachyon 2.0 integration base.
+- Upstream mirror: `2.0` at `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`, corresponding to upstream `Dushnilin/tachyon`.
+- Integration line: `integration/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`.
+- Product line: `product` at `20d8ddb73cae127b2b1bc0b3d2be6f2437f849d5`.
+- Historical `main`: `dc2f08a1e26bd716f75df4baad090f338a276c05`; do not use it as the Rust 2.0 base.
+- Qualification branches isolate changes. Do not blindly merge the old ucode history into the Rust 2.0 line.
+
+## Current PR and CI state
+
+| PR | Current head | Latest relevant CI | State |
+|---|---|---|---|
+| #42 docs source-of-truth migration | `0384770c19fef6ee3a8ea549019d2bd81cd92e0c` | Docs-only | Open, not merged; this branch remains the working documentation source |
+| #80 legacy LuCI LMO cleanup | `be12d3d35f85fd338c4290ebe863b7aaf97e49df` | [47363633622](https://github.com/Joka-kun/tachyon/actions/runs/47363633622) | All four jobs SUCCESS; exact Full ARM64 APK/IPK payload provenance independently verified |
+| #82 README/SFTP-template cleanup | `6fc20c3019956927bb369460edb88ce31cc999f1` | [47365236027](https://github.com/Joka-kun/tachyon/actions/runs/47365236027) | All four jobs SUCCESS; exact Full ARM64 APK/IPK payload provenance independently verified |
+| #84 DNS selftest CLI dedup | `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b` | [47366985635](https://github.com/Joka-kun/tachyon/actions/runs/47366985635) | All four jobs SUCCESS; Draft |
+| #87 WDTT/CSQTT parser module | `d2e719273fcca6a105f17e17a30f6b3ec9fe7164` | [47369259449](https://github.com/Joka-kun/tachyon/actions/runs/47369259449) | Frontend and ShellCheck SUCCESS; Rust job in progress; Draft |
+| #88 manual rollback receipts | `2ce53732463564c163570483ec02c67694a2f383` | [47370522160](https://github.com/Joka-kun/tachyon/actions/runs/47370522160) | ShellCheck SUCCESS; Rust and Frontend jobs in progress; Draft |
+
+### #88 failure and correction
+
+- Previous run [47369480178](https://github.com/Joka-kun/tachyon/actions/runs/47369480178) failed one Rust unit test because the committed-but-not-applied LKG response omitted `changed=true`. Formatting and Clippy passed; 789 tests passed and one failed.
+- Commit `2ce53732463564c163570483ec02c67694a2f383` adds `changed=true` to both apply-failure and missing-apply receipt branches and asserts it in the missing-apply regression test.
+- The replacement run is active. No PASS is recorded until exact-head CI finishes.
+
+## Non-negotiable boundaries
+
+- Do not modify upstream `Dushnilin/tachyon`.
+- Do not modify or replace Tachyon Core.
+- Do not alter the working router, live routing, DNS, WireGuard, firewall, service state or production configuration.
+- Do not install, deploy, promote packages or release without a separate explicit authorization and completed qualification.
+- Preserve Google-service configuration and behavior; do not add router-model-specific assumptions.
+- Keep OpenWrt-native procd/UCI/ubus/APK-IPK integration; do not add unnecessary daemons, containers, microservices or dependencies.
+- Do not merge Draft PRs merely because an isolated CI run is green. CI evidence belongs to the exact commit/artifact only.
+
+
 ## Update: #85 passed Rust and ARMv6/ARMv7 gates — 2026-12-04
 
 - #85 run 47364931873: Frontend PASS, ShellCheck/Packager PASS, Rust Check/Test/Pure-Rust Audit SUCCESS; ARMv6/ARMv7 release package build completed; Qualified product ARM64 package step now building. This is exact #78 commit 0d6221e plus only deletion of assets/readme/divider_stream.svg, so it provides combined source qualification for #78 plus cleanup through ARMv6/ARMv7. Do not equate this with final ARM64 artifact receipt until step and artifact checks finish.
