@@ -32,3 +32,10 @@ A file is removable only after checking tracked references, generators, tests, b
 - #80/#82 cleanup is reversible and isolated to obsolete binary/template/README assets. No runtime performance improvement is implied.
 - No additional safe orphan deletion was identified. Preserve PO/POT locale mirrors, docs screenshots, generated Full/Light assets, test fixtures and platform/package inputs.
 - Local Home Lab VPN worktree is not a deletion target: 27 untracked entries and two tracked journal edits remain under `HOLD_INVALID_INDEX_RECEIPT`. Do not run git clean or archive/remove files until a valid manifest and ownership map exist.
+
+## 2026-12-04 17:20 UTC — cleanup safety recheck
+
+- The cleanup candidate stack #80/#82/#83 remains Draft/unmerged; removals are limited to the proven obsolete .lmo, orphan README divider SVG, stale SFTP .env.example, and root tmp_msg.txt on its separate legacy-main PR. No new deletion candidate is established.
+- The Home Lab cleanup inspection returned CURRENT_MANIFEST_HOLD; backup relocation inspection returned VPN_BACKUP_RELOCATION_HOLD SOURCE_PATH. The source worktree still has 27 untracked entries, two modified journal files and HOLD_INVALID_INDEX_RECEIPT.
+- Therefore no local files were deleted, moved, archived, or cleaned. Do not run git clean, reset, index repair, or backup relocation until a valid manifest and exact source path are admitted.
+- PR #94's duplicate geo extraction was closed; it is not a cleanup candidate. The canonical #39 → #48 → #89 architecture line remains separate from the cleanup #82 line.
