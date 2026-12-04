@@ -11917,6 +11917,24 @@ impl StoreDataLock {
         }
     }
 
+    // Synchronous access is needed only by synchronous unit-test setup/fixtures.
+    // Keep it out of production builds so the runtime API remains async-only.
+    #[cfg(test)]
+    pub(crate) fn blocking_read(&self) -> StoreDataReadGuard<'_> {
+        StoreDataReadGuard {
+            guard: self.inner.blocking_read(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn blocking_write(&self) -> StoreDataWriteGuard<'_> {
+        StoreDataWriteGuard {
+            guard: self.inner.blocking_write(),
+            revision: &self.revision,
+            mutated: false,
+        }
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
