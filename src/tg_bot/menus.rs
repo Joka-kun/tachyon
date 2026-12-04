@@ -5018,7 +5018,8 @@ impl DeviceCollectionSnapshot {
         // Borrow existing IP strings: the membership index must not clone every live IP.
         let mut known_ips: HashSet<&str> =
             devices.iter().map(|device| device.ip.as_str()).collect();
-        let mut registry_only = Vec::new();
+        let mut registry_only =
+            Vec::with_capacity(self.registry.len().saturating_sub(devices.len()));
 
         for (ip, meta) in &self.registry {
             if known_ips.insert(ip.as_str()) {
