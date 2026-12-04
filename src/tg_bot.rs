@@ -2600,10 +2600,11 @@ async fn observe_and_notify_events(
         obs.smart_detect_domain_count = cur_smart_count;
         obs.last_clash_poll_unix = now;
         obs.initialized = true;
-        return;        return;
+        return;
     }
 
-
+    let (pending_notifications, clash_poll, cert_paths) = {
+        let mut pending_notifications: Vec<(&'static str, String)> = Vec::new();
         let (event_notices, emitted_restart) =
             collect_observed_event_notifications(obs, &events, now, ru);
         pending_notifications.extend(event_notices);
@@ -2788,6 +2789,9 @@ async fn observe_and_notify_events(
         };
 
         let clash_poll = should_poll_clash.then_some(store_switched_sections);
+        (pending_notifications, clash_poll, cert_paths)
+    };
+
     for (kind, text) in pending_notifications {
         notify_if_enabled_with_policy(&notification_policy, kind, &text);
     }
