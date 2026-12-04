@@ -1382,7 +1382,7 @@ PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The re
 - #90 5f053de447b6190d7de0873aa7346baa51234f2a / 47395217062: Frontend/ShellCheck PASS; Rust formatting, Clippy, tests, service prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package running.
 - #91 05f3590fb8f88445e0eea8f3a4bb176268eaf92e / 47395344882: Frontend/ShellCheck PASS; same Rust checks PASS; ARMv6/ARMv7 package running.
 - #96 0ab91d78578ffc4b1df38445f972a9e508140c76 / 47395592676: Frontend/ShellCheck PASS; same Rust checks PASS; ARMv6/ARMv7 package running.
-- #99 68e5e55cedbcf64ab06436b79174a245dcca2408 / 47396673342: ShellCheck PASS; frontend running; Rust pending.
+- #99 68e5e55cedbcf64ab06436b79174a245dcca2408 / 47396673342: ShellCheck/Frontend PASS; rustfmt PASS after the two-line correction; Clippy running.
 
 ### Branch topology
 
