@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 19:55 UTC
+Last updated: 2026-12-04 20:03 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -348,3 +348,14 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - Next low-risk read-only candidates after exact-head CI: `handle_fptn_shortcut` (needs locale and optional section/source IDs), `prompt_section_input` (locale and one section label), and `prompt_source_fptn_input` (locale and one source label). Replace full-store clones with scalar/string snapshots; preserve section-before-source priority, label fallback and prompt callbacks.
 - A separate candidate is `render_section_nodes`: it clones all of `LiveTelemetry` but uses only `core_running` and visible-page node latencies. A narrow live projection can remove that clone; retain the store snapshot for now because `resolve_section_outbounds` calls `compile_core_config` and reads outbound-source configuration.
 - Do not touch the 30 mutation/transaction candidates until stale-write semantics and generation checks are addressed. No new file deletions; generated locale mirrors are required by the CI contract.
+
+
+## 2026-12-04 20:03 UTC — parent stack and next bounded projections
+
+- PR #99 exact head remains `6e42d8ace13ec452731fe065724dcb588e6eca5d`; push run `47414241455` is active. ShellCheck/Packager PASS; Frontend/Locale is running; Rust, cross-target and package gates have not yet reported for this head.
+- PR #105 combined #91+#96 stack head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, run `47411287623`: ShellCheck/Packager, Frontend/Locale and Rust Check/Test/Pure-Rust Audit PASS; native ARM64 package build is running. Keep Draft until package provenance completes.
+- PR #99 is 49 commits ahead / 144 behind the combined #105 head, with common base `d38745b`. Do not merge the independent branches directly; reconcile #99 onto the qualified #105 stack after both exact-head package gates pass.
+- Current Telegram menu inventory: 41 full-store clones (18 read-only, 21 checked mutation candidates, 2 device-view snapshots) and 10 full LiveTelemetry clones. Preserve all checked candidates and device transaction snapshots.
+- Next low-risk targets after current CI: page-bound `render_server_clients`; page-bound linked rows in `render_section_conditions`; narrow `render_guest_view` scalar snapshot; then separate routing state from the latency map in `render_section_nodes`. Review the existing `diagnose_bot_connection` lock lifetime before further observer work.
+- Recursive tree audit at the current branch family found 632 tracked blobs and no additional obvious temporary/backup/build-output files. The known cleanup stack remains the only supported deletion path; no new file deletion.
+- No numeric runtime gain is claimed without matched-device benchmarks. No merge, release, package promotion, install, router/Core/service change or deployment.
