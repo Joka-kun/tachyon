@@ -758,3 +758,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Device snapshot commit `c22b548` removed `render_parental_list` despite remaining dispatch/toggle call sites. Restored it in `7128941` using the existing page projection DTO, not the old full-store clone.
 - New parent CI run `47421209947` is pending on `7128941`; prior run had not reached Rust before the correction.
 - PR #128's base is now stale; rebase to latest parent after it settles.
+
+
+## 2026-12-04 20:43 UTC — device/WoL projection batch
+
+- Head `7128941ade0a892d574367f27bc8343401c265c0`; run `47421209947`.
+- Device list, detail, selected-device WoL and `/wol` now use narrow snapshots instead of full `RouterStoreData` and `LiveTelemetry` clones.
+- Added regression coverage for registry merge, metadata, sorting/routing semantics and first matching section.
+- Remaining direct menu clones: 31 = 8 read-only + 21 checked mutations + 2 device snapshots.
+- ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending. PR remains Draft.
