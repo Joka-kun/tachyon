@@ -2479,8 +2479,7 @@ mod tests {
         let disk_unchanged = std::fs::read(&state.path).unwrap() == before_store;
         let live_mode = state.data.read().await.settings.disable_quic_mode.clone();
         let core_absent = !core_path.exists();
-        let cert_unchanged =
-            std::fs::read(&existing).unwrap() == b"original synthetic certificate";
+        let cert_unchanged = std::fs::read(&existing).unwrap() == b"original synthetic certificate";
         let new_absent = !new_cert.exists();
         eprintln!(
             "RESTORE_EVIDENCE rejected={} store_unchanged={} live_mode={} core_absent={} cert_unchanged={} new_absent={}",
