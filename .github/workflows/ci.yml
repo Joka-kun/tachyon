@@ -110,6 +110,8 @@ jobs:
       contents: write
     name: Frontend CI & Locale Sync
     runs-on: ubuntu-latest
+    outputs:
+      package_source: ${{ steps.package_source.outputs.sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -170,6 +172,25 @@ jobs:
           fi
           git commit -m "[skip ci] chore: sync generated frontend assets"
           git push origin "HEAD:${GITHUB_REF_NAME}"
+      - name: Publish exact generated frontend source SHA
+        id: package_source
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            test "$(git rev-list --parents -n 1 HEAD)" = "$head $GITHUB_SHA"
+            git diff --exit-code "$GITHUB_SHA" HEAD -- . \
+              ':(exclude)fe-app-tachyon/locales/tachyon.pot' \
+              ':(exclude)fe-app-tachyon/locales/tachyon.ru.po' \
+              ':(exclude)luci-app-tachyon/po/ru/tachyon.po' \
+              ':(exclude)luci-app-tachyon/po/templates/tachyon.pot' \
+              ':(exclude)luci-app-tachyon/htdocs/luci-static/resources/view/tachyon'
+          fi
+          git diff --exit-code
+          git diff --cached --exit-code
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
       - name: Ensure generated frontend and locale files are committed
         if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')) }}
         run: |
@@ -225,17 +246,27 @@ jobs:
       - name: Checkout exact qualified source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.ref_name }}
+          ref: ${{ needs.frontend.outputs.package_source }}
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Verify source identity and native architecture
         shell: bash
+        env:
+          PACKAGE_SOURCE: ${{ needs.frontend.outputs.package_source }}
         run: |
           set -euo pipefail
-          branch_ref="refs/heads/${GITHUB_REF_NAME}"
-          remote_sha="$(git ls-remote origin "$branch_ref" | cut -f1)"
-          test -n "$remote_sha"
-          test "$(git rev-parse HEAD)" = "$remote_sha"
+          [[ "$PACKAGE_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$PACKAGE_SOURCE"
+          if [[ "$PACKAGE_SOURCE" != "$GITHUB_SHA" ]]; then
+            test "$(git rev-list --parents -n 1 HEAD)" = "$PACKAGE_SOURCE $GITHUB_SHA"
+            git diff --exit-code "$GITHUB_SHA" HEAD -- . \
+              ':(exclude)fe-app-tachyon/locales/tachyon.pot' \
+              ':(exclude)fe-app-tachyon/locales/tachyon.ru.po' \
+              ':(exclude)luci-app-tachyon/po/ru/tachyon.po' \
+              ':(exclude)luci-app-tachyon/po/templates/tachyon.pot' \
+              ':(exclude)luci-app-tachyon/htdocs/luci-static/resources/view/tachyon'
+          fi
           test "$(uname -m)" = aarch64
           git diff --exit-code
 
