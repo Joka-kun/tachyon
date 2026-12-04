@@ -7984,9 +7984,8 @@ pub(crate) fn build_all_source_outbounds(
     let mut global_taken: HashSet<String> = HashSet::new();
     let mut out: HashMap<String, Vec<(String, Value, bool)>> =
         HashMap::with_capacity(sources.len());
-    let src_map: HashMap<&str, &OutboundSource> = sources.iter()
-        .map(|s| (s.id.as_str(), s))
-        .collect();
+    let src_map: HashMap<&str, &OutboundSource> =
+        sources.iter().map(|s| (s.id.as_str(), s)).collect();
 
     for src in sources {
         let mut pairs =
