@@ -1682,3 +1682,30 @@ The branch `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204
 - Exact-head run `47407906612` on `5ed0ab8`: ShellCheck/Packager SUCCESS and Frontend/Locale SUCCESS. Rust Check/Test/Pure-Rust Audit is currently running `cargo clippy`; unit tests, cross-target checks and package qualification have not yet reported.
 - Current branch comparisons (ahead/behind): #91→#99 38/103, #96→#99 43/120, #90→#99 43/80. Keep #99 Draft; reconcile #91 and #96 on top of #90 before #99 and run combined-head Full/Light CI.
 - No benchmark was run; no quantitative speedup is claimed.
+
+## 2026-12-04 — Light-build dead-code gate and Telegram clone inventory
+
+### Clippy failure and precise fix
+
+- Run `47407906612` passed rustfmt, then Clippy failed with `-D dead-code` for `telemetry_tag_display_snapshot` at `src/ubus_bridge.rs:9044`.
+- Inspection confirmed `src/main.rs` declares `#[cfg(feature = "tg-bot")] mod tg_bot;`. The helper's only consumers are in that gated module (`src/tg_bot.rs` and `src/tg_bot/menus.rs`); the Light feature set intentionally excludes it.
+- Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` adds `#[cfg(feature = "tg-bot")]` directly to `telemetry_tag_display_snapshot`. This is the narrow configuration boundary, not a lint suppression. The shared `TelemetryStoreSnapshot` type and the pure-Rust telemetry helpers remain available to Light.
+- Current run `47408638981` is the exact-head qualification: ShellCheck PASS; Frontend/Locale running at last inspection; Rust and ARM64 pending. Do not mark the branch qualified until all jobs pass.
+
+### Telegram menu store-clone inventory
+
+A full source scan of `src/tg_bot/menus.rs` found 54 explicit `state.data.read().await.clone()` sites:
+
+| Class | Count | Initial treatment |
+|---|---:|---|
+| Read-only `d` snapshots | 31 | Candidate for field-use/await-boundary audit; do not assume each full clone is removable |
+| Mutable `candidate` transaction copies | 21 | Preserve optimistic/checked transaction and conflict semantics |
+| Device `d_snap` snapshots | 2 | Inspect `collect_devices` inputs before proposing a narrow DTO |
+
+The new #99 change at `handle_sec_pick` is a proven safe case: the complete store clone existed only to feed `telemetry_tag_display_snapshot`; the current code builds the detached tag snapshot under a short read guard and releases the guard before label resolution. Other handlers use broader fields or mutate a candidate, so the same replacement cannot be applied mechanically.
+
+### Branch and performance limits
+
+- Current #91→#99 = 39/103, #96→#99 = 44/120, #90→#99 = 44/80 (ahead/behind). Parent-first reconciliation and combined-head CI remain required.
+- No same-device A/B benchmark has been run. Structural reduction in cloned data is not a measured runtime speedup. No merge, release, package promotion, install, router/Core/service change or deployment occurred.
+
