@@ -1731,3 +1731,9 @@ The change removes a full `RouterStoreData` clone in Telegram node selection and
 ## 2026-12-04 19:29 UTC — CI progress correction for #99
 
 Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit is running. Within the Rust job, `cargo fmt --all --check` has passed and Clippy is running; unit tests, cross-target checks and ARM64 package gate remain pending. The PR is still Draft and not qualified.
+
+## 2026-12-04 19:33 UTC — PR #99 test progress
+
+- Exact-head push run `47408638981` on `32f1d759fb2146004c9e9447049aac54cb45f1a4`: ShellCheck/Packager SUCCESS; Frontend/Locale SUCCESS; `cargo fmt --all --check` SUCCESS; Clippy SUCCESS; unit tests are running.
+- Service-probe prerequisites, Pure-Rust musl dependency checks, MIPS32 atomic audit, musl cross-compilation and ARMv6/ARMv7 package build are still pending. The push run does not include the qualified ARM64 package job; no `pull_request` event run is visible for this head.
+- Keep PR #99 Draft and do not claim qualification until the full required PR-event and package matrix completes.
