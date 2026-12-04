@@ -2286,3 +2286,39 @@ Source inspection of PR #99 head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` iden
 2. `render_server_clients` clones all of `RouterStoreData`, including every `InboundClient` secret field (`uuid`, `password`, `wg_private_key`, etc.), but renders only the current page's ID/name/enabled/upload/download values plus the server label and total client count. A page-scoped DTO can avoid copying credentials and off-page client records. Preserve the current empty-name fallback (`name`, then `id`, then literal `client`), page numbering, quota formatting and toggle callback index semantics.
 
 These are planned source changes, not yet committed. Keep them out of active CI run `47414967746`; implement only after that exact head completes, then rerun the full qualification workflow. This avoids cancelling the current unit/cross-target/package evidence.
+
+## 2026-12-04 20:14 UTC — PR #105 artifact provenance and Telegram read snapshots
+
+### Combined #91 + #96 stack
+
+- PR #105 branch head `253032fbdacc70ab12dbe6ed0c033445e6a90250`; exact push run `47411287623` completed 4/4 SUCCESS, including `Qualified product ARM64 package`.
+- Downloaded artifact ID `15883471864`: `product-openwrt-aarch64-2.0.0-ci-253032fbdacc70ab12dbe6ed0c033445e6a90250.zip`, 8,427,516 bytes.
+- `build-info.txt` reports `QUALIFIED_FOR_OWNER_DEPLOYMENT`, version `2.0.0-ci`, edition `full`, architecture `aarch64-musl`, and both source/tested commit equal to `253032fbdacc70ab12dbe6ed0c033445e6a90250`.
+- All entries in `SHA256SUMS` verified. APK and IPK both contain a 5,201,800-byte `/usr/bin/tachyon` binary. Their binary SHA-256 is identical and matches build-info: `ccddfde6667d04356c3a9662a947905f085ec8674dc2542212a8ed7db4148bf7`.
+- ELF metadata reports ELF64, little-endian, Machine AArch64. Package metadata reports AArch64. This is artifact/source provenance evidence only; no install, promotion, release or deployment.
+
+### Current PR #99 exact head
+
+- Head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`; run `47414967746`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit on musl targets and MIPS32 atomic compatibility PASS. Musl cross-compilation is running; frontend artifact and ARMv6/ARMv7 package steps are pending.
+- Static scan of `src/tg_bot/menus.rs` at this head: 41 full-store clones (20 read-only, 21 checked transaction/mutation paths) and 10 full LiveTelemetry clones. DTOs now cover source/server/parental/schedule lists, routing sections, main menu and system status.
+
+### PR #110 — additional Telegram read snapshots
+
+- Head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b`, base #99 head `33e61a5`; compare 2 ahead / 0 behind. Run `47415741780`: ShellCheck/Packager and Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit is running Clippy.
+- `handle_fptn_shortcut` now captures locale plus section/source IDs under a short read lock, preserving section-first precedence. `prompt_section_input` and `prompt_source_fptn_input` capture only locale and escaped labels.
+- `render_section_nodes` no longer clones full LiveTelemetry. It captures `core_running` as a scalar and, after the Core request, snapshots only the visible page's node-latency values in page order. The full store snapshot is retained because `resolve_section_outbounds` compiles configuration and reads outbound-source data.
+- Static scan at the PR #110 stacked head: 38 full-store clone sites and 9 full LiveTelemetry clones. This is a structural count, not a runtime benchmark.
+- `src/tg_bot/tests.rs` has no direct FPTN shortcut or node-latency page-alignment tests. Add tests for section-first precedence, source fallback, missing-target locale text, visible-page latency alignment and missing-latency omission before promotion.
+
+### PR #107 — neutral geo and synchronization boundaries
+
+- Head `21e569c4ff789d5a5fef00e28df14fb91b6c169a`, base #99 head `33e61a5` (2/0). Run `47415696712`: ShellCheck/Packager and Frontend/Locale PASS; Rust setup/cache is in progress.
+- `src/geo.rs` at PR #107 is exactly the same Git blob as PR #89: `2839bd11be225ce3c354ee17babe9c3da2abeba2`. This is a stack-specific port, not a duplicate implementation.
+- `PortableAtomicU64` and the MIPS32 mutex fallback move to `src/sync_primitives.rs`; `store.rs` keeps a compatibility re-export and `platform.rs` imports the neutral module, removing `platform -> store` coupling.
+
+### Integration order
+
+- PR #105 is fully qualified but remains Draft/unmerged.
+- PR #99 is 51 ahead / 144 behind #105 from common base `d38745b`. Rebase/port #99 onto #105 only after its current exact-head package gates pass.
+- Rebase sibling PRs #107 and #110 onto the final #105+#99 head, then run combined Full/Light, cross-target and package CI. Do not treat their individual push runs as qualification of a later combined head.
+- PRs #104, #106 and #108 were closed as superseded; no source changes were lost. No additional file deletion is justified.
