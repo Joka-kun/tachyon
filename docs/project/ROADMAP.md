@@ -27,12 +27,13 @@ Last updated: 2026-12-05
 
    #168 and #174 are complementary: the mirror lock must serialize publishers, while imported section maps must be rebased onto the current committed Store inside the publication path. Add an interleaving test proving an older imported map cannot overwrite newer committed fields.
 4. **Qualify performance children independently:**
-   - #167 — lazy component-CLI Store snapshot.
+   - #182 — lazy component-CLI Store snapshot (current-parent replay).
    - #148 — fw4 flow-offload settings projection.
-   - #160 — snapshot-listing metadata fast path.
+   - #160 — snapshot-listing metadata fast path; #177 is its streaming-envelope follow-up and must preserve native/wrapped/legacy parsing while rejecting duplicate `profile` keys.
+- #178 — narrow config-validation settings projection; keep the config_gen transitive read-set explicit and verify full/projected output parity.
    - #156 — bounded Telegram observer deduplication; verify Live-lock hold time and notification parity.
-   - #169 — source-only snapshot for the node-status report.
-5. Close superseded PRs only after their unique behavior has been reconciled. Keep closed branches for audit; do not merge duplicate implementations.
+   - #181 — source-only snapshot for the node-status report (current-parent replay).
+5. Close superseded PRs only after their unique behavior has been reconciled. Keep closed branches for audit; do not merge duplicate implementations. #159/#167 are superseded by #182; #169 by #181; #172 by #174; #173 is closed after the parent adopted direct future boxing.
 6. Keep canonical project documentation in PR #42. Port required status updates there and remove duplicate ROADMAP/PROJECT_STATUS/ENGINEERING_NOTES edits from code PRs before promotion.
 
 ## P1 — architecture and performance
@@ -43,7 +44,7 @@ Last updated: 2026-12-05
 - **Already implemented in #119:** UBUS config validation uses `core_config_projection()` and reuses the planner's compiled Core config instead of cloning the full Store and compiling twice.
 - **Already implemented in #119:** Route Explain uses the shared snapshot path in API, AI Doctor and UBUS adapters; MCP uses the corresponding state-based helper. Do not create another projection implementation for these callsites.
 - **Already implemented in #119:** AI Doctor v4 heap-pins its large analysis future at the public wrapper and constrained-stack test callsites. Keep the 512 KiB test stack limit; do not hide stack regressions by increasing it.
-- **Pending in #169:** `build_nodes_status_report` needs only `outbound_sources`; replace its full `RouterStoreData` clone with a source-slice snapshot while preserving tag collision handling, visibility, event/log matching, redaction and JSON output.
+- **Pending in #181:** `build_nodes_status_report` needs only `outbound_sources`; replace its full `RouterStoreData` clone with a source-slice snapshot while preserving tag collision handling, visibility, event/log matching, redaction and JSON output.
 - **Pending in #177 (stacked on #160):** stream the snapshot metadata envelope and skip large payload values; preserve native, wrapped and legacy profile parity.
 - **Pending in #178:** use a narrower settings projection for config validation; keep the compiler's transitive field list explicit and prove projected/full output and diagnostics parity.
 - Keep the observer's notification policy separate from its data snapshot. Preserve notification ordering, category parity and quiet-hours behavior while reducing lock duration and duplicate work.
