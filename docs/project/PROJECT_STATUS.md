@@ -21,6 +21,14 @@ Last updated: 2026-12-05
 - Reordered snapshot/import/reset mirror publication so the JSON/UCI map and derived section cache are updated while the committed store is guarded.
 - Preserved stable IP-based Telegram device callback identity and fail-closed behavior.
 
+## Latest exact-head CI — 2026-12-05
+
+- PR #119 head: `34c6637df18f6f551463244bbf237803213f755c`.
+- Workflow run `47445467565`: Frontend CI and ShellCheck/packager checks passed; Rust Check failed in Clippy; ARM64 package qualification was skipped.
+- Clippy reported six findings across `src/api.rs`, `src/store.rs`, `src/transaction.rs` and `src/tg_bot/menus.rs`.
+- Isolated fix branch: `fix/clippy-integration-parent-20261205`. It removes two confirmed-unused blocking lock wrappers and applies behavior-neutral simplifications to the flagged code.
+- The cleanup branch has not yet been CI-qualified. Do not mark the parent PR ready or infer that the parent is green from the child branch.
+
 ## Qualification state
 
 - No local build or benchmark result is claimed by this pass.
