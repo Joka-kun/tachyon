@@ -4731,8 +4731,7 @@ fn build_core_health_check_payload(
         "/etc/init.d/tachyon-core".to_string()
     };
     let installed = tachyon_core_binary_installed();
-    let version_ok =
-        installed && !core_version.is_empty() && core_version != "not installed";
+    let version_ok = installed && !core_version.is_empty() && core_version != "not installed";
     let service_exist = Path::new(&core_init_path).exists() || plat.init_script.exists();
     let mut missing_ports: Vec<String> = Vec::new();
     let mut active_ports: Vec<String> = Vec::new();
