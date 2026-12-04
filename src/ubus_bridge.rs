@@ -5136,6 +5136,7 @@ fn is_binary_installed(bin: &str) -> bool {
 }
 
 #[allow(dead_code)]
+#[cfg(feature = "mcp")]
 pub(super) fn requires_full_json() -> Value {
     json!({
         "success": false,
