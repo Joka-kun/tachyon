@@ -18,7 +18,7 @@ Reviewed the exact consolidated build candidate base 0d6221e95f59684df4cc1efeb8f
 
 ## Code simplification
 
-- [PR #84](https://github.com/Joka-kun/tachyon/pull/84) extracts one shared DNS self-test parser/runner and a single dns_selftest_options_start dispatch detector. It corrects option offsets because process args already exclude the executable: direct dns-selftest starts at index 1, nested dns selftest at index 2. Tests cover both aliases, unknown dns subcommands, invalid duration fallback, and local CLI allowlist. Latest source commit b28bed71c90557eb6f46eb22fac7cddfc37dfc7b; CI pending.
+- [PR #84](https://github.com/Joka-kun/tachyon/pull/84) extracts one shared DNS self-test parser/runner and a single dns_selftest_options_start dispatch detector. It corrects option offsets because process args already exclude the executable: direct dns-selftest starts at index 1, nested dns selftest at index 2. Tests cover both aliases, unknown dns subcommands, invalid duration fallback, and local CLI allowlist. Latest source commit b28bed71c90557eb6f46eb22fac7cddfc37dfc7b; CI run 47366985635 pending. Cleanup PR #85 run 47364931873 has Frontend, ShellCheck/Packager and Rust/Full/Light/musl/ARMv6-ARMv7 gates SUCCESS; final ARM64 package step in progress.
 
 ## Safety rule
 
