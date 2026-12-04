@@ -3536,3 +3536,33 @@ Upstream references reviewed:
 - `https://github.com/openwrt/openwrt/blob/main/package/network/services/uhttpd/Makefile`
 - `https://github.com/openwrt/openwrt/blob/main/scripts/ipkg-build`
 - `https://github.com/alpinelinux/apk-tools/blob/master/doc/apk.8.scd`
+
+## 2026-12-05 — diagnostic projection consolidation on #119
+
+### Exact source integration
+
+- Parent before port: #119 head 411f4d83271227398341a1663647505361e25280; new head: e851fc7d34c5d866aa8f9e1a67e93733d047e31d.
+- Reused #97 src/diagnostics.rs implementation by exact-context patching: 19 hunks applied. Five hunks were skipped because #119 already had the improved route-explain projection_base()/empty_base() behavior and equivalent inert-default tests. No older #97 src/store.rs was copied.
+- Reused #98 src/ubus_bridge.rs implementation by exact-context patching: all seven hunks applied. The #98 diagnostics/store changes were not copied; only LeakCheckSettingsSnapshot, first_dns_address, finalizer/run-path changes and tests were adopted.
+- The existing #119 geo/sync modules, compatibility re-exports, store projection helpers, Telegram projections and route-explain behavior remain intact.
+
+### Static source-count result
+
+- src/diagnostics.rs: full state.data.read().await.clone() sites 11 → 7; full state.live.read().await.clone() sites 3 → 0.
+- src/ubus_bridge.rs: full store clone sites 16 → 15; full live clone sites 3 → 2.
+- The UBUS leak-check path now snapshots five required settings plus core_running; it no longer clones the full store or telemetry for that operation.
+- These are structural clone-site counts. No allocation, latency, CPU, RSS or lock-wait improvement has been measured, so no runtime speedup is claimed.
+
+### Qualification
+
+- New head e851fc7d34c5d866aa8f9e1a67e93733d047e31d, push run 47435173331: Frontend/Locale and ShellCheck/Packager passed; Rust/Clippy was still running at the last poll. Unit tests, service-probe, Pure-Rust/musl, MIPS32, cross-target and package gates were not yet terminal.
+- Previous #119 head 411f4d8 passed 4/4 in run 47421169815; that does not qualify the new source changes.
+
+### Next bounded UBUS candidate
+
+- execute_pure_rust_tachyon_cli clones full RouterStoreData before dispatching check_fakeip, then also clones full LiveTelemetry for later routes. The check_fakeip arm uses only FakeIP settings/section flags and does not use the full live snapshot; it can be routed through the now-tested FakeIP store projection plus a two-scalar live snapshot before the generic clones.
+- Verify that check_fakeip is not claimed by the lightweight/components/DNS-fuzzer dispatchers, preserve CLI exit/output semantics, and add a command-level parity test. Do not call the REST FakeIP probe directly: it also performs proxy exit-IP curls and is not the same UBUS command contract.
+
+### Deferred API path
+
+- #100 replaces the full store clone with JSON redaction while holding a store read guard. It may reduce copied state but lengthen writer-blocking time; keep it deferred until same-device read/write lock wait and hold measurements exist.
