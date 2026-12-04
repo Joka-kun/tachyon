@@ -1,6 +1,6 @@
 # Architecture — Tachyon Fork
 
-Last inspected: 2026-12-04 21:14 UTC
+Last inspected: 2026-12-04 (UTC)
 
 ## Scope and evidence
 
@@ -244,7 +244,7 @@ Historical 21:01 checkpoint: parent PR #99 head `30b46bf3e0b35090dbb4f2711d1906a
 
 ### Core-config projection boundary — 2026-12-04 21:05 UTC
 
-`RouterStoreData::core_config_projection()` constructs a detached `RouterStoreData` containing the complete set of config-generator inputs: settings, sections, conditions, outbound sources, balancers, outbound groups, inbound servers, profiles, schedules and Telegram settings. It leaves out only `guest_mode`, `device_registry` and `applied_migrations`, which the production config compiler does not read.
+`RouterStoreData::core_config_projection()` constructs a detached `RouterStoreData` containing the complete set of config-generator inputs: settings, sections, conditions, outbound sources, balancers, outbound groups, inbound servers, profiles, schedules and only `telegram.bot_proxy_section` (when the Telegram feature is enabled). It leaves out `guest_mode`, `device_registry`, `applied_migrations`, bot credentials, webhook secrets, admin IDs and unrelated Telegram state.
 
 The three section views now use this projection before invoking `compile_core_config`; the canonical read lock is released before config generation and Core calls. A parity test asserts that full-store and projected-store compilation produce identical Core JSON with UI-only state populated.
 
@@ -257,3 +257,31 @@ Current parent PR #99 head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`: 23 full-s
 - All three section screens use `core_config_projection()`; source/server/device screens use entity/page-specific snapshots. The Core projection parity test is present; same-device runtime benchmarks remain outstanding.
 - PR #120 is closed unmerged as superseded by current #99's node-latency snapshot helper and tests.
 - Device projection r6 is an unqualified candidate only. PR #137 geo/synchronization extraction remains based on stale parent `30b46bf`; do not treat it as integrated.
+
+
+## Current qualification overlay — 2026-12-04
+
+The architecture decision remains a single-process control plane with a separate upstream Core. Recent qualification work improves internal ownership and read models without adding services or dependencies.
+
+### Telegram device projection
+
+PR #138 consolidates the overlapping device collection/detail snapshots into one immutable store projection. It builds first-match route-by-IP, excluded-IP, section-label and visible-section indexes in one pass. Live telemetry is copied narrowly as an owned `Vec<LanDevice>`; the read guard is released before discovery, reconciliation, sorting and rendering. This preserves existing fallback and overlay semantics while avoiding a full telemetry copy. Route/block mutation handlers retain their checked full-store candidates.
+
+The Core-config projection now copies only `telegram.bot_proxy_section` from Telegram configuration. Bot credentials, webhook secret, admin IDs and unrelated bot state are not part of the compiler input. Populated Full/Light-compatible fixtures verify that retained collections survive projection and that full-store and projected-store Core JSON match.
+
+This is structurally simpler and narrower; no runtime speedup is claimed. Exact-head PR #138 qualification is pending after a Clippy-only fixture correction.
+
+### Geo and synchronization ownership
+
+The neutral-module direction remains sound:
+- `geo.rs` owns pure country/flag metadata parsing; `config_gen` retains compatibility re-exports.
+- `sync_primitives.rs` owns portable atomic behavior and the MIPS32 mutex fallback; `store` retains the compatibility type re-export.
+- The goal is to remove production `store -> config_gen` and `platform -> store` dependencies without changing public behavior.
+
+PR #119 contains an exact-head-qualified version on an older telemetry parent. PR #137 contains a newer but stale-base candidate and failed compilation against its old parent. Do not maintain both implementations or patch the stale branch independently; select and port one after the parent DAG is reconciled.
+
+### Current integration constraint
+
+The branch graph is now a first-order maintenance risk: 59 open PRs, at least 100 listed branches, and current #99 diverges from qualified #125 by 41/149 commits. Stop creating sibling optimization branches. Use range-diff, source-level conflict review and exact-head combined CI before integrating.
+
+The remaining 23 full-store clones in Telegram menus are checked mutation/transaction candidates, not read-only views. Keep them until a separately designed transaction/delta mechanism proves equivalent concurrency, persistence and rollback guarantees.
