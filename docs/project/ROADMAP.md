@@ -12,6 +12,15 @@ Last updated: 2026-12-05
 - Add no dependency without a demonstrated need and a portability review.
 - Delete only files proven unused by source references, build scripts, packaging, documentation and tests.
 
+## Current exact-head CI follow-up — 2026-12-05
+
+- Parent integration head inspected: `34c6637df18f6f551463244bbf237803213f755c` (PR #119).
+- Exact-head workflow run `47445467565`: Frontend CI and ShellCheck/packager checks passed; Rust Check failed in Clippy; the qualified ARM64 package job was skipped.
+- The Clippy findings are being addressed on isolated branch `fix/clippy-integration-parent-20261205`: remove the unnecessary REST restore mutability, delete two unused blocking store-lock wrappers, simplify one single-element test loop and three default-then-assign test fixtures, and replace a fixed-size test Vec with an array.
+- These are maintenance-only changes; no runtime behavior, dependency, router configuration or Tachyon Core change is intended.
+- [ ] Re-run exact-head Full/Light Clippy and the complete required CI on the cleanup PR head.
+- [ ] Re-run the parent integration qualification after the cleanup is incorporated; a child PR passing does not retroactively qualify the parent SHA.
+
 ## P0 — Correctness and qualification
 
 - [x] Move country/flag detection into pure `geo.rs`; retain compatibility re-exports.
