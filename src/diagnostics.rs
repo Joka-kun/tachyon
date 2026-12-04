@@ -13420,10 +13420,8 @@ IP address       HW type     Flags       HW address            Mask     Device
             ("192.168.1.50", "https://sub.example.ru/test", 443, "tcp"),
             ("192.168.1.50", "example.com", 443, "tcp"),
         ] {
-            let expected =
-                explain_route_with_mac_table(&store, client_ip, target, port, protocol, &table);
-            let actual =
-                explain_route_with_mac_table(&snapshot, client_ip, target, port, protocol, &table);
+            let expected = explain_route_with_mac_table(&store, client_ip, target, port, protocol, &table);
+            let actual = explain_route_with_mac_table(&snapshot, client_ip, target, port, protocol, &table);
             assert_eq!(
                 serde_json::to_value(actual).unwrap(),
                 serde_json::to_value(expected).unwrap(),
