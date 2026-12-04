@@ -188,3 +188,6 @@ These are Draft component branches. Earlier green runs do not qualify newer head
 
 - #100's predecessor passed all four CI gates; current head adds coverage for `yacd_secret_key` and `github_token`, which the original bootstrap redactor omitted. The new exact-head run remains in progress.
 - No merges, releases, installs, package promotion or router/service changes.
+
+
+- **#90 latest:** `9f30bdc4321d77e0999391e4aab5505c886ddaae`; run `47389074838` active. This is a formatting-only child of the projection-base refactor; exact-head gates remain pending.
