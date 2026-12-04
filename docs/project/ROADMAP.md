@@ -829,3 +829,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Exact-head run `47421696612`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
 - #99 is 70 ahead / 0 behind its base, and 70 ahead / 144 behind PR #105.
 - Next menu targets: `handle_srv_uri` and `handle_srv_wg` (selected-server snapshot), then `handle_srv_sub` (enabled-server slice builder). Keep six remaining read-only clone paths and all mutation candidates individually audited.
+
+ 
+## 2026-12-04 20:46 UTC — source snapshots and parser recovery
+
+- Parent commit `1c7ffefd03c7ae0f74d24ce106722085e102598d` adds `SourceTagInputSnapshot`, switches tag de-duplication to a `HashSet` (preserving first-seen order), narrows `render_source_view` and `handle_src_exit` away from full-store/full-live clones.
+- That commit initially removed `ParsedImportPayload` / `parse_import_payload` while the importer still referenced them. Parent commit `4f0b472a24de9c22a730afdcff9baea0a917a068` restored the parser and source-view output; commit `5a285179647412b3ed627ef8325f400f1ba18bd3` adds source-tag ordering/deduplication coverage.
+- Current parent PR #99 head `5a285179647412b3ed627ef8325f400f1ba18bd3`, run `47421696612`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust and ARM package gates pending.
+- PR #131 is the rebased node-latency projection: `https://github.com/Joka-kun/tachyon/pull/131`, head `716cabe755b834506b1b31148641e613f6dd88e5`, based on parent `5a285179`. It removes one full `LiveTelemetry` clone in section-node rendering and adds a page-order/missing-value test. Run `47421851103`: ShellCheck PASS; Frontend/Locale in progress; Rust/package pending.
+- PR #128 closed without merge; PR #131 is the current node-latency branch.
