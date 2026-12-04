@@ -18,7 +18,7 @@ Reviewed the exact consolidated build candidate base 0d6221e95f59684df4cc1efeb8f
 
 ## Code simplification
 
-- [PR #84](https://github.com/Joka-kun/tachyon/pull/84) extracts one shared DNS self-test CLI parser/runner from duplicated match arms. It also corrects the option offsets: process arguments already exclude the executable name, so direct dns-selftest starts at index 1 and nested dns selftest starts at index 2. Two tests cover both aliases and invalid duration fallback.
+- [PR #84](https://github.com/Joka-kun/tachyon/pull/84) extracts one shared DNS self-test parser/runner and a single dns_selftest_options_start dispatch detector. It corrects option offsets because process args already exclude the executable: direct dns-selftest starts at index 1, nested dns selftest at index 2. Tests cover both aliases, unknown dns subcommands, invalid duration fallback, and local CLI allowlist. Latest source commit b28bed71c90557eb6f46eb22fac7cddfc37dfc7b; CI pending.
 
 ## Safety rule
 
