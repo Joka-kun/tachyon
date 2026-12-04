@@ -739,3 +739,36 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 
 
 - #90 moved from `21d3441c` to `9f30bdc4` with a rustfmt-only normalization of the empty-settings changes. Current exact-head run `47389074838` is active; the prior run was cancelled after the push. Qualification remains pending.
+
+## 20. Consolidated branch graph and projection-base review — 2026-12-04 17:36 UTC
+
+### Common inert settings constructor
+
+- Current #82 HEAD: `a9abe5e510200944340c00d003abc335465c8149`; current run `47388504695` is in progress. The branch contains private `GlobalSettings::projection_base()`, `RouterStoreData::base_with_settings()` and `RouterStoreData::empty_base()`.
+- `projection_base()` calls the default builder with secret generation and platform discovery disabled. It avoids password/salt/session-token generation, platform path lookup and LAN-interface probing. `base_with_settings()` prevents constructing a default settings object and then replacing it.
+- Tests cover empty credential fields, empty platform paths/interfaces and preservation of normal `Default` behavior.
+- PR #101 is a duplicate implementation. Its branch HEAD `1b45a487602b1d4c4aed7a4039f886cc3220f7b8` is 4 ahead / 4 behind current #82 and its latest run `47388602358` was cancelled. It adds a public `GlobalSettings::empty_base()`; the #82 private projection constructor is narrower and avoids the extra path lookup. Keep #101 superseded; do not merge it.
+- #82's earlier run `47386934369` failed only rustfmt. The current branch has the formatting correction; current run `47388504695` is the qualifying attempt.
+
+### Current exact-head CI and DAG
+
+- #80 run `47375805717`: 4/4 SUCCESS including ARM64.
+- #82 HEAD `a9abe5e`, 7/0 against #80; run `47388504695` in progress.
+- #84 HEAD `e7dfbaa`, 7/4 against current #82; old run `47380146614` passed 4/4 but does not qualify the combined branch.
+- #93 HEAD `b9732b3`, 30/3 against current #84; run `47388530340` in progress. Four extracted modules have explicit imports. Previous Clippy missing-import and rustfmt failures were addressed.
+- #48 HEAD `c0cdf904` has no exact-head run. #87/#89/#92 are aligned 32/0, 17/0 and 10/0 to #48, but no exact-head runs were found. #95 is 15/4 against current #87.
+- #90 HEAD `cd7a817`, 42/2 against #82; run `47388689280` in progress. The previous exact run had rustfmt-only diffs in `diagnostics.rs` and `store.rs`; formatting was corrected before the current head.
+- #91 HEAD `bbea55e`, 13/1 against #82; run `47388685414` cancelled. Previous head `d38745b` passed 4/4, not current-head evidence.
+- #96 HEAD `94ff86a`, 28/6 against #82; run `47388640329` cancelled. Current code clears default-generated credentials and copies only observer inputs; after rebase onto #82, remove redundant clears only if tests still pass.
+- #97 HEAD `9a00984`, 16/18 against #90; run `47388393386` failed only rustfmt. Do not repair inherited formatting in this stale child; rebase onto current #90 first.
+- #98 HEAD `a790daa`, 13/17 against #90; run `47388491973` in progress.
+- #99 HEAD `d5a5c22`, 9/13 against #91; run `47388509144` cancelled.
+- #100 HEAD `ed32099`, 2/18 against #90; run `47387932191` in progress.
+- #101 remains a duplicate of the #82 projection constructor and is 4/4 diverged.
+
+### Review notes
+
+- #100's `redact_store_for_bootstrap` serializes the full store to a JSON Value while holding the store read guard, then reads live telemetry under a separate guard. This avoids a full Rust clone but can extend lock duration and allows a mixed-time store/live response. Preserve the current API only if that consistency model is acceptable; measure lock hold and allocations.
+- #99 reduces nested balancer clones to a compact member-count map, but the custom-JSON Value/serialize/parse path remains. Keep output-parity tests and measure before changing it.
+- #93's explicit imports are complete across all four modules; the remaining work is exact-head CI and parent rebase, not another module rewrite.
+- No further safe orphan files were found. No merge, release, deployment or router/Core change was performed.
