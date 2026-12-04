@@ -240,14 +240,14 @@ Required regression tests: concurrent partial edits from one revision must merge
 - Read-only API handlers move network `send_json(...).await` outside the store read guard.
 - Route explanation uses a route-only `RouterStoreData` snapshot, not the full store. Snapshot inputs are copied under a short read guard after asynchronous ARP/DHCP reads; rule-set matching executes after the guard is dropped.
 - Audit of the route matcher found the snapshot includes the settings, section, condition, balancer-ID and parental-profile fields currently read by `explain_route_with_mac_table` and its matching helpers. Existing test verifies included/omitted fields; require an end-to-end output-equivalence test against the full-store path for representative condition, default-section, global-exclusion and parental cases before approval.
-- Current exact head `72fb046418233ccd7c4d08849beb884ba55adcb9`; CI run `47375182062` active. Earlier failure was formatting-only; fixed. No runtime benchmark yet.
+- Current exact head `839afdc461c5f73ea65751d906f2475c6a788ba8`; CI run `47375748880` active. Earlier failure was formatting-only; fixed. Route-output parity tests now cover global exclusion, LAN bypass, domain bypass, default section and full-tunnel fallback; condition/parental-specific parity remains a useful extension. No runtime benchmark yet.
 
 ### #91 — background store snapshots
 
 - AdGuard/hosts update captures only active URLs and inline-rule inputs before network fetch; DNS telemetry uses detached rule inputs; DNS block stats copies only device registry and LAN-device fields.
 - Smart Detect worker uses a narrow configuration snapshot and four-field live telemetry snapshot rather than full RouterStoreData/LiveTelemetry copies.
 - Smart Detect status now builds the public JSON payload from borrowed store state and releases the store guard before reading runtime state; it no longer clones the full store.
-- Regression tests cover worker snapshot matching and public status fields. Exact head `d8b39d2630b904fd040c40009e5ac28857b07588`; CI run `47375390184` active.
+- Regression tests cover worker snapshot matching and public status fields. Exact head `d8b39d2630b904fd040c40009e5ac28857b07588`; CI run `47375390184` active; Frontend and ShellCheck PASS, Rust/Clippy in progress.
 - Source was ported from upstream PRs #675/#678 only after confirming the fork files matched the upstream PR bases by blob SHA and upstream main had no intervening edits to those files.
 
 ### Performance evidence and limits
