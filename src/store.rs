@@ -1455,6 +1455,103 @@ impl GlobalSettings {
         Self::build_with_runtime_defaults(false)
     }
 
+    pub(crate) fn config_validation_projection(&self) -> Self {
+        let mut projection = Self::projection_base();
+
+        macro_rules! copy_fields {
+            (copy: $($copy:ident),*; clone: $($clone:ident),* $(,)?) => {
+                $(
+                    projection.$copy = self.$copy;
+                )*
+                $(
+                    projection.$clone.clone_from(&self.$clone);
+                )*
+            };
+        }
+
+        copy_fields!(
+            copy: block_doh,
+            corporate_vpn_direct,
+            desync_addr_fail_threshold,
+            desync_addr_health,
+            desync_addr_probe_attribution,
+            desync_addr_quarantine_secs,
+            direct_bypass_enabled,
+            direct_bypass_port,
+            dns_desync_doh_dot,
+            dns_detour_enabled,
+            dns_doq_ech,
+            dns_fastest_ip,
+            dns_fastest_ip_timeout_ms,
+            dns_intercept_all,
+            dns_rewrite_ttl,
+            dns_strip_svcb_hints,
+            dont_touch_dhcp,
+            emergency_direct_bypass,
+            enable_ipv6,
+            enable_output_network_interface,
+            enable_yacd,
+            enable_yacd_wan_access,
+            entware_dns_port,
+            fakeip_enabled,
+            fallback_wan_bootstrap,
+            fallback_wan_main,
+            game_console_optimizer,
+            ipv6_leak_guard,
+            isolate_p2p,
+            listen_port,
+            tun_auto_route,
+            tun_endpoint_independent_nat,
+            tun_gso,
+            tun_mtu,
+            wifi_calling_direct;
+            clone: bittorrent_policy,
+            bootstrap_dns_servers,
+            cache_path,
+            clash_api_addr,
+            clash_api_secret,
+            core_bin_path,
+            corporate_vpn_gateways,
+            default_tunnel_section,
+            desync_extra,
+            disable_quic_mode,
+            dns_detour_section,
+            dns_fallback_servers,
+            dns_intercept_all_mode,
+            dns_servers,
+            dns_strategy,
+            dns_type,
+            engine_variant,
+            entware_dns_mode,
+            excluded_ips,
+            fakeip_exclude,
+            fakeip_inet4_range,
+            fakeip_inet6_range,
+            fallback_dns_server,
+            game_console_ips,
+            github_mirror,
+            ipv6_mode,
+            log_level,
+            output_network_interface,
+            p2p_ports,
+            proxy_mode,
+            routing_strategy,
+            rulesets_dir,
+            source_network_interfaces,
+            static_hosts,
+            tcp_profile,
+            tun_inet4,
+            tun_inet6,
+            tun_interface,
+            tun_stack,
+            tun_udp_timeout,
+            warp_proxy_section,
+            yacd_secret_key,
+        );
+
+        projection
+    }
+
     fn build_with_runtime_defaults(runtime_defaults: bool) -> Self {
         let salt = if runtime_defaults {
             crypto_gen::generate_hex(8)
@@ -4023,15 +4120,26 @@ impl RouterStoreData {
         Self::base_with_settings(GlobalSettings::projection_base())
     }
 
-    /// Detached store inputs required by `config_gen::compile_core_config`.
+    /// Detached store snapshot used by read-only section views and route tracing.
     ///
-    /// The config generator does not read guest-mode state, the LAN device registry,
-    /// or applied migration markers. Keeping those UI/runtime-only collections out
-    /// avoids copying them for read-only section screens.
-    /// Only the Telegram routing-section reference is copied; credentials and bot state stay default.
+    /// UI/runtime settings are retained for these consumers, while unrelated
+    /// runtime collections remain empty. Only Telegram's routing-section reference
+    /// is copied; credentials and bot state stay default.
     pub(crate) fn core_config_projection(&self) -> Self {
-        let mut projection = Self::empty_base();
-        projection.settings.clone_from(&self.settings);
+        self.projection_with_settings(self.settings.clone())
+    }
+
+    /// Detached store snapshot for config validation and compilation.
+    ///
+    /// Copies only the transitive settings inputs used by the compiler and config
+    /// planner. Full settings remain available through `core_config_projection`
+    /// for UI and route-trace consumers.
+    pub(crate) fn config_validation_projection(&self) -> Self {
+        self.projection_with_settings(self.settings.config_validation_projection())
+    }
+
+    fn projection_with_settings(&self, settings: GlobalSettings) -> Self {
+        let mut projection = Self::base_with_settings(settings);
         projection.sections.clone_from(&self.sections);
         projection.conditions.clone_from(&self.conditions);
         projection

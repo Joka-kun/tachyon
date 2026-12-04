@@ -12495,6 +12495,23 @@ mod config_validate_projection_tests {
     #[test]
     fn config_validation_projection_matches_full_store_and_keeps_time_window_errors() {
         let mut store = crate::store::RouterStoreData::empty_base();
+        store.settings.proxy_mode = "tun".to_owned();
+        store.settings.dns_type = "udp".to_owned();
+        store.settings.dns_servers = vec!["1.1.1.1".to_owned()];
+        store.settings.dns_strategy = "prefer_ipv4".to_owned();
+        store.settings.ipv6_mode = "dual_stack".to_owned();
+        store.settings.enable_ipv6 = true;
+        store.settings.fakeip_enabled = true;
+        store.settings.fakeip_inet4_range = "198.18.0.0/15".to_owned();
+        store.settings.fakeip_inet6_range = "fc00::/18".to_owned();
+        store.settings.clash_api_addr = "127.0.0.1:9090".to_owned();
+        store.settings.clash_api_secret = "validation-secret".to_owned();
+        store.settings.enable_yacd = true;
+        store.settings.yacd_secret_key = "validation-yacd-secret".to_owned();
+        store.settings.source_network_interfaces = vec!["br-lan".to_owned()];
+        store.settings.static_hosts = vec!["192.0.2.53 example.test".to_owned()];
+        store.settings.dns_intercept_all = true;
+        store.settings.dns_intercept_all_mode = "on".to_owned();
         store.sections.push(crate::store::RoutingSection {
             id: "validation-section".to_owned(),
             label: "Validation section".to_owned(),
@@ -12517,7 +12534,7 @@ mod config_validate_projection_tests {
         store.applied_migrations.push("ui-only-marker".to_owned());
 
         let full = validate_and_compile_store_sync(&store);
-        let projected_store = store.core_config_projection();
+        let projected_store = store.config_validation_projection();
         let projected = validate_and_compile_store_sync(&projected_store);
 
         assert_eq!(projected.0, full.0);
@@ -12529,13 +12546,163 @@ mod config_validate_projection_tests {
                 .any(|error| error.contains("invalid time_window"))
         );
     }
+
+    #[test]
+    fn config_validation_settings_projection_copies_all_compiler_inputs() {
+        const BOOL_FIELDS: &[&str] = &[
+            "block_doh",
+            "corporate_vpn_direct",
+            "desync_addr_health",
+            "desync_addr_probe_attribution",
+            "direct_bypass_enabled",
+            "dns_desync_doh_dot",
+            "dns_detour_enabled",
+            "dns_doq_ech",
+            "dns_fastest_ip",
+            "dns_intercept_all",
+            "dns_strip_svcb_hints",
+            "dont_touch_dhcp",
+            "emergency_direct_bypass",
+            "enable_ipv6",
+            "enable_output_network_interface",
+            "enable_yacd",
+            "enable_yacd_wan_access",
+            "fakeip_enabled",
+            "fallback_wan_bootstrap",
+            "fallback_wan_main",
+            "game_console_optimizer",
+            "ipv6_leak_guard",
+            "isolate_p2p",
+            "tun_auto_route",
+            "tun_endpoint_independent_nat",
+            "tun_gso",
+            "wifi_calling_direct",
+        ];
+        const NUMBER_FIELDS: &[&str] = &[
+            "desync_addr_fail_threshold",
+            "desync_addr_quarantine_secs",
+            "direct_bypass_port",
+            "dns_fastest_ip_timeout_ms",
+            "dns_rewrite_ttl",
+            "entware_dns_port",
+            "listen_port",
+            "tun_mtu",
+        ];
+        const STRING_FIELDS: &[&str] = &[
+            "bittorrent_policy",
+            "cache_path",
+            "clash_api_addr",
+            "clash_api_secret",
+            "core_bin_path",
+            "default_tunnel_section",
+            "desync_extra",
+            "disable_quic_mode",
+            "dns_detour_section",
+            "dns_intercept_all_mode",
+            "dns_strategy",
+            "dns_type",
+            "engine_variant",
+            "entware_dns_mode",
+            "fakeip_inet4_range",
+            "fakeip_inet6_range",
+            "fallback_dns_server",
+            "github_mirror",
+            "ipv6_mode",
+            "log_level",
+            "output_network_interface",
+            "p2p_ports",
+            "proxy_mode",
+            "routing_strategy",
+            "rulesets_dir",
+            "tcp_profile",
+            "tun_inet4",
+            "tun_inet6",
+            "tun_interface",
+            "tun_stack",
+            "tun_udp_timeout",
+            "warp_proxy_section",
+            "yacd_secret_key",
+        ];
+        const ARRAY_FIELDS: &[&str] = &[
+            "bootstrap_dns_servers",
+            "corporate_vpn_gateways",
+            "dns_fallback_servers",
+            "dns_servers",
+            "excluded_ips",
+            "fakeip_exclude",
+            "game_console_ips",
+            "source_network_interfaces",
+            "static_hosts",
+        ];
+
+        let defaults = crate::store::GlobalSettings::projection_base();
+        let mut source_json = serde_json::to_value(&defaults).expect("serialize base settings");
+        let object = source_json.as_object_mut().expect("settings object");
+
+        for field in BOOL_FIELDS {
+            let current = object
+                .get(*field)
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            object.insert((*field).to_owned(), serde_json::json!(!current));
+        }
+        for field in NUMBER_FIELDS {
+            let current = object
+                .get(*field)
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            object.insert(
+                (*field).to_owned(),
+                serde_json::json!(current.saturating_add(1)),
+            );
+        }
+        for field in STRING_FIELDS {
+            object.insert(
+                (*field).to_owned(),
+                serde_json::json!(format!("projection-{field}")),
+            );
+        }
+        for field in ARRAY_FIELDS {
+            object.insert(
+                (*field).to_owned(),
+                serde_json::json!([format!("projection-{field}")]),
+            );
+        }
+
+        let source: crate::store::GlobalSettings =
+            serde_json::from_value(source_json.clone()).expect("deserialize source settings");
+        let projected = source.config_validation_projection();
+        let projected_json =
+            serde_json::to_value(&projected).expect("serialize projected settings");
+
+        for field in BOOL_FIELDS
+            .iter()
+            .chain(NUMBER_FIELDS.iter())
+            .chain(STRING_FIELDS.iter())
+            .chain(ARRAY_FIELDS.iter())
+        {
+            assert_eq!(
+                projected_json[*field],
+                source_json[*field],
+                "config validation projection omitted {field}"
+            );
+        }
+
+        assert_eq!(projected.admin_pass_hash, defaults.admin_pass_hash);
+        assert_eq!(projected.admin_pass_salt, defaults.admin_pass_salt);
+        assert_eq!(projected.session_secret, defaults.session_secret);
+        assert_eq!(projected.github_token, defaults.github_token);
+        assert_eq!(projected.ai_doctor_api_key, defaults.ai_doctor_api_key);
+        assert_eq!(projected.lang, defaults.lang);
+    }
+
 }
 
 async fn handle_config_validate(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
     let (d, sections_len, outbounds_len, conditions_len) = {
         let store = state.data.read().await;
         (
-            Box::new(store.core_config_projection()),
+            Box::new(store.config_validation_projection()),
             store.sections.len(),
             store.outbound_sources.len(),
             store.conditions.len(),
