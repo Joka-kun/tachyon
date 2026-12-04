@@ -1652,3 +1652,26 @@ The branch `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204
 - Run `47407906612` on current head `5ed0ab8` is in progress: ShellCheck/Packager SUCCESS, Frontend/Locale running, Rust pending. Earlier run `47407046163` failed only formatting; `c3cc11f` applied rustfmt. Run `47407602484` was cancelled after the branch advanced.
 - Current #91→#99 is 38/103 and #96→#99 is 43/120 ahead/behind. `src/tg_bot.rs` overlaps #96; reconcile the parents and run combined-head Full/Light CI before promotion.
 - No benchmark was run; no quantitative performance gain is claimed.
+
+## 2026-12-04 — PR #99 follow-up: Telegram snapshot consumers
+
+### Formatting and exact-head CI
+
+- Run `47407046163` on head `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` passed Frontend and ShellCheck but failed `cargo fmt --all --check` on two wrapped resolver calls in `src/tg_bot.rs`.
+- Commit `c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6` applies the exact rustfmt layout. The subsequent run `47407602484` was cancelled after a newer source commit; do not treat cancellation as a code failure.
+- Current source head is `5ed0ab88fccfab8834033b8f42725e22b6c0b204`, with run `47407906612`: Frontend/Locale and ShellCheck/Packager PASS; Rust Clippy is running; unit tests, cross-target checks and ARM package qualification are pending.
+
+### Avoiding a redundant full-store clone
+
+- Commit `5ed0ab88fccfab8834033b8f42725e22b6c0b204` updates Telegram `handle_sec_pick` in `src/tg_bot/menus.rs`.
+- The old code cloned `state.data.read().await` into a complete `RouterStoreData` only to pass it immediately to `telemetry_tag_display_snapshot`. The new code creates the narrow snapshot directly from the guarded store reference, then drops the read guard before map building and tag resolution.
+- The critical section contains no `await`; the snapshot is detached before any further work. This removes one complete store clone from this display-only path without changing selection behavior or output.
+- A source scan still finds other full-store clones in `src/tg_bot/menus.rs`. Several belong to render/mutation paths that consume broader store fields. Do not remove them based on the tag-snapshot call alone; inspect each caller's field use and await/lock boundaries first.
+
+### Current branch topology
+
+- #91→#99 = 38/103, #96→#99 = 43/120, #90→#99 = 43/80 (ahead/behind).
+- #99 still requires parent-first reconciliation with #91 and #96, conflict review in `src/store.rs`, `src/adguard_hosts.rs`, `src/tg_bot.rs`, `src/tg_bot/menus.rs`, and combined exact-head CI.
+- #90/#91/#96 current exact heads have 4/4 PASS; #103 has 4/4 PASS; #93 has 4/4 PASS on an older-parent head.
+- No same-device benchmark has been run. Structural copy reduction is not a quantified speedup. No merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred.
+
