@@ -25,3 +25,10 @@ Last audited: 2026-12-04
 ## Removal rule
 
 A file is removable only after checking tracked references, generators, tests, build/package inputs, install/uninstall scripts and runtime consumers on the exact candidate commit. No bulk deletion by filename, age or duplicate content.
+
+## Reconciliation after cleanup stack #78 → #80 → #82
+
+- Exact #82 head `6fc20c3019956927bb369460edb88ce31cc999f1` recursive tree contains 632 blobs. Confirmed absent from that Rust 2.0 tree: `luci-app-tachyon/po/ru/tachyon.ru.lmo`, `assets/readme/divider_stream.svg`, `fe-app-tachyon/.env.example`, and `tmp_msg.txt`.
+- #80/#82 cleanup is reversible and isolated to obsolete binary/template/README assets. No runtime performance improvement is implied.
+- No additional safe orphan deletion was identified. Preserve PO/POT locale mirrors, docs screenshots, generated Full/Light assets, test fixtures and platform/package inputs.
+- Local Home Lab VPN worktree is not a deletion target: 27 untracked entries and two tracked journal edits remain under `HOLD_INVALID_INDEX_RECEIPT`. Do not run git clean or archive/remove files until a valid manifest and ownership map exist.
