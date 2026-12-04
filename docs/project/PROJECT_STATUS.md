@@ -404,3 +404,12 @@ PRs #106/#108/#109 are closed as superseded; parental-profile projection and foc
 - Commits `41507eb` and `33e61a5` applied the rustfmt changes shown by the CI diff, including the remaining second borrowed-count `if let` and test-module spacing.
 - New exact-head run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale running at last inspection; Rust, cross-target and package gates pending. Do not treat the previous cancelled/format-failed runs as qualification.
 - Parent-stack comparisons at this head: #91 → #99 = 51/103; #96 → #99 = 56/120; #90 → #99 = 56/80. Reconcile parent-first; no merge or promotion.
+
+
+## 2026-12-04 20:06 UTC — cleanup and architecture-wide audit
+
+- Current #99 head: `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`; run `47414967746` active (ShellCheck PASS; Frontend running; Rust/package pending).
+- Repository tree scan found 632 tracked blobs and no temporary/backup/log/swap artifacts. `requirements-docs.txt` is used by `.github/workflows/docs.yml`; retain it.
+- README showcase SVGs are referenced; generated frontend/LuCI and locale artifacts are build inputs. Existing cleanup PRs #82/#83 remain the only evidenced file removals in this workstream.
+- New follow-up task `hl4252bdf-ngoc` tracks read-only full-store clone audit outside Telegram menus, blocked on current integration/menu work.
+- No local files deleted; cleanup helper remains on `CURRENT_MANIFEST_HOLD`.
