@@ -4040,8 +4040,11 @@ pub struct RouterStoreData {
 impl RouterStoreData {
     /// Build a projection-safe store without generating auth credentials or tokens.
     pub fn empty_base() -> Self {
+        Self::with_settings(GlobalSettings::empty_base())
+    }
+
+    fn with_settings(settings: GlobalSettings) -> Self {
         Self {
-            settings: GlobalSettings::empty_base(),
             sections: Vec::new(),
             conditions: Vec::new(),
             outbound_sources: Vec::new(),
@@ -4177,8 +4180,7 @@ impl RouterStoreData {
 
 impl Default for RouterStoreData {
     fn default() -> Self {
-        let mut s = Self::empty_base();
-        s.settings = GlobalSettings::default();
+        let mut s = Self::with_settings(GlobalSettings::default());
         if s.import_legacy_router_files() == 0 {
             s.seed_defaults();
         }
