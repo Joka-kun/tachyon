@@ -51,7 +51,7 @@ fn decode_component(value: &str, plus_as_space: bool) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-pub(super) fn decode_b64_flex(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_b64_flex(s: &str) -> Option<Vec<u8>> {
     let clean: String = s
         .trim()
         .trim_end_matches('/')
@@ -77,7 +77,7 @@ pub(crate) fn url_decode_percent(value: &str) -> String {
 }
 
 /// Decode a form-style URI component, converting plus signs to spaces.
-pub(super) fn url_decode(value: &str) -> String {
+pub(crate) fn url_decode(value: &str) -> String {
     decode_component(value, true)
 }
 
@@ -89,7 +89,7 @@ fn parse_first_port_str(raw: &str) -> Option<u16> {
         .filter(|&port| port >= 1)
 }
 
-pub(super) fn split_host_port(host_port: &str, default_port: u16) -> Option<(String, u16)> {
+pub(crate) fn split_host_port(host_port: &str, default_port: u16) -> Option<(String, u16)> {
     if let Some(rest) = host_port.strip_prefix('[') {
         let (ipv6, after) = rest.split_once(']')?;
         if ipv6.is_empty() {
@@ -117,7 +117,7 @@ pub(super) fn split_host_port(host_port: &str, default_port: u16) -> Option<(Str
     Some((host_port.to_string(), default_port))
 }
 
-pub(super) fn parse_query_params(query: &str) -> HashMap<String, String> {
+pub(crate) fn parse_query_params(query: &str) -> HashMap<String, String> {
     let normalized = if query.contains("&amp;") {
         Cow::Owned(query.replace("&amp;", "&"))
     } else {
