@@ -308,3 +308,30 @@ No merge, release, package promotion, install, router/Core/service write or depl
 | #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | 4/4 SUCCESS; artifact `15873880853` provenance and payload hashes verified |
 
 #97/#98/#100 are green only for their exact older-parent heads; #99's previous Clippy failure is fixed in a new head but not yet requalified. No merge or deployment.
+
+
+## 2026-12-04 18:30 UTC — diagnostics fix and cleanup split
+
+### Temporary note and latency diagnostics
+
+- PR #83 is now cleanup-only: exact HEAD `3785b40fd671e75efbca6ba7cdb0210cc2ef6aad`; changed-file list contains only `tmp_msg.txt`. Source and test files were restored to the PR base, so this deletion cannot silently carry an unqualified UI change. It remains Draft; no current exact-head run was reported after the cleanup-only reset.
+- PR #103 is the actual feature fix, stacked on #82: HEAD `6fa4699bbe57ac9b2cf1c56d587b509445638451`; run `47398290924` is active. ShellCheck/Packager SUCCESS; Frontend CI/Locale running. Previous run `47397848616` failed one test because its fixture included a concrete outbound code and therefore exercised the proxy path rather than the group-latency path; the fixture was corrected.
+- PR #103 changes only `runSectionsCheck.ts` and its test file. It preserves the #82 branch's `probeOutboundWithLiveRetry`, 10-second retry, fallback code and verified-latency fallback. It adds the missing Core `reason` to group-latency failures and VPN warnings, while continuing to ignore generic `message` text when no explicit reason is supplied.
+- Do not copy the whole `runSectionsCheck.ts` from `main` onto #82: the versions differ, and the main-based draft removed the retry/fallback behavior. PR #102 was closed; PR #103 is the corrected branch-specific implementation.
+
+### Current exact-head qualification snapshot
+
+| PR | Exact head | CI run | Current result |
+|---|---|---|---|
+| #82 | `08bd4145664e8329786c709434af3ec4a9731b42` | `47390790507` | 4/4 SUCCESS, including qualified ARM64 package |
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | `47395217062` | Rust checks SUCCESS; qualified ARM64 package build running |
+| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `47395344882` | Frontend/ShellCheck SUCCESS; Rust ARM package qualification running |
+| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | Rust checks SUCCESS; qualified ARM64 package build running |
+| #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `47395592676` | Frontend/ShellCheck SUCCESS; Rust ARM package qualification running |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | 4/4 SUCCESS; still based on older #90 ancestry |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | 4/4 SUCCESS; still based on older #90 ancestry |
+| #99 | `7da0cb4fb2611ae34bbe309086cee85fcd759bf6` | `47397849078` | Frontend/ShellCheck SUCCESS; Rust checks running |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | 4/4 SUCCESS; still based on older #90 ancestry |
+| #103 | `6fa4699bbe57ac9b2cf1c56d587b509445638451` | `47398290924` | ShellCheck SUCCESS; Frontend/Locale running; Rust/package jobs not yet started |
+
+#97/#98/#100 green runs qualify only their exact older-parent heads; they still require parent-first rebase and combined-head CI. No PR was merged, no package promoted, and no router/Core/service was changed or deployed.
