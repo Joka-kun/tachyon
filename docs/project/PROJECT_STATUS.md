@@ -34,7 +34,7 @@
 - [#78 — единый build candidate](https://github.com/Joka-kun/tachyon/pull/78): Draft/open; run 47363207451 SUCCESS на exact SHA `0d6221e95f59684df4cc1efeb8fafbc35589a487`. Это CI-квалификация кандидата, не разрешение на promotion.
 - [#84 — DNS selftest dedup](https://github.com/Joka-kun/tachyon/pull/84): Draft/open; run 47366985635 SUCCESS на exact SHA `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b`.
 - [#87 — WDTT/CSQTT parser module](https://github.com/Joka-kun/tachyon/pull/87): Draft/open; code-bearing SHA `021969f5cb3c34bfd0da33eb6d300b2fbd2cd661`, run 47369259449 IN PROGRESS. Current head `d2e719273fcca6a105f17e17a30f6b3ec9fe7164` adds only generated PO/POT timestamp changes and is marked `[skip ci]`; source behavior is unchanged by that child commit.
-- [#88 — truthful manual rollback result](https://github.com/Joka-kun/tachyon/pull/88): Draft/open; current SHA `2ce53732463564c163570483ec02c67694a2f383`, run 47370522160 IN PROGRESS.
+- [#88 — truthful manual rollback result](https://github.com/Joka-kun/tachyon/pull/88): Draft/open; current SHA `3a91425e63cd668416a1cebd5c07ca2ca7be5a4e` (locale-only `[skip ci]` child of code-bearing `2ce53732463564c163570483ec02c67694a2f383`); run 47370522160 IN PROGRESS on that code-bearing parent.
 - #85 is closed without merge. Its CI success does not mean the cleanup is in the product branch.
 
 ### Ограничения
