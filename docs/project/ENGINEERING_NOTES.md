@@ -1,3 +1,61 @@
+## Source-backed architecture audit — 2026-12-04 15:55 UTC
+
+### Исходный срез
+
+Проверен GitHub source tree на exact PR #87 HEAD `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`. Это чтение исходников и структуры, не локальный build и не независимый runtime benchmark.
+
+| Файл | Строк | Символов | Наблюдаемая зона ответственности |
+|---|---:|---:|---|
+| `config_gen.rs` | 37 286 | 1 419 927 | URI parsing, JSON/YAML subscription normalization, outbound construction, desync/Tailscale helpers, inbound share URI |
+| `ubus_bridge.rs` | 23 542 | 910 322 | JSON/UCI compatibility mirror, static UI/locales, UBUS RPC, file operations, CLI dispatch, status и exit-country |
+| `store.rs` | 16 450 | 649 075 | domain models, settings/defaults, normalization, runtime IPv6 state |
+| `diagnostics.rs` | 13 246 | 474 763 | отдельный большой diagnostics subsystem |
+| `core_mgr.rs` | 12 133 | 483 322 | tachyon-core process lifecycle, config validation/quarantine, telemetry и service control |
+| `net_stack.rs` | 10 770 | 395 150 | network-stack implementation |
+| `updater.rs` | 7 416 | 257 415 | update and component lifecycle |
+| `api.rs` | 6 203 | 249 438 | HTTP/API handlers |
+| `main.rs` | 877 | 34 103 | composition root и module declarations |
+
+В `Cargo.toml` 9 прямых dependencies. Новые зависимости для текущих extraction PR не требуются. Эти размеры — индикаторы для аудита, не доказательство coupling сами по себе.
+
+### Подтверждённые границы и риски
+
+1. **config_gen — первый кандидат на системную декомпозицию.** На текущем HEAD файл объявляет `mod masque` и `mod wdtt`, но остаётся 37 286 строк. Внутри видны разные кластеры: URI parser (включая FPTN/VMess/Amnezia/Mieru), Xray/sing-box JSON normalization, Clash YAML normalization, source/outbound builder, desync settings, Tailscale endpoint construction и inbound share URI generation. Следующий шаг — построить symbol/call graph и проверить, какие helpers действительно разделяемы. Не создавать модули только по названиям протоколов.
+2. **ubus_bridge — второй кандидат.** В одном файле соседствуют static login/LuCI shell/translations, UBUS dispatch, safe file read/write/exec, pure-Rust CLI и exit-country/status. Потенциальные границы: UI/static assets, RPC handlers, filesystem bridge, CLI adapter, status/diagnostics. Разделять только после проверки shared state, lock order и публичных интерфейсов.
+3. **store — центральный контракт данных.** Здесь находятся `GlobalSettings`, `RoutingSection`, `TrafficCondition`, `ParsedProxyNode`, `OutboundSource`, defaults и runtime IPv6 probing. Не дробить schema без анализа serde compatibility, serialization, defaults и migration paths.
+4. **core_mgr — lifecycle boundary.** Process control, config validation, safe fallback/quarantine и telemetry тесно взаимодействуют. Не переносить код в `updater` или `transaction` без проверки ownership и lock ordering.
+5. Размер `diagnostics` и `net_stack` также требует отдельной инвентаризации, но не должен отвлекать от доказуемых границ первых двух модулей.
+
+### Оценка текущих extraction PR
+
+- **#87 WDTT/CSQTT:** exact HEAD `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`, Draft, base #48. Новый `src/config_gen/wdtt.rs` — 984 строки; `masque.rs` — 526 строк. PR description сообщает о нормализованном совпадении перемещённого блока (31 790 символов после снятия visibility qualifiers), но это утверждение пока не заменяет exact-head CI и review. GitHub не вернул workflow run/status для этого HEAD. Не расширять extraction до получения CI и проверки diff.
+- **#88 manual rollback receipts:** exact HEAD `2ce53732463564c163570483ec02c67694a2f383`, Draft. Run `47370522160` выполняется: Rust tests in progress; ShellCheck/Packager и Frontend/Locale уже SUCCESS. Изменения находятся в Tachyon manager code (`src/core_mgr.rs` и связанные файлы); это не изменение отдельного Tachyon Core проекта. Требуется полный Full/Light, Clippy, musl и ARM package qualification.
+- **#78/#84:** четыре job каждого exact-head workflow завершились SUCCESS. PR остаются Draft и не объединены. #85 закрыт без merge; его PASS не означает, что удаление попало в product branch.
+
+### Решение по следующему архитектурному шагу
+
+Не делать массовый split и не удалять файлы по размеру. Следующая работа:
+1. Для `config_gen` составить список top-level symbols, imports, callsites и feature gates; выделить strongly connected clusters и shared helpers.
+2. Сопоставить тесты с production clusters; определить golden/round-trip fixtures для URI и JSON/YAML imports.
+3. Сформулировать один минимальный extraction с узкой фасадной поверхностью; сохранить текущие public/internal callers.
+4. Проверить exact behavior parity: existing unit tests, Full/Light, formatting, Clippy, Pure-Rust, musl, MIPS32, ARMv6/ARMv7 и package artifact identity.
+5. Только после этого переходить к `ubus_bridge`.
+
+### Документационная нагрузка
+
+На момент проверки три канонических файла содержали суммарно 5 494 строки и 927 822 символа:
+- ROADMAP — 1 995 строк / 367 345 символов;
+- PROJECT_STATUS — 1 646 строк / 271 593 символа;
+- ENGINEERING_NOTES — 1 853 строки / 288 884 символа.
+
+Верхние checkpoints исторически дублировались между файлами. Следующая документационная оптимизация должна оставить ROADMAP коротким планом, PROJECT_STATUS — компактным live snapshot, а ENGINEERING_NOTES — единственным местом для подробных source-backed доказательств. Уникальную историю и доказательства сохранять; не удалять записи без проверки.
+
+### Ограничения
+
+Никакого merge, release, promotion, install/deployment, router changes или изменений отдельного Tachyon Core. Никаких performance claims без воспроизводимых измерений.
+
+---
+
 # Engineering Notes --- Tachyon optimization
 
 ## Current checkpoint — 2026-12-04 15:57 UTC
