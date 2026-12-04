@@ -20002,7 +20002,7 @@ ipv4 2 udp 17 120 src=192.168.1.50 dst=1.1.1.1 sport=60123 dport=443 packets=3 b
             Some("198.18.0.0/15"),
             false,
             50,
-);
+        );
         assert_eq!(udp_conns.len(), 1);
         assert_eq!(udp_conns[0]["id"], "ct:udp:192.168.1.50:60123:1.1.1.1:443");
     }
