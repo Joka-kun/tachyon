@@ -18524,14 +18524,13 @@ impl LeakCheckSettingsSnapshot {
     }
 }
 
-fn first_dns_address(dns_probe: &Value) -> String {
+fn first_dns_address(dns_probe: &Value) -> &str {
     dns_probe
         .get("addresses")
         .and_then(Value::as_array)
         .and_then(|addresses| addresses.first())
         .and_then(Value::as_str)
         .unwrap_or("")
-        .to_string()
 }
 
 #[allow(clippy::too_many_arguments)]
