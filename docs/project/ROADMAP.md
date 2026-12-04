@@ -553,3 +553,18 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Keep one canonical owner for `geo.rs`. Preferred route: retain #107 as the architecture owner (shared geo module + store/platform boundary), evaluate and port only the independent CI rerun guard from #89, then mark #89 superseded after exact-head combined CI. Do not merge the two divergent PRs blindly.
 - Current #107 `sync_primitives.rs` uses native atomics where available and a standard-library `Mutex<u64>` fallback on MIPS32; no new dependency is required. The MIPS32 source guard passed; actual musl cross-target and package gates are still running. Add a contention test for the fallback before promotion.
 - Do not claim a performance improvement from the mutex fallback or geo extraction without matched-device benchmarks. Preserve the existing compatibility re-export and country-detection behavior.
+
+ 
+## 2026-12-04 20:20 UTC — PR #113: server and guest view projections
+
+- Opened Draft PR #113: https://github.com/Joka-kun/tachyon/pull/113, branch `qualification/product-upstream-telegram-server-projections-20261204`, head `287fb17123f77d80864b06725246cf11844997cc`, based on PR #110 exact head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b`.
+- `render_server_view`: replaces a full `RouterStoreData` clone with a compact projection of displayed server fields, defaults and client count.
+- `render_server_clients`: projects only the visible page of client records (display name, enabled state, TX/RX counters), preserving original absolute callback indexes and pagination.
+- `render_guest_view`: projects scalar guest settings and device counts; no guest/trusted device vector is cloned.
+- Added three focused tests covering server label/security/routing fallbacks, client name fallbacks and page indexes/counters, and guest-mode settings/device counts.
+- One source file changed: `src/tg_bot/menus.rs`; no schema, dependency, API or mutating handler changes.
+- PR #113 push run `47417002551` was pending at last inspection. Exact-head CI is not yet qualified.
+- PR #110 remains Draft at head `0235f4d`, based on parent head `33e61a5`; latest run `47416994005` has ShellCheck running while Frontend and Rust jobs are cancelled. A prior run `47415741780` had Frontend and ShellCheck PASS and Rust in progress before a later retry/cancellation. Re-run/rebase only after parent #99 stabilizes.
+- Parent PR #99 advanced to head `4a95c68a08b459d28dc03dc364eb5588f0173148`, adding borrowed store/live telemetry handling in `src/tg_bot.rs`; run `47417186039` has ShellCheck PASS and Frontend/Locale in progress. PRs #110/#113 still reference older base head `33e61a5`; reconcile the stack before any merge.
+- PR #107 head `21e569c4`, run `47415696712`: Frontend and ShellCheck PASS; Rust qualification in progress. It also remains based on older parent `33e61a5`.
+- No new files deleted. Existing cleanup findings unchanged: generated locale mirrors are required; do not remove uncertain files without a complete import/package/runtime proof.
