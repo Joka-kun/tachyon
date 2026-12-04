@@ -1817,10 +1817,8 @@ async fn dispatch_api(
                 let proxy_changed =
                     candidate.telegram.bot_proxy_section.trim() != tg.bot_proxy_section.trim();
                 candidate.telegram = tg;
-                let saved_tg = candidate.telegram.clone();
                 match commit_and_sync(state, candidate).await {
                     Ok(plan) => {
-                        ubus_bridge::sync_telegram_section_to_json(&saved_tg);
                         if proxy_changed {
                             let _ = core.apply_or_reload().await;
                         }
@@ -4868,7 +4866,10 @@ fn validate_source_proxy_links(proxy_links: &[String]) -> Result<(), String> {
 }
 
 #[inline(never)]
-fn sync_uci_snapshot_after_rollback(committed: &RouterStoreData) {
+fn sync_uci_snapshot_after_rollback<G>(committed: &G)
+where
+    G: std::ops::Deref<Target = RouterStoreData>,
+{
     ubus_bridge::sync_from_store_to_json_and_cache(committed);
 }
 
