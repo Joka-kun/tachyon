@@ -1152,3 +1152,8 @@ Three previously successful ARM64 CI artifacts contain APK/IPK binaries that are
 
 ### Safety
 No Tachyon Core, router runtime/configuration, DNS policy, WireGuard, firewall or routing changes. No merge, promotion, release, install or deployment.
+
+
+### Shared streamed atomic replacement — 2026-12-04, PR #56
+
+Reviewed exact parent #52 7d0a1ec8a0b071cea300e948e9c3248187d77761. Existing platform::write_file_if_changed_durable already provided create_new collision retries, sibling temp, sync_all, rename, cleanup, best-effort parent fsync. snapshots::stream_copy_executable independently used PID-only temp, ignored chmod errors and direct non-atomic fallback after rename failure. Reused the existing writer via write_file_durable_with(path, FnOnce(&mut File) -> io::Result<()>). For streamed binary input compute SHA256 and length over the same bytes written into temp; reject a mismatch before rename, set executable permissions on the open staged file before sync. No new dependencies, preserve 64 KiB buffer and metadata format. Source commit 93f15c2889fbbb3377dcb1df9b394ed8d7b6ee57, two files +82/-23; PR https://github.com/Joka-kun/tachyon/pull/56. New regression test covers same-length input mutation after prehash, old destination preservation, verified success, 0755, failed rename and temp cleanup. Rust tests unexecuted locally (toolchain absent); CI 47354254145 pending. Existing parent fsync is best-effort; neither multi-file transaction atomicity nor concurrent backup ordering is solved. Do not claim performance gains or deployment readiness. Beads hl4252bdf-8u92 blocked on hl4252bdf-40ze (#52). No merge/deploy/Core/router modifications.
