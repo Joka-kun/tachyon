@@ -1215,3 +1215,13 @@ Root cause: `build.sh` builds `full light` into one target path; the light build
 Current PR #47 head is `a411a83e6fb1cd7037729cc8ce23c02e14049f50`; run `47354763600` is active on that head, with Frontend, Rust and ShellCheck/Packager jobs started and ARM64 still gated. The branch's `render.ts` change is whitespace-only relative to qualification base; the frontend preflight checks formatting before running the existing CI script. Keep PR #47 Draft until complete CI and independent payload verification pass. PRs #39/#44/#45 are Draft again pending artifact requalification; do not merge or deploy old artifacts.
 
 Beads chain updated: `yfv -> gxe -> vd2 -> bgp -> eh3 -> mee`; `bgp` depends on #39 and #45, and future UCI/UI package candidates depend on #47. No router, Tachyon Core, DNS, WireGuard, firewall, routing or production configuration changes.
+
+## PR #47 latest exact-head CI correction — 2026-12-04
+
+## PR #47 — latest exact-head CI correction (2026-12-04)
+
+- Current branch/PR head: `346afae3eba0182bdca6320629ff01f08a94805f`; PR remains Draft and mergeable.
+- Latest exact-head run: [47355151541](https://github.com/Joka-kun/tachyon/actions/runs/47355151541). ShellCheck/Packager SUCCESS; Frontend CI & Locale Sync and Rust Check/Test are IN_PROGRESS; ARM64 package qualification remains gated. No new ARM64 artifact is available.
+- Earlier run `47354763600` on prior head `a411a83e6fb1cd7037729cc8ce23c02e14049f50` was cancelled after the branch advanced; do not use it as qualification evidence.
+- The current workflow checks Prettier before and after the existing frontend CI script. The `render.ts` delta is whitespace-only relative to qualification base and is not part of the generated-frontend auto-commit.
+- Keep #47 Draft until run `47355151541` (or a newer exact-head run) passes all jobs and a new artifact independently proves source identity, APK/IPK payload equality, package binary SHA and ELF metadata.
