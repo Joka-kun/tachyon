@@ -893,3 +893,29 @@ Firmware: prefer supported OpenWrt ASU/owut capability detection rather than cus
 Atomic portability: #39 src/sync_primitives.rs has 93 lines (native AtomicU64, Mutex fallback for MIPS32, wrapping and basic fallback tests); candidate portable-atomic crate (https://docs.rs/portable-atomic/latest/portable_atomic/) is mature but not adopted without evidence of better target coverage/semantics/cost. No new dependency required by extraction.
 
 Next verification: exact source/CI receipt review #44/#45/#43, combined regression gate after approved integration, then UI boundary task. No runtime, Core, router, DNS or routing changes. No merge or release.
+
+
+---
+
+## ARM64 package provenance defect and correction (2026-12-04 14:14 UTC)
+
+### Reproduced mismatch
+Artifact `15849572187` was downloaded and independently inspected:
+- APK and IPK both contain the same `usr/bin/tachyon` (5,140,216 bytes; SHA256 `40a84b3097896bce596db9aaec6234409ed97c8e007bc9698dde96ccf7a3cdfb`).
+- `build-info.binary_sha256` is `08e7ab9073ce8569cb75d440e7154aba46e1c3da8e53d580cd3c2fe0b7094187`.
+- The artifact name identifies `114c5bf8...`, while `build-info.source_commit` identifies `8902bb3e...`.
+- Package ZIP checksums pass, but the internal binary/source binding does not. Do not use this artifact for deployment.
+
+### Exact cause
+`build.sh` line 51 defaults `TACHYON_EDITIONS` to `full light`. It loops through both editions using the same `target/<triple>/release/tachyon` path. The full APK/IPK are created from the full binary; the subsequent light build overwrites the target path. The ARM64 workflow then hashes and runs readelf on that final path, not on the binary extracted from the package. Thus `build-info`/ELF evidence describe light while the published packages contain full. Separately, artifact naming used `github.sha` from the triggering push even though the job checks out the latest branch HEAD after generated frontend sync.
+
+### PR #47 correction
+- Branch `qualification/product-upstream-arm64-package-payload-binding-20261204`, PR https://github.com/Joka-kun/tachyon/pull/47, current HEAD `720f2648c7f9d13722ba48c46922a749d28fa7b7`.
+- Set `TACHYON_EDITIONS=full`.
+- Capture exact checkout SHA as a step output; use it for artifact name and build metadata.
+- Extract `usr/bin/tachyon` from APK and IPK data archive.
+- Require byte equality: APK payload == IPK payload == source target binary.
+- Compute `binary_sha256`, `elf.txt` and `program-headers.txt` from the extracted package binary.
+- CI run `47351639659`: ShellCheck/Packager PASS; Rust and Frontend jobs in progress; ARM64 job awaits dependencies.
+
+The tar extraction pipeline was tested against the existing artifact and produced identical APK/IPK payload binaries. PR #47 must now pass its own ARM64 build and produce a new artifact whose `build-info.binary_sha256` matches the payload. PR #43's old artifact is held. No runtime, Core or router changes.
