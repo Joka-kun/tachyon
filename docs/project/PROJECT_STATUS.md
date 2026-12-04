@@ -651,3 +651,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #99 latest head `5aac0948f1155deae4194478d72b1605d38ac386`; run `47418986875` queued. Previous run had frontend and shell checks pass but Rust cancelled. Not yet qualified.
 - PR #110 remains on older parent `33e61a5`; its latest runs are cancelled. Do not merge PR #110/#116/#117 until parent stack is reconciled.
 - Alternative device snapshot branch `f0de12a` has a broader DeviceMenuSnapshot implementation but is not an open PR; compare it with #117 before selecting a canonical device path.
+
+ 
+## 2026-12-04 20:31 UTC — updated parent stack
+
+- PR #99 head `05e2a62ca586731a0f6aaffe2d03c32cb8190e5e`, run `47419277697`: Frontend/Locale running; ShellCheck queued; Rust/package gates pending.
+- Parent now includes server-client page projection and guest-view snapshot (commit `2fc11ee`), plus deferred notification outbox dispatch using a small policy snapshot (commit `5aac094`) and policy parity tests (`05e2a62`).
+- PR #110 exact-head run `47415741780` passed 4/4 including qualified package, but its base is stale (`33e61a5` vs current parent `05e2a62`). Keep Draft and rebase/requalify before integration.
+- PR #121 closed without merge because its notification lock fix is already in parent #99.
