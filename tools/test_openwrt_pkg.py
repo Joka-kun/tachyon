@@ -131,19 +131,21 @@ def arm_fixture(target):
 class OpenWrtPackageTest(unittest.TestCase):
     def test_router_local_ui_component_visibility_options_are_independent(self):
         settings = (
-            ROOT / "luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/settings.js"
+            ROOT / "fe-app-tachyon/src/views/settings.ts"
         ).read_text(encoding="utf-8")
-        match = re.search(r"const ALL_COMPONENTS=(.*?)\];const visibility=", settings)
-        self.assertIsNotNone(match, "component visibility list must remain discoverable")
-        components = match.group(1)
-        ids = re.findall(r'\{id:"([^"]+)"', components)
+        start = settings.index("const ALL_COMPONENTS = [")
+        end = settings.index("\\n  ];", start)
+        components = settings[start:end]
+        ids = re.findall(r"id: '([^']+)'", components)
         self.assertEqual(ids, ["tachyon", "tachyon_core", "torrserver", "openwrt"])
         for component_id in ids:
             self.assertRegex(
                 components,
-                rf'\{{id:"{re.escape(component_id)}".*?defaultVisible:true,fixed:false\}}',
+                re.compile(
+                    rf"id: '{re.escape(component_id)}'.*?defaultVisible: true,.*?fixed: false",
+                    re.S,
+                ),
             )
-
 
     def test_all_build_script_targets_are_supported(self):
         build_script = (ROOT / "build.sh").read_text(encoding="utf-8")
