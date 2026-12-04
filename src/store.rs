@@ -1786,6 +1786,15 @@ impl GlobalSettings {
 impl Default for GlobalSettings {
     fn default() -> Self {
         let mut settings = Self::empty_base();
+        #[cfg(target_os = "linux")]
+        {
+            settings.source_network_interfaces =
+                vec![crate::platform::detect_default_lan_iface()];
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            settings.source_network_interfaces = vec!["br-lan".to_string()];
+        }
         let salt = crypto_gen::generate_hex(8);
         settings.admin_user = "admin".to_string();
         settings.admin_pass_hash = crypto_gen::hash_password("admin", &salt);
@@ -16573,5 +16582,6 @@ config section 'discord_tcp'
         assert!(!settings.clash_api_secret.is_empty());
         assert!(!settings.agent_api_token.is_empty());
         assert!(!settings.server_subscription_token.is_empty());
+        assert!(!settings.source_network_interfaces.is_empty());
     }
 }
