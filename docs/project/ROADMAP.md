@@ -37,7 +37,7 @@ Last updated: 2026-12-04
 
 ### 4. Updater and artifact provenance
 
-- #88 keeps rollback receipts truthful when config commit, apply, binary restore or service restart fails. It remains Draft; qualify the exact current head before promotion.
+- #88 keeps rollback receipts truthful when config commit, apply, binary restore or service restart fails. Run `47379344906` completed 4/4 SUCCESS. Artifact `15864386839` is independently verified: `source_commit=a5d8cda3`, `tested_source_commit=be0806f`, APK/IPK embedded binaries are identical and both match `binary_sha256=a3411a03…`; the package source is one generated PO/POT-only child of the tested commit. Full-only packaging also fixes the earlier Full/Light output-path hash mismatch. Keep Draft pending owner review; no install or deployment.
 - Keep #47 package-source/payload provenance work and #48's ARM64 artifact acceptance separate from source-refactor CI. An all-green build is insufficient until metadata, APK payload, IPK payload and exact source SHA identify the same binary.
 
 ### 5. Branch policy
