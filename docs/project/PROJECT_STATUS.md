@@ -25,9 +25,9 @@ Last checked: 2026-12-05
 
 | PR | Head | Base / relationship | Latest exact-head evidence |
 |---|---|---|---|
-| #119 — architecture stack | `538053ae482d9133ba63396617c9e8229eb35fb7` | #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | Run `47438190314`: ShellCheck and Frontend PASS; Rust setup in progress. Observer compile blockers from `7e68a8a` fixed; one duplicate notification-policy copy remains under review. Open Draft. |
-| #140 — unified read projections | `54cf7a4a5a18a848af7710c146361193569b48af` | Recorded base #119 `e851fc7`; current #119 `538053a` | Run `47437403115`: ShellCheck and Frontend PASS; Rust building ARMv6/ARMv7 packages. 5 ahead / 3 behind current parent; mergeable=false. Open Draft; three source files. |
-| #138 — device projection source | `368c620db08f5265a211559b9f72da1bdfad1f3e` | #99 head `4c5cb82` | Run `47437228740`: ShellCheck PASS; Frontend running; Rust pending. Open Draft; changes represented in #140. |
+| #119 — architecture stack | `3746405c03dca31fa2ecee9f19cc3f69df32467e` | #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | Run `47438613573`: ShellCheck PASS; Frontend running; Rust queued. Observer queue/return fix and rustfmt are present; duplicate notification-policy copy remains under review. Open Draft. |
+| #140 — unified read projections | `54cf7a4a5a18a848af7710c146361193569b48af` | Recorded base #119 `e851fc7`; current #119 `3746405` | Run `47437403115`: ShellCheck and Frontend PASS; Rust building ARMv6/ARMv7 packages. 5 ahead / 4 behind current parent; mergeable=false. Open Draft; three source files. |
+| #138 — device projection source | `55b1918339911d51154879290ffa10213402faa5` | #99 head `4c5cb82` | Run `47438524513`: ShellCheck and Frontend PASS; Rust queued. Device snapshots now acquire store/live sequentially. Open Draft; changes represented in #140. |
 | #99 — telemetry/read projection source | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | Stale #119 head `411f4d8` | Run `47427285511`: all four jobs PASS, including ARM64 package. Open Draft; dirty against current parent; changes represented in #140 except superseded observer implementation. |
 | #139 — diagnostics/UBUS snapshots | `d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9` | Superseded by #119/#140 | Closed unmerged after byte-identical implementation/test verification against #140; branch retained for audit. |
 | #137 — geo/sync boundaries | `7914893e994a650a86d9fbc041d4fcf270469a5a` | Superseded | Closed without merge; branch retained for audit. |
@@ -92,3 +92,12 @@ Last checked: 2026-12-05
 - #140 current head `54cf7a4a5a18a848af7710c146361193569b48af`, run `47437403115`: ShellCheck/Packager and Frontend/Locale passed; Rust is building ARMv6/ARMv7 packages. Compared with current #119 `538053a`, it is 5 ahead / 3 behind (merge base `e851fc7`) and GitHub reports non-mergeable.
 - #138 current head `368c620db08f5265a211559b9f72da1bdfad1f3e`, run `47437228740`: Frontend/Locale and ShellCheck/Packager passed; Rust is building ARMv6/ARMv7 packages.
 - PR #139 remains closed unmerged as superseded by the identical implementation/tests already present in #119/#140.
+
+
+## 2026-12-05 — latest exact-head refresh
+
+- #119 `3746405c03dca31fa2ecee9f19cc3f69df32467e`, run `47438613573`: ShellCheck/Packager PASS; Frontend/Locale running; Rust queued. This head includes the observer queue/duplicate-return fix and rustfmt. Redundant Telegram policy field copies remain a bounded follow-up.
+- #138 `55b1918339911d51154879290ffa10213402faa5`, run `47438524513`: ShellCheck/Packager and Frontend/Locale PASS; Rust queued.
+- #140 `54cf7a4a5a18a848af7710c146361193569b48af`, run `47437403115`: ShellCheck/Packager and Frontend/Locale PASS; ARMv6/ARMv7 package build running. Current #119 is `3746405`; #140 is 5 ahead / 4 behind (merge base `e851fc7`) and non-mergeable.
+- #138's latest device projection releases the store guard before reading live LAN devices; it projects under the live guard and performs discovery/merge/sort afterward. Store and live are deliberately separate snapshots; this is suitable for display only, not mutation.
+- #139 remains closed unmerged as superseded by the identical diagnostics/UBUS implementation and tests in #119/#140.
