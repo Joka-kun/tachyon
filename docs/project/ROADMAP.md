@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 18:06 UTC 18:02 UTC
+Last updated: 2026-12-04 18:12 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -306,3 +306,31 @@ No merge, release, package promotion, install, router/Core/service change or dep
 - #93 current head `39250a24a3bead909c7d07fa14b829a194213504`, run `47395048572`: ShellCheck PASS; Frontend/Locale in progress; Rust pending. The routes module EOF newline was restored in `17465da`.
 - Correction to the earlier #93 note: `requires_full_json` is a parent fallback helper, not an MCP-only helper. Child imports are feature-gated to match the fallback call sites: `not(feature = "fuzzer")` in `cli_dns_fuzzer.rs`, and `any(not(feature = "adguard-hosts"), not(feature = "tg-bot"))` in `cli_routes.rs`. This avoids both unresolved imports and unused imports in reduced-feature builds.
 - The current exact-head runs supersede the cancelled intermediate runs; keep both PRs Draft until Rust/Full/Light/cross-target checks complete.
+
+## 2026-12-04 18:12 UTC — snapshot stack integrity and qualification checkpoint
+
+| PR | Exact head | Run | State |
+|---|---|---|---|
+| #82 | `08bd4145664e8329786c709434af3ec4a9731b42` | `47390790507` | 4/4 SUCCESS, including ARM64 package build |
+| #90 | `2232c180298492a1f652a7be4ea8a0c12a485354` | `47394676099` | ShellCheck PASS; frontend running; Rust pending |
+| #91 | `cafabf175b8149fa95de490e403d4f4988c127a7` | `47392537075` | Formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package build running |
+| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | Formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package build running |
+| #99 | `993c27aa63658eb9156e0435c61aa217f0c3f7b2` | `47394760432` | New run queued; no current-head qualification yet |
+
+### Integrity and architecture decisions
+
+- #90's src/ubus_bridge.rs was truncated by an earlier file-replacement operation at the end of a conntrack test. The complete file was restored; the current blob contains 23,570 lines. The current #90 head also carries the rustfmt correction for version_ok. Treat the new exact-head run as the only qualification evidence.
+- PR #101 is closed and superseded. Do not reopen or duplicate its settings constructor: the inert projection base is already shared in the active performance branches.
+- #90, #91 and #96 remain siblings against an older base; #99 is based on an older #91 head. Current ahead/behind comparisons: #82→#90 58/7; #82→#91 26/6; #82→#96 38/11; #91→#99 20/26; #90→#91 58/27; #90→#96 62/38. Parent-first reconciliation and combined-head CI remain mandatory.
+- REST run_route_trace and AI Doctor explain_route still clone the full store. The existing route projection is only used by the MCP route path and is not yet a safe replacement: engine reconciliation also reads settings.proxy_mode and outbound-source metadata. Extend only the proven required fields and add engine-output parity tests before reusing it.
+- Do not remove candidate clones from checked mutation/transaction paths based on a syntactic clone count. No additional file deletion is justified by the current audit.
+
+### Next sequence
+
+1. Finish exact-head CI for #90/#91/#96/#99.
+2. Reconcile the snapshot branches parent-first; run combined CI before promotion.
+3. Revisit the REST/AI Doctor route-trace snapshot only after proving which outbound-source fields are required by reconcile_route_trace_with_engine_check.
+4. Consider a small typed Serde projection for custom-source tag extraction only after current telemetry branches stabilize; do not introduce a raw JSON scanner or new dependency.
+5. Keep same-device p50/p95, CPU, peak RSS and lock-duration measurements as the performance acceptance gate.
+
+No merge, release, package promotion, install, router/Core/service change or deployment was performed.
