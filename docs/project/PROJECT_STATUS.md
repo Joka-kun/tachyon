@@ -63,3 +63,39 @@ Last checked: 2026-12-05
 - No production router writes, service restart, package install, release, deployment or Tachyon Core modification.
 - No merge, product promotion, force-push or destructive history rewrite without separate approval.
 - Never record credentials, API keys, tunnel secrets or sensitive router configuration in project documentation.
+
+
+## 2026-12-04 21:32 UTC — exact branch and CI checkpoint
+
+### Current active PRs
+
+| PR | Branch / exact head | Base | Current exact-head evidence | State |
+|---|---|---|---|---|
+| #99 | `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204` — `4c5cb822391f2ab53b2caef223ab16d98bc49372` | `qualification/product-upstream-background-snapshot-optimizations-20261204` — `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Run `47427285511`: Rust/Clippy/tests, service-probe, Pure-Rust/musl audit, MIPS32, musl cross-targets and ARMv6/ARMv7 package PASS; qualified ARM64 package job is still running | Draft; dirty/non-mergeable stale base |
+| #138 | `qualification/product-upstream-telegram-device-projection-r6-20261204` — `b87645a3fa73eec425446de133386d70f4d93a3f` | #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372` | Run `47429563614`: ShellCheck/Packager, Frontend/Locale, rustfmt and Clippy PASS; unit tests running; later target/package gates pending | Draft; mergeable but unstable |
+| #137 | `qualification/product-upstream-geo-sync-boundaries-r2-20261204` — `7914893e994a650a86d9fbc041d4fcf270469a5a` | Older #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef` | Its recorded run is not evidence for the current parent stack | Draft; dirty/stale base |
+| #119 | `qualification/product-upstream-architecture-stack-20261204` — `411f4d83271227398341a1663647505361e25280` | #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | Earlier integrated architecture candidate; parent does not contain current #99 head | Draft; do not merge without parent reconciliation |
+| #42 | `docs/project-source-of-truth-20261204` — `76c621b1c7af390155b1f53001c3e03d23f70474` | `qualification/product-upstream-20261204` | Canonical architecture/roadmap/status/engineering documentation branch | Open; unmerged |
+
+### CI correction history
+
+- #138 predecessor run `47428938178` failed at Clippy because the parity fixture reassigned `TgBotConfig.bot_proxy_section` after `Default::default()`.
+- Commit `b87645a3fa73eec425446de133386d70f4d93a3f` changed the fixture to struct-update initialization.
+- Current run `47429563614` has passed formatting and Clippy; unit tests are in progress. Do not transfer a PASS from the predecessor or infer success for the pending gates.
+
+### Current implementation facts
+
+- #138 consolidates the Telegram device list/detail projections and clones only the live LAN-device vector on read paths after releasing the store guard.
+- #99 retains 23 full-store clones in Telegram menus: 21 checked ordinary mutation candidates plus two device routing/block transaction candidates; read-only full-store clones and full LiveTelemetry clones are zero at the recorded #99 head.
+- Core config projection retains only the Telegram routing-section reference required by the compiler.
+- No new dependencies, store schema changes, Core changes, router changes or deployment actions are part of #138.
+
+### Branch and cleanup controls
+
+- The default `main` branch remains the historical ucode line; the Rust 2.0 integration baseline is not `main`.
+- Keep upstream mirror `2.0` clean. Do not merge or promote a qualification branch until its complete combined exact-head CI and package provenance pass.
+- Freeze new optimization branches until #99/#91/#96 and their children are reconciled.
+- PR #138 contains duplicate documentation files; PR #42 remains the canonical documentation migration. Consolidate rather than maintain competing ROADMAP/STATUS/ENGINEERING_NOTES copies.
+- Latest cleanup evidence still finds no additional safe orphan beyond the already documented PR #80/#82 removals. Do not delete generated assets, locale mirrors, test fixtures or package inputs.
+
+No merge, release, package promotion, install, router change, Tachyon Core change, service restart or deployment was performed in this checkpoint.
