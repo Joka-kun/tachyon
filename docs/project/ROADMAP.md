@@ -784,3 +784,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Restored the prior page-projection implementation in commit `7128941ade0a892d574367f27bc8343401c265c0`; it continues using `ParentalProfileListEntry` and does not restore the full-store clone.
 - Parent exact-head run `47421209947` is pending for head `7128941`; previous run `47420953206` had not reached Rust when the fix was pushed. Do not claim compilation until the new run reports it.
 - PR #128 remains based on `b7b65a9`; parent has advanced to `7128941`. Rebase/requalify PR #128 after parent branch stabilizes.
+
+
+## 2026-12-04 20:43 UTC — device collection projection
+
+- #99 current head: `7128941ade0a892d574367f27bc8343401c265c0`; exact-head push run `47421209947`.
+- Four read-only device/WoL paths now build `DeviceCollectionSnapshot` under short data/live read guards and process it after release: `render_devices_list`, `render_device_view`, `handle_dev_wol`, `handle_wol_command`.
+- The snapshot copies only live LAN devices, registry fields needed for display, first matching routed section per IP, and (for detail view) section names/excluded IPs. Device sorting, registry merge, first-section route selection, pagination, and WoL MAC/interface behavior are preserved.
+- Added a regression test for registry merge, custom-name/note/static-lease fields and first-section routing. The legacy `render_parental_list` renderer was accidentally removed in the first device commit but restored in the next commit before the current head; current call sites and definition are present.
+- Direct full-store clones in menus: 31 = 8 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- Current run `47421209947`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending. Run `47420953206` was cancelled after the source branch advanced.
+- PR #99 is 67 ahead / 0 behind its base, and 67 ahead / 144 behind PR #105.
