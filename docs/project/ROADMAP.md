@@ -519,3 +519,16 @@ Run `47414967746` on exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` has n
 - Current #99 inventory is 41 full-store clones and 10 full LiveTelemetry clones. PR #110's stacked head reduces these to 38 and 9 respectively. Six device flows remain the next live snapshot candidate.
 - #99 remains 51 ahead / 144 behind PR #105 from common base `d38745b`; do not merge. Reconcile #99 onto #105 after the exact ARMv6/ARMv7 package run passes, then stack #107/#110 and run combined-head CI.
 - No file deletion, merge, release, package promotion, install or deployment.
+
+## 2026-12-04 20:16 UTC — verified PR #99 → #105 rebase map
+
+A direct Git-tree blob comparison against common base `d38745b49600e9b88c718caaaae4d6425ba86c6a` refines the earlier changed-file overlap shorthand:
+
+- `src/store.rs`: #99 and #105 already have the identical blob `26a612f03e3fb13d74c7854a53083a9706af947a`; no content conflict.
+- `src/ubus_bridge.rs`: #105 blob `f7c4ba550e5a57cf0b84e0f27fb4b7deb32b933e`, #99 blob `967d70d4d9f8a027e4e696baac1a1fbe086796ba`; true semantic merge needed (intervening #90 UBUS changes + telemetry snapshot).
+- `src/tg_bot.rs`: #105 blob `b30c2865906d582483b899e8fb032b89abb1c8e3`, #99 blob `533935775976cbbf59f03b8e7231e741b224f299`; true semantic merge needed (#96 observer/AI changes + #99 snapshot callers).
+- `src/adguard_hosts.rs`: #105 is still at the common-base blob `fc10efbda3297cbcc3d8aeb9fb872c742cbe376e`; #99's detached-input blob `7cad0036565589961ab4e7e4bbcb591cb61348c5` is a clean patch on that base.
+- `src/tg_bot/menus.rs`: #105 retains common-base blob `12681c7f6d5201a5945723b83b5a9beb2f3d94ce`; #99's projected menu blob `a77e19a57f0efeb6709c657fb56ebf201abc4d0a` is #99-only.
+- `src/smart_detect.rs`: keep #105's newer blob; #99 carries the old common-base blob but does not modify this file.
+
+The file-list intersection is not the same as a content conflict. Rebase only after #99 exact-head package gates pass; preserve #105's parent-stack files, apply the clean AdGuard patch, retain #99's menu/store work, and manually reconcile only UBUS and Telegram. Run combined exact-head CI before any promotion.
