@@ -11551,10 +11551,12 @@ mod tests {
             .expect("referenced condition copied");
         assert_eq!(used_condition.domains, vec![String::new()]);
         assert_eq!(used_condition.remote_domain_lists, vec![String::new()]);
-        assert!(snapshot
-            .conditions
-            .iter()
-            .all(|condition| condition.id != "cond-unused"));
+        assert!(
+            snapshot
+                .conditions
+                .iter()
+                .all(|condition| condition.id != "cond-unused")
+        );
         assert_eq!(snapshot.sections[0].condition_refs, vec!["cond-used"]);
         assert_eq!(snapshot.outbound_sources.len(), 2);
         assert!(snapshot.outbound_sources[0].cached_nodes.is_empty());
