@@ -367,3 +367,15 @@ PR #138 remains the source branch, not the integration base. It has newer lock-s
 PR #99's telemetry/config/store/observer work is already represented in #119. PR #140 and #142 were closed without merge because they were earlier or redundant parent-first ports; PR #141 was also closed as superseded. PR #137 and #139 remain closed without merge. Their branches are retained for audit. No files or branches were deleted.
 
 The next bounded optimization after #119/#143 qualification is UBUS `handle_config_validate`: reuse `core_config_projection()` after widening the feature gate, with Full/Light validation-report and compiled-JSON parity tests. Keep the observer-policy simplification separate until notification parity covers every category and quiet-hours boundary. No runtime speedup is claimed without same-device benchmarks.
+
+### Compact Telegram LAN-device projection — PR #119 candidate, 2026-12-05
+
+The current architecture candidate uses a narrow read model for Telegram LAN-device screens:
+
+- `DeviceCollectionSnapshot` retains language, registry MAC/custom-name values and first-match route-by-IP mapping.
+- `DeviceViewEntry` projects only fields needed by list/detail rendering rather than cloning full `LanDevice` records.
+- `DeviceDetailSnapshot` contains exclusions, section labels and the six visible section buttons, and is built only for detail screens.
+- List/detail paths preserve the data→live lock order and project live fields while the guards are held; filesystem discovery, registry-only merging and sorting occur after release.
+- Mutation paths preserve checked full-store candidates and use a separate live read to build the compact device list.
+
+The new design removes unnecessary full-record copies and detail-only indexes from list/WoL paths. It is structurally simpler, but target-side allocation/latency measurements remain required before claiming a measured performance gain.
