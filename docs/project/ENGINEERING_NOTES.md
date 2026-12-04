@@ -1642,3 +1642,13 @@ The branch `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204
 - #97, #98 and #100: each has 4/4 SUCCESS on an older #90 ancestry and still needs parent-first reconciliation plus combined-head CI.
 - #103: 47398290924 is 4/4 SUCCESS on its recorded exact head.
 - A successful parent/sibling run is not evidence for a later or combined head. No merge, release, install, package promotion or deployment was performed.
+
+## 2026-12-04 19:25 UTC — PR #99 node-selection snapshot
+
+- Commit `5ed0ab88fccfab8834033b8f42725e22b6c0b204` changes `src/tg_bot/menus.rs` in `handle_sec_pick`. The previous code cloned the complete `RouterStoreData` under `state.data.read().await.clone()` solely to resolve a display label.
+- The new code acquires the store read guard, builds `telemetry_tag_display_snapshot(&store)`, and drops the guard at the end of the block. Display-map construction and tag resolution then operate on the detached typed snapshot, outside the store lock.
+- This removes unrelated store payload copying and shortens the critical section compared with a full-store clone. The snapshot still intentionally copies the fields required for display-name resolution; it is not zero-copy.
+- No new dependency or public API was added. No runtime behavior or label contract is intentionally changed. Existing notification and menu tests plus exact-head CI must verify this.
+- Run `47407906612` on current head `5ed0ab8` is in progress: ShellCheck/Packager SUCCESS, Frontend/Locale running, Rust pending. Earlier run `47407046163` failed only formatting; `c3cc11f` applied rustfmt. Run `47407602484` was cancelled after the branch advanced.
+- Current #91→#99 is 38/103 and #96→#99 is 43/120 ahead/behind. `src/tg_bot.rs` overlaps #96; reconcile the parents and run combined-head Full/Light CI before promotion.
+- No benchmark was run; no quantitative performance gain is claimed.
