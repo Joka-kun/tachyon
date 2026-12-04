@@ -1510,10 +1510,6 @@ pub struct GlobalSettings {
 }
 
 impl GlobalSettings {
-    fn projection_base() -> Self {
-        Self::build_default(false, false)
-    }
-
     fn build_default(generate_runtime_secrets: bool, detect_platform_paths: bool) -> Self {
         let salt = if generate_runtime_secrets {
             crypto_gen::generate_hex(8)
@@ -4063,13 +4059,6 @@ pub struct RouterStoreData {
 }
 
 impl RouterStoreData {
-    /// Create an inert empty store for projections and test fixtures.
-    ///
-    /// Unlike the Default constructor, this does not generate runtime credentials or probe platform paths.
-    pub fn empty_base() -> Self {
-        Self::base_with_settings(GlobalSettings::projection_base())
-    }
-
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
