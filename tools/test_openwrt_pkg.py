@@ -129,6 +129,63 @@ def arm_fixture(target):
 
 
 class OpenWrtPackageTest(unittest.TestCase):
+    def test_build_edition_assets_preflight(self):
+        # Exercise the actual build entrypoint without compiling or packaging.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "build.sh").write_bytes((ROOT / "build.sh").read_bytes())
+            full, light = root / "full", root / "light"
+            full.mkdir()
+            for name in ("main.js", "tachyon.js", "server.js", "parental.js"):
+                (full / name).write_text("fixture", encoding="utf-8")
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            cargo = fake_bin / "cargo"
+            cargo.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CARGO_ARGS_LOG\"\nexit 42\n")
+            cargo.chmod(0o755)
+            log = root / "cargo-args"
+            env = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ["PATH"],
+                       CARGO_ARGS_LOG=str(log), SKIP_FE_BUILD="1", TACHYON_BUILD_STD="0",
+                       TACHYON_CARGO_EXTRA_ARGS="", TACHYON_TARGETS="aarch64-unknown-linux-musl:aarch64",
+                       TACHYON_EDITIONS="full light", TACHYON_FULL_VIEWS_DIR=str(full),
+                       TACHYON_LIGHT_VIEWS_DIR=str(light))
+            def run():
+                return subprocess.run(["bash", str(root / "build.sh"), "2.0.0", str(root / "dist")],
+                                      env=env, capture_output=True, text=True, check=False)
+
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Missing light frontend assets", result.stderr)
+            self.assertFalse(log.exists(), "must reject before starting Full compilation")
+
+            light.mkdir()
+            for name in ("main.js", "tachyon.js", "server.js"):
+                (light / name).write_text("fixture", encoding="utf-8")
+            result = run()
+            self.assertIn("Light frontend contains Full-only views", result.stderr)
+            self.assertFalse(log.exists())
+
+            (light / "server.js").unlink()
+            env["TACHYON_EDITIONS"] = "light"
+            result = run()
+            self.assertEqual(result.returncode, 42)
+            args = log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("--locked", args)
+            self.assertIn("--no-default-features", args)
+            self.assertEqual(args[args.index("--features") + 1], "light")
+
+            env["TACHYON_EDITIONS"] = "full"
+            result = run()
+            self.assertEqual(result.returncode, 42)
+            args = log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("--locked", args)
+            self.assertEqual(args[args.index("--features") + 1], "full")
+
+            env["TACHYON_CARGO_EXTRA_ARGS"] = "--locked"
+            result = run()
+            self.assertEqual(result.returncode, 42)
+            self.assertEqual(log.read_text(encoding="utf-8").splitlines().count("--locked"), 1)
+
     def test_all_build_script_targets_are_supported(self):
         build_script = (ROOT / "build.sh").read_text(encoding="utf-8")
         match = re.search(r'^ALL_TACHYON_TARGETS="([^"]+)"$', build_script, re.MULTILINE)

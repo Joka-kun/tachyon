@@ -52,6 +52,23 @@ OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
   FULL_VIEWS_DIR="${TACHYON_FULL_VIEWS_DIR:-$ROOT_DIR/luci-app-tachyon/htdocs/luci-static/resources/view/tachyon}"
   LIGHT_VIEWS_DIR="${TACHYON_LIGHT_VIEWS_DIR:-$ROOT_DIR/luci-app-tachyon-light/htdocs/luci-static/resources/view/tachyon}"
 
+  # Validate every requested edition before compiling or writing any packages.
+  for edition in $TACHYON_EDITIONS; do
+    case "$edition" in
+      full) views_dir="$FULL_VIEWS_DIR" ;;
+      light) views_dir="$LIGHT_VIEWS_DIR" ;;
+      *) echo "Unsupported TACHYON_EDITIONS value: $edition (expected full or light)" >&2; exit 1 ;;
+    esac
+    if [[ ! -s "$views_dir/main.js" || ! -s "$views_dir/tachyon.js" ]]; then
+      echo "Missing $edition frontend assets in $views_dir; build the requested edition first" >&2
+      exit 1
+    fi
+    if [[ "$edition" == "light" && ( -e "$views_dir/server.js" || -e "$views_dir/parental.js" ) ]]; then
+      echo "Light frontend contains Full-only views: $views_dir" >&2
+      exit 1
+    fi
+  done
+
   for pair in $TACHYON_TARGETS; do
     triple="${pair%%:*}"
     arch="${pair#*:}"
@@ -70,11 +87,7 @@ OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
         light)
           cargo_feat_args=(--no-default-features --features light)
           edition_suffix="_light"
-          if [[ -d "$LIGHT_VIEWS_DIR" ]]; then
-            views_dir="$LIGHT_VIEWS_DIR"
-          else
-            views_dir="$FULL_VIEWS_DIR"
-          fi
+          views_dir="$LIGHT_VIEWS_DIR"
           ;;
         *)
           echo "Unsupported TACHYON_EDITIONS value: $edition (expected full or light)" >&2
@@ -86,6 +99,10 @@ OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
       extra_args=()
       if [[ -n "${TACHYON_CARGO_EXTRA_ARGS:-}" ]]; then
         read -r -a extra_args <<< "${TACHYON_CARGO_EXTRA_ARGS}"
+      fi
+      # Existing callers may supply --locked via extra args.
+      if [[ " ${extra_args[*]} " != *" --locked "* ]]; then
+        extra_args+=(--locked)
       fi
       TACHYON_BUILD_STD="${TACHYON_BUILD_STD:-1}"
       TACHYON_BUILD_COMMIT="${TACHYON_BUILD_COMMIT:-$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || true)}"

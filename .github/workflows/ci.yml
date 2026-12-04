@@ -26,6 +26,7 @@ concurrency:
 jobs:
   rust:
     name: Rust Check, Test & Pure-Rust Audit
+    needs: frontend
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -97,6 +98,12 @@ jobs:
           cargo check --locked --target armv7-unknown-linux-musleabihf
           cargo check --locked --target arm-unknown-linux-musleabi
           cargo check --locked --target riscv64gc-unknown-linux-musl
+
+      - name: Download built frontend assets
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-edition-frontend-assets
+          path: .
 
       - name: Build and package real ARMv6/ARMv7 release binaries
         env:
@@ -213,6 +220,16 @@ jobs:
             git diff --stat >&2
             exit 1
           fi
+
+      - name: Upload Full and Light frontend assets for package tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-edition-frontend-assets
+          path: |
+            luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/
+            luci-app-tachyon-light/htdocs/luci-static/resources/view/tachyon/
+          if-no-files-found: error
+          retention-days: 1
 
   shellcheck:
     name: ShellCheck & Packager Check
