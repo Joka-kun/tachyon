@@ -8225,12 +8225,6 @@ fn build_telemetry_tag_display_map_from_snapshot(
     map
 }
 
-pub(crate) fn build_telemetry_tag_display_map(
-    store: &crate::store::RouterStoreData,
-) -> std::collections::HashMap<String, String> {
-    let snapshot = telemetry_tag_display_snapshot(store);
-    build_telemetry_tag_display_map_from_snapshot(&snapshot)
-}
 
 fn clean_technical_source_stem(stem: &str) -> String {
     let stripped = stem.trim();
@@ -8421,14 +8415,6 @@ fn resolve_telemetry_tag_display_name_from_snapshot(
     tag.to_string()
 }
 
-pub(crate) fn resolve_telemetry_tag_display_name(
-    raw_tag: &str,
-    display_map: &std::collections::HashMap<String, String>,
-    store: &crate::store::RouterStoreData,
-) -> String {
-    let snapshot = telemetry_tag_display_snapshot(store);
-    resolve_telemetry_tag_display_name_from_snapshot(raw_tag, display_map, &snapshot)
-}
 
 fn truncate_telemetry_rule(raw_rule: &str) -> String {
     if raw_rule.len() > 72 {
@@ -9042,13 +9028,18 @@ impl TelemetryStoreSnapshot {
     }
 
     fn from_store(store: &crate::store::RouterStoreData) -> Self {
-        let mut snapshot = Self::from_store_for_tag_display(store);
+        let snapshot = Self::from_store_for_tag_display(store);
         #[cfg(feature = "adguard-hosts")]
         {
-            snapshot.inline_rules =
-                crate::adguard_hosts::InlineRulesInputSnapshot::from_store(store);
+            Self {
+                inline_rules: crate::adguard_hosts::InlineRulesInputSnapshot::from_store(store),
+                ..snapshot
+            }
         }
-        snapshot
+        #[cfg(not(feature = "adguard-hosts"))]
+        {
+            snapshot
+        }
     }
 }
 
@@ -9056,9 +9047,7 @@ fn telemetry_store_snapshot(store: &crate::store::RouterStoreData) -> TelemetryS
     TelemetryStoreSnapshot::from_store(store)
 }
 
-fn telemetry_tag_display_snapshot(store: &crate::store::RouterStoreData) -> TelemetryStoreSnapshot {
-    TelemetryStoreSnapshot::from_store_for_tag_display(store)
-}
+
 async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
     let store_snap = {
         let store = state.data.read().await;
