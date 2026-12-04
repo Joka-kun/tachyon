@@ -1065,3 +1065,12 @@ Google admission and routing separated; Yandex Ads task hl4252bdf-tkmf. See ROAD
 - The transaction commit lock is acquired after candidate snapshots are built and no expected-generation check is performed. Partial-edit callers can therefore overwrite disjoint newer changes. Full replacement/import/rollback paths must be explicitly classified and preserved.
 - JSON/UCI mirror persistence is currently best-effort without error propagation; failed writes can still update cache/mtime bookkeeping. Some commit/save/sync errors are ignored by callers. See Engineering Notes section 24 for source-backed locations and the proposed minimal checked design.
 - Keep PR #57 Draft and diagnostic-only. No merge, deployment, router or Tachyon Core changes.
+
+
+## 2026-12-04 — Google/Yandex deeper integration seam review
+
+Exact baseline 3820165767c77011d4fcd39957b8ed8322f09f80. This supersedes earlier recommendation to own Google membership in BalancerConfig. Design only, no source or router change.
+
+- Google membership belongs to existing OutboundGroup (store.rs:3229+) rather than OutboundSource (raw nodes) or BalancerConfig (selection algorithm). Native seam config_gen.rs:22288 build_outbound_group_map_with_outbounds, after existing apply_server_filter_spec before map.insert. Callers: PreparedSources::build 15480, compile_core_config_with_rt_dir 16062, build_all_section_balancer_caches_with_prepared 23253. Candidate map must share exact identity resolution across raw and effective graph (tag dedup and context changes); no tag/name-only authorization. Optional profile ref/identity state, keep feature off by default, avoid exposing raw identity inputs or credentials. Prefer no persistent duplicate regex list. Keep Global/manual groups untouched.
+
+Native group seam selected; strict fallback and probe semantics still require qualification; legacy ads bytes missing. See ROADMAP.md. Design only, no deployment.
