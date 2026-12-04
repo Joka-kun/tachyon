@@ -240,6 +240,60 @@ class OpenWrtPackageTest(unittest.TestCase):
             with self.subTest(raw=raw.hex()), self.assertRaises(ValueError):
                 validate_binary_arch(raw, "aarch64")
 
+    def test_installer_verified_transport(self):
+        source = (ROOT / "install.sh").read_text(encoding="utf-8")
+        match = re.search(r"^download_file_once\(\) \{\n.*?^\}", source,
+                          re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(match)
+        script = match.group() + r'''
+_wget_supports_ipv4() { [ "$IPV4" = 1 ]; }
+_resolve_effective_proxy() { :; }
+_curl_is_network_retryable_rc() { return 1; }
+wget() {
+    printf '%s\n' "$*" >> "$TRACE"
+    # Simulate certificate failure; no traffic or real downloads.
+    return 1
+}
+curl() {
+    printf '%s\n' "$*" >> "$TRACE"
+    return 60
+}
+download_file_once "$URL" "$DEST" "$POLICY"
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            trace, dest = directory / "trace", directory / "dest"
+            cases = (
+                ("wget", "strict", "1", "https://example.invalid/a", 2),
+                ("wget", "strict", "0", "https://example.invalid/a", 2),
+                ("wget", "legacy", "1", "https://example.invalid/a", 2),
+                ("wget", "legacy", "0", "https://example.invalid/a", 2),
+                ("wget", "strict", "1", "http://example.invalid/a", 0),
+                ("curl", "strict", "0", "https://example.invalid/a", 1),
+                ("curl", "legacy", "0", "https://example.invalid/a", 1),
+                ("curl", "strict", "0", "http://example.invalid/a", 0),
+            )
+            for fetcher, policy, ipv4, url, count in cases:
+                with self.subTest(fetcher=fetcher, policy=policy, ipv4=ipv4, url=url):
+                    trace.write_text("")
+                    env = dict(os.environ, FETCHER=fetcher, POLICY=policy,
+                               IPV4=ipv4, URL=url, DEST=str(dest), TRACE=str(trace),
+                               INSTALLER_USER_AGENT="test", CONNECT_TIMEOUT="15",
+                               DOWNLOAD_TIMEOUT="60")
+                    result = subprocess.run(["sh", "-c", script], env=env,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0)
+                    calls = trace.read_text().splitlines()
+                    self.assertEqual(len(calls), count, result.stderr)
+                    if fetcher == "wget" and count:
+                        self.assertEqual("--no-check-certificate" in calls[-1],
+                                         policy == "legacy")
+                        self.assertEqual("-4" in calls[-1].split(), ipv4 == "1")
+                    if fetcher == "curl" and count:
+                        self.assertEqual("--proto =https --proto-redir =https" in calls[0],
+                                         policy == "strict")
+                    self.assertFalse(dest.exists())
+
     def test_installer_requires_orchestrator_checksum(self):
         # Source only the exact installer functions; no router or network access.
         import hashlib
