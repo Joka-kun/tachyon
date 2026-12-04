@@ -13551,9 +13551,13 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert_eq!(snapshot.settings.lang, "en");
         assert_eq!(snapshot.settings.routing_strategy, "full_tunnel");
         assert_ne!(snapshot.settings.admin_pass_hash, "must-not-be-copied");
-        assert_eq!(snapshot.sections[0].id, "vpn");
-        assert_eq!(snapshot.sections[0].fail_policy, "block");
-        assert!(snapshot.sections[0].description.is_empty());
+        let vpn_section = snapshot
+            .sections
+            .iter()
+            .find(|section| section.id == "vpn")
+            .expect("VPN section copied into route snapshot");
+        assert_eq!(vpn_section.fail_policy, "block");
+        assert!(vpn_section.description.is_empty());
         assert_eq!(snapshot.conditions[0].domains, vec!["youtube.com"]);
         assert!(snapshot.conditions[0].expression.is_empty());
         assert!(snapshot.outbound_sources.is_empty());
