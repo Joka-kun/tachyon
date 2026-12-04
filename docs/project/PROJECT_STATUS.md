@@ -31,13 +31,13 @@ All PRs below are open; code PRs remain Draft unless stated. None of the listed 
 | #87 | WDTT/CSQTT; HEAD `b96cf3b3e44d007c86165b565decec04cefb0553`, code SHA `f7126d4e477d8b9b3a4144d2d621ebf139cbdede` | Run 47377349206: Frontend/ShellCheck, Rust checks and cross-target pass; ARM64 package in progress. Old #48 base; reconcile |
 | #88 | Manual rollback receipts; HEAD `a5d8cda3aa373a8b1377f3f687f0c84d67998b74`, code SHA `be0806f76c434576d679410b9c79049443d9c3a1` | Run 47379344906: ShellCheck/Frontend pass; ARMv6/ARMv7 package in progress |
 | #89 | Geo allocation reduction; HEAD `08b966b03d1ca13d2c2b8bd17ba826ded7b11953`, code SHA `ca21a24c09196ede72d53d7764a8164112cf3372` | Run 47376023912: 4/4 SUCCESS including ARM64. Old #48 base; reconcile |
-| #90 | JSON/MCP/route snapshots; `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | Run 47380386891: 778 tests passed / 1 route-snapshot fixture test failed because `Default::default()` seeded a default section. Commit `96d2a1b` switches the route projection and fixture to `RouterStoreData::empty_base()`. New run 47381539881 active; ShellCheck PASS, Frontend in progress, Rust pending |
-| #91 | AdGuard/Smart Detect snapshots; `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Run 47380505668: ShellCheck pass, Frontend in progress. Earlier head d8b39d passed 4/4 but does not qualify current head |
+| #90 | JSON/MCP/route snapshots; `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | Run 47381539881: ShellCheck/Frontend PASS; Rust/Full/Light in progress. `route_explain_snapshot` now uses `RouterStoreData::empty_base()`; no-seed regression updated; exact-head result pending |
+| #91 | AdGuard/Smart Detect snapshots; `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Run 47380505668: ShellCheck PASS; Frontend/Rust setup in progress. Previous head d8b39d passed 4/4 but does not qualify current head |
 | #92 | Incremental HTTP header scan; HEAD `dbb48c7f25dc290c02b697f5f6ba6328df010a99`, code SHA `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7` | Run 47376015091: 4/4 SUCCESS including ARM64. Old #48 base; reconcile |
 | #93 | UBUS CLI modules; `9283f9a19860dbc0642f0d511814c88f07eb48b2` | Run 47378354695: Frontend/ShellCheck and Rust checks pass; ARMv6/ARMv7 package in progress. Structural only |
 | #94 | Duplicate geo extraction; `57e0c0a52968476b40d9986d0d59144378c87a49` | Duplicates #39/#89 geo boundary; do not promote separately |
-| #95 | URI dispatcher; HEAD `5b84c2fded32477e29064376ed56e193a50ce4c9`, code SHA `50452c48c26e2d2c3639e6d8e97269e3693c66be` | Run 47380474142: Frontend/ShellCheck pass, Rust unit tests in progress. Explicit imports; prior rustfmt import-order issue fixed |
-| #96 | Telegram/AI Doctor snapshots; `a64f2fcb034f0a68f93c8d4c642b97455a2a4609` | Run 47378947452: Frontend/ShellCheck pass; ARMv6/ARMv7 package in progress |
+| #95 | URI dispatcher; HEAD `5b84c2fded32477e29064376ed56e193a50ce4c9`, code SHA `50452c48c26e2d2c3639e6d8e97269e3693c66be` | Run 47380474142: Frontend/ShellCheck PASS; Rust in progress. Explicit import list replaces `use super::*`; prior rustfmt import-order issue fixed |
+| #96 | Telegram/AI Doctor snapshots; `86c532508fc7eefaace3cc9289c55b8fada20e86` | Run 47381610217: ShellCheck PASS; Frontend in progress; Rust checks not yet reported. Two remaining AI Doctor LiveTelemetry clones replaced with borrowed guards; Telegram's full RouterStoreData clone remains a follow-up |
 | #42 | Documentation source of truth | Open, unmerged; only active documentation branch |
 
 
@@ -60,7 +60,7 @@ All PRs below are open; code PRs remain Draft unless stated. None of the listed 
 - OpenWrt nftables and Entware iptables/ipset remain distinct adapters.
 - Baseline Cargo.toml has 9 direct Rust dependencies; Cargo.lock has 56 packages; frontend package.json has no runtime dependencies.
 - Large upstream-shared source files are cohesion-review signals, not proof of runtime cost or fork-owned divergence.
-- Snapshot rule: `RouterStoreData::default()` imports legacy files, may seed defaults and runs migrations. Projection builders must use side-effect-free `RouterStoreData::empty_base()`; #91 is corrected in `d38745b`, and #90 now applies the same correction in `96d2a1b`. Exact-head CI is still pending.
+- Snapshot rule: `RouterStoreData::default()` imports legacy files, may seed defaults and runs migrations. Projection builders must use side-effect-free `RouterStoreData::empty_base()`; #91 correction is in `d38745b`, #90 correction is in `96d2a1b`. Both current exact-head CI runs remain pending.
 - Keep transaction changes coordinated: #57 → #60 → #66 → #73 and #79. UCI is a compatibility/staging adapter, not disposable duplication.
 - No new dependencies, daemons, databases, wholesale framework replacement or mass module rewrites without a measured benefit and compatibility proof.
 - No additional cleanup deletion is currently justified beyond #80/#82. Preserve PO/POT mirrors, screenshots, generated Full/Light assets, tests, fixtures, package scripts and platform files.
