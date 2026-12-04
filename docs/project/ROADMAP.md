@@ -847,3 +847,13 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Added/adjusted the source-tag regression assertion to use owned strings. No full-store clone count change: 29 = 6 read-only, 21 checked mutation candidates, 2 device snapshots.
 - Current run: Frontend/Locale IN PROGRESS; ShellCheck/Packager QUEUED; Rust and target/package gates pending. Run `47422068116` was superseded by this source-index commit.
 - PR #99 is 72 ahead / 0 behind its base, and 72 ahead / 144 behind PR #105.
+
+ 
+## 2026-12-04 20:50 UTC — current qualification stack and section-node follow-up
+
+- PR #99 head `fe626d85a39d0a391948ebccfa36161b7c3b8b4d`, run `47422176923`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust pending.
+- Parent source now contains the server/guest snapshots, the compact device registry/route snapshot, and restored parental list renderer. It still clones full `LiveTelemetry` in `render_section_nodes`.
+- Opened Draft PR #133: https://github.com/Joka-kun/tachyon/pull/133, head `20bad20288c2fd00237ec5516a6781374a7116b8`, base parent `fe626d85`. It copies only `core_running` plus visible-page latency values and adds two focused tests. Run `47422095260`: ShellCheck PASS; Frontend/Locale in progress; Rust pending.
+- PR #107 architecture boundary extraction is now based on parent `fe626d85`, head `946464641e5996ec70da504c364370549106a35e`; run `47422261029`: ShellCheck PASS; Frontend/Locale in progress; Rust pending.
+- PR #117 exact-head run `47418773116` completed all gates, including real ARM package build. Its device/server/guest work is now superseded by the richer parent implementation; close #114/#116/#117 without merge once parent #99 exact-head CI is green.
+- PR #110 is closed; its only unique optimization is now carried by #133. PR #113/#122/#124 remain closed without merge; #124's deletion was rejected after direct imports were found.
