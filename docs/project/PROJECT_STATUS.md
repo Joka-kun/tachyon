@@ -1012,3 +1012,30 @@ A/B pending; see ROADMAP.md. No deployment.
 - PR #43 artifact `15849572187` and artifacts #39/#44/#45 are quarantined due metadata-to-package binary SHA mismatch. Do not install/distribute.
 - PR #47 must be reconciled with #39/#45 and the locale idempotence PR #51 before merge; #50 is stacked on #47, #53 is a parallel reproducible-build fix.
 
+
+
+
+## 2026-12-04 14:36 UTC — current qualification status
+
+| PR | State | Latest evidence | Decision |
+|---|---|---|---|
+| #39 | Open Draft | Code CI passed; ARM64 artifact 15848391345 has payload/build-info SHA mismatch | No package use; rerun after #47 |
+| #43 | Open Draft | Code CI passed; ARM64 artifact 15849572187 has payload/build-info SHA mismatch | No package use; router-local references remain excluded from payload |
+| #44 | Open Draft | Code CI passed; ARM64 artifact 15850599819 has payload/build-info SHA mismatch | No package use; source code remains reviewable |
+| #45 | Open Draft | Code CI passed; ARM64 artifact 15850616830 has payload/build-info SHA mismatch | No package use; exit-country rebase retained |
+| #47 | Open Draft | HEAD `346afae3`; run `47355151541`: Frontend + ShellCheck PASS, Rust at musl; ARM64 gated | Wait for exact-head full CI and independent artifact inspection |
+| #50 | Open Draft | HEAD `add0773e`; run `47354065081`: Frontend + ShellCheck PASS, Rust at ARMv6/ARMv7 | Stacked on #47; resync after parent stabilizes |
+| #51 | Open Draft | HEAD `858a5979`; run `47353517308`: Frontend + ShellCheck PASS, Rust at ARMv6/ARMv7 | Needed to replace unsafe broad locale date-ignore |
+| #55 | Open Draft | HEAD `fafc4d1b`; run `47354136039`: Frontend + ShellCheck PASS, Rust at ARMv6/ARMv7 | Fresh output isolation; no release run |
+| #42 | Open, non-Draft | Documentation-only; updated in this checkpoint | No merge |
+| #41 | Closed | Superseded by #45 | Historical only |
+
+### Artifact quarantine
+All four inspected artifacts have APK/IPK payload binaries equal to each other within the artifact, but those binaries do not match the recorded `build-info.binary_sha256`. Source commit identity also differs for #39, #43 and #44; #45's source commit identity matches, but its binary digest still fails. Exact values are in `ENGINEERING_NOTES.md`, section 21 and the 14:36 follow-up.
+
+### Immediate sequencing
+1. Complete PR #47 exact-head workflow CI and correct its broad `git diff -I` locale false-negative with PR #51's exact header normalization.
+2. Complete PR #51 and re-run PR #47 on the combined exact source.
+3. Reconcile PR #50 and #55 only after #47 stabilizes; do not repeatedly sync while parent CI is moving.
+4. Rebuild #39/#43/#44/#45 candidates on the corrected workflow and verify extracted APK/IPK binary SHA, source commit, tested source commit, ELF and artifact name.
+5. Keep all old artifacts quarantined. No package installation, release, promotion or deployment.
