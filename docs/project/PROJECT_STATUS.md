@@ -1,119 +1,57 @@
-## Live snapshot — 2026-12-04 15:55 UTC
+## Current verified snapshot — 2026-12-04
 
-## Update: first-principles architecture and alternatives scan — 2026-12-04
+### Repository and branch identity
 
-- **Working source of truth:** `qualification/product-upstream-20261204` (base SHA `3820165767c77011d4fcd39957b8ed8322f09f80`). Compared with `2.0`: 90 ahead, 0 behind, 12 changed paths; the diff is confined to CI/build/test tooling, dashboard/update UI and locale assets, not Rust core source.
-- **Branch warning:** default `main` has no common ancestor with `2.0`; `product` is diverged 79 ahead / 143 behind. Current repository observation: 42 open PRs and 142 branches. Keep work on the qualification line; do not promote, retarget, delete or merge branches by assumption.
-- **Platform boundary:** OpenWrt init already delegates daemon supervision to `procd`; Entware uses `S99tachyon` plus Keenetic/Merlin hooks. Native OpenWrt `uhttpd`/`rpcd`/`ubus`/`uci` are candidates for optional reuse, not universal replacements.
-- **Build/SDK candidates:** native `ipkg-build`/`apk mkpkg` may replace archive assembly in `tools/build_openwrt_pkg.py`, but custom migration scripts, metadata, keep-list and deterministic artifact contracts must remain intact. Official Rust `rmcp` is a candidate for MCP protocol/transport; Hyper/Axum are candidates for HTTP framing/routing. No dependency adoption decided.
-- **Current CI observation:** PR #88 exact head run 47370522160 is still in progress; PR #84 run 47366985635 and PR #82 run 47365236027 are successful; no exact-head run was returned for PR #87. These statuses apply only to those exact commits.
-- No code, package, release, deployment, router or Tachyon Core changes in this assessment. Existing documentation branch PR #42 remains open and unmerged.
+- Fork: [`Joka-kun/tachyon`](https://github.com/Joka-kun/tachyon). Upstream: [`Dushnilin/tachyon`](https://github.com/Dushnilin/tachyon).
+- Upstream mirror `2.0`: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Current integration/qualification base: `integration/product-upstream-20261204`, `3820165767c77011d4fcd39957b8ed8322f09f80`.
+- Integration is 90 commits ahead / 0 behind / 12 changed paths versus upstream `2.0`. `main` is the historical ucode line, not the current Rust 2.0 base.
+- Documentation source of truth: PR #42 branch `docs/project-source-of-truth-20261204`; PR open, unmerged. Current PR head observed: `3c5609ee9f50e7210dc0d4f1f66de070c812ab75`.
 
+### Source inventory (integration base)
 
+| Area | Verified observation |
+|---|---|
+| Rust dependencies | 9 direct dependencies; 56 packages in `Cargo.lock` |
+| Frontend | TypeScript; 12 devDependencies; no runtime dependencies declared in `package.json`; 319 package-lock entries |
+| Runtime | One Rust binary using Tokio; explicit Full/Light feature sets |
+| Configuration compiler | `src/config_gen.rs`: 38,910 lines |
+| UBUS/LuCI bridge | `src/ubus_bridge.rs`: 23,542 lines |
+| State models | `src/store.rs`: 16,531 lines |
+| HTTP/API | `src/api.rs`: 6,203 lines; custom Tokio TCP HTTP handling |
+| Core lifecycle | `src/core_mgr.rs`: 12,133 lines |
+| Package builder | `tools/build_openwrt_pkg.py`: 1,095 lines, Python standard library |
+| Entware bundle | `tools/build_entware_pkg.py`: 240 lines, Python standard library |
 
-## Актуальный снимок — 2026-12-04
+Quick source scan counted approximately 550 top-level function declarations / 161 tests in `config_gen.rs`, 412 / 90 in `ubus_bridge.rs`, 310 / 64 in `store.rs`, and 104 / 27 in `api.rs`. These are lexical inventory figures, not cyclomatic-complexity measurements.
 
-### Репозиторий и upstream
+### Current PR and CI state
 
-- Репозиторий: [Joka-kun/tachyon](https://github.com/Joka-kun/tachyon), права Admin/Push подтверждены.
-- `main` (default) — отдельная старая ucode-история, HEAD `dc2f08a1e26bd716f75df4baad090f338a276c05`; не использовать её как базу актуального Rust-форка.
-- `2.0` — зеркало upstream Tachyon, HEAD `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
-- Квалификационная база `qualification/product-upstream-20261204`, HEAD `3820165767c77011d4fcd39957b8ed8322f09f80`: **90 коммитов впереди, 0 позади** upstream `2.0`; сравнение показывает 12 изменённых файлов в CI, frontend, packaging и тестах, без изменений Rust source.
-- `Cargo.toml` и `Cargo.lock` полностью совпадают с upstream `2.0`: 9 прямых зависимостей, 56 пакетов в lockfile. Новые зависимости не требуются по текущим данным.
+| PR | Live metadata / evidence | State |
+|---|---|---|
+| #39 | Head `0c3c692ccdfecd57941c09895a49e2955e0d82de`; no check-runs on this exact head observed. Older run `47344422726` is for another SHA. | Draft, open |
+| #42 | Docs branch head `3c5609ee9f50e7210dc0d4f1f66de070c812ab75`. | Open, unmerged |
+| #82 | Head `6fc20c3019956927bb369460edb88ce31cc999f1`; all four check-runs SUCCESS. | Draft, open |
+| #87 | PR head `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`; latest observed run `47369259449` is on `021969f5cb3c34bfd0da33eb6d300b2fbd2cd661`, still running. | Draft, open; SHA mismatch to reconcile |
+| #88 | PR head `3a91425e63cd668416a1cebd5c07ca2ca7be5a4e`; latest observed run `47370522160` is on `2ce53732463564c163570483ec02c67694a2f383`, still running. | Draft, open; SHA mismatch to reconcile |
+| #86 | Closed unmerged. | Closed |
 
-### Архитектурный снимок
+Do not transfer CI results between commits. A green run qualifies only the exact source SHA and exact artifact that it built. PR state, branch state and artifact provenance are separate facts.
 
-Метрики получены из полного Git tree и точных исходников квалификационной базы; число функций включает тестовые функции и служит только ориентиром для выбора зон аудита.
+### Architecture observations
 
-| Файл | Строки | Функции | Тесты |
-|---|---:|---:|---:|
-| `src/config_gen.rs` | 38 910 | 550 | 161 |
-| `src/ubus_bridge.rs` | 23 542 | 420 | 90 |
-| `src/store.rs` | 16 531 | 318 | 64 |
-| `src/diagnostics.rs` | 13 246 | 206 | 49 |
-| `src/core_mgr.rs` | 12 133 | 295 | 54 |
-| `src/net_stack.rs` | 10 770 | 272 | 60 |
-| `src/updater.rs` | 7 416 | 214 | 42 |
-| `src/api.rs` | 6 203 | 105 | 27 |
+- `api.rs` owns a custom HTTP/REST/MCP entry path and dispatches to UBUS/UCI/CGI handlers. The inspected connection path manually reads headers and a `Content-Length` body; no `Transfer-Encoding` handling was observed in that path. This is a protocol-correctness/fuzzing question, not a demonstrated vulnerability.
+- `ubus_bridge.rs` implements the LuCI SPA/static assets/translations, JSON-RPC 2.0, UCI actions and direct CGI helpers. It also owns JSON/UCI compatibility cache and lock state; reconcile this with `AppState` and `transaction` before adding more persistence code.
+- `config_gen.rs` combines proxy URI parsing and Tachyon Core configuration compilation. Existing parser extraction PRs should be reviewed and qualified before selecting another boundary.
+- `openwrt/tachyon.init` already uses native `procd` service supervision/respawn. Do not add a second process supervisor.
 
-Главный обнаруженный архитектурный риск — концентрация обязанностей в крупных Rust-модулях, а не разрастание зависимостей. Массовое разбиение без карты вызовов не выполнять.
+### Session scope
 
-### PR и CI
+- Read-only source and GitHub inspection plus public upstream-alternative research.
+- No code edits, dependency changes, package builds, local tests, router commands, Core changes, releases or deployments were performed in this checkpoint.
+- Older sections below are historical records; use the live repository and exact commit/CI metadata for current decisions.
 
-- Открыто 42 PR; многие изменения организованы в цепочки. Не объединять цепочки автоматически.
-- [#42 — инженерная документация](https://github.com/Joka-kun/tachyon/pull/42): open, non-draft, mergeable; текущая рабочая ветка документации `docs/project-source-of-truth-20261204`. Не merged.
-- [#78 — единый build candidate](https://github.com/Joka-kun/tachyon/pull/78): Draft/open; run 47363207451 SUCCESS на exact SHA `0d6221e95f59684df4cc1efeb8fafbc35589a487`. Это CI-квалификация кандидата, не разрешение на promotion.
-- [#84 — DNS selftest dedup](https://github.com/Joka-kun/tachyon/pull/84): Draft/open; run 47366985635 SUCCESS на exact SHA `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b`.
-- [#87 — WDTT/CSQTT parser module](https://github.com/Joka-kun/tachyon/pull/87): Draft/open; current HEAD `cc2ebada8baac39aebafeb60269920bb4d3c6b9b`. Follow-up commit `7b21a2a` lowercases the CSQTT query once and adds three parser tests; `cc2ebada` fixes one rustfmt blank-line issue. Run `47371924064` is PENDING on exact HEAD. Prior run `47371629764` hit only rustfmt on its parent; no test or package PASS claim yet.
-- [#88 — truthful manual rollback result](https://github.com/Joka-kun/tachyon/pull/88): Draft/open; current SHA `3a91425e63cd668416a1cebd5c07ca2ca7be5a4e` (locale-only `[skip ci]` child of code-bearing `2ce53732463564c163570483ec02c67694a2f383`); run 47370522160 IN PROGRESS on that code-bearing parent.
-- #85 is closed without merge. Its CI success does not mean the cleanup is in the product branch.
-
-### Ограничения
-
-Tachyon Core source, production router and live VPN configuration не изменялись. Не выполнять merge, release, deployment, product promotion или изменения роутера/Core без отдельного разрешения и полного набора проверок.
-
-- Рабочий форк: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
-- Каноническая инженерная документация находится в ветке `docs/project-source-of-truth-20261204`, PR #42 открыт и не merged.
-- Все сведения ниже относятся к точным SHA, указанным в таблице; результат CI нельзя переносить на другой HEAD.
-
-### Pull requests и CI
-
-| PR | Точный HEAD | Статус PR | Проверенный результат |
-|---|---|---|---|
-| #78 | `0d6221e95f59684df4cc1efeb8fafbc35589a487` | Open / Draft | run 47363207451: 4/4 jobs SUCCESS |
-| #84 | `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b` | Open / Draft | run 47366985635: 4/4 jobs SUCCESS |
-| #85 | `5634e37f837308be366bef167f8c36ca30543b1c` | Closed / not merged | run 47364931873: 4/4 jobs SUCCESS |
-| #87 | `d2e719273fcca6a105f17e17a30f6b3ec9fe7164` | Open / Draft | Нет workflow run и commit status для exact HEAD |
-| #88 | `2ce53732463564c163570483ec02c67694a2f383` | Open / Draft | run 47370522160: in progress; Rust tests running, ShellCheck/Packager и Frontend/Locale SUCCESS |
-| #42 | docs branch | Open / Ready (not merged) | PR документации остаётся отдельным approval gate |
-
-#87 основан на #48 (base SHA `474badac6ce8da9f2d997a36170398a32a27931a`). #88 основан на ветке `qualification/product-upstream-remove-legacy-prebackup-20261204`; его exact HEAD изменился до `2ce5373`, поэтому более ранние проверки другого SHA к нему не относятся.
-
-### Source inventory
-
-Срез выполнен на exact #87 HEAD `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`:
-
-| Файл | Строк | Символов |
-|---|---:|---:|
-| `src/config_gen.rs` | 37 286 | 1 419 927 |
-| `src/ubus_bridge.rs` | 23 542 | 910 322 |
-| `src/store.rs` | 16 450 | 649 075 |
-| `src/diagnostics.rs` | 13 246 | 474 763 |
-| `src/core_mgr.rs` | 12 133 | 483 322 |
-| `src/net_stack.rs` | 10 770 | 395 150 |
-| `src/updater.rs` | 7 416 | 257 415 |
-| `src/api.rs` | 6 203 | 249 438 |
-| `src/main.rs` | 877 | 34 103 |
-
-`Cargo.toml`: 64 строки, 9 прямых dependencies. В `config_gen` уже выделены `masque.rs` (526 строк) и `wdtt.rs` (984 строки), но основной `config_gen.rs` всё ещё содержит 37 286 строк.
-
-### Safety / promotion gates
-
-- Успешный CI — только qualification конкретного SHA, не разрешение на merge или установку.
-- #87 и #88 остаются Draft до exact-head CI и review.
-- Не менять отдельный репозиторий/бинарник Tachyon Core, конфигурацию рабочего роутера и production state.
-- Не заявлять снижение RAM/CPU или улучшение runtime performance без измерений на сопоставимом устройстве и сценарии.
-- Не удалять generated assets, translations, package inputs, tests или compatibility resources без доказательства отсутствия потребителей.
-
----
-
-# Tachyon — текущее состояние проекта
-
-## Update: first-principles architecture reassessment baseline — 2026-12-04 15:55 UTC
-
-- Read-only baseline for the independent architectural reassessment of `Joka-kun/tachyon`; no source, package, release, router or Tachyon Core files were changed in this session.
-- Repository metadata confirms public fork `Joka-kun/tachyon`, default branch `main`. The current qualification line is separate from the default branch. Comparing `2.0` with `qualification/product-upstream-20261204` reports **90 commits ahead, 0 behind, 12 changed paths**. The 12-path diff is limited to CI, package build/test tooling, dashboard/update UI and locale assets; it is not a broad source-code fork divergence.
-- Baseline Rust manifest has **9 direct dependencies** and explicit `full`/`light` feature sets. The architecture is a single Rust binary with Tokio-native HTTP/network/process primitives and an existing TypeScript/LuCI frontend; this does not by itself prove the current subsystem boundaries are optimal.
-- Largest source hotspots on the inspected qualification ref: `src/config_gen.rs` 38,910 lines; `src/ubus_bridge.rs` 23,542; `src/store.rs` 16,531; `src/diagnostics.rs` 13,246; `src/core_mgr.rs` 12,133; `src/net_stack.rs` 10,770; `src/updater.rs` 7,416; `src/api.rs` 6,203. These are investigation priorities, not automatic extraction/deletion targets.
-- `src/ubus_bridge.rs` currently documents and implements several distinct responsibilities: LuCI HTML/static assets/translations, JSON-RPC ubus, UCI endpoints, CGI helpers and CLI bridge. `src/api.rs` separately provides HTTP/REST/MCP entry points. `config_gen.rs` combines protocol URI parsing with Core configuration compilation. The reassessment must trace actual callers, state ownership, side effects, feature gates and test boundaries before deciding whether to split, consolidate or adopt native platform services.
-- Recent candidate evidence: PR #78 remains Draft/open, but workflow run [47363207451](https://github.com/Joka-kun/tachyon/actions/runs/47363207451) completed all four jobs successfully, including formatting, Clippy, unit tests, musl checks, ARMv6/ARMv7 package build and exact-source ARM64 package/artifact binding. This is qualification evidence for that exact commit `0d6221e95f59684df4cc1efeb8fafbc35589a487`, not merge/release approval.
-- PR #85 workflow [47364931873](https://github.com/Joka-kun/tachyon/actions/runs/47364931873) also completed all four jobs successfully for its own candidate. PR #85 is closed unmerged; do not transfer its result to the distinct combined cleanup candidate PR #82.
-- Current review candidates include Draft/open PR #88 (manual rollback receipts; head `2086cda9bc10e05159e089de4c11902053b20a32`), #87 (WDTT/CSQTT parser extraction; head `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`), #82 (repository cleanup; head `6fc20c3019956927bb369460edb88ce31cc999f1`) and #84 (DNS self-test CLI deduplication). No workflow runs/status checks were returned for #87/#88/#82 at this observation; this is **unverified**, not a pass or failure.
-- Documentation migration PR #42 remains open and unmerged. This update is made on its designated working branch `docs/project-source-of-truth-20261204`; do not maintain parallel Library copies as live documents and do not merge automatically.
-- Next: build a source-backed component/call/dependency/side-effect map; inventory actual runtime and package contracts; then compare the current embedded services with OpenWrt-native `uhttpd`/`rpcd`/ubus/UCI/procd and the existing OpenWrt SDK/package system, while explicitly testing Entware portability, Full/Light behavior and the single-binary requirement. Do not extract code solely to reduce file length.
-
-
-## Current checkpoint — 2026-12-04 15:57 UTC
+## Historical checkpoint — 2026-12-04 15:57 UTC
 
 ## Repository and branch facts
 
