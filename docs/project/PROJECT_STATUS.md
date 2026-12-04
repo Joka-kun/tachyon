@@ -607,3 +607,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #110 run `47415741780` remains in the ARMv6/ARMv7 package build; it has not completed. Its later run `47416994005` was cancelled and is not qualification evidence.
 - PR #99 run `47414967746` was cancelled during package qualification. No ARMv6/ARMv7 package pass is claimed for #99.
 - Remaining source changes are still Draft and stacked. No merge, release, package promotion, install, router/Core/service change or deployment.
+
+
+## 2026-12-04 23:24 UTC — current #99 qualification checkpoint
+
+- Current head `843db5642cf08cb5ac382603189f90434ea46dba`; run `47417682321`.
+- ShellCheck/Packager, Frontend/Locale and rustfmt PASS; Clippy IN PROGRESS; unit tests and package gates PENDING.
+- Clone inventory in `src/tg_bot/menus.rs`: 41 total = 18 read-only + 21 checked mutation candidates + 2 device snapshots.
+- PR #99 is 53 commits ahead / 0 behind its base; it remains Draft and must be reconciled with #105 after exact-head package checks.
