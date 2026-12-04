@@ -1484,3 +1484,14 @@ Exact baseline 3820165767c77011d4fcd39957b8ed8322f09f80. This supersedes earlier
 Artifact `15852478243` from run `47357803615` was downloaded and inspected. Its SHA256SUMS file validates. `source-commit.txt` is `93ae6a903bccde941fba9de3df57c5804c608438`; `generated.patch` changes only `POT-Creation-Date` and `PO-Revision-Date` in four PO/POT files (frontend POT, Russian PO, LuCI Russian PO and LuCI POT). No translation body, contract or built frontend bundle changed. The frontend job's exact package-source output is `22a14801cf7836d035084f6a327c310b3546d3f8`.
 
 The current workflow deliberately keeps these metadata changes explicit instead of suppressing diff hunks, so substantive translations cannot be hidden. The cost is timestamp-only generated commits; PR #51's idempotence helper is a useful follow-up to remove that churn. At 14:58 UTC, run `47357803615` remains in Rust ARMv6/ARMv7 build; no ARM64 package artifact is available yet.
+
+
+
+## 28. PR #53 release timestamp review
+
+PR #53 changes only the existing release build step: it verifies `git rev-parse HEAD == TACHYON_BUILD_COMMIT`, derives `SOURCE_DATE_EPOCH` from the commit's committer timestamp, validates it as numeric and exports it before invoking the existing `build.sh`. Both `tools/build_openwrt_pkg.py` and `tools/build_entware_pkg.py` already consume `SOURCE_DATE_EPOCH`; no new packaging implementation or dependency is added.
+
+- OpenWrt regression test rebuilds after changing source-file mtime and expects identical APK/IPK bytes; changing epoch must change package metadata; restoring epoch restores original bytes.
+- Existing Entware tests already fix `SOURCE_DATE_EPOCH` and compare repeated tarball bytes.
+- CI run `47353943397` passed on code commit `4ff3b4c448b7bc6e5ea9a9205dea7feb790970d3`. Current PR head `84494a6992a7fa336cac7ea48ae6356553a1ba90` is a generated locale timestamp-only [skip ci] commit.
+- No real release matrix was run; keep Draft until a controlled tag/workflow-dispatch dry run confirms every architecture and both package families use the same epoch.
