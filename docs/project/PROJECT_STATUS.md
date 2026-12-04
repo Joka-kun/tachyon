@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 21:01 UTC
+Last updated: 2026-12-04 21:05 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -981,3 +981,13 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - PR #130 exact-head run `47422263081`: formatting, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks PASS; ARMv6/ARMv7 release packaging remains in progress.
 - PR #134 exact-head run `47423039811`: ShellCheck/Packager, Frontend/Locale, formatting, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks PASS; ARMv6/ARMv7 release packaging remains in progress.
 - PR #119 completed all checks including ARM64 package qualification. PR #120 and #123 also completed all checks including ARM64 package qualification; #123 is a parallel device projection implementation pending consolidation with #134.
+
+
+## 2026-12-04 21:05 UTC — read-only store clone removal
+
+- PR #99 head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`, Draft/open.
+- `RouterStoreData::core_config_projection()` now supplies the required config-generation inputs without cloning guest mode, device registry or applied migration markers. The three read-only section views use this projection.
+- Static scan of `src/tg_bot/menus.rs`: 23 full-store clone sites, all in mutation/transaction handlers; 0 full-`LiveTelemetry` clone sites; 0 full-store clones in read-only views.
+- A Core-config parity test compares `compile_core_config(full_store)` with `compile_core_config(projection)` while non-default UI-only state is populated.
+- Exact-head run `47425049361`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and ARM package gates pending.
+- No merge, installation, service restart, router modification or deployment.
