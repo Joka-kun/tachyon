@@ -6050,7 +6050,8 @@ impl CoreManager {
             }
         } else if !mem_updates.is_empty() {
             let mut d = self.state.data.write().await;
-            expected.ensure_current(&self.state, &d)?;
+            expected
+                .ensure_current(&self.state, &d)?;
             for (id, ts, err, up, down, pref_ua) in mem_updates {
                 if let Some(src) = d
                     .outbound_sources
