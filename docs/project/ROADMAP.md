@@ -52,3 +52,12 @@ Last updated: 2026-12-05
 ## Safety boundary
 
 No upstream Core changes, production router writes, service restarts, package installation, release, promotion, deployment, force-push or destructive history rewrite without explicit authorization. Never bypass a service-running or workspace-integrity hold to make a test pass.
+
+## 2026-12-05 — UBUS config validation projection and compile reuse
+
+- PR #119 head advanced to `bfbdb1abbb0011287041851480211c1e8bb7e209`; exact-head run `47440439822` is active. ShellCheck/Packager PASS; Frontend/Locale is running; Rust and target package gates are pending.
+- `handle_config_validate` now captures `core_config_projection()` plus response counts under the store read guard, releases the guard, then runs validation in `spawn_blocking`. It no longer clones all `RouterStoreData`.
+- `validate_and_compile_store_sync` uses `analyze_config_plan_with_compiled` and reuses the planner's compiled Core config instead of invoking `compile_core_config` a second time.
+- Added projection parity coverage for validation errors/warnings/summary and invalid `time_window` handling. Existing Core compiler parity checks remain.
+- The shared projection helper is now available to UBUS without a Telegram-only feature gate; the obsolete dead-code allowance on `empty_base` was removed.
+- Previous exact-head test failure was a test expectation issue: the default `notify_server_switch` value is true. The source config now sets the opposite value and the snapshot test compares against `TgBotConfig::default()`, proving the policy is not copied.
