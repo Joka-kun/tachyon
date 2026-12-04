@@ -517,14 +517,30 @@ pub(crate) fn is_critical_notification(kind: &str, text: &str) -> bool {
     }
 }
 
+fn should_suppress_for_quiet_hours_config(
+    now_local_secs: i64,
+    quiet_hours_enabled: bool,
+    quiet_hours_start: &str,
+    quiet_hours_end: &str,
+    is_critical: bool,
+) -> bool {
+    !is_critical
+        && quiet_hours_enabled
+        && is_in_quiet_hours_at(now_local_secs, quiet_hours_start, quiet_hours_end)
+}
+
 pub(crate) fn should_suppress_for_quiet_hours_at(
     now_local_secs: i64,
     tg: &crate::store::TgBotConfig,
     is_critical: bool,
 ) -> bool {
-    !is_critical
-        && tg.quiet_hours_enabled
-        && is_in_quiet_hours_at(now_local_secs, &tg.quiet_hours_start, &tg.quiet_hours_end)
+    should_suppress_for_quiet_hours_config(
+        now_local_secs,
+        tg.quiet_hours_enabled,
+        &tg.quiet_hours_start,
+        &tg.quiet_hours_end,
+        is_critical,
+    )
 }
 
 pub(crate) fn is_critical_outbox_message(raw: &str, dedup_key: Option<&str>) -> bool {
@@ -1171,52 +1187,112 @@ pub(crate) fn submit_update_available_notice(
     }
 }
 
+#[derive(Clone, Debug)]
+struct NotificationSettings {
+    enabled: bool,
+    notify_crash: bool,
+    notify_restart: bool,
+    notify_server_switch: bool,
+    notify_failover: bool,
+    notify_wan: bool,
+    notify_dns_leak: bool,
+    notify_subscription: bool,
+    notify_parental: bool,
+    notify_cert: bool,
+    notify_honeypot: bool,
+    notify_smart_detect: bool,
+    notify_auto_update: bool,
+    quiet_hours_enabled: bool,
+    quiet_hours_start: String,
+    quiet_hours_end: String,
+}
+
+impl From<&crate::store::TgBotConfig> for NotificationSettings {
+    fn from(tg: &crate::store::TgBotConfig) -> Self {
+        Self {
+            enabled: tg.enabled,
+            notify_crash: tg.notify_crash,
+            notify_restart: tg.notify_restart,
+            notify_server_switch: tg.notify_server_switch,
+            notify_failover: tg.notify_failover,
+            notify_wan: tg.notify_wan,
+            notify_dns_leak: tg.notify_dns_leak,
+            notify_subscription: tg.notify_subscription,
+            notify_parental: tg.notify_parental,
+            notify_cert: tg.notify_cert,
+            notify_honeypot: tg.notify_honeypot,
+            notify_smart_detect: tg.notify_smart_detect,
+            notify_auto_update: tg.notify_auto_update,
+            quiet_hours_enabled: tg.quiet_hours_enabled,
+            quiet_hours_start: tg.quiet_hours_start.clone(),
+            quiet_hours_end: tg.quiet_hours_end.clone(),
+        }
+    }
+}
+
+fn should_emit_notification_with_settings(
+    settings: &NotificationSettings,
+    kind: &str,
+    text: &str,
+    local_now_secs: i64,
+) -> bool {
+    if !settings.enabled || text.trim().is_empty() {
+        return false;
+    }
+    let enabled = match kind {
+        "crash" => settings.notify_crash,
+        "restart" => settings.notify_restart,
+        "server_switch" => settings.notify_server_switch,
+        "failover" => settings.notify_failover,
+        "wan" => settings.notify_wan,
+        "dns_leak" => settings.notify_dns_leak,
+        "subscription" => settings.notify_subscription,
+        "parental" => settings.notify_parental,
+        "cert" => settings.notify_cert,
+        "honeypot" => settings.notify_honeypot,
+        "smart_detect" => settings.notify_smart_detect,
+        "auto_update" => settings.notify_auto_update,
+        _ => false,
+    };
+    if !enabled {
+        return false;
+    }
+    !should_suppress_for_quiet_hours_config(
+        local_now_secs,
+        settings.quiet_hours_enabled,
+        &settings.quiet_hours_start,
+        &settings.quiet_hours_end,
+        is_critical_notification(kind, text),
+    )
+}
+
+fn notify_if_enabled_with_settings(settings: &NotificationSettings, kind: &str, text: &str) {
+    if !settings.enabled || text.trim().is_empty() {
+        return;
+    }
+    let local_secs = if settings.quiet_hours_enabled && !is_critical_notification(kind, text) {
+        local_secs_for_quiet_check()
+    } else {
+        0
+    };
+    if should_emit_notification_with_settings(settings, kind, text, local_secs) {
+        queue_or_send_notification(text);
+    }
+}
+
 pub(crate) fn should_emit_notification_at(
     d: &crate::store::RouterStoreData,
     kind: &str,
     text: &str,
     local_now_secs: i64,
 ) -> bool {
-    if !d.telegram.enabled || text.trim().is_empty() {
-        return false;
-    }
-    let enabled = match kind {
-        "crash" => d.telegram.notify_crash,
-        "restart" => d.telegram.notify_restart,
-        "server_switch" => d.telegram.notify_server_switch,
-        "failover" => d.telegram.notify_failover,
-        "wan" => d.telegram.notify_wan,
-        "dns_leak" => d.telegram.notify_dns_leak,
-        "subscription" => d.telegram.notify_subscription,
-        "parental" => d.telegram.notify_parental,
-        "cert" => d.telegram.notify_cert,
-        "honeypot" => d.telegram.notify_honeypot,
-        "smart_detect" => d.telegram.notify_smart_detect,
-        "auto_update" => d.telegram.notify_auto_update,
-        _ => false,
-    };
-    if !enabled {
-        return false;
-    }
-    !should_suppress_for_quiet_hours_at(
-        local_now_secs,
-        &d.telegram,
-        is_critical_notification(kind, text),
-    )
+    let settings = NotificationSettings::from(&d.telegram);
+    should_emit_notification_with_settings(&settings, kind, text, local_now_secs)
 }
 
 pub fn notify_if_enabled(d: &crate::store::RouterStoreData, kind: &str, text: &str) {
-    if !d.telegram.enabled || text.trim().is_empty() {
-        return;
-    }
-    let local_secs = if d.telegram.quiet_hours_enabled && !is_critical_notification(kind, text) {
-        local_secs_for_quiet_check()
-    } else {
-        0
-    };
-    if should_emit_notification_at(d, kind, text, local_secs) {
-        queue_or_send_notification(text);
-    }
+    let settings = NotificationSettings::from(&d.telegram);
+    notify_if_enabled_with_settings(&settings, kind, text);
 }
 
 pub(crate) fn queue_plain_outbox_notice_in(outbox_dir: &std::path::Path, text: &str) -> bool {
@@ -2310,11 +2386,13 @@ async fn observe_and_notify_events(
     core: &Arc<CoreManager>,
 ) {
     let now = unix_now_secs();
-    let (clash_poll, cert_paths) = {
+    let (notification_settings, notifications, clash_poll, cert_paths) = {
         // Borrow the live store instead of cloning RouterStoreData and LiveTelemetry.
         // No await is allowed in this scope: both read guards are released before I/O.
         let d = state.data.read().await;
         let live = state.live.read().await;
+        let notification_settings = NotificationSettings::from(&d.telegram);
+        let mut notifications: Vec<(&'static str, String)> = Vec::new();
         let ru = is_ru(&d);
 
         let mut cur_sub_state = HashMap::new();
@@ -2376,13 +2454,11 @@ async fn observe_and_notify_events(
             obs.smart_detect_domain_count = cur_smart_count;
             obs.last_clash_poll_unix = now;
             obs.initialized = true;
-            (None, Vec::new())
+            (notification_settings, notifications, None, Vec::new())
         } else {
             let (event_notices, emitted_restart) =
                 collect_observed_event_notifications(obs, &live, now, ru);
-            for (kind, txt) in event_notices {
-                notify_if_enabled(&d, kind, &txt);
-            }
+            notifications.extend(event_notices);
 
             if !emitted_restart
                 && live.core_running
@@ -2401,7 +2477,7 @@ async fn observe_and_notify_events(
                         live.core_pid.unwrap_or(0)
                     )
                 };
-                notify_if_enabled(&d, "restart", &txt);
+                notifications.push(("restart", txt));
             }
             if obs.last_core_running && !live.core_running {
                 let txt = if ru {
@@ -2409,7 +2485,7 @@ async fn observe_and_notify_events(
                 } else {
                     "<b>Warning:</b> <code>tachyon-core</code> process stopped"
                 };
-                notify_if_enabled(&d, "crash", txt);
+                notifications.push(("crash", txt.to_string()));
             }
             obs.last_core_pid = live.core_pid;
             obs.last_core_running = live.core_running;
@@ -2432,7 +2508,7 @@ async fn observe_and_notify_events(
                             escape_html(&hit.reason)
                         )
                     };
-                    notify_if_enabled(&d, "honeypot", &txt);
+                    notifications.push(("honeypot", txt));
                 }
             }
 
@@ -2449,9 +2525,9 @@ async fn observe_and_notify_events(
                     "<b>WAN:</b> uplink unreachable"
                 };
                 if d.telegram.notify_wan {
-                    notify_if_enabled(&d, "wan", txt);
+                    notifications.push(("wan", txt.to_string()));
                 } else if d.settings.wan_failover_enabled {
-                    notify_if_enabled(&d, "failover", txt);
+                    notifications.push(("failover", txt.to_string()));
                 }
                 obs.last_wan_healthy = live.wan_healthy;
             }
@@ -2462,15 +2538,13 @@ async fn observe_and_notify_events(
                 } else {
                     "<b>DNS:</b> local resolver <code>127.0.0.42:53</code> unavailable — DNS leak risk"
                 };
-                notify_if_enabled(&d, "dns_leak", txt);
+                notifications.push(("dns_leak", txt.to_string()));
             }
             obs.last_dns_healthy = live.dns_healthy;
 
             let (store_switched_sections, store_notices) =
                 collect_section_store_switch_notifications(obs, &d, ru);
-            for (kind, txt) in store_notices {
-                notify_if_enabled(&d, kind, &txt);
-            }
+            notifications.extend(store_notices);
 
             for (sid, (ts, err)) in &cur_sub_state {
                 if let Some((prev_ts, prev_err)) = obs.sub_state.get(sid) {
@@ -2488,7 +2562,7 @@ async fn observe_and_notify_events(
                                 escape_html(err)
                             )
                         };
-                        notify_if_enabled(&d, "subscription", &txt);
+                        notifications.push(("subscription", txt));
                     } else if ts > prev_ts && err.is_empty() {
                         let nodes_cnt = d
                             .outbound_sources
@@ -2507,7 +2581,7 @@ async fn observe_and_notify_events(
                                 escape_html(sid)
                             )
                         };
-                        notify_if_enabled(&d, "subscription", &txt);
+                        notifications.push(("subscription", txt));
                     }
                 }
             }
@@ -2526,7 +2600,7 @@ async fn observe_and_notify_events(
                             escape_html(pid)
                         )
                     };
-                    notify_if_enabled(&d, "parental", &txt);
+                    notifications.push(("parental", txt));
                 }
             }
             obs.parental_blocked = cur_parental;
@@ -2542,7 +2616,7 @@ async fn observe_and_notify_events(
                         "<b>Smart Detect:</b> added {added} domain(s) (total {cur_smart_count})"
                     )
                 };
-                notify_if_enabled(&d, "smart_detect", &txt);
+                notifications.push(("smart_detect", txt));
             }
             obs.smart_detect_domain_count = cur_smart_count;
 
@@ -2571,27 +2645,39 @@ async fn observe_and_notify_events(
             };
 
             (
+                notification_settings,
+                notifications,
                 should_poll_clash.then_some((ru, store_switched_sections)),
                 cert_paths,
             )
         }
     };
 
-    // Network and filesystem probes run after releasing both store read guards.
+    // Notification queue writes and network/filesystem probes run after releasing both read guards.
+    for (kind, text) in notifications {
+        notify_if_enabled_with_settings(&notification_settings, kind, &text);
+    }
+
     if let Some((ru, store_switched_sections)) = clash_poll
         && let Ok(px) = core.clash_request("GET", "/proxies", None).await
         && let Some(px_map) = px.get("proxies").and_then(Value::as_object)
     {
-        let d = state.data.read().await;
-        for (kind, txt) in collect_clash_node_switch_notifications_at(
-            obs,
-            &d,
-            px_map,
-            &store_switched_sections,
-            ru,
-            now,
-        ) {
-            notify_if_enabled(&d, kind, &txt);
+        let (settings, notices) = {
+            let d = state.data.read().await;
+            (
+                NotificationSettings::from(&d.telegram),
+                collect_clash_node_switch_notifications_at(
+                    obs,
+                    &d,
+                    px_map,
+                    &store_switched_sections,
+                    ru,
+                    now,
+                ),
+            )
+        };
+        for (kind, text) in notices {
+            notify_if_enabled_with_settings(&settings, kind, &text);
         }
     }
 
@@ -2599,8 +2685,11 @@ async fn observe_and_notify_events(
         if check_cert_expiring_soon(&cert_path).await
             && obs.warned_cert_paths.insert(cert_path.clone())
         {
-            let d = state.data.read().await;
-            let txt = if is_ru(&d) {
+            let (ru, settings) = {
+                let d = state.data.read().await;
+                (is_ru(&d), NotificationSettings::from(&d.telegram))
+            };
+            let txt = if ru {
                 format!(
                     "<b>Сертификаты:</b> срок TLS-сертификата <code>{}</code> истекает менее чем через 14 дней",
                     escape_html(&cert_path)
@@ -2611,7 +2700,7 @@ async fn observe_and_notify_events(
                     escape_html(&cert_path)
                 )
             };
-            notify_if_enabled(&d, "cert", &txt);
+            notify_if_enabled_with_settings(&settings, "cert", &txt);
         }
     }
 }
