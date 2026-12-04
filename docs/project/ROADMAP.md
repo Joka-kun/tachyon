@@ -1,5 +1,20 @@
 # ROADMAP --- Tachyon / Tachyon Core
 
+## Архитектурный аудит с нуля — 2026-12-04, следующий checkpoint
+
+**Проверено непосредственно через GitHub:** upstream `main` и чистое зеркало форка `2.0` — `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. Qualification `3820165767c77011d4fcd39957b8ed8322f09f80` — 90 ahead / 0 behind, 12 изменённых путей относительно upstream. `product` — 79 ahead / 143 behind. Legacy `main` — `dc2f08a1e26bd716f75df4baad090f338a276c05`, общего предка с 2.0 нет. Деревья legacy/upstream: 1056/633 blob-путей; 679 только legacy, 256 только upstream, 190 общих различаются, 187 одинаковых. Это не delta рабочего Rust-кандидата.
+
+**Три варианта:** (A) оставить legacy Ucode — не рекомендуется из-за отдельной истории и дублирования сопровождения; (B) текущий upstream Rust 2.0 + минимальные продуктовые diff — предпочтительная гипотеза; (C) отдельное локальное расширение поверх существующего публичного API/конфигурации — оценивать только для функций, не требующих модификации продукта. Core остаётся официальным и неизменным во всех вариантах. Не добавлять сервис/БД/фреймворк без доказанной необходимости.
+
+**Первичные исходники:** Cargo.toml версии 2.0.0, девять прямых зависимостей, full/light feature flags, src/main.rs (875 строк), src/store.rs (16531 строк на qualification), legacy tachyon/Makefile (Ucode и дублированные package hooks). Большой store — кандидат на анализ ответственности, не повод для механического дробления. Проверять реальные вызовы, владельцев состояния и контракты. Сначала использовать штатные Rust/Tokio/serde, upstream installer/packager, OpenWrt procd/UCI/nftables и официальные Core/lists; готовые внешние библиотеки оценивать по pure-Rust, MIPS32/musl, footprint, лицензии и необходимости.
+
+**Очередь по фактическим PR:** #39 ready, #44 draft (run 47348826446: frontend/shellcheck PASS, Rust job in_progress; ARM64 job отсутствует в текущем списке), #45 draft (run 47348663102: Rust/frontend/shellcheck PASS, ARM64 package in_progress), #41 старая база и перекрывающий exit-country scope — не интегрировать параллельно с #45; #43 reference-only. #44 и #45 затрагивают ubus_bridge.rs и должны быть совместно проверены после последовательной интеграции #39; #45 имеет отдельное изменение CI и документ, не считать его автоматически эквивалентным #41.
+
+**Новые критерии:** 1) exact upstream ancestry, минимальный diff без ручных locale timestamp изменений; 2) Cargo locked tests, fmt, Clippy, Full/Light feature matrix, dependency audit, native CI и cross-target; 3) clean install/upgrade/rollback на изолированном OpenWrt fixture с миграцией реальной обезличенной конфигурации, сравнение DNS/routing/API и сохранение service state; 4) package/ELF evidence на нужной архитектуре, совместимый официальный Core exact bytes; 5) RSS/PSS, размер пакетов, latency и lock duration до/после — только по измерениям.
+
+**Следующий шаг:** получить финальные результаты #44/#45, проверить пересечение diff и точные source SHA, оценить native Full/Light покрытие, затем согласовать #39. Далее единый JSON/UCI compatibility owner (Beads hl4252bdf-eh3) после разрешения конфликтующей очереди. Проверить #43 по универсальным board API, исключить локальные reference assets из пакета. Не создавать новые дубли PR; не выполнять merge/promotion/release/deployment без разрешения. Исходный код и роутер в этом checkpoint не менялись, benchmarks не запускались.
+
+
 **Обновлено:** 2026-12-04 — живой checkpoint PR #39/#44/#41/#43 и очередь Smart Detect
 **Правило:** обновлять этот файл при каждом запросе по проекту;
 сохранять историю, exact SHA, CI, блокеры и следующий шаг.
