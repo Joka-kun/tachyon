@@ -1896,3 +1896,7 @@ Current #99 head remains `3c3077310a57fc2d571273f340f3863244c788b1`, run `474105
 - The current Full/Light CI test pass therefore does not prove display-output parity for these two paths. This is a coverage gap, not evidence of a behavior regression.
 - Before promotion, add callback-level tests through `handle_incoming_callback` using the existing `TempTestEnv` fixture. Cover name/label trimming and fallback-to-ID, enabled/total counts, source node count (cached nodes vs proxy links), saturating quota arithmetic and quota omission, server client counts, page boundaries and unchanged callback payloads. Keep the tests focused; do not expose private DTO types solely for testing.
 - Do not add these tests while the current #99 exact-head CI is running. After it completes, add the tests in one small commit and rerun the exact-head qualification; then reconcile the branch against current parents.
+
+## 2026-12-04 — ARM package gate progress
+
+Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomic check, musl cross-target check and frontend artifact download have all passed. Real ARMv6/ARMv7 release package build is running. Do not mark the exact head fully qualified until this final package step and the overall Rust job complete successfully.
