@@ -2861,3 +2861,12 @@ Canonical parent: PR #99, exact head `4a9458ae960d1735992cd2c3fc52afe0c831986b`.
 - PR #107 moves the target-dependent AtomicU64 wrapper into `sync_primitives.rs`; native 64-bit atomics remain on supported targets and a mutex fallback remains for targets without atomic64. Store re-export preserves existing call sites. Its exact run `47423749678`: Frontend and ShellCheck PASS, Rust running. PR currently has a dirty merge state because the parent advanced and both branches changed `store.rs`; do not merge until rebased and requalified.
 - Cleanup PRs #122/#124 were closed: `copyToClipboard.ts` has two live imports. Do not remove until migrated. PRs #80/#82 remain separate, CI-qualified cleanup candidates; #83 remains gated on diagnostics PR #103.
 - No runtime benchmark or release action has been performed.
+
+
+## 2026-12-04 21:01 UTC — HashSet-backed ordered collectors
+
+- Replaced repeated `Vec::contains` / `iter().any` duplicate scans with HashSet membership in `collect_section_lists`, `collect_section_domains`, `candidate_section_group_tags` and `resolve_section_outbounds`.
+- The Vec remains the canonical output order; HashSet is used only for membership, so first-seen ordering, case sensitivity and trimmed-value behavior remain intact.
+- Added regression assertions for balancer candidates (configured refs first, discovered proxy groups sorted), and list/domain outputs preserving case distinctions.
+- The extra per-unique-item clone required by the two-container Vec+HashSet pattern is a trade-off; no numeric performance claim is made without a benchmark. The largest expected benefit is avoiding quadratic duplicate scans on large domain/outbound lists.
+- Exact-head run `47424264602`: ShellCheck/Packager passed; Frontend/Locale running; Rust pending. Prior run `47423746260` failed at rustfmt; current head includes formatting corrections.
