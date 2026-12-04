@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 18:35 UTC
+Last updated: 2026-12-04 19:20 UTC
 
 > Snapshot of the GitHub project at the time of this update. Generated PO/POT timestamp commits can move branch heads without changing source behavior; use the exact current PR head before any action.
 
@@ -33,17 +33,17 @@ Last updated: 2026-12-04 18:35 UTC
 | #87 | WDTT/CSQTT parser | `78aad7cced35eed4a287b866cde4dc190d229ad4` | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | Draft. Current #48 is an ancestor (32/0); latest commit is PO/POT-only. Code-bearing run `47386666727` passed 4/4 before timestamp-only commits; exact current-head CI still required. |
 | #88 | Rollback receipts | `a5d8cda3aa373a8b1377f3f687f0c84d67998b74` | `ac373f98776ecded4a16c8befa4e73af9176455c` | Draft; exact current-head CI and full failure-path qualification required. |
 | #89 | Geo allocation | `642e206b746e32834ab3239e346b2038c5b45d7a` | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | Draft. Current #48 is an ancestor (17/0); latest commit is PO/POT-only. Code-bearing run `47386686685` passed 4/4 before timestamp-only commits; exact current-head CI still required. |
-| #90 | Lazy/narrow CLI snapshots | `5f053de447b6190d7de0873aa7346baa51234f2a` | `08bd4145664e8329786c709434af3ec4a9731b42` | 4/4 SUCCESS including ARM64 package. Retargeted to current #82; 60/0 ahead/behind. Full UBUS source/test tail restored. |
-| #91 | AdGuard/Smart Detect snapshots | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `08bd4145664e8329786c709434af3ec4a9731b42` | 4/4 SUCCESS including ARM64 package. Retargeted to current #82; 27/0 ahead/behind. |
+| #90 | Lazy/narrow CLI snapshots | `b0d79e07132e3f937ca3cffb9f388db954648e53` | `7badeca9f72532febdb6f10fec7b0721d190be5b` | Run `47400565214` passed 4/4 including ARM64 package. |
+| #91 | AdGuard/Smart Detect snapshots | `a94878361b84fc7bdbdaf034598db48d64acafb6` | `b0d79e07132e3f937ca3cffb9f388db954648e53` | Run `47400725982` passed 4/4 including ARM64 package. |
 | #92 | Incremental HTTP header scan | `27c67d53dfac9fe21003acc64e3298cebb12a1b9` | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | Draft. Current #48 is an ancestor (10/0); latest commit is PO/POT-only. Code-bearing run `47386836135` passed 4/4 before timestamp-only commits; exact current-head CI still required. |
-| #93 | UBUS CLI extraction | `39250a24a3bead909c7d07fa14b829a194213504` | `4bd6a88800eab6c7be5c60465a629decd08e1d06` | 4/4 SUCCESS including ARM64 package. Still 13 commits behind current #84; rebase/combined-head CI required. |
+| #93 | UBUS CLI extraction | `39250a24a3bead909c7d07fa14b829a194213504` | `4bd6a88800eab6c7be5c60465a629decd08e1d06` | Run `47395048572` passed 4/4; 52 ahead / 13 behind current #84. Rebase and combined-head CI required. |
 | #94 | Duplicate geo extraction | `57e0c0a52968476b40d9986d0d59144378c87a49` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft duplicate of geo extraction already present in #39/#89; do not merge separately. |
 | #95 | URI dispatcher | `4ced63b0b4260cf7ad05aad452e4a9076df88c9f` | `78aad7cced35eed4a287b866cde4dc190d229ad4` | Draft. Current #87 to #95 is diverged 15/4. Code-bearing run `47386479775` passed 4/4 before later commits; exact current-head CI still required. |
-| #96 | Telegram/AI Doctor snapshots | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `08bd4145664e8329786c709434af3ec4a9731b42` | 4/4 SUCCESS including ARM64 package. Aligned with current #82; 39/0 ahead/behind. |
+| #96 | Telegram/AI Doctor snapshots | `152bf7fe77f32b03e183742ec966da9914937da5` | `b0d79e07132e3f937ca3cffb9f388db954648e53` | Run `47400831544` passed 4/4; overlaps #99 in `src/tg_bot.rs`. Combined-head CI required. |
 | #97 | Doctor/Leak/FakeIP snapshots | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `32f02512a21747563db645be098367ffec24384e` | 4/4 SUCCESS on exact head; still 24/43 diverged from current #90. Parent rebase and combined-head CI required. |
 | #98 | UBUS leak-check snapshot | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | 4/4 SUCCESS on exact head; still 20/42 diverged from current #90. Parent rebase and combined-head CI required. |
-| #99 | Pure-Rust telemetry snapshot | `f2b44fc193e2a4d602561eb32d81fe6cf20f06de` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Run `47399220566`: ShellCheck PASS; Frontend running; Rust pending. Still 32/33 diverged from current #91. |
-| #100 | API bootstrap snapshot | `ab107d3fbc969070fc43e66385296146f1a6720d` | `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | 4/4 SUCCESS; artifact provenance/checksums verified. Still 3/43 diverged from current #90; do not promote before reconciliation. |
+| #99 | Pure-Rust telemetry snapshot | `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Run `47407046163` in progress: ShellCheck PASS, Frontend/Locale running, Rust pending. Previous head failed compile; Telegram callers now use snapshot APIs. 36 ahead / 103 behind current #91. |
+| #100 | API bootstrap snapshot | `ab107d3fbc969070fc43e66385296146f1a6720d` | `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | Run `47392969543` passed 4/4; still 3 ahead / 52 behind current #90. Rebase and combined-head CI required. |
 | #101 | Duplicate inert settings constructor | `d71a5275a5cc429fab60e9fbd324732a2df6abeb` | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Closed; superseded by the shared inert projection base in #90/#91/#96/#99. Do not reopen. |
 
 All PRs remain unmerged. A successful parent/sibling run is not evidence for a newer or combined HEAD.
@@ -52,12 +52,14 @@ All PRs remain unmerged. A successful parent/sibling run is not evidence for a n
 
 - Parser: #48 → #87 → #95; #89 and #92 are siblings of #87. #87/#89/#92 include current #48 in their ancestry; #95 is stale relative to current #87.
 - Cleanup: #80 → #82 → #84. #84 is stale relative to current #82.
-- Performance: #82 → #90/#91/#96. All three now include current #82 (60/0, 27/0 and 39/0 ahead/behind); qualify their combined head before promotion.
-- CLI: #84 → #93 (52/13 diverged from current #84), with overlap in `src/ubus_bridge.rs` against #90.
-- Children of performance branches: #90 → #97/#98/#100 (24/43, 20/42, 3/43 ahead/behind); #91 → #99 (30/33). Reconcile only after each parent qualifies.
+- Performance: #82 → #84 → #90, with #91 and #96 as sibling children of #90. #90/#91/#96 each pass 4/4 on their exact heads, but the combined head is not yet qualified.
+- CLI: #93 remains 52/13 diverged from current #84 and overlaps #90 in `src/ubus_bridge.rs`; rebase and combined-head CI are mandatory.
+- Children of performance branches: #97/#98/#100 remain stale against current #90 (24/52, 20/51 and 3/52 ahead/behind). #99 remains stale against current #91 (36/103) and overlaps #96 in `src/tg_bot.rs`; reconcile parent-first and rerun combined CI.
 - Freeze new promotion branches. Rebase in dependency order, then run combined exact-head CI.
 
-## Router snapshot — read-only
+## Router snapshot — last recorded read-only observation
+
+> This device snapshot is historical and was not refreshed in this documentation update; preserve the previously recorded `SERVICE_RUNNING_HOLD` until a separately authorized read-only audit.
 
 - ARM64/aarch64; reported Tachyon `2.0.0-rc.5`; Core running.
 - RAM total 494,912 KiB; available 254,528 KiB. Core RSS 38,043,648 bytes.
@@ -79,6 +81,8 @@ All PRs remain unmerged. A successful parent/sibling run is not evidence for a n
 - `platform_keenetic.rs` is referenced by `sys_info.rs`. #80 removes the proven obsolete `.lmo`; #82 removes the proven orphan divider SVG and stale SFTP `.env.example`. No additional deletion is justified.
 
 ## Local workspace hold
+
+> This is the last recorded local workspace state; it was not inspected or modified during this update.
 
 - Home Lab VPN working copy: branch `main`, HEAD `0f4e53e3d55ff95dcfc3c67b5c7f485ef00c244a`; tracked edits in `openwrt/ROADMAP.md` and `openwrt/STATUS.md`, 27 untracked entries, index `HOLD_INVALID_INDEX_RECEIPT`.
 - Preserve all of it. No `git clean`, bulk deletion, index repair or source write until ownership and manifest are reconciled.
@@ -377,3 +381,13 @@ Branch comparisons: #84→#90 = 61/0; #90→#91 = 28/0; #90→#96 = 40/0; #91→
 
 No PR merged, no package promoted, no release/install, and no router/Tachyon Core/service changes or deployment.
 
+
+
+## 2026-12-04 19:20 UTC — exact-head refresh and telemetry API correction
+
+- Integration baseline `3820165767c77011d4fcd39957b8ed8322f09f80` remains 90 ahead / 0 behind upstream `2.0`.
+- #90 `b0d79e0` / `47400565214`, #91 `a948783` / `47400725982`, #93 `39250a2` / `47395048572`, #96 `152bf7f` / `47400831544` and #100 `ab107d3` / `47392969543`: 4/4 exact-head CI SUCCESS. #97 `156517f` and #98 `8e71835` also have 4/4 success on stale-parent heads.
+- #99 previous head `619fed3` / run `47402215434` failed Rust compilation because `src/tg_bot.rs` retained five calls to removed store-shaped telemetry label helpers. Commit `6c86535` migrated the two notification paths to the snapshot factory and snapshot-based map/resolver APIs.
+- #99 current run `47407046163` on `6c86535` is in progress. ShellCheck/Packager succeeded; Frontend/Locale is still running; Rust/package jobs have not yet reported. Do not mark the branch qualified.
+- Current branch comparisons (ahead/behind): #84→#93 52/13; #90→#97 24/52, #90→#98 20/51, #90→#100 3/52; #91→#99 36/103. #93/#90 overlap in `src/ubus_bridge.rs`; #96/#99 overlap in `src/tg_bot.rs`.
+- All PRs remain unmerged. No release, package promotion, install, router/Core/service change, deployment or new source deletion occurred. No quantitative runtime gain is claimed.
