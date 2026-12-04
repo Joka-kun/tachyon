@@ -1,5 +1,12 @@
 # Tachyon — текущее состояние проекта
 
+## 2026-12-04 — current validation and scope
+
+- #60 Clippy failure 47358607633 fixed in concurrent source 626d3b1; subsequent run cancelled. Current head c29a27167e8f893325ae576043d93b2fe2bcf8bd, run 47359210948 active.
+- #61 47358048035: Full/Light checks and unit test step SUCCESS; ARMv6/v7 in progress, no final qualification. #54 closed unmerged, #56 remains candidate. #62 source-reviewed, not deployed.
+- Source changes already made by concurrent sessions were preserved; no new code commit in this pass. Shared transaction code not yet consolidated, no release candidate, router/Core unchanged.
+
+
 ## Checkpoint: Clippy #60 и нативные policy seams — 2026-12-04
 
 - #60 run 47358607633 job 145129724337: actual log cargo fmt PASS, Clippy FAIL only needless_borrows_for_generic_args at transaction.rs:1145 in test_expected_store_detects_unversioned_mutation; tests not reached. Exact one-line fix 626d3b1de95bc31877b4a0aaee743a039a362117, blob df281f6c3762ad232aaef8156be34dba7ef066cc, GitHub commit diff +1/-1 only transaction.rs, no lint suppression or production change. New run 47358944767 in_progress. Beads hl4252bdf-0fvm updated. #61 sibling run 47358048035 frontend/packager PASS, Rust in progress; reuse single ExpectedStore from #60, preserve additional #61 tests, do not integrate duplicate primitive.
