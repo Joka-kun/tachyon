@@ -21,6 +21,7 @@ SYSUPGRADE_KEEP_FILE = (
     "/usr/bin/tachyon-core\n"
     "/etc/tachyon-local-ui/\n"
     "/etc/tachyon-local-release/\n"
+    "/etc/apk/commit_hooks.d/95-tachyon-local-ui\n"
     "/opt/torrserver/\n"
     "/opt/torrserver-silo/\n"
 )
