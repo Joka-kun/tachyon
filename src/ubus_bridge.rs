@@ -20008,6 +20008,14 @@ mod tests {
         );
         assert_eq!(snapshot.settings.static_hosts, d.settings.static_hosts);
         assert_eq!(snapshot.sections[1].dns_hosts, d.sections[1].dns_hosts);
+        assert!(snapshot.settings.admin_user.is_empty());
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.admin_pass_salt.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
         assert!(snapshot.settings.github_token.is_empty());
         assert!(snapshot.outbound_sources[2].subscription_urls.is_empty());
         assert!(snapshot.outbound_sources[2].password.is_empty());
