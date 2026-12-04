@@ -3215,3 +3215,15 @@ The exact compare file summaries show that #119 and #99 overlap in three central
 - #99-only changes in this compare are `src/tg_bot.rs` and `src/tg_bot/tests.rs`, including `BotNotificationPolicy` and observer changes. #119-only architecture additions include `src/geo.rs` and `src/sync_primitives.rs`, plus platform/main/CI wiring.
 
 The file list is a conflict map, not a substitute for a three-way merge. A successful textual rebase is insufficient: run Full/Light tests, feature-gate checks, service-probe, musl/MIPS32 and target package qualification on the final combined SHA.
+
+### Copy-count and lock-scope clarification — PR #138
+
+A direct source comparison of #99 and #138 refines the performance claim:
+
+- Neither branch contains a full `LiveTelemetry::clone()` in `src/tg_bot/menus.rs`; the parent already narrowed live-state use to `lan_devices`.
+- On #99, `DeviceCollectionSnapshot::from_store_and_live` copies `live.lan_devices` via `to_vec()` while the caller still holds the live read guard (and, in the list/detail paths, also holds the store read guard).
+- On #138, the store-only projection is built and its guard is released first; callers then copy only `live.lan_devices` and pass the owned vector into `collect_devices`. The number of vector copies is not shown to decrease; the meaningful structural change is that the data/live locks are no longer held together and device merging/sorting runs after the live guard is released.
+- #138 still has 23 full-store clone sites in `menus.rs`, the same count as #99; these are the checked mutation/transaction candidates, not read-only collection paths.
+- The shared snapshot also constructs detail-only indexes on list/WOL paths. This may offset some allocation savings. No CPU, allocation, RSS, lock-wait or latency improvement is established without matched target measurements.
+
+Therefore describe PR #138 as a lock-scope/read-model consolidation, not as a reduction in full LiveTelemetry clones or LAN-vector copy count. Retain the implementation only if its behavioral tests pass and target measurements do not show a regression.
