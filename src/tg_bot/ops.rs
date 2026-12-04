@@ -217,7 +217,10 @@ pub(crate) fn apply_desync_strategy_to_section(sec: &mut RoutingSection, args_st
 
 type BoxOpsFuture<'a> = Pin<Box<dyn Future<Output = BotReply> + Send + 'a>>;
 
-fn sync_tg_store_json_and_cache(store: &RouterStoreData) {
+fn sync_tg_store_json_and_cache<G>(store: &G)
+where
+    G: std::ops::Deref<Target = RouterStoreData>,
+{
     if std::env::var_os("TACHYON_DATA_DIR").is_some() || cfg!(not(test)) {
         crate::ubus_bridge::sync_from_store_to_json_and_cache(store);
     }
@@ -260,9 +263,7 @@ where
 {
     let mut candidate = Box::new(state.data.read().await.clone());
     mutator(&mut candidate.telegram)?;
-    let tg_copy = candidate.telegram.clone();
     commit_tx_boxed_store(state, candidate).await?;
-    ubus_bridge::sync_telegram_section_to_json(&tg_copy);
     notify_bot_wakeup();
     Ok(Box::new(state.data.read().await.clone()))
 }
@@ -458,8 +459,8 @@ async fn run_quick_fix_reply(
 
     let res = Box::pin(diagnostics::apply_quick_fix(state, core, fix_id)).await;
     if res.is_ok() {
-        let d = state.data.read().await.clone();
-        ubus_bridge::sync_telegram_section_to_json(&d.telegram);
+        let committed = state.data.read().await;
+        ubus_bridge::sync_from_store_to_json_and_cache(&committed);
         notify_bot_wakeup();
     }
     let text = match res {
@@ -2269,11 +2270,13 @@ async fn restore_snapshot_reply(
     };
     match Box::pin(snapshots::snapshot_restore(state, file_arg.trim())).await {
         Ok((prof, restored_secs)) => {
-            if !restored_secs.is_empty() {
-                ubus_bridge::set_json_sections_snapshot(restored_secs);
+            {
+                let committed = state.data.read().await;
+                ubus_bridge::sync_from_store_to_json_and_cache_with_existing(
+                    &committed,
+                    restored_secs,
+                );
             }
-            let tg = state.data.read().await.telegram.clone();
-            ubus_bridge::sync_telegram_section_to_json(&tg);
             notify_bot_wakeup();
             reload_core_boxed(core).await;
             BotReply::with_kb(
@@ -2468,11 +2471,13 @@ async fn import_snapshot_payload_reply(
             response,
             new_sections,
         } => {
-            if !new_sections.is_empty() {
-                ubus_bridge::set_json_sections_snapshot(new_sections);
+            {
+                let committed = state.data.read().await;
+                ubus_bridge::sync_from_store_to_json_and_cache_with_existing(
+                    &committed,
+                    new_sections,
+                );
             }
-            let tg = state.data.read().await.telegram.clone();
-            ubus_bridge::sync_telegram_section_to_json(&tg);
             notify_bot_wakeup();
             reload_core_boxed(core).await;
             let scope = response
