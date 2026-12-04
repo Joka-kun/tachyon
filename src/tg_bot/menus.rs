@@ -16,7 +16,8 @@ use crate::config_gen::{
 use crate::core_mgr::CoreManager;
 use crate::crypto_gen::auto_configure_server;
 use crate::store::{
-    AppState, InboundServer, LiveTelemetry, OutboundSource, ParentalProfile, ParsedProxyNode,
+    AppState, InboundClient, InboundServer, LiveTelemetry, OutboundSource, ParentalProfile,
+    ParsedProxyNode,
     RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
 };
 use crate::sys_info::{
@@ -60,6 +61,65 @@ impl InboundServerListEntry {
             &self.id
         } else {
             &self.label
+        }
+    }
+}
+
+struct InboundClientListEntry {
+    index: usize,
+    display_name: String,
+    enabled: bool,
+    up: u64,
+    down: u64,
+}
+
+impl InboundClientListEntry {
+    fn from_indexed(index: usize, client: &InboundClient) -> Self {
+        let name = client.name.trim();
+        let display_name = if !name.is_empty() {
+            name
+        } else if !client.id.trim().is_empty() {
+            client.id.trim()
+        } else {
+            "client"
+        };
+
+        Self {
+            index,
+            display_name: display_name.to_owned(),
+            enabled: client.enabled,
+            up: client.up,
+            down: client.down,
+        }
+    }
+}
+
+struct InboundServerClientsPage {
+    server_id: String,
+    server_label: String,
+    total_clients: usize,
+    safe_page: usize,
+    total_pages: usize,
+    entries: Vec<InboundClientListEntry>,
+}
+
+impl InboundServerClientsPage {
+    fn from_server(server: &InboundServer, page: usize) -> Self {
+        let (safe_page, total_pages, start, end) =
+            paginate(server.clients.len(), page, PER_PAGE);
+        let entries = server.clients[start..end]
+            .iter()
+            .enumerate()
+            .map(|(offset, client)| InboundClientListEntry::from_indexed(start + offset, client))
+            .collect();
+
+        Self {
+            server_id: server.id.clone(),
+            server_label: server.label.clone(),
+            total_clients: server.clients.len(),
+            safe_page,
+            total_pages,
+            entries,
         }
     }
 }
@@ -4468,13 +4528,22 @@ async fn render_server_clients(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.servers
+            .iter()
+            .find(|server| server.id == srv_id)
+            .map(|server| {
+                (
+                    is_ru(&data),
+                    InboundServerClientsPage::from_server(server, page),
+                )
+            })
+    };
+    let Some((ru, snapshot)) = snapshot else {
         return render_servers_list(state, 0, None).await;
     };
 
-    let (safe_page, total_pages, start, end) = paginate(srv.clients.len(), page, PER_PAGE);
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -4483,12 +4552,12 @@ async fn render_server_clients(
     lines.push(format!(
         "<b>{}</b> — {} ({})",
         tr(ru, "Клиенты сервера", "Server Clients"),
-        escape_html(&srv.label),
-        srv.clients.len()
+        escape_html(&snapshot.server_label),
+        snapshot.total_clients
     ));
 
     let mut rows = Vec::new();
-    if srv.clients.is_empty() {
+    if snapshot.total_clients == 0 {
         lines.push(
             tr(
                 ru,
@@ -4498,45 +4567,35 @@ async fn render_server_clients(
             .to_string(),
         );
     } else {
-        for (offset, cli) in srv.clients[start..end].iter().enumerate() {
-            let idx = start + offset;
-            let cname = if cli.name.trim().is_empty() {
-                if cli.id.trim().is_empty() {
-                    "client"
-                } else {
-                    cli.id.trim()
-                }
-            } else {
-                cli.name.trim()
-            };
+        for client in &snapshot.entries {
             lines.push(format!(
                 "#{} {} <b>{}</b> | TX {} / RX {}",
-                idx + 1,
-                status_badge(cli.enabled),
-                escape_html(cname),
-                fmt_bytes(cli.up),
-                fmt_bytes(cli.down)
+                client.index + 1,
+                status_badge(client.enabled),
+                escape_html(&client.display_name),
+                fmt_bytes(client.up),
+                fmt_bytes(client.down)
             ));
             rows.push(vec![cb_btn(
                 &format!(
                     "{} {}",
-                    status_badge(cli.enabled),
-                    truncate_label(cname, 24)
+                    status_badge(client.enabled),
+                    truncate_label(&client.display_name, 24)
                 ),
-                &format!("srv_client_tog {} {idx}", srv.id),
+                &format!("srv_client_tog {} {}", snapshot.server_id, client.index),
             )]);
         }
     }
 
     add_pagination_row(
         &mut rows,
-        &format!("srv_clients {}", srv.id),
-        safe_page,
-        total_pages,
+        &format!("srv_clients {}", snapshot.server_id),
+        snapshot.safe_page,
+        snapshot.total_pages,
     );
     rows.push(vec![cb_btn(
         tr(ru, "<- Сервер", "<- Server"),
-        &format!("srv_view {}", srv.id),
+        &format!("srv_view {}", snapshot.server_id),
     )]);
 
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
@@ -5531,6 +5590,62 @@ mod list_projection_tests {
         });
         assert_eq!(no_quota.display_name(), "fallback-id");
         assert_eq!(no_quota.quota_label(), "-");
+    }
+}
+
+#[cfg(test)]
+mod server_client_page_projection_tests {
+    use super::*;
+
+    #[test]
+    fn server_client_page_projection_keeps_display_fields_and_original_indices() {
+        let clients = (0..8)
+            .map(|index| InboundClient {
+                id: if index == 7 {
+                    String::new()
+                } else {
+                    format!("client-{index}")
+                },
+                name: if index >= 6 {
+                    "  ".to_owned()
+                } else {
+                    format!(" Client {index} ")
+                },
+                enabled: index % 2 == 0,
+                up: index as u64 + 10,
+                down: index as u64 + 20,
+                uuid: "secret-uuid".to_owned(),
+                password: "secret-password".to_owned(),
+                wg_private_key: "secret-private-key".to_owned(),
+                ..Default::default()
+            })
+            .collect();
+        let server = InboundServer {
+            id: "server-1".to_owned(),
+            label: "Edge".to_owned(),
+            clients,
+            ..Default::default()
+        };
+
+        let page = InboundServerClientsPage::from_server(&server, usize::MAX);
+
+        assert_eq!(page.server_id, "server-1");
+        assert_eq!(page.server_label, "Edge");
+        assert_eq!(page.total_clients, 8);
+        assert_eq!(page.safe_page, 1);
+        assert_eq!(page.total_pages, 2);
+        assert_eq!(
+            page.entries.iter().map(|entry| entry.index).collect::<Vec<_>>(),
+            vec![6, 7]
+        );
+        assert_eq!(page.entries[0].display_name, "client-6");
+        assert_eq!(page.entries[1].display_name, "client");
+        assert!(page.entries[0].enabled);
+        assert_eq!(page.entries[0].up, 16);
+        assert_eq!(page.entries[0].down, 26);
+        assert!(!page.entries[1].enabled);
+        assert_eq!(page.entries[1].up, 17);
+        assert_eq!(page.entries[1].down, 27);
     }
 }
 
