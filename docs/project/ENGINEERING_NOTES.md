@@ -3036,3 +3036,10 @@ Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
 - Separate architecture child PR #137 run `47425980201` failed at formatting an extra blank line in `menus.rs`; commit `7914893e994a650a86d9fbc041d4fcf270469a5a` removes it. Exact-head run `47426566459`: ShellCheck/Packager PASS; Frontend/Locale running; Rust pending.
 - These are distinct branch-local formatting fixes. PR #137 remains based on older parent `30b46bf` and must be reconciled after #99 passes.
 
+### PR #120 superseded by current #99 — 2026-12-04 21:14 UTC
+
+- PR #120 was closed unmerged after verifying that current #99 already contains the page-scoped `snapshot_node_latencies` helper, section/source view call sites and regression coverage. The older branch was based on the superseded #117 device stack; no unique change was discarded.
+- Current #99 head `a86f69655346962db89dc138522ffbd9a99038c0`; run `47426558104`: ShellCheck/Packager PASS, Frontend/Locale running, Rust/package gates pending.
+- PR #137 head `7914893e994a650a86d9fbc041d4fcf270469a5a`; run `47426566459`: ShellCheck/Packager PASS, Frontend/Locale running, Rust/package gates pending. It is still based on old #99 head `30b46bf` and not mergeable against current #99.
+- Device projection r6 head `7b747afc5c1aefab39799a002f61fb7817da79e3` is a one-commit read-model consolidation candidate based on `5230957`; run `47426368614` was cancelled. No qualification is claimed.
+- No file deletion, merge, release, package promotion, install or deployment.
