@@ -4445,24 +4445,19 @@ async fn handle_srv_wg(srv_id: &str, state: &Arc<AppState>) -> BotReply {
 }
 
 async fn handle_srv_sub(state: &Arc<AppState>) -> BotReply {
-    let (ru, configured_host, fmt, servers) = {
+    let (ru, subscription_store, fmt) = {
         let data = state.data.read().await;
         (
             is_ru(&data),
-            data.settings.server_subscription_host.clone(),
+            router_subscription_store_snapshot(&data),
             if data.settings.server_subscription_format.trim().is_empty() {
                 "plain".to_owned()
             } else {
                 data.settings.server_subscription_format.trim().to_owned()
             },
-            data.servers
-                .iter()
-                .filter(|server| server.enabled)
-                .cloned()
-                .collect::<Vec<_>>(),
         )
     };
-    let enabled_cnt = servers.len();
+    let enabled_cnt = subscription_store.servers.len();
     if enabled_cnt == 0 {
         return render_servers_list(
             state,
@@ -4480,12 +4475,10 @@ async fn handle_srv_sub(state: &Arc<AppState>) -> BotReply {
     }
 
     let (_lan, wan_ip) = detect_router_ips();
+    let configured_host = subscription_store.settings.server_subscription_host.as_str();
     let host_ov = (!configured_host.trim().is_empty())
         .then_some(configured_host.trim())
         .or((!wan_ip.trim().is_empty()).then_some(wan_ip.as_str()));
-    let mut subscription_store = RouterStoreData::empty_base();
-    subscription_store.settings.server_subscription_host = configured_host;
-    subscription_store.servers = servers;
     let payload = build_router_subscription_payload(&subscription_store, host_ov, &fmt);
     let kb = inline_kb(vec![vec![cb_btn(
         tr(ru, "<- Серверы", "<- Servers"),
