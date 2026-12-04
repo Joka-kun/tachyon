@@ -1,5 +1,11 @@
 # Tachyon — текущее состояние проекта
 
+## 2026-12-04 — REST migration scope
+
+- Existing #66 head advanced to 4d2989fa367422fafcf7cab304672d1f2500ce38 after reconciling concurrent 2f721d32. Four more checked REST arms, total seven; only api.rs +32/-8, no new dependencies. Static read-back 16/16 structural checks; executable tests not yet verified. CI 47360166459 pending.
+- #60 47359602326 frontend/packager SUCCESS, Rust tests running. #61 47358048035 cross ARMv6/v7 running. #47 47357803615 cross-package step running. No new accepted artifact or combined qualification. Keep #57 diagnostic RED unmerged, full restore semantics unchanged, UCI owner blocked. No deployment/Core/router changes.
+
+
 ## Checkpoint: единая checked transaction staging — 2026-12-04
 
 - Подготовлена отдельная [staging/checked-transaction-consolidation-20261204](https://github.com/Joka-kun/tachyon/tree/staging/checked-transaction-consolidation-20261204) на точной базе #60 `c29a27167e8f893325ae576043d93b2fe2bcf8bd`. Не менять активные PR #60/#61 и не дублировать общий primitive. Перенос Smart Detect из #61 `4047cf12bf31a0d47c8743aa43d95ac1c29ffc0a`: commit `fc8235cc485bd240dc80b15cd13a10654eae41c3`, exact blob `8079c1134739b2da81c3f8a05c747a29b4cc0a29`. Consolidated regression commit `b575058c115810ad731c58472d35fdc99f7ee355`, transaction.rs blob `cbd45399e02aef31c31499c2a0b48e427b072135`. Read-back: one ExpectedStore, unconditional capture (Light subscription), one checked subscription call and two checked Smart Detect calls. Production transaction.rs byte-identical to base before test module, no second implementation. Four distinct tests incl single two-candidate stale fixture with checked A+B, new capture/reapply retry, nested unversioned change and no-publication/ABA. No runtime retry added. No new dependencies.
