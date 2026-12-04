@@ -305,6 +305,49 @@ async fn run_graceful_shutdown_with_budget(
     }
 }
 
+fn parse_dns_selftest_options(args: &[String], options_start: usize) -> (u64, String) {
+    let mut seconds = 10u64;
+    let mut domain = "example.com".to_string();
+    let mut i = options_start;
+    while i < args.len() {
+        if args[i] == "--seconds"
+            && let Some(value) = args.get(i + 1)
+        {
+            seconds = value.parse::<u64>().unwrap_or(10);
+            i += 2;
+            continue;
+        }
+        if args[i] == "--domain"
+            && let Some(value) = args.get(i + 1)
+        {
+            domain = value.clone();
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    (seconds, domain)
+}
+
+fn dns_selftest_options_start(args: &[String]) -> Option<usize> {
+    match args.first().map(String::as_str) {
+        Some("dns-selftest" | "dns_selftest") => Some(1),
+        Some("dns") if args.get(1).map(String::as_str) == Some("selftest") => Some(2),
+        _ => None,
+    }
+}
+
+async fn run_dns_selftest_cli(
+    state: &Arc<AppState>,
+    args: &[String],
+    options_start: usize,
+) -> anyhow::Result<()> {
+    let (seconds, domain) = parse_dns_selftest_options(args, options_start);
+    let result = diagnostics::run_dns_selftest(state, seconds, &domain).await;
+    println!("{}", serde_json::to_string_pretty(&result)?);
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     sys_info::init_daemon_start_time();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -509,47 +552,8 @@ fn main() -> anyhow::Result<()> {
                 println!("{}", serde_json::to_string_pretty(&bundle)?);
                 Ok(())
             }
-            "dns-selftest" | "dns_selftest" => {
-                let mut seconds = 10u64;
-                let mut domain = "example.com".to_string();
-                let mut i = 2usize;
-                while i < args.len() {
-                    if args[i] == "--seconds" && let Some(v) = args.get(i + 1) {
-                        seconds = v.parse::<u64>().unwrap_or(10);
-                        i += 2;
-                        continue;
-                    }
-                    if args[i] == "--domain" && let Some(v) = args.get(i + 1) {
-                        domain = v.clone();
-                        i += 2;
-                        continue;
-                    }
-                    i += 1;
-                }
-                let res = diagnostics::run_dns_selftest(&state, seconds, &domain).await;
-                println!("{}", serde_json::to_string_pretty(&res)?);
-                Ok(())
-            }
-            "dns" if args.get(2).map(String::as_str) == Some("selftest") => {
-                let mut seconds = 10u64;
-                let mut domain = "example.com".to_string();
-                let mut i = 3usize;
-                while i < args.len() {
-                    if args[i] == "--seconds" && let Some(v) = args.get(i + 1) {
-                        seconds = v.parse::<u64>().unwrap_or(10);
-                        i += 2;
-                        continue;
-                    }
-                    if args[i] == "--domain" && let Some(v) = args.get(i + 1) {
-                        domain = v.clone();
-                        i += 2;
-                        continue;
-                    }
-                    i += 1;
-                }
-                let res = diagnostics::run_dns_selftest(&state, seconds, &domain).await;
-                println!("{}", serde_json::to_string_pretty(&res)?);
-                Ok(())
+            _ if let Some(options_start) = dns_selftest_options_start(&args) => {
+                run_dns_selftest_cli(&state, &args, options_start).await
             }
             "diag" => {
                 let redacted = !args.iter().any(|a| a == "--raw");
@@ -756,12 +760,63 @@ mod tests {
     use std::time::Instant;
 
     #[test]
+    fn test_dns_selftest_aliases_parse_the_same_options() {
+        let direct = vec![
+            "dns-selftest".to_string(),
+            "--seconds".to_string(),
+            "23".to_string(),
+            "--domain".to_string(),
+            "example.net".to_string(),
+        ];
+        let nested = vec![
+            "dns".to_string(),
+            "selftest".to_string(),
+            "--seconds".to_string(),
+            "23".to_string(),
+            "--domain".to_string(),
+            "example.net".to_string(),
+        ];
+
+        assert_eq!(dns_selftest_options_start(&direct), Some(1));
+        assert_eq!(dns_selftest_options_start(&nested), Some(2));
+        assert_eq!(
+            dns_selftest_options_start(&["dns".to_string(), "speed-test".to_string()]),
+            None
+        );
+        assert_eq!(
+            parse_dns_selftest_options(&direct, 1),
+            parse_dns_selftest_options(&nested, 2)
+        );
+        assert_eq!(
+            parse_dns_selftest_options(&direct, 1),
+            (23, "example.net".to_string())
+        );
+    }
+
+    #[test]
+    fn test_dns_selftest_options_keep_defaults_for_invalid_values() {
+        let args = vec![
+            "dns-selftest".to_string(),
+            "--seconds".to_string(),
+            "invalid".to_string(),
+            "--domain".to_string(),
+            "example.org".to_string(),
+        ];
+        assert_eq!(
+            parse_dns_selftest_options(&args, 1),
+            (10, "example.org".to_string())
+        );
+    }
+
+    #[test]
     fn test_local_cli_subcommand_allowlist_includes_shutdown_commands() {
         assert!(is_local_cli_subcommand("stop-shutdown"));
         assert!(is_local_cli_subcommand("stop-and-restore-native"));
         assert!(is_local_cli_subcommand("stop_and_restore_native"));
         assert!(is_local_cli_subcommand("daemon"));
         assert!(is_local_cli_subcommand("status"));
+        assert!(is_local_cli_subcommand("dns-selftest"));
+        assert!(is_local_cli_subcommand("dns"));
         assert!(!is_local_cli_subcommand("reload"));
         assert!(!is_local_cli_subcommand("start"));
         assert!(!is_local_cli_subcommand("stop"));
