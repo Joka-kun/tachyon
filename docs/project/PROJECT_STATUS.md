@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:50 UTC
+Last updated: 2026-12-04 19:55 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -254,6 +254,8 @@ Cleanup evidence:
 - In progress: real ARMv6/ARMv7 release package build. Do not mark the branch fully qualified until this gate completes.
 
 ### PR #106
+- CI trigger blocker: `perf/*` is not in the workflow push filter, and the base (#99 qualification branch) is not in the `pull_request` filter; no automatic run is expected. Use `workflow_dispatch` or change the branch/trigger policy before qualification.
+- Test-isolation review: the local test creates `AppState` directly but does not acquire `test_uci_snapshot_lock`; add the shared guard and whitespace-label/empty-state/out-of-range-page cases before promotion.
 - Draft PR: `https://github.com/Joka-kun/tachyon/pull/106`; head `a8240012d43b52f8d4465fd48c4faf32c369ebdb`; base is PR #99 head `3c3077310a57fc2d571273f340f3863244c788b1`.
 - One-file change: `src/tg_bot/menus.rs`. Replaces the full-store clone in `render_parental_list` with a page-sized projection and adds an async regression test.
 - CI has not yet been observed for this exact head. PR remains Draft and stacked on #99.
