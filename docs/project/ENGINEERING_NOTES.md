@@ -2698,3 +2698,13 @@ PR #130 is stacked on PR #120 and changes only `src/tg_bot/menus.rs`.
 At PR #130 head `eda6e34e451439693b91ee454192bcf717c77a53`, `menus.rs` has 30 full store clones and zero full LiveTelemetry clones. Two read-only full-store clones remain in section-view wrappers because `resolve_section_outbounds` invokes `compile_core_config(d)`; narrowing that dependency is a separate architecture task. The other 28 full store clones are retained transaction/mutation candidates.
 
 CI: PR #130 run `47421371251` has ShellCheck/Packager PASS, Frontend/Locale running, Rust pending. Parent #120 run `47420628181` and #117 run `47418773116` have passed source/test/cross-compile gates and are in ARMv6/ARMv7 package builds.
+
+ 
+## 2026-12-04 20:45 UTC — review of integrated device snapshot
+
+- Parent commit `c22b548` introduces `DeviceCollectionSnapshot` with a compact device registry and `routed_sections: HashMap<IP, first_section_id>`; `DeviceViewContextSnapshot` adds an excluded-IP `HashSet` and section display metadata. This avoids cloning all `RouterStoreData` and `LiveTelemetry` for the device menu and replaces per-device route scans with map lookups.
+- The snapshot preserves first-match routing semantics by using `entry(ip).or_insert_with(|| section.id.clone())`. It also captures the live LAN device vector and performs discovery after leaving the state read scope.
+- Review caught a temporary regression in that commit: it removed `render_parental_list` while three call sites remained. Commit `7128941` restored the renderer; current source has one definition and three call sites.
+- Remaining inefficiency: `collect_devices_from_snapshot` still checks whether each registry IP exists by scanning the growing device vector (`iter().any`), so merging N registry entries with M live devices is O(N×M). Build a `HashSet<String>` from live IPs once, then use `insert(ip.clone())` to preserve the same no-duplicate behavior in O(N+M).
+- The render paths currently acquire `data.read()` and then `live.read()` in one scope while building the compact snapshot. No reverse-order writer was found in the inspected store/main/Telegram lock paths, but a sequential data snapshot then live-device snapshot would further reduce simultaneous lock hold time and match the earlier snapshot contract.
+- Parent #99 latest head `4f0b472a24de9c22a730afdcff9baea0a917a068`; run `47421644379` pending. Do not apply more commits until this parent run settles.
