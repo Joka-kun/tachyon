@@ -1863,3 +1863,15 @@ Commit `3c3077310a57fc2d571273f340f3863244c788b1` changes only `src/tg_bot/menus
 
 Audit `render_parental_list` next: it displays only profile ID/enabled/label/device count/safe-search/DoH/quota fields, while `ParentalProfile` also owns device-IP and policy vectors. Consider a page-sized projection only after the current exact-head CI completes. Then inspect `render_sections_list`, where counts depend on referenced conditions and telemetry tag names; preserve deduplication semantics and avoid holding the lock across awaits. Do not bulk-replace the remaining 21 mutable candidates or the two device snapshots.
 
+
+
+## 2026-12-04 19:44 UTC — Telegram list projection audit at #99 head 3c30773
+
+- Verified #99 head `3c3077310a57fc2d571273f340f3863244c788b1`. Its commit changes only `src/tg_bot/menus.rs` and adds page-scoped `OutboundSourceListEntry` and `InboundServerListEntry` projections.
+- `render_sources_list` now copies only ID, enabled state, trimmed name, source type, node count (`cached_nodes.len()` or `proxy_links.len()`), and quota counters for the visible page. It no longer clones the full `RouterStoreData`, which also contains subscription URLs, outbound JSON, cached proxy nodes, endpoint settings, credentials and other protocol configuration not used by this list.
+- `render_servers_list` now copies only ID, enabled state, trimmed label, protocol, listen port and client count for the visible page. It no longer clones the full store or every server's client/configuration fields.
+- Both projections are built under the existing read guard; the guard is released before formatting the Telegram response. Pagination, enabled/total counts, labels, node/client counts and quota display remain sourced from one consistent read snapshot.
+- Direct call-site scan at this head: `src/tg_bot/menus.rs` has 52 `state.data.read().await.clone()` sites: 29 general read-only, 2 device-view snapshots, 21 mutable transaction candidates; it also has 12 `state.live.read().await.clone()` sites. The 21 transaction candidates remain intentional until checked-transaction semantics are redesigned. This is a static call-site inventory, not a runtime allocation measurement.
+- Next read-only candidate: `render_parental_list` (line 4738 at this head). It only displays profile ID, enabled flag, label, device-IP count, daily quota/usage and SafeSearch/DoH flags, while the full profile/store contains additional policy and device vectors. Confirm the `parental` feature gate and exact output parity before considering a page-only projection. Do not touch it while #99 CI is active.
+- Run `47410531338` on `3c30773`: ShellCheck/Packager and Frontend/Locale passed; rustfmt passed; Clippy was running at last inspection. Run `47408638981` on prior head `32f1d75` was cancelled after a newer push; do not count it as a complete pass. No ARM64 package result is available from the current push run.
+- No numeric speedup is claimed; measure same-device allocations, RSS and lock wait/hold before claiming runtime benefit. No new dependency, Core change, router change, merge, package promotion or deployment.
