@@ -426,3 +426,10 @@ PRs #106/#108/#109 are closed as superseded; parental-profile projection and foc
 - Run `47414241455` on prior head `6e42d8a` failed only formatting. Commits `41507eb` and `33e61a5` apply rustfmt output. Only a completed exact-head run qualifies.
 - Current branch divergence from #105: 49 ahead / 144 behind from common base `d38745b`. Parent-first rebase and combined exact-head CI remain mandatory.
 - No merge, release, package promotion, install, router/Core/service change or deployment.
+
+ 
+## 2026-12-04 20:06 UTC — CI correction
+
+- PR #99 exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust and ARM package jobs not yet reported.
+- Previous run `47414241455` failed only at rustfmt. Commits `41507eb` and `33e61a5` applied the reported formatting changes; no Clippy/test result was produced by the failed run.
+- PR #107 run `47414301496` failed the same formatting gate against older base `6e42d8a`; it must be requalified after rebasing to the latest #99 head.
