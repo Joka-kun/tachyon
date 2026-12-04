@@ -128,3 +128,22 @@ All PRs above remain unmerged. A successful parent/sibling run is not evidence f
 - PR #94 is closed as a duplicate of the canonical geo implementation; do not reopen it.
 - PR #100's memory reduction has a lock-duration tradeoff: serialization of the complete bootstrap store/live payload now occurs under read guards. Benchmark read-lock hold time, writer wait and peak RSS before claiming a latency improvement.
 - No merge, release, install, package promotion, router mutation or service interruption was performed. No additional file deletion was justified by source/build/runtime evidence.
+
+
+## Latest continuation checkpoint — 2026-12-04 17:28 UTC
+
+| PR | Current code/head | Exact-head CI / qualification |
+|---|---|---|
+| #90 | `c6be4fad770476d2c34b30fd1859e00fd25610eb` | Run `47386964445` pending. Previous head `96d2a1b` passed 4/4 including ARM64; current head adds inert credential-free settings and deferred CLI snapshots, so it needs fresh qualification. |
+| #91 | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Run `47380505668` 4/4 SUCCESS including ARM64. Artifact `15866995645` independently verified: source/tested SHA exact; APK/IPK binary payloads identical, 5,162,472 bytes, SHA256 `cc104995a8ac41cf082b3e8bc35c43a9b7db5893f69d2eafd91a3b07400a9a51`. |
+| #87 | Code SHA `2b8cc935acc8fe8c9bb350de61a3606a03fce0a4`; branch head `994f8ca` is generated locales only | Run `47384013322` on code SHA: ShellCheck/Frontend PASS; Rust/cross-target/package checks pending after branch update. |
+| #93 | `bab036282b44f91c2fc7b544f100be1d42812557` | Explicit imports completed; missing imports and rustfmt wrapping corrected. Run `47386212327` pending. |
+| #95 | Code SHA `b1fced2376f755de34d0decda0d3a13cfe7f3f6e`; branch head `dae4be7` is generated locales only | Run `47384308903`: ShellCheck/Frontend PASS; Rust/ARM package gates pending. |
+| #96 | `47e075e7ca32874692b43bf57bc311e033462d03` | Run `47387082190` pending after inert credential-free observer projection and removal of LAN-interface discovery from empty-base settings. |
+| #97 | `1653da44c5307135c90e322ae0ef73259e7854b5` | Run `47384471544` active; selective-TProxy and referenced FakeIP condition inputs preserved. |
+| #98 | `238a1ab33fc09a3054965099ba3df64b73d94bdd` | Run `47384915573` active; rebased onto an older #90 head, so another base reconciliation is required. |
+| #99 | `93c7b3ae49cbe102179155ce02978fb3333435e2` | Run `47385107209` active; stacked on qualified #91. |
+| #100 | `1b36606102c7de6355437aea7aa386210bdbc8da` | Run `47383839721` active; based on an older #90 head. |
+| #94 | Closed | Duplicate geo extraction; canonical implementation is in #39/#89. |
+
+All active PRs remain Draft. No merge, release or router deployment has occurred.
