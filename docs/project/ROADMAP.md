@@ -1113,3 +1113,13 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Current run `47425662762`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
 - Clone inventory remains 23 = 0 read-only, 21 checked mutation candidates, 2 device-view snapshots; full LiveTelemetry clones remain zero.
 - #99 is 89 ahead / 0 behind its base, and 89 ahead / 144 behind PR #105.
+
+
+## 2026-12-04 21:12 UTC — Core projection parity test compatibility correction
+
+- Current #99 head: `52309579f8c78833e1e26296cd632dc64ec63079`; exact-head run `47425900652`.
+- Latest source correction changes the guest-view test locale to `data.telegram.language` (the current source of Telegram locale) and compares projected LAN-device values through serialized JSON because the device type does not implement `PartialEq`.
+- Core projection remains active: three section screens use `core_config_projection()`; 23 full-store clones remain = 21 checked mutation candidates + 2 device-view snapshots; zero read-only full-store clones and zero full LiveTelemetry clones remain in menus.
+- Exact-head run `47425900652`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
+- Integration state: PR #111 is closed. PR #119 is open and based on an earlier #99 parent plus #107; compared with current #99 it is 39 ahead / 153 behind. Reconcile only after the current #99 and #119 source branches are separately qualified.
+- PR #99 is 90 ahead / 0 behind its base, and 90 ahead / 144 behind PR #105.
