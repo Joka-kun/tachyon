@@ -148,3 +148,13 @@ No Tachyon Core changes, router configuration changes, service interruption, mer
 - #94 was closed as a duplicate because its `src/geo.rs` blob matches the canonical #39 implementation. Keep the #39 → #48 → #89 line; do not revive #94.
 - #80/#82/#84 cleanup chain remains qualified at its current exact heads. No new safe orphan file has been established; preserve locales, generated bundles, test fixtures and referenced assets.
 - No PR in this checkpoint is merged, released, installed or deployed. Package hashes prove build provenance, not runtime performance. No numeric speedup is claimed without same-device A/B measurements.
+
+
+## Follow-up after the 17:28 checkpoint — 2026-12-04
+
+- **#90** has advanced to `1d50cfb72b5eb7e5cfb165d7ef08068b841d65f8`; run `47388446721` is queued. Previous run `47387684122` failed formatting only. The current line includes the credential-free `GlobalSettings::empty_base()`, no LAN-interface probe in snapshot initialization, deferred CLI store/live snapshots and the latest route credential-omission assertions. Exact-head tests and ARM64 qualification remain pending.
+- **#93** has advanced to `79e9699471e939d3cf823eba63c9c881663928d8`; run `47388440761` is pending. The prior run exposed feature-gated parent imports (`fuzzer`, `server-inbounds`, `tg-bot`) after replacing wildcard imports. These imports are now individually `#[cfg]`-gated; keep `requires_full_json` as a separate parent import so a missing optional helper cannot suppress the rest of the import list.
+- **#96** current head `94ff86a29607841047f9e948baf2807e1c6857de`; run `47388640329` is active. The only previous exact-head failure was an extra blank line before `impl Default for GlobalSettings`; corrected in the current head.
+- **#97** current head `9a009847cee28ca0df7964350963b47cfbacc28e`; run `47388393386` is active after a formatting-only correction.
+- **#98** current head `a790daa3a7d937fdf0b9407293969824c28cbc8e`; run `47388491973` is active after a formatting-only correction. It still needs final reconciliation against the latest #90 branch before integration.
+- No new cleanup deletion candidate has been identified. Do not merge any branch while its exact current head is unqualified.
