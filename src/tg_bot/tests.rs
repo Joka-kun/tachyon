@@ -2661,7 +2661,7 @@ async fn update_fptn_prompts_normalize_token_and_count_all_servers() {
 }
 
 #[test]
-fn bot_event_observer_snapshot_copies_only_notification_inputs {
+fn bot_event_observer_snapshot_copies_only_notification_inputs() {
     let mut store = crate::store::RouterStoreData::empty_base();
     store.settings.wan_failover_enabled = true;
     store.settings.admin_pass_hash = "do-not-copy".to_string();
