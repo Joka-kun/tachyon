@@ -1510,6 +1510,8 @@ pub struct GlobalSettings {
 }
 
 impl GlobalSettings {
+    // Snapshot call sites are edition-gated; the helper is intentionally unused in Light builds.
+    #[allow(dead_code)]
     pub(crate) fn projection_base() -> Self {
         Self::build_default(false, false)
     }
@@ -4074,6 +4076,8 @@ impl RouterStoreData {
     /// Create an inert empty store for projections and test fixtures.
     ///
     /// Unlike the Default constructor, this does not generate runtime credentials or probe platform paths.
+    // Snapshot call sites are edition-gated; the helper is intentionally unused in Light builds.
+    #[allow(dead_code)]
     pub fn empty_base() -> Self {
         Self::base_with_settings(GlobalSettings::projection_base())
     }
