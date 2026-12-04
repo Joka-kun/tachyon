@@ -634,3 +634,10 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - The guest/server-client projection remains 39 full-store clone sites in `menus.rs` (16 read-only, 21 checked mutation candidates, 2 device-view snapshots) and 10 full live clones. These are static counts, not measured gains.
 - Review comment `7423320794` is addressed by `651d993`. Observer review comment `7423206552` remains open: deduplicate shared TLS certificate paths before probes, measure read-lock hold/wait, and confirm same-generation semantics after Clash await.
 - No file deletion, merge, package promotion, install, router/Core/service change or deployment.
+
+## 2026-12-04 20:28 UTC — #99 formatting-only head
+
+- Head `651d99343cb7e4f0ab8aaa89c4ef870a20d01087`; run `47418764722`.
+- ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
+- Commit since `2fc11ee` is formatting-only. The 39-clone inventory is unchanged (16 read-only, 21 checked mutation, 2 device).
+- Run `47418526213` was cancelled after the formatting commit; do not treat it as qualification.
