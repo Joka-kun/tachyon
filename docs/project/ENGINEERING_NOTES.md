@@ -38,6 +38,15 @@ Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_js
 - Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
 - Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
 
+## Synchronous Store accessors in tests
+
+The production `StoreDataLock` interface is asynchronous (`read()` / `write()`). A small number of synchronous unit-test fixtures need to initialize or inspect state outside an async runtime and call Tokio's `blocking_read()` / `blocking_write()` wrappers.
+
+- Keep `StoreDataLock::blocking_read` and `blocking_write` behind `#[cfg(test)]` and with crate-local visibility.
+- Do not delete these helpers merely to silence production dead-code warnings: test fixtures in `src/store.rs` and `src/snapshots.rs` depend on them.
+- Do not expose synchronous lock acquisition as a production API or call it from async runtime paths.
+- This is a test-build boundary only; it adds no dependency and changes no runtime behavior.
+
 ## Cleanup policy
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
