@@ -253,6 +253,7 @@ jobs:
 
       - name: Build package using existing packager
         env:
+          # Publish one full-edition artifact; build.sh otherwise builds full+light and leaves light in target/.
           TACHYON_TARGETS: "aarch64-unknown-linux-musl:aarch64"
           TACHYON_EDITIONS: "full"
           TACHYON_BUILD_STD: "0"
