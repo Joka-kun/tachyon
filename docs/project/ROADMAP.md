@@ -693,3 +693,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Current menu clone inventory remains 39: 16 read-only, 21 checked mutation candidates, 2 device-view snapshots.
 - Exact-head run `47419277697`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and package gates pending. Earlier run `47418986875` was cancelled after the new test commit.
 - PR #99 remains Draft; 58 ahead / 0 behind its base, 58 ahead / 144 behind PR #105 head.
+
+ 
+## 2026-12-04 20:34 UTC — qualification-triggered cleanup retry
+
+- PR #122 was closed without merge because its `cleanup/*` branch did not match the repository's push-CI branch filter. Recreated the deletion on qualification branch and opened Draft PR #124: https://github.com/Joka-kun/tachyon/pull/124.
+- PR #124 head `d8a970393b0d290e8ecb86873bc78c95542f2e88`; run `47419623916`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust pending.
+- Parent PR #99 has advanced again to `14ed4b2725e173ae36b38d2938ed31a09b969ed9`; run `47419637201`: Frontend/Locale in progress; ShellCheck queued. PR #124 base ref has already advanced to this parent SHA, while its head was created from earlier parent `05e2a62`; rebase/reconcile before merge.
+- PR #117 run `47418773116`: ShellCheck and Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit still in progress.
+- PR #116 runs were cancelled before Rust qualification; keep it Draft until a fresh exact-head run completes.
