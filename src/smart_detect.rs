@@ -1188,16 +1188,19 @@ pub async fn remove_detected_domain(
 }
 
 /// Snapshot of Smart Detect 2.0 configuration, resolved target sections, learned domains, and runtime status.
-pub async fn get_status(state: &Arc<AppState>) -> Value {
-    let data = state.data.read().await.clone();
-    let rt = runtime_state().read().await;
-    let resolved_targets = resolve_target_sections(&data);
-    let eligible_sections = list_eligible_sections(&data);
+/// Build the Smart Detect status payload from borrowed store state.
+///
+/// Only the settings and routing fields exposed by this endpoint are materialized;
+/// the full RouterStoreData (including cached proxy nodes and unrelated history) is
+/// never cloned just to answer a status request.
+fn build_smart_detect_status_config(data: &RouterStoreData) -> Value {
+    let resolved_targets = resolve_target_sections(data);
+    let eligible_sections = list_eligible_sections(data);
 
     let mut detected_domains = Vec::new();
     for sec in &data.sections {
-        for d in &sec.user_domains {
-            let trimmed = d.trim();
+        for domain in &sec.user_domains {
+            let trimmed = domain.trim();
             if !trimmed.is_empty() {
                 detected_domains.push(json!({
                     "domain": trimmed,
@@ -1220,13 +1223,25 @@ pub async fn get_status(state: &Arc<AppState>) -> Value {
         "exclude": data.settings.smart_detect_exclude,
         "exclude_lists": data.settings.smart_detect_exclude_lists,
         "persistent": data.settings.ai_persistent_smart_detect,
-        "last_tick_unix": rt.last_tick_unix,
-        "paused_reason": rt.paused_reason,
-        "tracked_candidates": rt.streaks.len(),
-        "cooldown_entries": rt.cooldowns.len(),
-        "recent_events": rt.recent_events,
         "detected_domains": detected_domains,
     })
+}
+
+pub async fn get_status(state: &Arc<AppState>) -> Value {
+    let mut response = {
+        let data = state.data.read().await;
+        build_smart_detect_status_config(&data)
+    };
+    let rt = runtime_state().read().await;
+    let object = response
+        .as_object_mut()
+        .expect("Smart Detect status config must be a JSON object");
+    object.insert("last_tick_unix".into(), json!(rt.last_tick_unix));
+    object.insert("paused_reason".into(), json!(rt.paused_reason));
+    object.insert("tracked_candidates".into(), json!(rt.streaks.len()));
+    object.insert("cooldown_entries".into(), json!(rt.cooldowns.len()));
+    object.insert("recent_events".into(), json!(rt.recent_events));
+    response
 }
 
 /// Build the read-only store subset used by the 30-second Smart Detect worker.
