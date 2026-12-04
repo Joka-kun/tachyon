@@ -2870,3 +2870,11 @@ Canonical parent: PR #99, exact head `4a9458ae960d1735992cd2c3fc52afe0c831986b`.
 - Added regression assertions for balancer candidates (configured refs first, discovered proxy groups sorted), and list/domain outputs preserving case distinctions.
 - The extra per-unique-item clone required by the two-container Vec+HashSet pattern is a trade-off; no numeric performance claim is made without a benchmark. The largest expected benefit is avoiding quadratic duplicate scans on large domain/outbound lists.
 - Exact-head run `47424264602`: ShellCheck/Packager passed; Frontend/Locale running; Rust pending. Prior run `47423746260` failed at rustfmt; current head includes formatting corrections.
+
+ 
+## 2026-12-04 21:02 UTC — geo/synchronization architecture branch
+
+- PR #137 is the current rebased candidate for PR #107's architecture extraction. It moves country-code detection into `geo.rs` and `PortableAtomicU64` into `sync_primitives.rs`, preserving public compatibility paths via `config_gen::detect_country_code` and `store::PortableAtomicU64`.
+- The MIPS32 audit now permits native 64-bit atomic use only inside `sync_primitives.rs`; on targets without 64-bit atomics the wrapper uses the mutex fallback.
+- PR #137 head `de404fa2411debc096a74c449373e1a486719721` is based on current parent #99 `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`. Exact-head CI is pending; do not promote until formatting, Clippy, tests, service-probe prerequisites, musl audit, MIPS32 check, cross-build and ARM packaging pass.
+- Parent #99 now also includes the page-only section-node latency snapshot and device collection/context snapshots. The next likely high-value read path is `render_source_view`, which still clones the selected `OutboundSource` and full node-latency map; project only view fields and visible-page latencies before changing transaction paths.
