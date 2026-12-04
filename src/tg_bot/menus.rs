@@ -4928,8 +4928,9 @@ fn collect_devices_from_snapshot(snapshot: DeviceCollectionSnapshot) -> Vec<LanD
         snapshot.live_devices
     };
 
+    let mut seen_ips: HashSet<String> = devices.iter().map(|device| device.ip.clone()).collect();
     for (ip, meta) in &snapshot.registry {
-        if !devices.iter().any(|dev| dev.ip == *ip) {
+        if seen_ips.insert(ip.clone()) {
             devices.push(LanDevice {
                 ip: ip.clone(),
                 mac: meta.mac.clone(),
@@ -6171,6 +6172,53 @@ mod device_collection_snapshot_tests {
         assert_eq!(from_live.live_devices, from_devices.live_devices);
         assert_eq!(from_live.registry.len(), from_devices.registry.len());
         assert_eq!(from_live.routed_sections, from_devices.routed_sections);
+    }
+
+    #[test]
+    fn registry_merge_uses_ip_membership_without_replacing_live_devices() {
+        let mut registry = HashMap::new();
+        registry.insert(
+            "192.0.2.1".to_owned(),
+            DeviceRegistryEntrySnapshot {
+                mac: "02:00:00:00:00:01".to_owned(),
+                custom_name: "Pinned live device".to_owned(),
+                note: "existing".to_owned(),
+                static_lease: true,
+            },
+        );
+        registry.insert(
+            "192.0.2.2".to_owned(),
+            DeviceRegistryEntrySnapshot {
+                mac: "02:00:00:00:00:02".to_owned(),
+                custom_name: "Registry only".to_owned(),
+                note: "new".to_owned(),
+                static_lease: false,
+            },
+        );
+
+        let snapshot = DeviceCollectionSnapshot {
+            live_devices: vec![LanDevice {
+                ip: "192.0.2.1".to_owned(),
+                ..Default::default()
+            }],
+            registry,
+            routed_sections: HashMap::from([(
+                "192.0.2.1".to_owned(),
+                "main".to_owned(),
+            )]),
+        };
+
+        let devices = collect_devices_from_snapshot(snapshot);
+
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].ip, "192.0.2.1");
+        assert_eq!(devices[0].custom_name, "Pinned live device");
+        assert_eq!(devices[0].mac, "02:00:00:00:00:01");
+        assert!(devices[0].static_lease);
+        assert_eq!(devices[0].routed_section, "main");
+        assert_eq!(devices[1].ip, "192.0.2.2");
+        assert_eq!(devices[1].custom_name, "Registry only");
+        assert_eq!(devices[1].note, "new");
     }
 }
 
