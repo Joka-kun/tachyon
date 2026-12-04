@@ -888,3 +888,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Exact-head run `47422700547`: Frontend/Locale and ShellCheck/Packager are running; Rust and target/package gates are pending.
 - #99 is 74 ahead / 0 behind its base, and 74 ahead / 144 behind PR #105.
 - Next remaining full-store read-only candidates: `render_section_view_no_core`, `render_section_view`, `render_section_nodes`, and `handle_srv_sub`. The latter's subscription builder reads only enabled servers and server-subscription settings; design a slice-based helper with parity tests. Preserve the 21 checked mutations and two device candidate snapshots.
+
+ 
+## 2026-12-04 20:54 UTC — section latency projection integrated upstream
+
+- Parent PR #99 head advanced to `c89dbdb2024b8743471d960f2efe85fabf0225b9` and now contains `snapshot_node_latencies`, scalar `core_running`, and the page-only latency vector in `render_section_nodes`. The implementation is the same intended optimization from #133/#136.
+- Closed PR #136 without merge because the exact change had already landed in the parent branch. PR #133 was also closed earlier; no duplicate latency PR remains open.
+- PR #107 has been rebased onto parent `c89dbdb` (head `bae88cfbe8fd08275a4d1216a3f7c514f20788bb`). Its changed files do not overlap the parent's latest one-file `menus.rs` commit. Latest observed run `47422791063` passed Frontend and ShellCheck, but Rust/package jobs were cancelled during branch update; require a fresh exact-head run.
+- Parent PR #99 run `47422959913`: ShellCheck PASS; Frontend/Locale in progress; Rust pending.
