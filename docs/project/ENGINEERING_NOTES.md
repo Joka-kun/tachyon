@@ -586,3 +586,44 @@ In current `src/ubus_bridge.rs`:
 - PR #39 CI run `47344422726` passed Rust/Clippy/tests, MIPS32, musl, Frontend/Locale and ShellCheck/Packager. Qualified ARM64 package build remains in progress.
 - PR #41 remains based on the closed #38 branch. Do not stack another extraction until #39 passes ARM64 and #41 has been reapplied to the consolidated base.
 
+
+
+---
+
+## Source-backed audit — router-local source import (2026-12-04 13:56 UTC)
+
+### Provenance and package boundary
+- PR #43 carries the exact exported router bundle and SHA256 manifest. The snapshot identifies OpenWrt `netcraze,nc-1012`, target `mediatek/filogic`, revision `r38526-9a290a36d8`.
+- `openwrt/router-local/README.md` marks the import audit-only, not included in package and not intended for installation.
+- Read-through of `build.sh` and `tools/build_openwrt_pkg.py` found no reference to `openwrt/router-local`; the package builder collects the configured LuCI view directory, not this archive. Keep the import outside APK/IPK until a separate port is reviewed and tested.
+
+### Model-neutral OpenWrt firmware card
+- `openwrt/router-local/ui/torrserver.js` obtains identity through LuCI RPC `system.board`, reads `release.target` and `board_name`, validates target syntax, and selects catalog data by exact `board + target`.
+- No `NC-1012`, `netcraze` or `mediatek/filogic` literals were found in executable UI source. The catalog contains only the one board/target with evidence; missing data means unsupported/unqualified, never cross-board fallback.
+- Firmware install function returns before the firmware-upgrade request. This is a disabled UI gate, not evidence that the backend is safe to package.
+- Reference backend `tachyon-torrserver-manager.sh` has an active `firmware-upgrade` handler/worker and hardcodes `192.168.2.1` for panel/TorrServer checks. Keep backend, init and legacy hook reference-only.
+- LuCI launcher/menu snapshots assume panel port `1680`; resolve/configure this during the future port rather than assuming it is universal.
+
+### TorrServer integration boundary
+- Imported UI derives the TorrServer host from `window.location.hostname`, but calls `/cgi-bin/tachyon-torrserver-manager?action=...` for status, releases and install. The matching backend is reference-only and not in APK/IPK; the UI cannot be shipped independently.
+- `installTorrServer()` calls the custom manager's `install` action, which can replace the TorrServer binary/data and restart its service. Keep it separate from Tachyon Core and qualify independently.
+- The extension publishes notifications through `window.tachyonLocalRefreshComponentNotifications` and mounts a dashboard card into `#dashboard-widget-inbounds .tachyon-inbounds-chip-grid`. Current upstream `main.js` lacks the old dashboard projection and notification-counter anchors. The legacy hook also contains a native Core version-picker patch. Do not copy the hook wholesale.
+- Upstream `fe-app-tachyon/src/tachyon/types.ts` and diagnostic defaults contain `torrserver_installed`, `torrserver_version`, `torrserver_running`, and `torrserver_direct_*` fields. `src/updater.rs` has an allowlist entry for `torrserver_direct`. Repository search did not identify a confirmed backend producer or a complete native TorrServer manager UI for the generic status fields. Treat these as schema footprints until producer/consumer call graph is proven.
+- `torrserver_direct` is the DIRECT routing component, not the TorrServer server binary lifecycle. Do not conflate them or create a parallel manager without first checking the native contract.
+
+### Settings source and generated assets
+- PR #43's source of truth is `fe-app-tachyon/src/views/settings.ts`; it defines four independently configurable visibility items.
+- Generated LuCI `settings.js` now contains the same four entries (blob SHA `5f0a490e5b97b1a0bc6533cdbb4b68ef44edc8b1`). The frontend workflow passed and generated output was committed. The source regression test reads TypeScript, not a manually edited bundle.
+- Visibility toggles affect UI display only; they do not stop/start Tachyon or Tachyon Core.
+
+### Integration decision and tests still required
+Keep PR #43 as an audit/source-import PR. After its full CI passes, create a separate narrow port:
+1. map current upstream LuCI source entrypoints and DOM contracts;
+2. identify any usable native status/API producer before adding another backend;
+3. isolate TorrServer service management from OpenWrt firmware lifecycle;
+4. keep firmware update-check read-only, exact board/target match, and flashing disabled;
+5. add repo-level fixtures for missing/failed `system.board`, transient RPC retry, exact catalog match/no cross-board fallback, disabled firmware action and package exclusion;
+6. verify package payload excludes reference snapshots and host-specific backend code.
+
+### Home Lab and release gates
+The separate Home Lab AI-Dev project `VPN` still reports `HOLD_INVALID_INDEX_RECEIPT`; the local worktree is dirty. No local source mutation was made. No router, Tachyon Core, network configuration or production service was changed.
