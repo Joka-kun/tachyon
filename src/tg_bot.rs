@@ -2565,8 +2565,8 @@ impl BotEventObserverStoreInput {
 
         let mut parental_blocked = HashMap::with_capacity(self.parental_profiles.len());
         for (id, enabled, paused_until, daily_quota, used_today) in self.parental_profiles {
-            let blocked = enabled
-                && (paused_until > now || (daily_quota > 0 && used_today >= daily_quota));
+            let blocked =
+                enabled && (paused_until > now || (daily_quota > 0 && used_today >= daily_quota));
             parental_blocked.insert(id, blocked);
         }
 
@@ -2628,8 +2628,7 @@ async fn observe_and_notify_events(
     let cur_sub_node_counts = snapshot.subscription_node_counts;
     let cur_parental = snapshot.parental_blocked;
     let cur_smart_count = snapshot.smart_detect_domain_count;
-    let (core_pid, core_running, wan_healthy, dns_healthy, events, honeypot_hits) =
-        live_snapshot;
+    let (core_pid, core_running, wan_healthy, dns_healthy, events, honeypot_hits) = live_snapshot;
 
     if !obs.initialized {
         obs.last_seen_event_seq = events.iter().map(|ev| ev.seq).max().unwrap_or(0);

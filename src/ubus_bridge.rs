@@ -23348,7 +23348,9 @@ tls=TLSv1.3
         let state = Arc::new(AppState {
             path: dir.join("tachyon.json"),
             lkg_path: dir.join("tachyon.known_good.json"),
-            data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::factory_defaults()),
+            data: crate::store::StoreDataLock::new(
+                crate::store::RouterStoreData::factory_defaults(),
+            ),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),

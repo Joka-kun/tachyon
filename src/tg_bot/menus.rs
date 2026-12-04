@@ -5169,7 +5169,11 @@ async fn collect_device_snapshot(
 /// LAN vector at one data -> live read point; all projection work follows after both guards.
 async fn collect_device_mutation_snapshot(
     state: &AppState,
-) -> (Box<RouterStoreData>, DeviceCollectionSnapshot, Vec<DeviceViewEntry>) {
+) -> (
+    Box<RouterStoreData>,
+    DeviceCollectionSnapshot,
+    Vec<DeviceViewEntry>,
+) {
     let (candidate, live_devices) = {
         let data = state.data.read().await;
         let live = state.live.read().await;
