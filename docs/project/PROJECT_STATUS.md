@@ -1315,3 +1315,13 @@ See ROADMAP.md. No deployment.
 
 
 - #66 CI follow-up: run 47360542522 ShellCheck/Packager SUCCESS; Rust failed cargo fmt before tests (job 145136699989). Log identified only quota handler send_json wrapping and existing LKG assertion wrapping. Exact formatting-only correction `0c2c358e328957688eeddf894e6a0c8f5149efad`, source blob `952988a1901118711bd898589f4f02677895f2e8`; no logic changes. New CI required. No local Rust test PASS or full qualification claim.
+
+
+## 2026-12-04 15:06 UTC — transaction and REST work
+
+- Confirmed data-loss regression: PR #57 run 47357465368 shows the stale candidate was accepted and reverted live label, persisted label and Core config (core_unchanged=false).
+- Canonical checked-transaction implementation is PR #60 (subscription refresh + Smart Detect). Its current CI run 47359602326 has Frontend/Locale, ShellCheck, fmt, Clippy, unit tests, Pure-Rust, MIPS32 and musl PASS; ARMv6/ARMv7 still running; ARM64 gated; no package artifact.
+- PR #61 is superseded by #60; do not merge independently.
+- PR #66 stacks on #60 and covers 11 REST partial-edit route arms. Current run 47360824346 is in progress; the previous run was cancelled before Rust tests and is not qualification evidence. Other REST partial writers and UBUS/Telegram/watchdog/UCI remain.
+- JSON/UCI mirror import has a separate stale-source race: ExpectedStore protects live-store candidates but cannot identify an old mirror snapshot overlaid onto a fresh live clone. Need mirror revision/authority tracking and explicit external-edit semantics.
+- No production merge, router deployment, Tachyon Core replacement or runtime change.
