@@ -34,7 +34,7 @@ Last updated: 2026-12-04
 ### 3. Cleanup and CLI stack
 
 - Cleanup chain is aligned: #80 head `0779925a6abcdf5900e64699ad1b2927b3097468` removes the obsolete compiled LuCI `.lmo` and run `47375805717` passed four jobs; #82 is based on #80 and current head is `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`; #84 is based on #82 and current head is `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`.
-- Current #82 run `47379867917` and #84 run `47380146614`: Frontend/ShellCheck PASS; Rust ARMv6/ARMv7 package qualification is in progress.
+- Current #82 run `47379867917` and #84 run `47380146614` both completed 4/4 SUCCESS, including ARMv6/ARMv7 and native ARM64 package qualification. The cleanup chain is now qualified end-to-end at these exact heads.
 - #82 removes only the verified orphan divider SVG and stale SFTP `.env.example`. #93 (UBUS CLI extraction) remains based on old #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; current #84 vs #93 is diverged 15/3. All four extracted modules now use explicit imports. The earlier run `47378354695` passed four jobs before the import cleanup; run `47383478547` is pending on the corrected head. Rebase onto current #84 before promotion.
 - #94 duplicates the geo extraction already present in #39; do not merge or promote it separately.
 
