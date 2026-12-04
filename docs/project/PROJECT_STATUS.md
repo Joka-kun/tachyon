@@ -615,3 +615,13 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - ShellCheck/Packager, Frontend/Locale and rustfmt PASS; Clippy IN PROGRESS; unit tests and package gates PENDING.
 - Clone inventory in `src/tg_bot/menus.rs`: 41 total = 18 read-only + 21 checked mutation candidates + 2 device snapshots.
 - PR #99 is 53 commits ahead / 0 behind its base; it remains Draft and must be reconciled with #105 after exact-head package checks.
+
+
+## 2026-12-04 20:27 UTC — latest #99 menu projection batch
+
+- Head `2fc11eedcfbb4da488370a25e4b27afbdcab9a77`; exact-head run `47418526213`.
+- Two full-store clone sites removed: guest Wi-Fi view and server-client list. Added tests for snapshot fields, page boundaries, absolute indexes and fallback names.
+- Remaining direct clones: 39 = 16 read-only + 21 checked mutation candidates + 2 device snapshots.
+- ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/package gates pending.
+- Previous run `47417682321` was cancelled after this source commit.
+- PR #99 remains Draft; 54 ahead / 0 behind its base, and 54 ahead / 144 behind PR #105.
