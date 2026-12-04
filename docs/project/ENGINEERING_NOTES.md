@@ -1287,3 +1287,7 @@ No new source deletion or runtime behavior change was introduced in this checkpo
 - Regression coverage checks tag display labels, dynamic balancer fallback, failover member counts, server-inbound display names and AdGuard inline-rule parity.
 - Exact-head run `47395310835`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust pending after a rustfmt-only correction.
 - No runtime benchmark is available. Next: finish exact-head CI, then compare telemetry p50/p95, CPU, peak RSS and state writer wait against the previous projection on identical hardware/configuration. Do not claim quantitative gains yet.
+
+## 2026-12-04 18:17 UTC — telemetry snapshot formatting follow-up
+
+PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The reported diffs were formatting of long telemetry snapshot test calls in src/ubus_bridge.rs; the production logic was not implicated. Those call sites were reformatted in commit 842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8, and exact-head run 47396036028 is pending. Do not mark the branch qualified until that run completes.
