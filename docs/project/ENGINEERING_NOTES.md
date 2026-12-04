@@ -2410,3 +2410,29 @@ Do not add another sibling branch for these changes. Extend the existing PR #110
 - Parent PR #99 advanced to `4a95c68a08b459d28dc03dc364eb5588f0173148` with a separate `src/tg_bot.rs` borrowed-store refactor. #110 and #113 still use base `33e61a5`; this parent drift must be reconciled before merging.
 - PR #113 run `47417002551` was pending. PR #110 latest run `47416994005` had Frontend and Rust jobs cancelled with ShellCheck still running. PR #99 run `47417186039` had ShellCheck PASS and Frontend/Locale in progress.
 - No new dependencies, store schema, APIs, transaction changes or file deletions. No numeric speedup claim without controlled benchmark data.
+
+
+## 2026-12-04 20:18 UTC — PR #114: server and guest detail snapshots
+
+PR #114 is stacked on PR #110, changing only `src/tg_bot/menus.rs`.
+
+- `InboundServerViewEntry` contains only ID, enabled state, display label, protocol, port, security, public host, routing mode and client count. It does not carry inbound server passwords, Reality private keys or client records.
+- `InboundServerClientListEntry` is built only for `clients[start..end]` and carries enabled state, normalized display label, upload bytes and download bytes. It does not carry client UUID, password, subscription ID, WireGuard public/private keys, client IP or expiry/quota metadata that the screen does not render.
+- Toggle callbacks preserve the absolute client index `start + offset`, so the existing `srv_client_tog <server-id> <index>` handler contract remains unchanged.
+- `GuestModeViewEntry` carries guest mode flags, mode string, device counts, bandwidth cap and daily time limit. It does not clone guest/trusted device MAC/IP vectors.
+- Tests cover empty server label/security/routing defaults, client display-name → ID → literal fallback, traffic counters, and guest device counts/settings.
+- Exact-head CI run `47417097960` is in progress: ShellCheck/Packager passed, Frontend/Locale running, Rust job not yet reported. No test/build pass is claimed until the exact head completes.
+
+### Updated structural inventory
+
+At PR #114 head `4a599ab593368a28cd9da892689399210631834f`, `menus.rs` contains 35 full `RouterStoreData` clones: 6 read-only/view paths and 29 transaction/mutation paths. It contains 9 full `LiveTelemetry` clones. Relative to PR #99's 41/10 baseline, the stacked #110+#114 changes remove 6 full-store clones and 1 full-live clone. This is not a benchmark and does not establish a p50/p95 latency or CPU/RSS improvement.
+
+### Next bounded optimization
+
+Six device-related paths still clone all `LiveTelemetry`, while `collect_devices` reads only `lan_devices`: `render_devices_list`, `render_device_view`, `handle_dev_section`, `handle_dev_block`, `handle_dev_wol` and `handle_wol_command`. Change the helper to accept a device slice and snapshot only `state.live.lan_devices`; keep discovery fallback outside the live read lock. Mutation handlers may retain their full `RouterStoreData` transaction candidates. Do not combine this with the more complex `render_device_view` store projection until its section/routing dependencies are separately tested.
+
+### CI state correction
+
+- PR #110 run `47415741780` remains at the ARMv6/ARMv7 package step; a later run `47416994005` has its Rust job cancelled and is not qualification evidence.
+- PR #99 run `47414967746` was cancelled during package qualification. Earlier notes describing it as still running are superseded; no package pass is claimed.
+- PR #105 run `47411287623` remains the verified 4/4 combined stack with native ARM64 artifact checks.
