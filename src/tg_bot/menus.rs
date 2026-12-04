@@ -886,7 +886,10 @@ fn format_reload_warn(warn: Option<String>) -> String {
         .unwrap_or_default()
 }
 
-fn sync_tg_store_json_and_cache(store: &RouterStoreData) {
+fn sync_tg_store_json_and_cache<G>(store: &G)
+where
+    G: std::ops::Deref<Target = RouterStoreData>,
+{
     if std::env::var_os("TACHYON_DATA_DIR").is_some() || cfg!(not(test)) {
         crate::ubus_bridge::sync_from_store_to_json_and_cache(store);
     }
