@@ -13,7 +13,7 @@
     "build:light": "node build-light.js",
     "dev": "tsup src/main.ts --watch",
     "test": "vitest",
-    "ci": "npm run contracts:generate && npm run format && npm run lint -- --max-warnings=0 && npm run test -- --run && npm run build",
+    "ci": "node --test locales-utils.node-check.js && npm run contracts:generate && npm run format && npm run lint -- --max-warnings=0 && npm run test -- --run && npm run build",
     "locales:extract-calls": "node extract-calls.js",
     "locales:generate-pot": "node generate-pot.js",
     "locales:generate-po:ru": "node generate-po.js ru",
