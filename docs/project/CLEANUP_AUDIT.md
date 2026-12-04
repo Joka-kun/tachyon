@@ -125,14 +125,14 @@ A file is removable only after checking tracked references, generators, tests, b
 
 ## 2026-12-04 — recheck after PR #138 device projection
 
-- PR #138 changes only existing files: `src/tg_bot/menus.rs`, `src/store.rs`, `src/config_gen.rs` and the three project status/roadmap/engineering documents. Its diff adds no tracked files and proposes no deletion.
+- Current PR #138 diff is code-only: `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`. The three duplicate documentation copies were removed from the feature branch after exact-head CI passed; canonical documents remain on PR #42.
 - The change removes duplicated snapshot structure and narrows copied state; it does not create generated outputs, caches or temporary artifacts.
 - No additional orphan file is established. Keep the existing verified cleanup set unchanged; preserve PO/POT locale mirrors, frontend/LuCI generated assets, fixtures, screenshots, platform adapters and package inputs.
 
 
 ## 2026-12-04 21:32 UTC — repeat cleanup check
 
-PR #138 changes Rust read-model code and test fixtures; it proposes no file deletion. The prior 632-blob audit still found no additional safe orphan beyond the already documented obsolete LMO, README SVG and stale SFTP template removals. Do not remove locale mirrors, generated frontend/LuCI assets, fixtures or package inputs without new consumer-level evidence.
+PR #138 removes only duplicate documentation copies from its feature branch; no runtime source, generated asset, package input or test fixture was deleted. The prior cleanup candidates remain the only source-file removals justified by consumer-level evidence.
 
 ## 2026-12-04 21:43 UTC — exact qualification-branch tree comparison
 
@@ -141,3 +141,11 @@ PR #138 changes Rust read-model code and test fixtures; it proposes no file dele
 - Path-set delta: exactly three added paths and zero removed paths — `docs/project/ENGINEERING_NOTES.md`, `docs/project/PROJECT_STATUS.md`, `docs/project/ROADMAP.md`. The source-code edits modify existing paths.
 - Scan found no path matching temporary, backup, cache, dist/build-output, log, swap, orig or reject patterns.
 - The three documentation files are branch-local copies that overlap canonical PR #42. Consolidate them only after the parent branch inherits the canonical documentation; then rerun the exact-head CI. Do not delete any source or generated file on this evidence.
+
+
+## 2026-12-04 21:55 UTC — documentation de-duplication recheck
+
+- PR #138 now contains only three existing source files: `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`. Duplicate `ROADMAP.md`, `PROJECT_STATUS.md` and `ENGINEERING_NOTES.md` copies were removed from that feature branch; canonical copies remain on PR #42.
+- Recursive tree at #138 head `1a2ba68751059175ce50a1cd9dbb81349d33be49`: 632 blobs / 29,427,938 bytes, down from 635 blobs / 30,047,260 bytes before the three duplicate docs were removed.
+- No product/runtime source, test, generated asset or package input was removed. No additional orphan is established.
+- The #119 tree contains zero tracked `.lmo` files; the wildcard ignore rule does not hide any current tracked asset. Preserve PO/POT sources and generated locale inputs.
