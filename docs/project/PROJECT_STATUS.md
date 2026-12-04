@@ -66,3 +66,12 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - No production router writes, service restart, package install, release, deployment or Tachyon Core modification.
 - No merge, product promotion, force-push or destructive history rewrite without separate approval.
 - Never record credentials, API keys, tunnel secrets or sensitive router configuration in project documentation.
+
+## 2026-12-05 — integrated architecture candidate checkpoint
+
+- PR #119 head: `aaf3ec65d787d66436225e3da5c7050bbca8b57a`; exact-head CI run `47439419938` is pending.
+- PR #119 now includes the latest compact Telegram device projection from PR #138 head `368c620db08f5265a211559b9f72da1bdfad1f3e`. `src/tg_bot/menus.rs` is updated with compact `DeviceViewEntry`, collection-only `DeviceCollectionSnapshot`, detail-only `DeviceDetailSnapshot`, and the corresponding list/detail/mutation/WoL call paths and regression tests.
+- The architecture branch already contained the expanded Core config parity fixture and the minimal Telegram routing-section projection. The projection copies only `bot_proxy_section`; credentials and bot state remain default.
+- The observer in `src/tg_bot.rs` is repaired: no duplicate return, pending-notification queue is declared, notification policy is captured from the full Telegram config under the store guard, live fields are copied separately, and network/outbox/filesystem work occurs after lock release.
+- PR #119 remains Draft. PR #99 and #138 have not been merged; they are pending supersession after final qualification. PR #141 was closed without merge.
+- Old #99 head is preserved by `backup/pr99-before-integration-20261205`. No force push, branch history rewrite, merge to base, release, package promotion or deployment was performed.
