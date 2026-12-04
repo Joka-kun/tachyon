@@ -453,3 +453,7 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - Static inventory on #110 head: 38 full-store clone sites and 9 full-live clone sites in src/tg_bot/menus.rs, versus 41/10 on #99 parent head. This is a source count, not a measured runtime improvement.
 - PR #110 exact-head run 47415741780: ShellCheck queued; Frontend/Locale in progress at last inspection. Rust/Clippy/tests and package gates pending. Keep Draft until all gates pass.
 - Parent PR #99 run 47414967746: Frontend/Locale PASS; ShellCheck/Packager PASS; Rust Check/Test/Pure-Rust Audit in progress. Parent exact head remains 33e61a5 at last inspection.
+
+## 2026-12-04 — exact-head Rust qualification progress
+
+On current source head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746` now reports ShellCheck/Packager PASS, Frontend/Locale PASS, rustfmt PASS and Clippy PASS. Unit tests are still running; service-probe, Pure-Rust musl audit, MIPS32, musl cross-target and ARMv6/ARMv7 package steps are pending. The exact head is not yet fully qualified. Do not start another source push until this run finishes unless a correctness blocker is found; a new push cancels this qualification run.
