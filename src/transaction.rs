@@ -798,6 +798,12 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
     Box::pin(async move {
         let _commit_guard = commit_lock().lock().await;
         let expected_revision = candidate.base_revision;
+        #[cfg(not(test))]
+        if expected_revision == 0 {
+            anyhow::bail!(
+                "Transaction candidate is missing its base revision; clone it from AppState or stamp the revision captured before an explicit import/restore"
+            );
+        }
         if expected_revision != 0 && expected_revision != state.data.revision() {
             anyhow::bail!(
                 "Transaction conflict: candidate is based on store revision {expected_revision}, current revision is {}",
