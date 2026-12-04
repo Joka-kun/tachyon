@@ -2634,3 +2634,10 @@ At the same time:
 - A transient intermediate commit deleted `normalize_domain_token` while two handlers still referenced it, and added an extra closing brace. Both were restored/fixed in the next source commit; exact current head includes the helper and has balanced module scope.
 - Current exact-head run `47420168252`: ShellCheck/Packager and Frontend/Locale were running; Rust/package checks pending.
 - Next low-risk targets: project only locale + source node tags in `handle_src_exit`; project selected server plus public-host settings for `handle_srv_uri` and `handle_srv_wg`. Preserve Core await boundaries and existing fallback behavior.
+
+ 
+## 2026-12-04 20:38 UTC — node-latency branch rebase
+
+- PR #127's old base included a stale extra closing brace after `prompt_source_fptn_input`; Rustfmt could not parse `menus.rs`, so no code/test qualification occurred on that branch.
+- Parent commit `15d1d6b` restored `normalize_domain_token` and corrected the prompt boundary. PR #128 reapplies only the node-latency projection on top of parent `b7b65a9`.
+- PR #128 run `47420440058`: ShellCheck PASS; Frontend in progress; Rust not yet started. Do not count PR #127's failed parse run as a failure of the node-latency implementation.
