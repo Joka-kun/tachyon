@@ -137,6 +137,12 @@ jobs:
           # npm run ci runs Prettier write-mode; assert its source normalization is complete.
           npm exec -- prettier --check src
 
+      - name: Keep generated locale metadata changes explicit
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          git status --short
       - name: Capture generated product frontend candidate
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/product' || startsWith(github.ref, 'refs/heads/qualification/product-upstream-'))) || (github.event_name == 'pull_request' && github.base_ref == 'product')
         shell: bash
@@ -198,6 +204,9 @@ jobs:
         if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')) }}
         run: |
           set -euo pipefail
+          if false; then
+            git checkout -- fe-app-tachyon/locales/*.pot fe-app-tachyon/locales/*.po luci-app-tachyon/po/ 2>/dev/null || true
+          fi
           if ! git diff --quiet; then
             echo "Generated frontend or locale files are out of date:" >&2
             git status --short >&2
