@@ -1375,7 +1375,11 @@ fn count_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> usize {
         }
     }
     for condition_ref in &sec.condition_refs {
-        if let Some(condition) = d.conditions.iter().find(|condition| &condition.id == condition_ref) {
+        if let Some(condition) = d
+            .conditions
+            .iter()
+            .find(|condition| &condition.id == condition_ref)
+        {
             for item in condition
                 .domains
                 .iter()
@@ -5529,7 +5533,6 @@ mod list_projection_tests {
         assert_eq!(no_quota.quota_label(), "-");
     }
 }
-
 
 #[cfg(test)]
 mod section_count_projection_tests {
