@@ -2597,3 +2597,13 @@ CI:
 - PR #127 extracts only the remaining unique part: `snapshot_node_latencies(live, tags)` returns a vector aligned with the visible tag slice, preserving missing entries as `None`. `render_section_nodes` reads `core_running` before the Clash request, then acquires a short live read guard after pagination to copy visible-page latency values.
 - The full store snapshot remains necessary for `resolve_section_outbounds`/ `compile_core_config`; this PR does not change it.
 - Regression test verifies order and missing latency values. Exact-head run `47419891204`: ShellCheck PASS, Frontend in progress, Rust pending.
+
+ 
+## 2026-12-04 20:36 UTC — false-positive orphan detection
+
+- The attempted deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was invalid. Frontend CI failed with `ERR_MODULE_NOT_FOUND` and exposed two direct imports:
+  - `fe-app-tachyon/src/partials/modal/renderModal.ts`
+  - `fe-app-tachyon/src/tachyon/tabs/dashboard/initController.ts`
+- The helper is intentionally absent from `src/helpers/index.ts` but imported directly by these consumers. GitHub code search returned no matches despite the imports; therefore code-search absence is not sufficient proof of orphan status.
+- PR #124 was closed without merge. The default/base branch file remains untouched.
+- Future deletion gate: verify direct/static/dynamic imports, glob-based loading, package/build scripts, generated manifests and tests. Prefer the actual compiler/bundler import graph over filename or barrel heuristics.
