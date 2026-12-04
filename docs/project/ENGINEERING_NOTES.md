@@ -1826,3 +1826,40 @@ Source inspection of `src/tg_bot/menus.rs` at #99 head `32f1d759fb2146004c9e9447
 - Live telemetry: `core_version`, `core_running`, `core_uptime_secs` and `active_connections`.
 
 The handler performs no `await` after these reads. After parent-first branch reconciliation, this is the best first low-risk menu experiment: compute a small tuple of counts/locale under a short store read guard, then copy only the four live fields under a separate read guard; clone only the version string. Preserve the current sequential store-then-live read order and release both guards before `collect_host_info()` / CPU sampling. No new DTO, generic snapshot framework or dependency is required. Validate with exact-head CI and same-device before/after allocation, lock-duration and latency measurements; do not claim a numeric gain from source inspection alone.
+
+## 2026-12-04 — narrow Telegram menu projections
+
+### Change
+
+Commit `3c3077310a57fc2d571273f340f3863244c788b1` changes only `src/tg_bot/menus.rs`:
+
+1. Adds `InboundServerListEntry`, a narrow display DTO containing ID, enabled, trimmed label, protocol, listen port and client count.
+2. Adds `OutboundSourceListEntry`, a narrow display DTO containing ID, enabled, trimmed name, source type, displayed node count and upload+download/total quota bytes.
+3. Rewrites `render_servers_list` and `render_sources_list` to acquire the store read guard, calculate pagination/counts and copy only visible-page fields, then release the guard before rendering strings and Telegram keyboards.
+
+### Semantics preserved
+
+- Empty/whitespace labels still fall back to IDs.
+- Source node count still prefers non-empty `cached_nodes`, otherwise `proxy_links`.
+- Quota uses `saturating_add(upload, download)` and displays only when total bytes > 0.
+- Enabled/total counts, page boundaries, callback payloads, button order and user-facing labels remain unchanged.
+- No await occurs inside the read-guard scope. Mutation candidates and checked transaction semantics are untouched.
+- The change structurally removes two full `RouterStoreData` clones and avoids copying nested source node/link/config data for list display. It does not establish a numeric runtime speedup.
+
+### Verification
+
+- Exact commit: `3c3077310a57fc2d571273f340f3863244c788b1`.
+- Run `47410531338`: ShellCheck/Packager and Frontend/Locale passed; Rust Check/Test/Pure-Rust Audit was running at last inspection; ARM package qualification pending.
+- The prior parent-head run `47408638981` passed all Rust formatting, Clippy, unit-test, service-probe, Pure-Rust dependency, MIPS32 and musl-target steps but was cancelled during ARM package build after the new commit. Do not count it as a complete pass for the new head.
+- Source inventory in `src/tg_bot/menus.rs`: 52 remaining explicit full-store clones (29 read-only, 21 mutable candidate/transaction, 2 device snapshot), down from 54.
+
+### Cleanup verification
+
+- PR #82 deletes two files only: orphan `assets/readme/divider_stream.svg` and stale SFTP `fe-app-tachyon/.env.example`. Exact-head run `47390790507` is 4/4 PASS, including ARM64 package.
+- PR #83 deletes only `tmp_msg.txt`; its requirement is represented in PR #103 code/tests. Keep the deletion coordinated.
+- PR #103 head `78dd19b`, run `47398290924`: 4/4 PASS on exact head.
+
+### Next safe candidates
+
+Audit `render_parental_list` next: it displays only profile ID/enabled/label/device count/safe-search/DoH/quota fields, while `ParentalProfile` also owns device-IP and policy vectors. Consider a page-sized projection only after the current exact-head CI completes. Then inspect `render_sections_list`, where counts depend on referenced conditions and telemetry tag names; preserve deduplication semantics and avoid holding the lock across awaits. Do not bulk-replace the remaining 21 mutable candidates or the two device snapshots.
+
