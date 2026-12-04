@@ -1,6 +1,6 @@
 # ROADMAP --- Tachyon / Tachyon Core
 
-**Обновлено:** 2026-12-04 — живой checkpoint PR #39/#44/#41/#43
+**Обновлено:** 2026-12-04 14:02 UTC — live PR/CI checkpoint
 **Правило:** обновлять этот файл при каждом запросе по проекту;
 сохранять историю, exact SHA, CI, блокеры и следующий шаг.
 
@@ -23,10 +23,13 @@
 - PR: https://github.com/Joka-kun/tachyon/pull/44
 - Статус: **Draft**, open, mergeable; намеренно stacked непосредственно на PR #39.
 - Branch: `qualification/product-upstream-diagnostics-boundary-20261204`.
-- Последний наблюдавшийся code HEAD: `a7dd56fd2fcec7706262a60d407f662321284043`; base — PR #39 HEAD `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
-- Добавлен `src/dns_packet.rs`; `effective_rulesets_dir` перенесён в `updater.rs`; CoreManager вызывает list-update scheduler напрямую; дополнительные callers в `ubus_bridge.rs` переключены на новые владельцы.
-- Предыдущий CI run `47347961706` завершился formatting failure; run `47348428419` также завершился formatting failure внутри Rust job. Текущий run `47348826446` выполняется на HEAD `a7dd56f`: ShellCheck/Packager PASS; Rust job находится на Clippy; Frontend/Locale ещё выполняется. Полный PASS пока не подтверждён.
-- Не переводить в Ready и не сливать до полного CI PASS на точном code HEAD и проверки diff.
+- Branch HEAD: `53a645bb5ef660abc680cc0b9676683fb37580c9`; это только generated PO/POT timestamp sync. Точный code parent: `a7dd56fd2fcec7706262a60d407f662321284043`; base — PR #39 HEAD `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- Diff: 6 source files (`core_mgr.rs`, `diagnostics.rs`, `dns_packet.rs`, `main.rs`, `ubus_bridge.rs`, `updater.rs`) + 4 generated PO/POT files; 11 commits, 10 files (+200/-199).
+- Добавлен `src/dns_packet.rs`; `effective_rulesets_dir` перенесён в `updater.rs`; CoreManager вызывает list-update scheduler напрямую.
+- Полный scan всех 35 Rust files обнаружил два пропущенных вызова в `ubus_bridge.rs`; оба исправлены в `a7dd56f`. Это подтверждено компиляцией на следующем run.
+- Run `47347961706` остановился на rustfmt. Run `47348428419` прошёл formatting, но упал на compile errors из-за двух stale callers в `ubus_bridge.rs`; эти ошибки исправлены в `a7dd56f`.
+- Run `47348826446` выполняется на code commit `a7dd56f`: ShellCheck/Packager и Frontend/Locale — SUCCESS; Rust job прошёл Clippy, unit tests, service prerequisites, Pure-Rust audit, MIPS32 и musl checks; ARMv6/ARMv7 packaging ещё выполняется. Qualified ARM64 job ожидает завершения Rust job.
+- PR остаётся Draft до полного Rust/cross-target/ARM package PASS и проверки точного diff.
 
 ### P1 — PR #41: exit-country extraction
 
