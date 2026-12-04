@@ -3290,3 +3290,16 @@ Integrate parent-first: port the 41 #99 commits onto the qualified #125 parent; 
 PR #138's previous exact head `b87645a3fa73eec425446de133386d70f4d93a3f` completed run `47429563614` with 4/4 PASS, including the separate ARM64 package. Only after that run reached terminal success, the three duplicate project docs (`ROADMAP.md`, `PROJECT_STATUS.md`, `ENGINEERING_NOTES.md`) were deleted from the feature branch. Canonical copies remain on PR #42.
 
 Current PR #138 head is `1a2ba68751059175ce50a1cd9dbb81349d33be49`, 14 commits ahead / 0 behind its #99 base. Its current diff is code-only and limited to `src/config_gen.rs` (+177), `src/store.rs` (+6/-1) and `src/tg_bot/menus.rs` (+195/-178). Exact-head run `47432938522` is in progress; the earlier 4/4 result does not qualify this new head. No further branch edits should be made until this run is terminal.
+
+## 2026-12-04 21:55 UTC — device snapshot and Core projection review
+
+Read-only review of PR #138 code-only head `1a2ba68751059175ce50a1cd9dbb81349d33be49`:
+
+- `DeviceCollectionSnapshot` copies only the LAN view inputs: device-registry metadata, first-match routed-section map, excluded-IP membership, section labels and the first six visible section buttons. It then merges the detached `LiveTelemetry::lan_devices` vector, lets a non-empty live MAC win over registry MAC, applies registry name/static-lease metadata, and sorts by IP.
+- List/detail/WoL paths release the store read guard before copying live LAN devices and before any Core/WoL call. Empty live lists fall back to `discover_lan_devices()` after the guards are released.
+- `handle_dev_section` and `handle_dev_block` still clone the full store intentionally because they construct a checked mutation candidate for `commit_and_reload`. Do not replace these with read-only projections.
+- The common snapshot also builds detail-only fields for list/WoL callers. This is a possible small allocation cost, but the maps/sets are bounded by current registry/section data. Do not split it into more DTOs unless same-device measurements show the extra work is material.
+- `core_config_projection()` now copies only `telegram.bot_proxy_section`, not bot credentials or managed-router tokens. Its parity test populates bot token, admin IDs, webhook secret and managed-router API token, asserts the projection contains only the proxy-section field, and compares full-store versus projected Core config output.
+- Existing device tests cover live-MAC precedence, registry metadata, first-section route selection, excluded-IP handling, visible-section order/limit and deterministic IP ordering.
+
+No benchmark has been run. The demonstrated change is narrower copying with parity coverage, not a measured runtime speedup.
