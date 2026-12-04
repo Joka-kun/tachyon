@@ -2718,8 +2718,15 @@ async fn execute_pure_rust_uci_cli(
             (0, String::new(), String::new())
         }
         "revert" => {
-            let _ = revert_uci_rollback_baseline(state, core).await;
-            (0, String::new(), String::new())
+            if revert_uci_rollback_baseline(state, core).await {
+                (0, String::new(), String::new())
+            } else {
+                (
+                    1,
+                    String::new(),
+                    "UCI rollback baseline is missing or stale; no rollback was applied.\n".to_string(),
+                )
+            }
         }
         _ => (0, String::new(), String::new()),
     }
@@ -15688,6 +15695,22 @@ async fn handle_uci_call_with_sync(
     handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
 }
 
+fn stamp_uci_rollback_store_revision(
+    saved: &mut Option<(String, Map<String, Value>, crate::store::RouterStoreData)>,
+    revision: u64,
+) {
+    if let Some((_, _, store)) = saved.as_mut() {
+        store.base_revision = revision;
+    }
+}
+
+fn refresh_uci_rollback_baseline_revision(state: &Arc<AppState>) {
+    let revision = state.data.revision();
+    if let Ok(mut saved) = uci_rollback_slot().lock() {
+        stamp_uci_rollback_store_revision(&mut saved, revision);
+    }
+}
+
 async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     let already_pending = uci_rollback_slot()
         .lock()
@@ -15713,15 +15736,37 @@ fn clear_uci_rollback_baseline() {
 }
 
 async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreManager>) -> bool {
-    let saved = uci_rollback_slot().lock().ok().and_then(|mut g| g.take());
+    let saved = uci_rollback_slot().lock().ok().and_then(|mut guard| guard.take());
     if let Some((_token, pre_sections, pre_store)) = saved {
+        if let Err(error) = transaction::commit_transaction(state, pre_store.clone()).await {
+            eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
+            return false;
+        }
         set_json_sections_snapshot(pre_sections);
-        let _ = transaction::commit_transaction(state, pre_store.clone()).await;
         sync_section_cache(&pre_store);
-        let _ = core.apply_or_reload().await;
+        if let Err(error) = core.apply_or_reload().await {
+            eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
+        }
         true
     } else {
         false
+    }
+}
+
+#[cfg(test)]
+mod uci_rollback_revision_tests {
+    use super::*;
+
+    #[test]
+    fn expected_uci_sync_rebases_only_the_saved_rollback_candidate() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.base_revision = 7;
+        let mut saved = Some(("token".to_owned(), Map::new(), store));
+
+        stamp_uci_rollback_store_revision(&mut saved, 8);
+
+        let (_, _, rollback_store) = saved.expect("rollback baseline remains present");
+        assert_eq!(rollback_store.base_revision, 8);
     }
 }
 
@@ -16204,6 +16249,9 @@ async fn sync_uci_to_rust_store_inner(
                 }
                 return Err(msg);
             }
+            // The successful UCI sync is the expected write covered by the pending rollback.
+            // Rebase only after this commit; subsequent unrelated writes remain conflicts.
+            refresh_uci_rollback_baseline_revision(state);
             let mut updated_active_tags: Vec<(&str, &str)> = Vec::new();
             for sec in &candidate.sections {
                 let next_sel = sec.active_selected_tag.trim();
@@ -16906,8 +16954,11 @@ async fn handle_pure_rust_uci_with_sync(
             json!([0])
         }
         "revert" => {
-            let _ = revert_uci_rollback_baseline(state, core).await;
-            json!([0])
+            if revert_uci_rollback_baseline(state, core).await {
+                json!([0])
+            } else {
+                json!([1, { "error": "UCI rollback baseline is missing or stale" }])
+            }
         }
         _ => json!([0]),
     }
