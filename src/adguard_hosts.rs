@@ -2687,52 +2687,9 @@ fn parse_json_entry_dns_block(
     ))
 }
 
-/// Extract new DNS block events from core logs, `/tachyon/logs/recent`, `/tachyon/flight`,
-/// and `/connections`, deduplicating against already-seen log/record keys.
-pub fn ingest_core_telemetry_payloads_in(
-    rt_dir: &Path,
-    store: &RouterStoreData,
-    live_recent_logs: &[String],
-    logs_json: Option<&Value>,
-    flight_json: Option<&Value>,
-    conns_json: Option<&Value>,
-    now_unix: i64,
-) -> anyhow::Result<usize> {
-    ingest_core_telemetry_payloads_tracked_in(
-        rt_dir,
-        store,
-        live_recent_logs,
-        logs_json,
-        flight_json,
-        conns_json,
-        now_unix,
-    )
-    .map(|(added, _)| added)
-}
-
-fn ingest_core_telemetry_payloads_tracked_in(
-    rt_dir: &Path,
-    store: &RouterStoreData,
-    live_recent_logs: &[String],
-    logs_json: Option<&Value>,
-    flight_json: Option<&Value>,
-    conns_json: Option<&Value>,
-    now_unix: i64,
-) -> anyhow::Result<(usize, usize)> {
-    let inline_inputs = InlineRulesInputSnapshot::from_store(store);
-    ingest_core_telemetry_payloads_tracked_with_inputs_in(
-        rt_dir,
-        &inline_inputs,
-        live_recent_logs,
-        logs_json,
-        flight_json,
-        conns_json,
-        now_unix,
-    )
-}
-
+/// Extract new DNS block events using a detached inline-rule input snapshot.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn ingest_core_telemetry_payloads_with_inputs_in(
+pub(crate) fn ingest_core_telemetry_payloads_in(
     rt_dir: &Path,
     inline_inputs: &InlineRulesInputSnapshot,
     live_recent_logs: &[String],
