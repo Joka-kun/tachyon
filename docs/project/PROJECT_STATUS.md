@@ -26,7 +26,7 @@ Last checked: 2026-12-05
 | PR | Head | Base / relationship | Latest exact-head evidence |
 |---|---|---|---|
 | #119 — architecture stack | `e851fc7d34c5d866aa8f9e1a67e93733d047e31d` | #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | Run `47435173331`: Frontend/Locale and ShellCheck/Packager PASS; Rust tests are running. Open Draft. |
-| #140 — unified read projections | `73a8aed35e94cebd842266664a12d20ec483de66` | #119 head `e851fc7` | Run `47435819407`: ShellCheck/Packager PASS; Frontend/Locale is running; Rust gates pending. Open Draft; mergeable/clean; three source files. |
+| #140 — unified read projections | `2cd25afbc4609966cc51cdee31129232015ffd7d` | #119 head `e851fc7` | Run `47436386416`: ShellCheck/Packager and Frontend/Locale PASS; Rust qualification is running. Open Draft; mergeable/clean; three source files. |
 | #138 — device projection source | `1a2ba68751059175ce50a1cd9dbb81349d33be49` | #99 head `4c5cb82` | Run `47432938522`: Frontend/Locale, ShellCheck/Packager and Rust checks including ARMv6/ARMv7 PASS; separate ARM64 package job is running. Open Draft; changes represented in #140. |
 | #99 — telemetry/read projection source | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | Stale #119 head `411f4d8` | Run `47427285511`: all four jobs PASS, including ARM64 package. Open Draft; dirty against current parent; changes represented in #140 except superseded observer implementation. |
 | #137 — geo/sync boundaries | `7914893e994a650a86d9fbc041d4fcf270469a5a` | Superseded | Closed without merge; branch retained for audit. |
@@ -34,11 +34,11 @@ Last checked: 2026-12-05
 
 ## Current integration line
 
-`#125 → #119 (e851fc7) → #140 (73a8aed)`
+`#125 → #119 (e851fc7) → #140 (73a8aed merge + 2cd25af fix)`
 
-- #140 is based on the latest #119 head. It is a two-parent merge commit with first parent #119 and second parent the prior clean three-file integration candidate; no force-push was used.
+- #140's current head is `2cd25af`; its parent `73a8aed` is a two-parent merge commit with first parent #119 `e851fc7` and second parent initial candidate `285e97c`. The branch was advanced without force-push.
 - #140 changes exactly `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`.
-- Three-way merge base: `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. Identical hunks were deduplicated; no non-identical overlapping hunks were detected in those three files.
+- Three-way merge base: `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. The first combined CI found duplicated identical declarations/tests caused by hunk grouping; 140 exact duplicate lines were removed in `2cd25af`. No file deletion or unique feature removal.
 - #119's geo and portable-atomic boundaries are retained. The config compiler subscription projection, core-config projection and unified Telegram device/read projections are included.
 - #99's `src/tg_bot.rs` observer rewrite and `src/tg_bot/tests.rs` policy parity test were deliberately not ported: #119 already has a narrower `BotEventObserverStoreSnapshot` and projected live inputs, and the additional `BotNotificationPolicy` duplicates the existing projected notification flags/quiet-hours path.
 - #99 and #138 remain open until #140 passes exact-head CI. Do not merge or close them prematurely.
@@ -47,6 +47,7 @@ Last checked: 2026-12-05
 
 - At #99 head `4c5cb82`, Telegram menus have 23 full-store clone sites, all in checked mutation/transaction paths (21 regular + 2 device); read-only full-store clones: 0; full-`LiveTelemetry` clones: 0.
 - #140 uses immutable read projections for server clients, guest settings, source tags, section latency and LAN-device collection. Device read paths copy the LAN-device vector, not the entire telemetry object. Mutation handlers retain full candidate snapshots for transaction safety.
+- Initial #140 run `47435819407` failed compilation on duplicated `ServerClientListEntry`, `ServerClientsViewSnapshot`, `GuestModeViewSnapshot` and two duplicate tests. The exact duplicate blocks were removed in `2cd25af`; replacement exact-head run is `47436386416`.
 - No runtime speedup is claimed; same-device benchmark has not yet been run.
 - Cleanup audit at #99 head: 632 tracked blobs / 29,419,092 bytes; two duplicate-content groups are active frontend/LuCI locale catalogs. No additional safe orphan was identified.
 - No files were deleted in this continuation. See [CLEANUP_AUDIT.md](CLEANUP_AUDIT.md).
@@ -54,7 +55,7 @@ Last checked: 2026-12-05
 ## Next actions
 
 1. Complete exact-head CI for #119 run `47435173331`.
-2. Complete #140 run `47435819407` through Full/Light Rust, tests, service-probe, Pure-Rust musl, MIPS32, cross-target and ARM/package gates.
+2. Complete #140 run `47436386416` through Full/Light Rust, tests, service-probe, Pure-Rust musl, MIPS32, cross-target and ARM/package gates.
 3. Complete #138's separate ARM64 provenance run `47432938522` for historical audit; #140's own exact-head package run remains authoritative.
 4. Once #140 is fully qualified, close #99 and #138 as superseded without merging, retaining their branches for audit.
 5. Run combined-stack compatibility tests and same-device before/after benchmarks.
