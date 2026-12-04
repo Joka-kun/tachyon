@@ -2994,3 +2994,10 @@ Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
 - Exact-head Rust run `47425049361` reached `cargo fmt --all --check` and reported three purely stylistic differences: an extra blank line before the new test module, a wrapped `compile_core_config` assignment that rustfmt collapses, and a wrapped `clone_from` call that rustfmt expands.
 - Corrected in commits `f141b52e0d7a5e755ddeb15181cde9ce27f82a1d` and `85c2ff7e8d31b77e5e4c90fa651405c0fb6b70f0`.
 - No logic or API change in the correction. Exact-head run `47425662762`: ShellCheck/Packager PASS; Frontend/Locale running; Rust/package gates pending.
+
+
+## 2026-12-04 21:09 UTC — Core projection rustfmt repair
+
+- The rustfmt log for run `47425049361` identified three layout differences: one extra blank line before the parity test, a single-line `projected_config` assignment, and the wrapped `outbound_sources.clone_from` call.
+- These were corrected in `src/config_gen.rs` and `src/store.rs` on current head `85c2ff7e8d31b77e5e4c90fa651405c0fb6b70f0`.
+- Exact-head run `47425662762`: ShellCheck/Packager passed; Frontend/Locale running; Rust pending.
