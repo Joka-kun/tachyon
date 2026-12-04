@@ -1,5 +1,17 @@
 ## Current checkpoint — 2026-12-04 15:55 UTC
 
+## Update: architecture alternatives and platform boundaries — 2026-12-04
+
+- Confirmed the product qualification ref is the correct reassessment baseline: `2.0` → `qualification/product-upstream-20261204` is **90 ahead / 0 behind**, with exactly **12 changed paths** and no Rust `src/*.rs` changes. The large Rust hotspots are upstream-shared code; do not refactor them only in this fork. Route any justified core changes upstream first.
+- Branch hygiene is now a first-order maintenance task: the repository has **42 open PRs** and **142 branches** across the two observed branch pages. `main` has no common ancestor with `2.0`; `product` is diverged (79 ahead / 143 behind). Do not use either as the working product baseline or change the default branch without a separate qualification decision.
+- OpenWrt already uses native `procd` in `openwrt/tachyon.init`; Entware uses its own `entware/S99tachyon` and firmware hooks. Do not introduce another supervisor. OpenWrt `uhttpd`/`rpcd`/`ubus`/`uci` are possible native substitutes for parts of the embedded compatibility layer, but they are not portable assumptions for Entware.
+- Alternatives to qualify before custom maintenance: official OpenWrt `ipkg-build` and `apk mkpkg` versus the 1,095-line Python package assembler; official Rust `rmcp` SDK versus the 617-line custom MCP implementation; Hyper/Axum versus the hand-written Tokio HTTP framing in `api.rs`. `jsonrpsee` is not a drop-in for ubus session/object/method semantics.
+- Do not replace code on paper. Build isolated parity prototypes and compare exact package contents, install/upgrade/rollback behavior, MCP conformance, HTTP/auth regressions, target binary size, peak/idle RSS and cross-platform installation.
+- Immediate sequence: (1) keep upstream Rust core unchanged and map the 12-path overlay; (2) qualify native package-builder parity; (3) compare MCP SDK integration; (4) compare HTTP transport options; (5) decide whether OpenWrt-native HTTP/RPC can be optional without creating an unmaintainable dual path; (6) consolidate only verified PR stacks and prune only proven stale branches.
+- No source, package, release, router, firmware or Tachyon Core changes were made in this assessment. Documentation only.
+
+
+
 ## Update: architecture baseline and qualification queue — 2026-12-04
 
 - Qualification baseline: `qualification/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`; compare against upstream mirror `2.0` at `0d3109340aad4ccbbce6602b6c9bac3f1a555e13` is **90 ahead / 0 behind**. The 12-file delta is limited to CI, frontend, packaging and tests; no Rust source file is in that comparison.
