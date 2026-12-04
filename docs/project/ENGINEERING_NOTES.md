@@ -1,5 +1,30 @@
 # Engineering Notes --- Tachyon optimization
 
+## Current checkpoint — 2026-12-04 15:57 UTC
+
+## Source-backed audit — manual rollback receipts and WDTT parser boundary
+
+### PR #88: LKG rollback response contract
+
+- Exact failing run: [47369480178](https://github.com/Joka-kun/tachyon/actions/runs/47369480178), Rust job `145168179037`. Formatting and Clippy passed; unit tests reported 789 passed / 1 failed. Failure: `core_mgr::core_mgr_tests::lkg_rollback_response_rejects_apply_failure_after_commit`, `src/core_mgr.rs:9052`, actual JSON field was `null` while the test required `true`.
+- Source inspection found both committed-but-not-applied branches (`Some(Err(_))` and `None`) omitted `changed`. This contradicted the documented receipt contract: once the configuration commit succeeds, persistent state has changed even when runtime application fails or was not started. `applied=false` must remain explicit; it must not be presented as a successful runtime rollback.
+- Updated `src/core_mgr.rs` on the existing PR branch. Commit: `2ce53732463564c163570483ec02c67694a2f383`. Added `"changed": true` to both branches and strengthened `lkg_rollback_response_rejects_missing_apply_receipt` with the same assertion. No other production module, dependency, Core binary, configuration format or router state changed.
+- Exact-head CI [47370522160](https://github.com/Joka-kun/tachyon/actions/runs/47370522160) is active. At this checkpoint ShellCheck/Packager is SUCCESS; Rust and Frontend/Locale are still in progress. The fix is implemented but not yet CI-qualified.
+
+### PR #87: WDTT/CSQTT parser extraction
+
+- Base is PR #48 head `474badac6ce8da9f2d997a36170398a32a27931a`; PR #87 head is `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`.
+- The extracted parser block moves 972 lines into `src/config_gen/wdtt.rs`; `config_gen.rs` retains the dispatch point and private facade imports. The normalized moved implementation was compared byte-for-byte (31,790 characters) after stripping only visibility qualifiers. Helper access is limited to existing functions; no new Cargo dependency, unsafe block, JSON/API contract, routing semantics or Core protocol change is described by the diff.
+- The current head's last commit changes only the four generated PO/POT timestamp headers; the source-bearing code was tested by run [47369259449](https://github.com/Joka-kun/tachyon/actions/runs/47369259449). At observation Frontend/Locale and ShellCheck/Packager passed; Rust remained in progress. Do not claim unit-test or package qualification until the run completes and the exact stack is reviewed.
+
+### Evidence limits
+
+- PR #84's four-job CI and #82's four-job CI are exact-candidate results; neither authorizes merge or deployment.
+- #82's Full ARM64 APK/IPK payload identity was independently checked against build metadata. This does not generalize to other commits or artifacts.
+- The current documentation branch is PR #42, `docs/project-source-of-truth-20261204`; PR #42 remains open and unmerged. Keep this branch as the single working documentation source until the migration is accepted.
+- No merge, product promotion, release, package installation, router operation or Tachyon Core modification occurred in this checkpoint.
+
+
 ## Update: #85 passed Rust and ARMv6/ARMv7 gates — 2026-12-04
 
 - #85 run 47364931873: Frontend PASS, ShellCheck/Packager PASS, Rust Check/Test/Pure-Rust Audit SUCCESS; ARMv6/ARMv7 release package build completed; Qualified product ARM64 package step now building. This is exact #78 commit 0d6221e plus only deletion of assets/readme/divider_stream.svg, so it provides combined source qualification for #78 plus cleanup through ARMv6/ARMv7. Do not equate this with final ARM64 artifact receipt until step and artifact checks finish.
