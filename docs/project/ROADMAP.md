@@ -3,6 +3,39 @@
 **Обновлено:** 2026-12-04 14:12 UTC — live GitHub/CI checkpoint
 **Правило:** обновлять этот файл при каждом запросе по проекту; сохранять историю, exact SHA, CI, блокеры и следующий шаг.
 
+## Архитектурная переоценка — 2026-12-04 (новый checkpoint)
+
+Этот раздел дополняет живой checkpoint ниже; при конфликте статусов использовать свежую проверку GitHub.
+
+### Факты из GitHub и исходников
+
+- Upstream main и fork mirror 2.0: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. Qualification `3820165767c77011d4fcd39957b8ed8322f09f80`: 90 ahead / 0 behind, ровно 12 net changed paths (CI, packager/tests, dashboard slot, update UI, generated locales). Fork main `dc2f08a1e26bd716f75df4baad090f338a276c05` не имеет общего предка с upstream main; не смешивать поколения.
+- `Cargo.toml` содержит 9 прямых зависимостей Rust, features full/light. Крупные исходники на qualification: config_gen.rs 1473417 bytes, ubus_bridge.rs 912405, store.rs 651825, diagnostics.rs 488574, core_mgr.rs 486394, net_stack.rs 395152. Размер файла не является runtime RAM или доказательством плохой архитектуры.
+- PR #39 ready, 11 files, CI 47344422726 SUCCESS на source commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; head `0c3c692ccdfecd57941c09895a49e2955e0d82de`. Проверить generated-only diff перед интеграцией; отдельное согласование обязательно.
+- PR #44 draft, 10 files, run 47348826446 на `a7dd56fd2fcec7706262a60d407f662321284043`: frontend и packager PASS, Rust job in_progress; ARM64 ещё не завершён.
+- PR #45 draft, 4 files, head `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`, base PR #39, run 47348663102: Rust, frontend, packager PASS; ARM64 in_progress. Это актуальный кандидат exit-country вместо старого #41; проверить отсутствие конфликтов #44/#45, не сливать автоматически.
+- PR #43 draft, 21 files, router-specific reference only. PR #42 остаётся рабочей документацией; не создавать параллельный roadmap.
+- Beads `hl4252bdf-bgp` уже открыт для package payload binding; не дублировать. Home Lab index HOLD_INVALID_INDEX_RECEIPT.
+
+### Целевая гипотеза и build/adopt
+
+Сохранить официальный Tachyon Core без изменений, один Rust orchestration binary и существующий LuCI frontend; OpenWrt procd/ubus/UCI и APK/IPK остаются штатными интеграционными границами. Не добавлять daemon, контейнер на роутере, альтернативное ядро или новый provider framework. Сравнить три варианта: минимальный stock + настройки; текущая тонкая qualification над upstream (предпочтительная рабочая гипотеза); отдельный optional UI package только если доказана независимая установка и обновление. Не переносить router-specific dumps в продукт.
+
+- procd/ubus/UCI: использовать нативные механизмы вместо второго менеджера процессов/конфигурации (https://git.openwrt.org/project/procd/tree/README.md).
+- APK/IPK: сохранить пакетный lifecycle; оценить официальный SDK как эталон fixture, не добавлять второй packager без измеримой пользы (https://openwrt.org/docs/guide-user/additional-software/apk).
+- `src/sync_primitives.rs` PR #39: собственный компактный wrapper native AtomicU64 + Mutex fallback. Сравнить с готовым portable-atomic (https://docs.rs/portable-atomic/latest/portable_atomic/), но не добавлять зависимость без проверки MIPS32, размера, ordering и тестов full/light. Перенос wrapper сам по себе не даёт измеренного ускорения.
+- GitHub Actions: использовать стандартную artifact provenance/attestation (https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) как дополнение к проверке содержимого пакета, не замену ей. В текущем CI ARM64 checkout использует подвижную ветку, frontend может добавить [skip ci] commit, а имя artifact использует github.sha. Требуется явная связь tested source / generated bundle / build source / binary bytes inside both packages. Уже открытая задача bgp покрывает payload binding; расширить acceptance без дублирования задачи.
+
+### Следующий шаг / независимые gates
+
+1. Проверить #39 exact generated diff, #44/#45 полный CI и последовательность интеграции; получить разрешение на merge согласно действующему правилу.
+2. Для bgp проверить SHA256 реально извлечённого usr/bin/tachyon из APK и IPK, отрицательный fixture подменённого payload, ELF/ABI и соответствие source identity; исключить mutable-ref race или документировать проверяемое происхождение generated-only commit. Никакого deployment.
+3. После этого проверить uci_compat boundary, отсутствие нескольких владельцев состояния, совместимость JSON/RPC, full/light, ARMv6/v7/aarch64/MIPS и штатные install/upgrade/rollback (изолированные VM).
+4. Снимать baseline и сравнение: RSS/PSS, размер APK/IPK, cold boot, reload и p95 lock duration на одинаковых fixtures. Пока performance win не измерен.
+5. Интеграция в product и переключение default branch — отдельная операция после квалификации; не переписывать историю main.
+
+В этом запросе обновляется документация; код, upstream, Core и роутер не изменяются. Критерии новой архитектуры — фактические CI/VM/benchmark receipts, а не количество PR или разделённых файлов.
+
 ## Живой checkpoint — 2026-12-04
 
 Ниже — единственная актуальная очередь. Старые записи после этого блока сохранены как история и не заменяют текущие статусы.
