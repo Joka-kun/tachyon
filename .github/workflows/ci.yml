@@ -164,19 +164,12 @@ jobs:
             luci-app-tachyon/po/ru/tachyon.po \
             luci-app-tachyon/po/templates/tachyon.pot \
             luci-app-tachyon/htdocs/luci-static/resources/view/tachyon
-          if git diff --cached --quiet; then
-            echo "Generated frontend assets already match source."
-            exit 0
-          fi
           git commit -m "[skip ci] chore: sync generated frontend assets"
           git push origin "HEAD:${GITHUB_REF_NAME}"
       - name: Ensure generated frontend and locale files are committed
         if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')) }}
         run: |
           set -euo pipefail
-          if git diff -I "POT-Creation-Date" -I "PO-Revision-Date" --quiet -- fe-app-tachyon/locales luci-app-tachyon/po; then
-            git checkout -- fe-app-tachyon/locales/*.pot fe-app-tachyon/locales/*.po luci-app-tachyon/po/ 2>/dev/null || true
-          fi
           if ! git diff --quiet; then
             echo "Generated frontend or locale files are out of date:" >&2
             git status --short >&2
