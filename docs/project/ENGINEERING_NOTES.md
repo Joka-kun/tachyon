@@ -2027,3 +2027,23 @@ No code correction has been published by this documentation update. The branch i
 - Commit `52e8594` corrected the four missing-section fallback paths by taking an `Option` snapshot under the read guard and awaiting the fallback only after the guard scope. This resolves the prior lock re-entrancy review blocker.
 - Remaining refinement: `render_section_conditions` still maps all linked conditions into owned tuples before pagination. Collect borrowed references, paginate, and only then copy the current page into DTOs.
 - Exact-head CI run `47413263277`: ShellCheck/Packager PASS; Frontend/Locale running at inspection; Rust and package gates pending. Earlier run `47412547664` failed at rustfmt; run `47413079113` was cancelled. No earlier result qualifies this head.
+
+ 
+## 2026-12-04 19:58 UTC — cleanup audit evidence and section-page review
+
+### Cleanup evidence
+- Recursive Git tree at #99 head `3c3077310a57fc2d571273f340f3863244c788b1` contained 632 tracked blobs and was not truncated. Filename scan found no clear temporary, backup, swap or generated build-directory leftovers.
+- `fe-app-tachyon/locales/tachyon.ru.po` and `luci-app-tachyon/po/ru/tachyon.po` share blob SHA `62fa290506067e40e88245b445f35ca1e82bcdc3`; the two POT files share blob SHA `f2ed1dad3e88579b48431d894901d4a64c0b3dfa`. This is intentional: `distribute-locales.js` generates the LuCI copies from FE locale sources, and CI runs locale actualization then stages both sides. Deleting a copy would violate the current source-generation/package contract.
+- `copyToClipboard.ts` is absent from `src/helpers/index.ts`, but repository-wide direct-import absence is not established by the current search index. It remains a review candidate, not an authorized deletion.
+
+### Concurrent branch collision and resolution
+- A separately advancing parent commit `14544270e49d58af00ac27882eb585cbca025860` already implemented the parental-list page projection, tests and reusable `From<&T>` display/quota helpers for server/source rows. Our duplicate PRs #106/#108/#109 were closed without merge to avoid duplicating that work.
+- The parent branch then advanced to `a3bc7f1a04c1a285ad9d4ce7c7a0d648fffdbd01` with a routing-section page projection and borrowed unique-value counters.
+
+### Defect found in `render_sections_list`
+- The new function already captures `tag_snapshot` inside the store read-lock scope and builds `tag_map` after the guard is released.
+- Two stale lines from the old full-store implementation remain below the heading:
+  `let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&d);`
+  `let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);`
+- `d` no longer exists in that scope, and these lines duplicate the already-built values. Remove exactly these two stale lines; retain the captured `tag_snapshot` and `tag_map`.
+- At last inspection run `47413538330` had ShellCheck/Packager PASS and Frontend/Locale still in progress. Avoid pushing into the parent while the active workflow is running unless needed to stop a confirmed blocker; re-fetch the latest head before patching.
