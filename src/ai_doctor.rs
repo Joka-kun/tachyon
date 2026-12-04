@@ -1367,6 +1367,22 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    // The provider/tool-loop future is large; keep it off the 512 KiB test-thread stack.
+    async fn run_ai_doctor_v4_with_endpoint_boxed(
+        state: &AppState,
+        core: &CoreManager,
+        user_query: Option<&str>,
+        endpoint_override: Option<&str>,
+    ) -> Value {
+        Box::pin(run_ai_doctor_v4_with_endpoint(
+            state,
+            core,
+            user_query,
+            endpoint_override,
+        ))
+        .await
+    }
+
     #[test]
     fn ai_doctor_telemetry_snapshot_preserves_report_fields() {
         let mut live = crate::store::LiveTelemetry {
@@ -1550,7 +1566,7 @@ mod tests {
         });
 
         let endpoint = format!("http://{addr}/v1/chat/completions");
-        let res = run_ai_doctor_v4_with_endpoint(
+        let res = run_ai_doctor_v4_with_endpoint_boxed(
             &state,
             &core,
             Some("Check DNS timeout with key=my_inline_secret_xyz"),
@@ -1580,7 +1596,8 @@ mod tests {
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
         let core = CoreManager::new(Arc::clone(&state));
 
-        let no_key = run_ai_doctor_v4_with_endpoint(&state, &core, Some("DNS check"), None).await;
+        let no_key =
+            run_ai_doctor_v4_with_endpoint_boxed(&state, &core, Some("DNS check"), None).await;
         assert_eq!(no_key["mode"], "local_fallback");
         assert!(no_key["llm_error"].as_str().is_some());
         assert!(!no_key["remediation_plan"].as_array().unwrap().is_empty());
@@ -1602,8 +1619,13 @@ mod tests {
         });
 
         let endpoint = format!("http://{err_addr}/v1/chat/completions");
-        let on_err =
-            run_ai_doctor_v4_with_endpoint(&state, &core, Some("DNS check"), Some(&endpoint)).await;
+        let on_err = run_ai_doctor_v4_with_endpoint_boxed(
+            &state,
+            &core,
+            Some("DNS check"),
+            Some(&endpoint),
+        )
+        .await;
         assert_eq!(on_err["mode"], "local_fallback");
         assert!(on_err["llm_error"].as_str().is_some());
 
