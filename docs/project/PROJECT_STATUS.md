@@ -848,3 +848,10 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Section views now use a narrow `SectionLiveSnapshot` with Core running state and node latency map.
 - Remaining full `RouterStoreData` clones: 27 = 4 read-only + 21 checked mutation + 2 device snapshots.
 - Frontend/Locale and ShellCheck/Packager are running; Rust and package checks pending.
+
+ 
+## 2026-12-04 20:54 UTC — latency optimization merged into parent branch
+
+- Parent #99 now contains the page-sized section-node latency snapshot at head `c89dbdb`; #133/#136 closed without merge as duplicate.
+- PR #107 is rebased to parent `c89dbdb`, head `bae88cf`; Frontend and ShellCheck passed, Rust/package jobs were cancelled during branch update and need a fresh exact-head run.
+- Parent #99 run `47422959913`: ShellCheck PASS, Frontend/Locale in progress.
