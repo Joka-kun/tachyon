@@ -1,5 +1,14 @@
 # ROADMAP — Tachyon / Tachyon Core
 
+## Checkpoint 2026-12-04 — fork delta и immutable ARM64 source
+
+- Cross-repo compare `2.0...Dushnilin:main`: identical, SHA `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. Qualification `qualification/product-upstream-20261204`: ahead 90/behind 0, 12 files; product: ahead 79/behind 143 (diverged). Не продвигать старый product автоматически.
+- Inventory of 12 files (base qualification, not stacked PRs): CI (1); generated locale/LuCI files (5); dashboard TorrServer render + test (2); update controller (1); OpenWrt packager (1); package + service state tests (2). Keep separate categories; avoid rewriting generated artifacts manually. Preserve service state, opt-in v1 migration and architecture metadata; assess upstream adoption. Generalize local cards only after API/UI contract fixtures; keep router-specific imports out of runtime.
+- P0 PR #47: source review found ARM64 checkout followed mutable branch HEAD despite earlier Rust/frontend/shellcheck jobs. Extended existing PR (no duplicate) in commit `4c5e377e3ad0997e3a6b0aa1baccc57d21a8831f`: frontend exports exact post-generation commit SHA; ARM64 checks out that SHA, validates 40-hex and identity, frontend checks event SHA before generation commit. Retained full edition, APK/IPK payload byte equality and exact artifact naming. Diff one file +16/-5; 7 static source assertions PASS; push CI `47352267611` pending. This does not yet certify artifact or deployment. Review generated commit allowlist and independent payload validation before release.
+- PR #45 run `47348663102`: all 4 jobs SUCCESS; #44 `47348826446`: 3 jobs SUCCESS, ARM64 in progress. #46 closed unmerged because prerequisite #44/#45 not integrated; don't resurrect unchanged. #41 superseded by #45. Previous ARM64 artifact receipts need requalification with #47 because binary metadata binding was incorrect; green CI alone is insufficient.
+- Next: qualify #47 and independently inspect package metadata/payload SHA, integrate corrected qualification workflow into architecture stack before product promotion. Preserve prior source admission HOLD. No merge, Core change, router writes, release or deployment.
+
+
 **Обновлено:** 2026-12-04 14:12 UTC — live GitHub/CI checkpoint
 **Правило:** обновлять этот файл при каждом запросе по проекту; сохранять историю, exact SHA, CI, блокеры и следующий шаг.
 
