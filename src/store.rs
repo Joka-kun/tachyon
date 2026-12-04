@@ -1513,23 +1513,23 @@ impl GlobalSettings {
     // Snapshot call sites are edition-gated; the helper is intentionally unused in Light builds.
     #[allow(dead_code)]
     pub(crate) fn projection_base() -> Self {
-        Self::build_default(false, false)
+        Self::build_with_runtime_defaults(false)
     }
 
-    fn build_default(generate_runtime_secrets: bool, detect_platform_paths: bool) -> Self {
-        let salt = if generate_runtime_secrets {
+    fn build_with_runtime_defaults(runtime_defaults: bool) -> Self {
+        let salt = if runtime_defaults {
             crypto_gen::generate_hex(8)
         } else {
             String::new()
         };
-        let pass_hash = if generate_runtime_secrets {
+        let pass_hash = if runtime_defaults {
             crypto_gen::hash_password("admin", &salt)
         } else {
             String::new()
         };
         #[cfg(target_os = "linux")]
         let (default_core_bin, default_core_cfg, default_rulesets, default_lan) =
-            if detect_platform_paths {
+            if runtime_defaults {
                 let p = crate::platform::paths();
                 (
                     p.bin_dir
@@ -1548,7 +1548,7 @@ impl GlobalSettings {
             };
         #[cfg(not(target_os = "linux"))]
         let (default_core_bin, default_core_cfg, default_rulesets, default_lan) =
-            if detect_platform_paths {
+            if runtime_defaults {
                 (
                     "/usr/bin/tachyon-core".to_string(),
                     "/etc/tachyon-core/config.json".to_string(),
@@ -1563,14 +1563,14 @@ impl GlobalSettings {
             listen_addr: "0.0.0.0".to_string(),
             listen_port: 1680,
             web_base_path: "/".to_string(),
-            admin_user: if generate_runtime_secrets {
+            admin_user: if runtime_defaults {
                 "admin".to_string()
             } else {
                 String::new()
             },
             admin_pass_hash: pass_hash,
             admin_pass_salt: salt,
-            session_secret: if generate_runtime_secrets {
+            session_secret: if runtime_defaults {
                 crypto_gen::generate_hex(32)
             } else {
                 String::new()
@@ -1618,12 +1618,12 @@ impl GlobalSettings {
             cache_path: "/tmp/tachyon-core/cache.db".to_string(),
             rulesets_dir: default_rulesets,
             clash_api_addr: "127.0.0.1:9090".to_string(),
-            clash_api_secret: if generate_runtime_secrets {
+            clash_api_secret: if runtime_defaults {
                 crypto_gen::generate_alnum(24)
             } else {
                 String::new()
             },
-            agent_api_token: if generate_runtime_secrets {
+            agent_api_token: if runtime_defaults {
                 crypto_gen::generate_alnum(32)
             } else {
                 String::new()
@@ -1649,7 +1649,7 @@ impl GlobalSettings {
             tcp_profile: "default".to_string(),
             tcp_bbr: true,
             selector_auto_failover: true,
-            source_network_interfaces: if detect_platform_paths {
+            source_network_interfaces: if runtime_defaults {
                 vec![default_lan]
             } else {
                 Vec::new()
@@ -1767,7 +1767,7 @@ impl GlobalSettings {
             latency_test_mode: "standard".to_string(),
             engine_variant: "tachyon-core".to_string(),
             server_subscription_enabled: true,
-            server_subscription_token: if generate_runtime_secrets {
+            server_subscription_token: if runtime_defaults {
                 crypto_gen::generate_hex(24)
             } else {
                 String::new()
@@ -1831,7 +1831,7 @@ impl GlobalSettings {
 
 impl Default for GlobalSettings {
     fn default() -> Self {
-        Self::build_default(true, true)
+        Self::build_with_runtime_defaults(true)
     }
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
