@@ -475,3 +475,11 @@ Run `47414967746` on exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` has n
 
 - Parent PR #99 run `47414967746` on head `33e61a5`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility all PASS. Musl cross-compilation is in progress; frontend artifact/package steps remain.
 - PR #110 run `47415741780` on head `0235f4d`: ShellCheck/Packager, Frontend/Locale and rustfmt PASS; Clippy is in progress; unit tests and target/package gates pending.
+
+
+## Next Telegram read-only candidates after PR #110
+
+- `render_server_clients`: snapshot server ID/label/total and only the visible page's client fields; avoid cloning every server and all unrelated store state.
+- `render_server_view`: snapshot the displayed server scalars and client count only; no need to clone all servers or client records.
+- `render_guest_view`: snapshot locale, guest-mode scalar settings and guest/trusted device counts; avoid copying device vectors.
+- Defer `render_device_view` and `render_source_view`: they join data from multiple store/live collections and need a separate field-use/consistency review before narrowing.
