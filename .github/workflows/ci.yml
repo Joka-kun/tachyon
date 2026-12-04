@@ -130,6 +130,7 @@ jobs:
       - name: Actualize locales and run frontend CI
         working-directory: fe-app-tachyon
         run: |
+          npm exec -- prettier --check src
           npm run locales:actualize
           npm run ci
           npm run build:light
@@ -180,14 +181,6 @@ jobs:
             luci-app-tachyon/po/ru/tachyon.po \
             luci-app-tachyon/po/templates/tachyon.pot \
             luci-app-tachyon/htdocs/luci-static/resources/view/tachyon
-          # npm run ci runs prettier --write src. Ignore formatter-only whitespace churn,
-          # then restore the source tree so the generated-assets commit never includes it.
-          if ! git diff --ignore-space-change --quiet -- fe-app-tachyon/src; then
-            echo "Unexpected semantic source changes after frontend CI:" >&2
-            git diff -- fe-app-tachyon/src >&2
-            exit 1
-          fi
-          git restore -- fe-app-tachyon/src
           if [ -n "$(git ls-files --others --exclude-standard)" ]; then
             echo "Unexpected untracked files outside the generated frontend commit:" >&2
             git status --short >&2
