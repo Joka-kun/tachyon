@@ -25,8 +25,8 @@ Last checked: 2026-12-05
 
 | PR | Head | Base / relationship | Latest exact-head evidence |
 |---|---|---|---|
-| #119 — architecture stack | `7e68a8abbb34e144eee6403a5c0f33b453fc2f4f` | #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | Run `47437289690`: ShellCheck PASS; Frontend running; Rust pending. Observer source audit has two compile/Clippy blockers; review comment `7425909154`. Open Draft. |
-| #140 — unified read projections | `54cf7a4a5a18a848af7710c146361193569b48af` | Recorded base #119 `e851fc7`; current #119 `7e68a8a` | Run `47437403115`: ShellCheck PASS; Frontend running; Rust pending. 5 ahead / 1 behind current parent; mergeable=false. Open Draft; three source files. |
+| #119 — architecture stack | `538053ae482d9133ba63396617c9e8229eb35fb7` | #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | Run `47438190314`: ShellCheck and Frontend PASS; Rust setup in progress. Observer compile blockers from `7e68a8a` fixed; one duplicate notification-policy copy remains under review. Open Draft. |
+| #140 — unified read projections | `54cf7a4a5a18a848af7710c146361193569b48af` | Recorded base #119 `e851fc7`; current #119 `538053a` | Run `47437403115`: ShellCheck and Frontend PASS; Rust building ARMv6/ARMv7 packages. 5 ahead / 3 behind current parent; mergeable=false. Open Draft; three source files. |
 | #138 — device projection source | `368c620db08f5265a211559b9f72da1bdfad1f3e` | #99 head `4c5cb82` | Run `47437228740`: ShellCheck PASS; Frontend running; Rust pending. Open Draft; changes represented in #140. |
 | #99 — telemetry/read projection source | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | Stale #119 head `411f4d8` | Run `47427285511`: all four jobs PASS, including ARM64 package. Open Draft; dirty against current parent; changes represented in #140 except superseded observer implementation. |
 | #139 — diagnostics/UBUS snapshots | `d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9` | Superseded by #119/#140 | Closed unmerged after byte-identical implementation/test verification against #140; branch retained for audit. |
@@ -83,3 +83,12 @@ Last checked: 2026-12-05
 - #119 current head `7e68a8abbb34e144eee6403a5c0f33b453fc2f4f`, run `47437289690`: ShellCheck PASS, Frontend running, Rust pending. Source audit found `pending_notifications` used without a declaration and a duplicate `return` in `observe_and_notify_events`; review comment `7425909154` records the issue. No active branch was modified.
 - #140 current head `54cf7a4a5a18a848af7710c146361193569b48af`, run `47437403115`: ShellCheck PASS, Frontend running, Rust pending. Previous head `490597d` run `47436957561` failed Clippy; latest commit removed a duplicate test attribute. Current parent #119 advanced to `7e68a8a`; #140 is 5 ahead / 1 behind and currently non-mergeable until reconciled.
 - #138 current head `368c620db08f5265a211559b9f72da1bdfad1f3e`, run `47437228740`: ShellCheck PASS, Frontend running.
+
+
+## 2026-12-05 — observer fix and latest qualification checkpoint
+
+- #119 current head `538053ae482d9133ba63396617c9e8229eb35fb7`, run `47438190314`: ShellCheck/Packager and Frontend/Locale passed; Rust job is in setup. This head fixes the undeclared `pending_notifications` queue and duplicate `return` found on previous head `7e68a8a`.
+- The observer projection still duplicates notification policy flags and quiet-hours values already copied into `BotNotificationPolicy`. One field, `notify_server_switch`, is consumed by `collect_clash_node_switch_notifications_at`; review comment `7425970937` recommends passing it explicitly and retaining only language in the store projection.
+- #140 current head `54cf7a4a5a18a848af7710c146361193569b48af`, run `47437403115`: ShellCheck/Packager and Frontend/Locale passed; Rust is building ARMv6/ARMv7 packages. Compared with current #119 `538053a`, it is 5 ahead / 3 behind (merge base `e851fc7`) and GitHub reports non-mergeable.
+- #138 current head `368c620db08f5265a211559b9f72da1bdfad1f3e`, run `47437228740`: Frontend/Locale and ShellCheck/Packager passed; Rust is building ARMv6/ARMv7 packages.
+- PR #139 remains closed unmerged as superseded by the identical implementation/tests already present in #119/#140.
