@@ -1250,3 +1250,10 @@ Current #99 head is `74a88945669fd5434b55782158455ef6934d781a`; exact-head run `
 - Preserve candidate clones used by checked transactions. Avoid replacing a short clone with a read lock held during filesystem, JSON-cache or network work without measuring writer wait.
 - Current branch DAG remains diverged: #82→#90 58/7, #82→#91 26/6, #82→#96 38/11, #91→#99 20/26. Reconcile parent-first only after exact-head CI; run combined CI before promotion.
 - No additional safe orphan was identified. No merge, release, package promotion, install, router/Core/service change or deployment. No performance percentage is claimed without same-device A/B measurements.
+## 2026-12-04 — REST telemetry read-lock lifetime
+
+/api/telemetry previously held the state.live.read().await guard while send_json(...).await wrote the response. The handler now materializes an owned serde_json::Value within a lexical scope and drops the read guard before network output. This prevents a slow client write from extending the live-state lock lifetime. The snapshot still allocates/serializes once; no zero-copy or measured latency claim is made.
+
+The synchronous sys_info::collect_host_info() call remains unchanged and is a separate possible executor-responsiveness investigation. Do not conflate it with the lock-lifetime improvement.
+
+/api/route-trace still uses a full store snapshot intentionally: the current route-only projection is insufficient for engine reconciliation and trace output, which reads outbound-source metadata and DNS/FakeIP, firewall and TUN settings. Replace only after a complete projection and parity tests cover both matcher and Core reconciliation paths.
