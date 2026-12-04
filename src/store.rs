@@ -4087,6 +4087,7 @@ impl RouterStoreData {
     /// The config generator does not read guest-mode state, the LAN device registry,
     /// or applied migration markers. Keeping those UI/runtime-only collections out
     /// avoids copying them for read-only section screens.
+    /// Only the Telegram routing-section reference is copied; credentials and bot state stay default.
     #[cfg(any(feature = "tg-bot", test))]
     pub(crate) fn core_config_projection(&self) -> Self {
         let mut projection = Self::empty_base();
@@ -4101,7 +4102,11 @@ impl RouterStoreData {
         projection.servers.clone_from(&self.servers);
         projection.profiles.clone_from(&self.profiles);
         projection.schedules.clone_from(&self.schedules);
-        projection.telegram.clone_from(&self.telegram);
+        #[cfg(feature = "tg-bot")]
+        projection
+            .telegram
+            .bot_proxy_section
+            .clone_from(&self.telegram.bot_proxy_section);
         projection
     }
 

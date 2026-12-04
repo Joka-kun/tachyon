@@ -39110,14 +39110,34 @@ mod core_config_projection_parity_tests {
 
         #[cfg(feature = "tg-bot")]
         {
+            store.telegram.enabled = true;
             store.telegram.language = "en".to_owned();
+            store.telegram.bot_token = "projection-bot-secret".to_owned();
+            store.telegram.admin_ids = vec![424242];
+            store.telegram.webhook_secret = "projection-webhook-secret".to_owned();
+            store.telegram.notify_crash = false;
             store.telegram.bot_proxy_section = "projection-section".to_owned();
+            store.telegram.managed_routers.push(crate::store::ManagedRouter {
+                id: "managed-router".to_owned(),
+                name: "Managed router".to_owned(),
+                url: "https://router.example.test".to_owned(),
+                api_token: "managed-router-secret".to_owned(),
+                enabled: true,
+            });
         }
         #[cfg(not(feature = "tg-bot"))]
         {
             store.telegram = serde_json::json!({
+                "enabled": true,
                 "language": "en",
-                "bot_proxy_section": "projection-section"
+                "bot_token": "projection-bot-secret",
+                "admin_ids": [424242],
+                "webhook_secret": "projection-webhook-secret",
+                "bot_proxy_section": "projection-section",
+                "managed_routers": [{
+                    "id": "managed-router",
+                    "api_token": "managed-router-secret"
+                }]
             });
         }
         store.device_registry.insert(
@@ -39138,6 +39158,8 @@ mod core_config_projection_parity_tests {
         }
 
         let projection = store.core_config_projection();
+        assert_eq!(projection.sections.len(), 1);
+        assert_eq!(projection.conditions.len(), 1);
         assert_eq!(projection.outbound_sources.len(), 1);
         assert_eq!(projection.outbound_sources[0].id, "projection-source");
         assert_eq!(projection.balancers.len(), 1);
@@ -39161,11 +39183,17 @@ mod core_config_projection_parity_tests {
         assert_eq!(projection.schedules[0]["id"], "projection-schedule");
         #[cfg(feature = "tg-bot")]
         {
-            assert_eq!(projection.telegram.language, "en");
-            assert_eq!(projection.telegram.bot_proxy_section, "projection-section");
+            let mut expected_telegram = crate::store::TgBotConfig::default();
+            expected_telegram.bot_proxy_section = "projection-section".to_owned();
+            assert_eq!(projection.telegram, expected_telegram);
         }
         #[cfg(not(feature = "tg-bot"))]
-        assert_eq!(projection.telegram["bot_proxy_section"], "projection-section");
+        assert!(
+            projection
+                .telegram
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty)
+        );
         assert!(projection.device_registry.is_empty());
         assert!(projection.applied_migrations.is_empty());
         #[cfg(feature = "parental")]
