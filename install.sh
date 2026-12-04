@@ -624,27 +624,35 @@ http_get() {
 
 download_file_once() {
     _dfo_url="$1"; _dfo_dst="$2"
+    _dfo_tls_policy="${3:-legacy}"
+    if [ "$_dfo_tls_policy" = "strict" ]; then
+        case "$_dfo_url" in https://*) ;; *) return 1 ;; esac
+    fi
     case "$FETCHER" in
         curl)
+            set --
+            if [ "$_dfo_tls_policy" = "strict" ]; then
+                set -- --proto "=https" --proto-redir "=https"
+            fi
             _dfo_proxy="$(_resolve_effective_proxy)"
             _dfo_rc=0
             if [ -n "$_dfo_proxy" ]; then
                 _dfo_cp="$(_curl_proxy_url "$_dfo_proxy")"
-                curl -x "$_dfo_cp" -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
+                curl "$@" -x "$_dfo_cp" -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
                 _dfo_partial=0
                 [ -s "$_dfo_dst" ] && _dfo_partial=1
                 [ "$_dfo_rc" -eq 0 ] && [ "$_dfo_partial" -eq 1 ] && return 0
                 rm -f "$_dfo_dst"
                 if [ "$_dfo_partial" -eq 0 ] && _curl_is_network_retryable_rc "$_dfo_rc"; then
                     _dfo_rc=0
-                    curl -4 -x "$_dfo_cp" -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
+                    curl "$@" -4 -x "$_dfo_cp" -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
                     [ "$_dfo_rc" -eq 0 ] && [ -s "$_dfo_dst" ] && return 0
                     rm -f "$_dfo_dst"
                 fi
                 return "${_dfo_rc:-1}"
             fi
 
-            curl -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
+            curl "$@" -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
             _dfo_partial=0
             [ -s "$_dfo_dst" ] && _dfo_partial=1
             [ "$_dfo_rc" -eq 0 ] && [ "$_dfo_partial" -eq 1 ] && return 0
@@ -655,7 +663,7 @@ download_file_once() {
             if _curl_is_network_retryable_rc "$_dfo_rc"; then
                 if [ "$_dfo_partial" -eq 0 ]; then
                     _dfo_rc=0
-                    curl -4 -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
+                    curl "$@" -4 -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
                     _dfo_partial=0
                     [ -s "$_dfo_dst" ] && _dfo_partial=1
                     [ "$_dfo_rc" -eq 0 ] && [ "$_dfo_partial" -eq 1 ] && return 0
@@ -668,7 +676,7 @@ download_file_once() {
                     for _dfo_doh in "https://dns.google/dns-query" "https://1.1.1.1/dns-query"; do
                         rm -f "$_dfo_dst"
                         _dfo_rc=0
-                        curl -4 -A "$INSTALLER_USER_AGENT" --doh-url "$_dfo_doh" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
+                        curl "$@" -4 -A "$INSTALLER_USER_AGENT" --doh-url "$_dfo_doh" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
                         [ "$_dfo_rc" -eq 0 ] && [ -s "$_dfo_dst" ] && return 0
                         rm -f "$_dfo_dst"
                         _curl_is_network_retryable_rc "$_dfo_rc" || break
@@ -689,11 +697,14 @@ download_file_once() {
             _dfo_t1="$(date +%s 2>/dev/null || echo "$_dfo_t0")"
             _dfo_el=$((_dfo_t1 - _dfo_t0))
             if [ "$_dfo_el" -lt $((CONNECT_TIMEOUT - 1)) ]; then
+                set --
                 if _wget_supports_ipv4; then
-                    wget -4 -U "$INSTALLER_USER_AGENT" --no-check-certificate -T "$CONNECT_TIMEOUT" -q -O "$_dfo_dst" "$_dfo_url" 2>/dev/null && [ -s "$_dfo_dst" ] && return 0
-                else
-                    wget -U "$INSTALLER_USER_AGENT" --no-check-certificate -T "$CONNECT_TIMEOUT" -q -O "$_dfo_dst" "$_dfo_url" 2>/dev/null && [ -s "$_dfo_dst" ] && return 0
+                    set -- -4
                 fi
+                if [ "$_dfo_tls_policy" != "strict" ]; then
+                    set -- "$@" --no-check-certificate
+                fi
+                wget "$@" -U "$INSTALLER_USER_AGENT" -T "$CONNECT_TIMEOUT" -q -O "$_dfo_dst" "$_dfo_url" 2>/dev/null && [ -s "$_dfo_dst" ] && return 0
                 rm -f "$_dfo_dst"
             fi
             return 1
@@ -707,6 +718,7 @@ download_file() {
     _dst="$2"
     _label="$3"
     _kind="${4:-}"
+    _df_tls_policy="${5:-legacy}"
     if [ -z "$_kind" ]; then
         case "$_dst:$_label" in
             *SHA256SUMS*|*sha256sums*) _kind="sha256" ;;
@@ -726,7 +738,7 @@ download_file() {
         fi
         msg "Downloading ${_label} (attempt ${_df_attempt}/${_df_total})..."
         rm -f "$_dst"
-        if download_file_once "$_try" "$_dst" && _validate_downloaded_payload "$_dst" "$_kind"; then
+        if download_file_once "$_try" "$_dst" "$_df_tls_policy" && _validate_downloaded_payload "$_dst" "$_kind"; then
             if [ "$_df_c" = "direct" ]; then
                 _set_direct_failed 0
                 _set_working_gh_mirror ""
@@ -1627,7 +1639,7 @@ verify_bundle_checksum() {
         return 1
     fi
     if [ ! -f "$TMP_DIR/SHA256SUMS.fetched" ]; then
-        if download_file "$_sums_url" "$TMP_DIR/SHA256SUMS" "SHA256SUMS"; then
+        if download_file "$_sums_url" "$TMP_DIR/SHA256SUMS" "SHA256SUMS" sha256 strict; then
             : > "$TMP_DIR/SHA256SUMS.fetched" || return 1
         else
             err "SHA256SUMS not available for ${_tag}; refusing unverified package"
@@ -1644,7 +1656,7 @@ download_tachyon_package() {
     _tag="$4"
     _fmt="$5"
 
-    download_file "$_url" "$TMP_DIR/$_asset" "tachyon ${_tag} (.${_fmt})" || return 1
+    download_file "$_url" "$TMP_DIR/$_asset" "tachyon ${_tag} (.${_fmt})" pkg strict || return 1
     verify_bundle_checksum "$_asset" "$_sums_url" "$_tag" || return 1
 }
 
