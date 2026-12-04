@@ -4008,7 +4008,9 @@ async fn apply_quick_fix_single(
             Ok("Включена секция адаптивной десинхронизации пакетов".to_string())
         }
         "rollback_known_good" | "fix_uci_config" | "restore_lkg" => {
-            let lkg = Box::new(transaction::load_known_good(&state.lkg_path)?);
+            let base_revision = state.data.revision();
+            let mut lkg = Box::new(transaction::load_known_good(&state.lkg_path)?);
+            lkg.base_revision = base_revision;
             qf_commit_tx(state, lkg).await?;
             let _ = qf_core_reload(core).await;
             Ok("Выполнен откат к снимку Last Known Good".to_string())
