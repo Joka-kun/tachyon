@@ -3227,3 +3227,26 @@ A direct source comparison of #99 and #138 refines the performance claim:
 - The shared snapshot also constructs detail-only indexes on list/WOL paths. This may offset some allocation savings. No CPU, allocation, RSS, lock-wait or latency improvement is established without matched target measurements.
 
 Therefore describe PR #138 as a lock-scope/read-model consolidation, not as a reduction in full LiveTelemetry clones or LAN-vector copy count. Retain the implementation only if its behavioral tests pass and target measurements do not show a regression.
+
+## 2026-12-04 21:50 UTC — range-diff and reusable snapshot branch inventory
+
+### #99 / #125 / #119 range-diff
+
+GitHub compare from common ancestor `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`:
+- #99 contributes 41 unique commits; #125 contributes 149. #119 is a four-commit geo/sync extension of #125 and is the current #99 base; compare #119 → #99 is 41 ahead / 153 behind.
+- #99 paths: `src/config_gen.rs`, `src/store.rs`, `src/tg_bot.rs`, `src/tg_bot/menus.rs`, `src/tg_bot/tests.rs`.
+- #125 paths: `.github/workflows/ci.yml`, `.gitignore`, `src/ai_doctor.rs`, `src/api.rs`, `src/crypto_gen.rs`, `src/diagnostics.rs`, `src/mcp.rs`, `src/smart_detect.rs`, `src/tg_bot.rs`, `src/tg_bot/tests.rs`, `src/ubus_bridge.rs`.
+- Shared paths: `src/tg_bot.rs` and `src/tg_bot/tests.rs`. #99-only paths: `src/config_gen.rs`, `src/store.rs`, `src/tg_bot/menus.rs`. The two shared Telegram files require function-level conflict resolution; never overwrite whole files.
+
+The #99 delta groups into borrowed Telegram event polling/notification-policy extraction; section/source/server/device/guest projections; ordered HashSet membership that preserves first-seen output; detached server-subscription export inputs; and Core-config projection parity. Preserve event de-duplication, notification/quiet-hours order, locale behavior, user-visible ordering, discovery fallback, registry overlays, live-MAC precedence, first-match routing, pagination/truncation and transaction semantics.
+
+### Existing read-model branches
+
+The older branches already contain the next snapshot implementations:
+- #97 (`156517fdfdb93fea1d32f5c13c0bab04aaf09ea0`, exact-head run `47393619910` 4/4 PASS): Doctor/AI Doctor/FakeIP projections in `src/diagnostics.rs` and inert projection defaults in `src/store.rs`.
+- #98 (`8e71835dc22eb2db7c793b5a215704ef00f2db05`, exact-head run `47393635533` 4/4 PASS): UBUS Leak Check settings snapshot in `src/ubus_bridge.rs`, plus related diagnostics/store projection changes.
+- #100 (`ab107d3fbc969070fc43e66385296146f1a6720d`, exact-head run `47392969543` 4/4 PASS): API bootstrap snapshot, isolated to `src/api.rs`.
+
+Pairwise comparisons show #97 and #98 diverged from common base `96d2a1b`; both modify `src/store.rs` and diagnostics, while #98 additionally modifies UBUS. #100 is a three-commit API-only sibling from `96d2a1b`. These successful runs are old-parent evidence only. Rebase after #119/#99 reconciliation; combine #97 and #98 by selecting one canonical `GlobalSettings::projection_base` / `RouterStoreData::empty_base` implementation and preserving both diagnostic/UBUS parity suites. Port #100 separately.
+
+No new source branch, merge, force-push, file deletion, package promotion or deployment was performed during this mapping.
