@@ -75,3 +75,10 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - The observer in `src/tg_bot.rs` is repaired: no duplicate return, pending-notification queue is declared, notification policy is captured from the full Telegram config under the store guard, live fields are copied separately, and network/outbox/filesystem work occurs after lock release.
 - PR #119 remains Draft. PR #99 and #138 have not been merged; they are pending supersession after final qualification. PR #141 was closed without merge.
 - Old #99 head is preserved by `backup/pr99-before-integration-20261205`. No force push, branch history rewrite, merge to base, release, package promotion or deployment was performed.
+
+
+## Cleanup / build reproducibility backlog
+
+- PR #53 (head `84494a6992a7fa336cac7ea48ae6356553a1ba90`) is already represented in the current #140 tree: release CI derives `SOURCE_DATE_EPOCH` from the checked-out Git commit; package tests verify fixed-epoch determinism. The standalone packagers still fall back to wall clock when the variable is omitted; local build.sh fallback remains a later task.
+- PR #80 (head `0779925a6abcdf5900e64699ad1b2927b3097468`, run `47375805717` PASS) and PR #82 (head `08bd4145664e8329786c709434af3ec4a9731b42`, run `47390790507` PASS) are old-parent cleanup candidates, not yet in the current #119/#140 stack. Rebase after parent qualification and recheck references.
+- PR #83 removes `tmp_msg.txt`, which is already absent from the current integration branch; do not port.
