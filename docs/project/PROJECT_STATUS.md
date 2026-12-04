@@ -23,7 +23,7 @@ Last updated: 2026-12-05
 
 ## Follow-up optimization in progress
 
-- Existing PR #160 remains the dedicated snapshot-metadata branch; it is being advanced onto the current PR #119 head `34c6637df18f6f551463244bbf237803213f755c` rather than duplicated.
+- Existing PR #160 remains the dedicated snapshot-metadata branch; it is being advanced onto the current PR #119 head `377f8a4788bb55539ed3a11f8f6db636f67d828c` rather than duplicated.
 - Native snapshot listing and retention use a metadata-only Serde header; large `store_data` and `config_sections` payloads are skipped as allocated values, while legacy/incomplete formats retain the full parser.
 - Added direct/wrapped/legacy coverage and a parity test against the full parser for a canonical native profile.
 - The previous PR #160 CI attempt stopped at rustfmt before Clippy/tests; this follow-up includes the formatting correction. Exact-head CI is pending.
