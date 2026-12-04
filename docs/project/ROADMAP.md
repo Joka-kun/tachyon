@@ -242,3 +242,12 @@ No new source deletion, merge, release, package promotion, install, router/Core/
 - #96 run 47395592676: same checks PASS; ARMv6/ARMv7 package build is running.
 - #99 run 47396673342: rustfmt PASS after commit 68e5e55; Clippy is running. Unit tests and cross-target/package checks have not started yet.
 - Keep all four branches open/Draft until their exact-head jobs complete. No merge or promotion based on partial CI.
+## 2026-12-04 18:21 UTC — typed telemetry projections and parent alignment
+
+- #82 exact-head CI `47390790507` is 4/4 SUCCESS, including ARM64 package build.
+- #84 (`7badeca`) and #90 (`5f053de`), #91 (`05f3590`), #96 (`0ab91d7`) now include current #82 (`08bd414`) in their ancestry. These are branch-sync merge commits only; no PR was merged.
+- #99 replaced the earlier broad store snapshot with typed `TelemetryStoreSnapshot` records. Tag-only operations use a projection without AdGuard inline-rule inputs; the full telemetry path retains the complete AdGuard snapshot.
+- `TelemetryCustomSourceTag { tag: Option<String> }` extracts the one needed field and ignores unrelated nested JSON. The custom tag is retained as a typed `Option<String>`, avoiding reconstruction of a JSON string.
+- #93's full-edition fallback helper is no longer incorrectly gated on MCP. Imports are gated by the features that actually disable the corresponding fuzzer, AdGuard and Telegram call sites.
+- Exact-head CI remains active for #84/#90/#91/#93/#96/#97/#98/#99. #100 is 4/4 SUCCESS including ARM64 package. See PROJECT_STATUS for run IDs and branch topology.
+- No new qualification branch, additional deletion, PR merge, release, install, router/Core/service change or deployment. No quantitative performance claim without same-device A/B measurement.
