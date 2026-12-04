@@ -65,12 +65,6 @@
 5. Run isolated adoption experiments for Hyper vs the current HTTP parser, official `rmcp` vs custom MCP protocol/stdio, and OpenWrt `ipkg-build`/`apk mkpkg` vs custom IPK/APK archive assembly. Preserve ELF/target-triple/ARM ABI validation, migration scripts and sysupgrade keep paths; keep the separate Entware tarball packager. Measure dependency delta, binary/package size, build time, memory and target compatibility before deciding.
 6. Review the existing JSON/UCI compatibility state and transaction ownership as one problem; do not add a competing store, lock or transaction layer.
 
-**P1 — complete the architecture reassessment**
-
-4. Build a source-backed component, call, state-ownership and side-effect map for `api`, `ubus_bridge`, `store`, `transaction`, `config_gen`, `core_mgr`, `updater`, `platform` and `watchdog`.
-5. Audit the MCP implementation against the current Streamable HTTP specification and prototype the official RMCP SDK. Preserve Tachyon tool handlers; compare feature-minimal dependency delta, protocol conformance, binary size, RSS and Full/Light/target builds before adoption.
-6. Run isolated adoption experiments for Hyper as an HTTP parser and the official OpenWrt SDK/package tools as an alternative to the custom OpenWrt packager. Measure dependency delta, binary/package size, build time, memory and target compatibility before deciding.
-
 **P2 — independent acceptance**
 
 7. Verify clean install, upgrade, failure recovery and rollback on disposable OpenWrt/Entware environments.
