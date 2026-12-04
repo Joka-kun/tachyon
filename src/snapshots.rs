@@ -2623,10 +2623,8 @@ mod tests {
 
     #[test]
     fn test_stream_copy_rejects_changed_source_without_replacing_destination() {
-        let tmp = std::env::temp_dir().join(format!(
-            "tachyon_stream_copy_test_{}",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon_stream_copy_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         let src = tmp.join("source");
