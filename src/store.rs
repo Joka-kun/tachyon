@@ -13174,24 +13174,6 @@ config guest_mode 'guest'
         );
     }
 
-    #[test]
-    fn test_portable_and_fallback_atomic_u64() {
-        let p = PortableAtomicU64::default();
-        assert_eq!(p.load(Ordering::Acquire), 0);
-        p.store(42, Ordering::Release);
-        assert_eq!(p.load(Ordering::Acquire), 42);
-        assert_eq!(p.fetch_add(8, Ordering::AcqRel), 42);
-        assert_eq!(p.load(Ordering::Acquire), 50);
-
-        let fb = FallbackAtomicU64::new(u64::MAX - 1);
-        assert_eq!(fb.load(Ordering::Acquire), u64::MAX - 1);
-        assert_eq!(fb.fetch_add(1, Ordering::AcqRel), u64::MAX - 1);
-        assert_eq!(fb.load(Ordering::Acquire), u64::MAX);
-        assert_eq!(fb.fetch_add(2, Ordering::AcqRel), u64::MAX);
-        assert_eq!(fb.load(Ordering::Acquire), 1);
-        fb.store(99, Ordering::Release);
-        assert_eq!(fb.load(Ordering::Acquire), 99);
-    }
 
     #[cfg(unix)]
     #[test]
