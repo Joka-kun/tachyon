@@ -25,8 +25,8 @@ Last checked: 2026-12-05
 
 | PR | Head | Exact-head CI | State |
 |---|---|---|---|
-| [#99](https://github.com/Joka-kun/tachyon/pull/99) — telemetry/read projections | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | [47427285511](https://github.com/Joka-kun/tachyon/actions/runs/47427285511): 4/4 PASS, including ARMv6/ARMv7 and ARM64 package | Draft; stale base; non-mergeable |
-| [#138](https://github.com/Joka-kun/tachyon/pull/138) — device projection | `b87645a3fa73eec425446de133386d70f4d93a3f` | [47429563614](https://github.com/Joka-kun/tachyon/actions/runs/47429563614): all checks through musl cross-targets PASS; ARMv6/ARMv7 package running | Draft; child of #99 |
+| [#99](https://github.com/Joka-kun/tachyon/pull/99) — telemetry/read projections | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | [47427285511](https://github.com/Joka-kun/tachyon/actions/runs/47427285511): 4/4 PASS, including ARMv6/ARMv7 and ARM64 package | Draft; retargeted to #119; diverged/dirty; non-mergeable |
+| [#138](https://github.com/Joka-kun/tachyon/pull/138) — device projection | `b87645a3fa73eec425446de133386d70f4d93a3f` | [47429563614](https://github.com/Joka-kun/tachyon/actions/runs/47429563614): ShellCheck, Frontend, Rust and ARMv6/ARMv7 PASS; separate ARM64 package running | Draft; child of #99 |
 | [#137](https://github.com/Joka-kun/tachyon/pull/137) — geo/sync boundaries | `7914893e994a650a86d9fbc041d4fcf270469a5a` | [47426566459](https://github.com/Joka-kun/tachyon/actions/runs/47426566459): compile/test API mismatches on stale base | Closed unmerged; superseded by #119 |
 | [#119](https://github.com/Joka-kun/tachyon/pull/119) — integrated geo/sync | `411f4d83271227398341a1663647505361e25280` | [47421169815](https://github.com/Joka-kun/tachyon/actions/runs/47421169815): 4/4 PASS on this exact head | Draft; older #125/#99 parent |
 | [#125](https://github.com/Joka-kun/tachyon/pull/125) — telemetry integration | `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | [47418416011](https://github.com/Joka-kun/tachyon/actions/runs/47418416011): 4/4 PASS on this exact head | Draft; earlier #99 parent |
@@ -43,9 +43,9 @@ Last checked: 2026-12-05
 ## Branch graph blockers
 
 - #99 and qualified #125 share merge base `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`: #99 is 41 commits ahead / 149 behind #125.
-- #99's recorded base is `d38745b`; the base branch advanced to `a948783`. Current refs diverge 92/103 from that merge base.
+- PR #99 now targets PR #119 head `411f4d83271227398341a1663647505361e25280`. The exact #119 → #99 comparison is diverged: #99 is 41 commits ahead / 153 behind, merge base `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`; GitHub reports the PR dirty/non-mergeable.
 - #138 is 11 commits ahead / 0 behind current #99, but adds three documentation files that duplicate the canonical PR #42 docs. Remove the documentation scope overlap after current CI completes, then rerun exact-head checks.
-- #137 is 10 ahead / 14 behind current #99 and based on old parent `30b46bf`; #119 already has an earlier geo/sync implementation on the older #125 parent.
+- #137 is closed unmerged and superseded by #119; do not port its geo/sync changes a second time.
 - Repository snapshot: 59 open PRs and at least 100 listed branches. Freeze new optimization branches until parent-first reconciliation is complete.
 
 ## Performance and cleanup evidence
