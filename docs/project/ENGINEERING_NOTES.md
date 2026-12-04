@@ -2672,3 +2672,29 @@ At the same time:
 - The first device commit accidentally removed `render_parental_list` while references remained; review caught it and the next commit restored the page-projected function. Current head includes the definition.
 - Current menu clone inventory: 31 total (8 read-only, 21 checked mutation candidates, 2 device-view snapshots).
 - Exact-head run `47421209947`: ShellCheck/Packager passed; Frontend/Locale running; Rust and package checks pending.
+
+
+## 2026-12-04 20:45 UTC — PR #114 artifact verification
+
+PR #114 run `47417716239` completed 4/4. Artifact `15888075586` was inspected:
+
+- Build metadata source and tested commit both equal `57d21da5f11592583ebcda968d0bb4c0bcb07b08`.
+- All six entries in `SHA256SUMS` verify.
+- APK/IPK embedded `usr/bin/tachyon` binaries are byte-identical, 5,168,440 bytes, SHA-256 `4c10dce279eeb704ff4338fbee7c9b14ed63da4efb3676ba8f647fc513960f40`.
+- ELF is 64-bit AArch64.
+- Artifact status is `QUALIFIED_FOR_OWNER_DEPLOYMENT`; no install, execution or deployment performed.
+
+## 2026-12-04 20:45 UTC — PR #130: source/server read projections
+
+PR #130 is stacked on PR #120 and changes only `src/tg_bot/menus.rs`.
+
+- Server URI/WireGuard export handlers copy one selected `InboundServer` plus the configured host override, not the entire store.
+- The router subscription builder consumes a minimal `RouterStoreData` projection: enabled servers and `settings.server_subscription_host`, the only store fields it reads. A parity test compares full-store and projected outputs for plain, base64 and Clash formats.
+- Source detail copies the selected `OutboundSource`, Core binary path and a narrow source-tag input snapshot. Cached tags, proxy-link parsing and FPTN expansion preserve the global tag ordering used by Exit-IP callback indices.
+- Numeric `handle_src_exit` callbacks snapshot source-tag inputs only when an index must be resolved. Direct tag callbacks avoid building the global index.
+- Non-FPTN sources do not copy FPTN tokens into tag snapshots.
+- PR #130 adds parity tests for subscription payloads and cached/proxy tag ordering.
+
+At PR #130 head `eda6e34e451439693b91ee454192bcf717c77a53`, `menus.rs` has 30 full store clones and zero full LiveTelemetry clones. Two read-only full-store clones remain in section-view wrappers because `resolve_section_outbounds` invokes `compile_core_config(d)`; narrowing that dependency is a separate architecture task. The other 28 full store clones are retained transaction/mutation candidates.
+
+CI: PR #130 run `47421371251` has ShellCheck/Packager PASS, Frontend/Locale running, Rust pending. Parent #120 run `47420628181` and #117 run `47418773116` have passed source/test/cross-compile gates and are in ARMv6/ARMv7 package builds.
