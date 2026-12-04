@@ -34,6 +34,7 @@ Last updated: 2026-12-05
 - [x] Introduce compact Telegram `DeviceViewEntry` and detail-only indexes; perform discovery, merge and sorting after lock release.
 - [x] Replace device-list index callbacks with stable IP identity and fail closed when the selected device disappears.
 - [x] Keep mutation candidates as versioned full-store snapshots; do not weaken transaction checks to optimize read-only paths.
+- [ ] Qualify metadata-only Serde parsing for native snapshot listing and retention; preserve legacy fallback and verify output parity on the exact PR head.
 - [ ] Continue auditing remaining full-store clones in API, UBUS, diagnostics, subscription and Telegram paths; distinguish required mutation snapshots from read-only projections.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
@@ -42,7 +43,8 @@ Last updated: 2026-12-05
 
 - [ ] Recheck generated artifacts, duplicated resources and obsolete compatibility code against build/package manifests.
 - [ ] Remove a file only after proving it is not referenced by source, scripts, packaging, CI, docs, tests or downstream consumers.
-- [x] Audited the current integration tree for obvious temporary/backup/unused file names; no safe deletion candidate was identified in this pass.
+- [x] Confirmed root `tmp_msg.txt` is absent from the current integration tree.
+- [x] Retained `copyToClipboard.ts`: live modal/dashboard consumers remain; migrate both before reconsidering deletion.
 
 ## Exit criteria
 
