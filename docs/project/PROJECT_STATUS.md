@@ -10,6 +10,7 @@ Last updated: 2026-12-05
 - Working branch: `qualification/product-upstream-architecture-stack-20261204`.
 - Parent branch: `qualification/product-upstream-telemetry-snapshot-stack-20261204`.
 - PR #143 was closed as superseded; its useful device-detail projection work is already present in #119. Do not recreate it as a duplicate PR.
+- Parent PR #119 current head: `377f8a4788bb55539ed3a11f8f6db636f67d828c`; exact-head CI run `47447294930` was pending at last inspection.
 
 ## Work completed in this pass
 
@@ -21,15 +22,15 @@ Last updated: 2026-12-05
 - Reordered snapshot/import/reset mirror publication so the JSON/UCI map and derived section cache are updated while the committed store is guarded.
 - Preserved stable IP-based Telegram device callback identity and fail-closed behavior.
 
-## Follow-up correctness work — PR #171
+## Follow-up correctness work — PR #172
 
-- PR: [#171 — rebase imported section maps on current committed store](https://github.com/Joka-kun/tachyon/pull/171).
-- Branch: `fix/snapshot-json-publication-current-store-20261205`, stacked on PR #119.
+- PR: [#172 — rebase imported section maps on current committed store](https://github.com/Joka-kun/tachyon/pull/172).
+- Branch: `qualification/product-upstream-snapshot-json-publication-20261205`, stacked on PR #119.
 - Replaced detached JSON/UCI map publication in REST and UBUS snapshot restore, profile apply, ticket import, reset and UCI rollback with a canonical merge against the current committed store under its read guard.
 - Managed fields are regenerated from the current store; frontend-only/unknown fields remain sourced from the supplied map.
 - Removed redundant post-commit full-store clones in snapshot restore and ticket import, and removed the detached factory-default clone/serialization during reset.
 - Added a focused merge regression test. End-to-end REST/UBUS interleaving tests and exact-head CI remain pending.
-- PR #171 is Draft and must not be merged until its exact head and the parent integration head pass the required gates.
+- PR #172 is Draft and must not be merged until its exact head and the parent integration head pass the required gates.
 
 ## Qualification state
 
