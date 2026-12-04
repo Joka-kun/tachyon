@@ -2966,3 +2966,13 @@ Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
 - ShellCheck/Packager PASS; Frontend/Locale in progress at last inspection; Rust and target/package gates pending.
 - No measured performance percentage is claimed. Benchmark allocation count, clone bytes, lock duration and menu latency on representative router hardware before claiming a numerical gain.
 
+
+
+## 2026-12-04 21:07 UTC — Core config projection field audit
+
+- Scanned the full `compile_core_config_with_rt_dir` implementation. Its direct `RouterStoreData` field dependencies are: `settings`, `sections`, `conditions`, `outbound_sources`, `balancers`, `outbound_groups`, `servers`, `profiles`, `schedules`, `telegram`.
+- `core_config_projection()` copies exactly these collections/settings into an inert `RouterStoreData` base. It intentionally excludes `guest_mode`, `device_registry` and `applied_migrations`, which the compiler does not read.
+- `render_section_view_no_core`, `render_section_view` and `render_section_nodes` now use the projection, removing the last three read-only full-store clones from menus.
+- A parity test compares `compile_core_config(full_store)` and `compile_core_config(projection)`, and asserts the UI-only fields are omitted. Review requested non-empty test fixtures for each copied collection (especially sources, balancers, outbound groups, servers, profiles, schedules and Telegram config), because the current fixture leaves several empty.
+- Menu clone inventory: 23 total (0 read-only, 21 checked mutation candidates, 2 device-view snapshots). Full LiveTelemetry clones: zero.
+- Current exact-head run `47425049361`: ShellCheck/Packager passed; Frontend/Locale running; Rust and package checks pending.
