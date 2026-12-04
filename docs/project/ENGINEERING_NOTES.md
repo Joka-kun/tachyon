@@ -2852,3 +2852,12 @@ Canonical parent: PR #99, exact head `4a9458ae960d1735992cd2c3fc52afe0c831986b`.
 - Current head `222353b77f2d6c59fe236aec786f78d1273b9975` changes only rustfmt layout of the source-tag dedup assertion.
 - No runtime behavior or clone count changed. Remaining full-store read-only menu paths are the three section renderers.
 - Exact-head run `47423746260`: Frontend/Locale and ShellCheck/Packager running; Rust pending.
+
+## 2026-12-04 20:59 UTC — subscription projection and boundary extraction review
+
+- `build_router_subscription_payload_from_snapshot` accepts only the enabled server slice, subscription host and requested format. The existing `build_router_subscription_payload(&RouterStoreData, ...)` delegates to it, preserving callers. Test coverage compares the old and detached-input paths for plain, base64, Clash, JSON and WireGuard output.
+- Parent PR #99 head `222353b77f2d6c59fe236aec786f78d1273b9975`, run `47423746260`: Frontend/Locale PASS, ShellCheck/Packager PASS, Rust Full/Light + audit running. No package qualification result yet.
+- PR #107 extracts country-name/flag/ISO parsing from the oversized config generator into `geo.rs`; ASCII matching avoids allocating lowercase copies, while non-ASCII labels retain Unicode lowercase matching. Tests cover Russian/English aliases, city aliases, flag precedence and standalone ISO tokens.
+- PR #107 moves the target-dependent AtomicU64 wrapper into `sync_primitives.rs`; native 64-bit atomics remain on supported targets and a mutex fallback remains for targets without atomic64. Store re-export preserves existing call sites. Its exact run `47423749678`: Frontend and ShellCheck PASS, Rust running. PR currently has a dirty merge state because the parent advanced and both branches changed `store.rs`; do not merge until rebased and requalified.
+- Cleanup PRs #122/#124 were closed: `copyToClipboard.ts` has two live imports. Do not remove until migrated. PRs #80/#82 remain separate, CI-qualified cleanup candidates; #83 remains gated on diagnostics PR #103.
+- No runtime benchmark or release action has been performed.
