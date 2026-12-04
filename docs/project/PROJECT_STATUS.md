@@ -79,7 +79,7 @@ Generated PO/POT timestamp-only commits can make the branch HEAD differ from the
 
 | PR | Scope | Exact-head CI |
 |---|---|---|
-| #90 | Borrow MCP JSON params; route-only state snapshot; in-place JSON redaction in MCP/diagnostics/REST/UBUS; shorten read-lock lifetime | Head `23b81e105a9de87b3884e11e6a3916f07d0678cc`; run `47376577748` active. ShellCheck/Packager and Frontend PASS; Rust toolchain setup in progress |
+| #90 | Borrow MCP JSON params; route-only state snapshot; in-place JSON redaction in MCP/diagnostics/REST/UBUS; shorten read-lock lifetime | Head `e8c5d9dc71e53e2c202072c988030522acf5d7f8`; run `47378280559` active. ShellCheck/Packager PASS; Frontend running; Rust queued |
 | #91 | Narrow AdGuard/DNS telemetry and Smart Detect worker/status snapshots | Head `d8b39d2630b904fd040c40009e5ac28857b07588`; run `47375390184` active. Frontend/ShellCheck, Rust formatting, Clippy, tests and cross-target checks PASS; ARMv6/ARMv7 package build in progress |
 | #92 | Incremental HTTP header scan; initial buffer 16 KiB → 8 KiB | Code SHA `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7`; run `47376015091` active. ShellCheck/Frontend PASS; ARMv6/ARMv7 package build in progress |
 
