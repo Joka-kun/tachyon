@@ -2543,3 +2543,14 @@ At PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a`, source inventory is 
 - Repository-wide GitHub code search for `copyToClipboard`, `copyToClipboard.ts` and `copy-to-clipboard` returned no results. The helper is therefore treated as an orphan, not a feature requiring replacement.
 - Draft PR #122 deletes the 16-line helper only. It must pass frontend lint, tests and build on the final parent head before promotion.
 - Parent PR #99 has advanced to `05e2a62ca586731a0f6aaffe2d03c32cb8190e5e`; #122 was branched from `5aac094`, so its base is behind. Rebase before merge; do not treat the initial push as final qualification.
+
+
+## 2026-12-04 20:32 UTC — observer notification outbox review
+
+- Current PR #99 head `05e2a62ca586731a0f6aaffe2d03c32cb8190e5e`.
+- Observer event processing now borrows `RouterStoreData` and `LiveTelemetry` under short read guards, builds a pending notification vector, releases both guards, then performs outbox writes/wakeups. Clash API and certificate filesystem probes remain outside those guard scopes.
+- `BotNotificationPolicy` is an owned projection of the Telegram notification flags and quiet-hours settings; its `should_emit_at` currently duplicates the existing `should_emit_notification_at` rules.
+- A table-style parity test was added to the existing quiet-hours test. It currently checks representative server_switch/failover/auto_update/restart/wan/crash/dns_leak cases, including critical WAN and daytime behavior. Review requested coverage for subscription/parental/cert/honeypot/smart_detect, disabled bot/flag, empty text, quiet-hours-disabled and unknown kinds.
+- Semantic review point: Clash/certificate notifications now reuse the locale and notification-policy snapshot captured before their awaits. The previous implementation re-read the current store after those awaits. Prefer recapturing policy + locale under a short read guard after each await, then dropping the guard before enqueueing, unless poll-start snapshot semantics are intentional and explicitly tested.
+- Current exact-head run `47419277697`: ShellCheck/Packager passed; Frontend/Locale was running; Rust and target/package gates pending.
+- Telegram menu full-store clone inventory remains 39 (16 read-only, 21 checked mutation candidates, 2 device snapshots).
