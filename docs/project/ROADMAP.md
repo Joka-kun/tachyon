@@ -168,11 +168,12 @@ Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `4740
 
 ### Next execution order
 
-1. Finish run `47408638981` on #99 head `32f1d75`; investigate any actual test or target failure before editing.
-2. Integrate #91 and #96 on the qualified #90 base and run combined Full/Light CI.
-3. Reconcile #99 against that combined parent with minimal conflict resolution; preserve the tag-display-only snapshot boundary.
-4. Re-run #87 on its exact current head, including the updated CI rerun-safety path.
-5. Keep new optimization branches frozen until the active DAG is reconciled. No merge, release, install, package promotion or deployment.
+1. Finish exact-head run `47410531338` on #99 head `3c3077310a57fc2d571273f340f3863244c788b1`; verify unit tests, musl cross-compilation and ARMv6/ARMv7 package qualification.
+2. Add targeted behavior tests for the new `/sources` and `/servers` page projections, then rerun exact-head CI. Do not rely on compile-only coverage for the DTO mapping.
+3. Integrate #91 and #96 on the qualified #90 base and run combined Full/Light CI.
+4. Reconcile #99 against that combined parent with minimal conflict resolution; preserve the tag-display-only snapshot boundary and the page-scoped source/server projections.
+5. Re-run #87 on its exact current head, including the updated CI rerun-safety path.
+6. Keep new optimization branches frozen until the active DAG is reconciled. No merge, release, install, package promotion or deployment.
 
 ## 2026-12-04 19:36 UTC — #99 exact-head package qualification progress
 
