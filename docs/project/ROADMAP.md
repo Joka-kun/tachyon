@@ -135,7 +135,7 @@ This is a classification inventory, not a deletion target. The 21 mutable candid
 - #90→#99: 44/80.
 These are ahead/behind counts. #99 remains diverged; reconcile parent-first with #91/#96 and run combined exact-head CI before promotion.
 
-Next: finish run `47408638981`; then integrate #91/#96/#99 in dependency order. Only after the stack is coherent, choose one low-risk read-only menu path for a measured narrow-projection experiment. No same-device benchmark has been run and no numeric performance gain is claimed. No merge, release, package promotion, install or deployment.
+Next: finish run `47408638981`; then integrate #91/#96/#99 in dependency order. Only after the stack is coherent, use `render_main_menu` as the first low-risk projection candidate: it reads only locale, enabled/total counts for sections/sources/servers, and four live fields (`core_version`, `core_running`, `core_uptime_secs`, `active_connections`). Replace full clones with local scalar/count projections, preserve the existing sequential store→live read order, and keep locks out of host-info/CPU work; benchmark on the same device before claiming a gain. No same-device benchmark has been run and no numeric performance gain is claimed. No merge, release, package promotion, install or deployment.
 
 ## 2026-12-04 19:29 UTC — CI progress correction for #99
 
