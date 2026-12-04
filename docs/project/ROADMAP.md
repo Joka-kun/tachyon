@@ -566,3 +566,56 @@ No merge, product promotion, release, deployment, router or Tachyon Core changes
 - Не начинать до завершения ARM64 qualification PR #39 и переноса/requalification exit-country PR #41 на актуальную base #39.
 - Scope: UI/login/LuCI shell/favicon, subview sanitization, translation PO/JS/ETag, static asset resolution and MIME mapping. HTTP transport/cache headers/304/streaming remain in `api.rs`; shared `file_mtime_ns` remains in parent bridge.
 
+
+
+---
+
+## Checkpoint 2026-12-04 13:56 UTC — router-local import, CI and next integration boundary
+
+### Текущая топология
+- Upstream `Dushnilin/tachyon:main` и fork mirror `Joka-kun/tachyon:2.0` совпадают на `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Qualification `qualification/product-upstream-20261204` остаётся на базе `3820165767c77011d4fcd39957b8ed8322f09f80`, 90 commits ahead / 0 behind `2.0`.
+- `2.0` — чистое upstream-зеркало. `product` не продвигать.
+- Документация ведётся в PR #42, ветка `docs/project-source-of-truth-20261204`; текущий HEAD на момент checkpoint: `83a95ac644500a2ea4f89613f0bcbdd67e64ba22`. PR открыт, не Draft, mergeable, не слит.
+
+### P0 — PR #43: завершить квалификацию router-local import
+- PR: https://github.com/Joka-kun/tachyon/pull/43
+- Branch: `qualification/product-upstream-router-local-import-20261204`.
+- Base: `qualification/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`.
+- Current HEAD: `8902bb3e51350f11107d47da24e9086e2fe02248`; 8 commits, 21 files, +2660/-851. PR остаётся Draft.
+- Workflow run `47346915545` выполняется на code HEAD `114c5bf8b911cc572961aed65faefb3728a33e49`; последующий `8902bb3` — автоматический `[skip ci]` commit синхронизации generated frontend/locales.
+- Frontend CI & Locale Sync — SUCCESS; ShellCheck & Packager Check — SUCCESS; Rust Check/Test/Pure-Rust Audit — IN_PROGRESS на ARMv6/ARMv7 package step. Полная квалификация PR #43 ещё не завершена; ARM64 job пока не подтверждён.
+- TypeScript source `fe-app-tachyon/src/views/settings.ts` имеет четыре независимых visibility entries: `tachyon`, `tachyon_core`, `torrserver`, `openwrt`; все `defaultVisible: true`, `fixed: false`.
+- Generated LuCI `settings.js` синхронизирован и содержит те же четыре entries; blob SHA `5f0a490e5b97b1a0bc6533cdbb4b68ef44edc8b1`. TypeScript source blob SHA `44f89e69c4c6659367e43c147a336004c9711d5f`.
+- Не переводить PR из Draft и не сливать до полного CI, проверки точного diff и package boundary.
+
+### P0 — PR #39: consolidated geo + sync_primitives
+- PR #39: Open, Ready for review (не Draft), base — актуальная qualification; HEAD `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- Run `47344422726` завершился SUCCESS: ShellCheck/Packager, Frontend/Locale, Rust Check/Test/Pure-Rust Audit и Qualified product ARM64 package — все 4 jobs PASS.
+- Run относится к code commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; текущий HEAD `0c3c692` содержит только timestamp-only PO/POT metadata commit поверх проверенного code commit.
+- PR не слит. Требуется отдельное review/approval; не выполнять merge автоматически.
+
+### P1 — PR #41: exit-country extraction
+- PR #41 остаётся Open/Draft, HEAD `2f3d7043a74b5cac2edb0d0190250ee1ac28c021`.
+- Run `47342819973` завершился SUCCESS (4/4 jobs), включая ARM64 package.
+- Base всё ещё `qualification/product-upstream-20261204-architecture-v1`, то есть branch закрытого PR #38. PR #38 закрыт как superseded; его комментарий требует после квалификации #39 перенести только exit-country изменения на актуальную базу.
+- Не сливать #41 с устаревшей base. Следующий безопасный шаг — reapply только exit-country diff поверх #39/актуальной qualification, затем полный CI.
+
+### P1 — импортированный UI: что можно и нельзя делать
+- `openwrt/router-local/` — точный source bundle для аудита; не готовый пакет и не разрешение на установку.
+- `build.sh` и `tools/build_openwrt_pkg.py` не ссылаются на `openwrt/router-local`; эти файлы не входят в APK/IPK payload.
+- UI firmware card получает `board_name` и `release.target` через RPC `system.board`, выбирает catalog только по точной паре board+target; fallback на другую плату отсутствует.
+- Firmware install action в UI заблокирован ранним `return`; reference backend при этом содержит активный `firmware-upgrade` handler/worker и жёсткий адрес `192.168.2.1`. Backend/init/hook остаются reference-only.
+- TorrServer UI вызывает отдельный `/cgi-bin/tachyon-torrserver-manager` endpoint; он не входит в пакет и не может быть интегрирован отдельно от проверенного API/backend.
+- Legacy hook использует отсутствующие в текущем upstream dashboard/notification anchors и содержит отдельный патч native Core version picker. Не копировать hook целиком и не патчить Core.
+- Следующая реализация должна быть отдельным узким port: текущие LuCI entrypoints, явный API contract, board/target fixtures, read-only firmware check, без flash и без host-specific backend.
+
+### Home Lab source admission
+- AI-Dev project `VPN`: index freshness остаётся `HOLD_INVALID_INDEX_RECEIPT`; index metadata показывает baseline `f377450fb2f0967d4e1a9c84fe2522a9a1862694`, committed index snapshot `216afde37c427e147130c2f595be52d876be6fdb`, но admission receipt не признан валидным.
+- Local worktree: branch `main`, HEAD `0f4e53e3d55ff95dcfc3c67b5c7f485ef00c244a`; изменены `openwrt/ROADMAP.md`, `openwrt/STATUS.md`, 27 untracked entries.
+- Не писать в этот worktree, не очищать и не принимать его файлы автоматически. Сначала восстановить admission/index и сверить preimages.
+
+### Неизменяемые ограничения
+- Tachyon Core, router runtime, DNS, WireGuard, firewall, маршрутизация и production-конфигурация не изменяются.
+- Никакой установки, sysupgrade, firmware flash или reboot.
+- Не merge, не release, не product promotion и не deployment без отдельного разрешения.
