@@ -3420,25 +3420,118 @@ struct SourceTagInputSnapshot {
     fptn_preferred_server: String,
 }
 
+struct SourceDetailViewSnapshot {
+    id: String,
+    enabled: bool,
+    name: String,
+    source_type: String,
+    subscription_hosts: Vec<String>,
+    sub_upload_bytes: u64,
+    sub_download_bytes: u64,
+    sub_total_bytes: u64,
+    sub_last_error: String,
+    warp_ipv4: String,
+    wg_endpoint: String,
+}
+
+impl From<&OutboundSource> for SourceDetailViewSnapshot {
+    fn from(source: &OutboundSource) -> Self {
+        Self {
+            id: source.id.clone(),
+            enabled: source.enabled,
+            name: source.name.clone(),
+            source_type: source.source_type.clone(),
+            subscription_hosts: source
+                .subscription_urls
+                .iter()
+                .map(|url| sanitize_url_host(url))
+                .collect(),
+            sub_upload_bytes: source.sub_upload_bytes,
+            sub_download_bytes: source.sub_download_bytes,
+            sub_total_bytes: source.sub_total_bytes,
+            sub_last_error: source.sub_last_error.clone(),
+            warp_ipv4: source.warp_ipv4.clone(),
+            wg_endpoint: source.wg_endpoint.clone(),
+        }
+    }
+}
+
 fn source_tag_inputs_from_store(data: &RouterStoreData) -> Vec<SourceTagInputSnapshot> {
     data.outbound_sources
         .iter()
-        .map(|source| SourceTagInputSnapshot {
-            id: source.id.clone(),
-            cached_tags: source
-                .cached_nodes
-                .iter()
-                .map(|node| node.tag.clone())
-                .collect(),
-            proxy_links: source.proxy_links.clone(),
-            is_fptn: source.source_type == "fptn",
-            fptn_access_token: source.fptn_access_token.clone(),
-            fptn_sni: source.fptn_sni.clone(),
-            sni: source.sni.clone(),
-            fptn_bypass_method: source.fptn_bypass_method.clone(),
-            fptn_preferred_server: source.fptn_preferred_server.clone(),
+        .map(|source| {
+            let is_fptn = source.source_type == "fptn";
+            SourceTagInputSnapshot {
+                id: source.id.clone(),
+                cached_tags: source
+                    .cached_nodes
+                    .iter()
+                    .map(|node| node.tag.clone())
+                    .collect(),
+                proxy_links: source.proxy_links.clone(),
+                is_fptn,
+                fptn_access_token: if is_fptn {
+                    source.fptn_access_token.clone()
+                } else {
+                    String::new()
+                },
+                fptn_sni: if is_fptn {
+                    source.fptn_sni.clone()
+                } else {
+                    String::new()
+                },
+                sni: if is_fptn {
+                    source.sni.clone()
+                } else {
+                    String::new()
+                },
+                fptn_bypass_method: if is_fptn {
+                    source.fptn_bypass_method.clone()
+                } else {
+                    String::new()
+                },
+                fptn_preferred_server: if is_fptn {
+                    source.fptn_preferred_server.clone()
+                } else {
+                    String::new()
+                },
+            }
         })
         .collect()
+}
+
+fn collect_source_node_tags_for_view(source: &SourceTagInputSnapshot) -> Vec<String> {
+    let mut tags = source.cached_tags.clone();
+    let mut seen: HashSet<String> = tags.iter().cloned().collect();
+
+    for (idx, link) in source.proxy_links.iter().enumerate() {
+        if let Some(node) = parse_proxy_uri(link, idx)
+            && seen.insert(node.tag.clone())
+        {
+            tags.push(node.tag);
+        }
+    }
+
+    if source.is_fptn && !source.fptn_access_token.trim().is_empty() {
+        let sni = if !source.fptn_sni.trim().is_empty() {
+            source.fptn_sni.trim()
+        } else {
+            source.sni.trim()
+        };
+        for (tag, _) in expand_fptn_token_outbounds(
+            &format!("fptn-{}", source.id),
+            &source.fptn_access_token,
+            sni,
+            source.fptn_bypass_method.trim(),
+            source.fptn_preferred_server.trim(),
+        ) {
+            if seen.insert(tag.clone()) {
+                tags.push(tag);
+            }
+        }
+    }
+
+    tags
 }
 
 fn collect_all_source_node_tags_from_inputs(inputs: &[SourceTagInputSnapshot]) -> Vec<String> {
@@ -3487,33 +3580,26 @@ async fn render_source_view(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let (ru, core_bin_path, src, tag_inputs, node_latencies_ms) = {
+    let (ru, core_bin_path, src, tag_inputs) = {
         let data = state.data.read().await;
-        let live = state.live.read().await;
         let src = data
             .outbound_sources
             .iter()
             .find(|source| source.id == src_id)
-            .cloned();
+            .map(SourceDetailViewSnapshot::from);
         let tag_inputs = if src.is_some() {
             source_tag_inputs_from_store(&data)
         } else {
             Vec::new()
-        };
-        let node_latencies_ms = if src.is_some() {
-            live.node_latencies_ms.clone()
-        } else {
-            HashMap::new()
         };
         (
             is_ru(&data),
             data.settings.core_bin_path.clone(),
             src,
             tag_inputs,
-            node_latencies_ms,
         )
     };
-    let Some(src) = src.as_ref() else {
+    let Some(src) = src else {
         return render_sources_list(
             state,
             0,
@@ -3522,6 +3608,15 @@ async fn render_source_view(
         .await;
     };
     let all_tags = collect_all_source_node_tags_from_inputs(&tag_inputs);
+    let Some(source_input) = tag_inputs.iter().find(|source| source.id == src.id) else {
+        return render_sources_list(
+            state,
+            0,
+            Some(tr(ru, "[ERR] Источник не найден", "[ERR] Source not found").to_string()),
+        )
+        .await;
+    };
+    let src_nodes = collect_source_node_tags_for_view(source_input);
 
     let sname = if src.name.trim().is_empty() {
         src.id.as_str()
@@ -3542,16 +3637,11 @@ async fn render_source_view(
         tr(ru, "Тип", "Type"),
         escape_html(&src.source_type)
     ));
-    if !src.subscription_urls.is_empty() {
-        let hosts: Vec<String> = src
-            .subscription_urls
-            .iter()
-            .map(|url| sanitize_url_host(url))
-            .collect();
+    if !src.subscription_hosts.is_empty() {
         lines.push(format!(
             "URL ({}): <code>{}</code>",
-            hosts.len(),
-            escape_html(&hosts.join(", "))
+            src.subscription_hosts.len(),
+            escape_html(&src.subscription_hosts.join(", "))
         ));
     }
     if src.sub_total_bytes > 0 {
@@ -3577,50 +3667,19 @@ async fn render_source_view(
             escape_html(&src.wg_endpoint)
         ));
     }
-    if src.source_type == "fptn" {
-        let token_state = if src.fptn_access_token.trim().is_empty() {
+    if source_input.is_fptn {
+        let token_state = if source_input.fptn_access_token.trim().is_empty() {
             tr(ru, "[не задан]", "[not set]").to_string()
-        } else if let Some(decoded) =
-            decode_fptn_token_json_with_core_bin(&src.fptn_access_token, Some(&core_bin_path))
-        {
+        } else if let Some(decoded) = decode_fptn_token_json_with_core_bin(
+            &source_input.fptn_access_token,
+            Some(&core_bin_path),
+        ) {
             let server_count = count_fptn_token_servers(&decoded);
             format!("[OK] ({server_count} {})", tr(ru, "серв.", "servers"))
         } else {
             "[configured]".to_string()
         };
         lines.push(format!("FPTN Token: {token_state}"));
-    }
-
-    let mut src_nodes: Vec<String> = src
-        .cached_nodes
-        .iter()
-        .map(|node| node.tag.clone())
-        .collect();
-    let mut seen_src_nodes: HashSet<String> = src_nodes.iter().cloned().collect();
-    for (idx, link) in src.proxy_links.iter().enumerate() {
-        if let Some(node) = parse_proxy_uri(link, idx)
-            && seen_src_nodes.insert(node.tag.clone())
-        {
-            src_nodes.push(node.tag);
-        }
-    }
-    if src.source_type == "fptn" && !src.fptn_access_token.trim().is_empty() {
-        let sni = if !src.fptn_sni.trim().is_empty() {
-            src.fptn_sni.trim()
-        } else {
-            src.sni.trim()
-        };
-        for (tag, _) in expand_fptn_token_outbounds(
-            &format!("fptn-{}", src.id),
-            &src.fptn_access_token,
-            sni,
-            src.fptn_bypass_method.trim(),
-            src.fptn_preferred_server.trim(),
-        ) {
-            if seen_src_nodes.insert(tag.clone()) {
-                src_nodes.push(tag);
-            }
-        }
     }
 
     let mut rows = Vec::new();
@@ -3648,21 +3707,31 @@ async fn render_source_view(
 
     if !src_nodes.is_empty() {
         let (safe_page, total_pages, start, end) = paginate(src_nodes.len(), page, PER_PAGE);
+        let page_tags = &src_nodes[start..end];
+        let page_latencies = {
+            let live = state.live.read().await;
+            snapshot_node_latencies(&live, page_tags)
+        };
+        let all_tag_indexes: HashMap<&str, usize> = all_tags
+            .iter()
+            .enumerate()
+            .map(|(index, tag)| (tag.as_str(), index))
+            .collect();
+
         lines.push(format!(
             "\n<b>{} ({}):</b>",
             tr(ru, "Узлы", "Nodes"),
             src_nodes.len()
         ));
-        for tag in &src_nodes[start..end] {
-            let latency = node_latencies_ms
-                .get(tag)
+        for (tag, latency_ms) in page_tags.iter().zip(page_latencies) {
+            let latency = latency_ms
                 .map(|ms| format!(" ({ms} ms)"))
                 .unwrap_or_default();
             lines.push(format!("- <code>{}</code>{latency}", escape_html(tag)));
-            if let Some(global_idx) = all_tags.iter().position(|candidate| candidate == tag) {
+            if let Some(global_idx) = all_tag_indexes.get(tag.as_str()) {
                 rows.push(vec![cb_btn(
                     &format!("Exit IP: {}{latency}", truncate_label(tag, 20)),
-                    &format!("src_exit {global_idx}"),
+                    &format!("src_exit {}", global_idx),
                 )]);
             }
         }
@@ -6022,6 +6091,89 @@ mod list_projection_tests {
             collect_all_source_node_tags_from_inputs(&inputs),
             vec!["node-a".to_owned(), "node-b".to_owned(), "node-c".to_owned()]
         );
+    }
+
+    #[test]
+    fn source_detail_snapshot_copies_only_fields_used_by_the_view() {
+        let source = OutboundSource {
+            id: "source-1".to_owned(),
+            enabled: false,
+            name: "Primary".to_owned(),
+            source_type: "warp".to_owned(),
+            subscription_urls: vec!["https://sub.example.test/path".to_owned()],
+            sub_upload_bytes: 10,
+            sub_download_bytes: 20,
+            sub_total_bytes: 100,
+            sub_last_error: "last error".to_owned(),
+            warp_ipv4: "172.16.0.2".to_owned(),
+            wg_endpoint: "endpoint.example.test:2408".to_owned(),
+            ..Default::default()
+        };
+        let snapshot = SourceDetailViewSnapshot::from(&source);
+        assert_eq!(snapshot.id, "source-1");
+        assert!(!snapshot.enabled);
+        assert_eq!(snapshot.name, "Primary");
+        assert_eq!(snapshot.source_type, "warp");
+        assert_eq!(
+            snapshot.subscription_hosts,
+            vec!["sub.example.test".to_owned()]
+        );
+        assert_eq!(snapshot.sub_upload_bytes, 10);
+        assert_eq!(snapshot.sub_download_bytes, 20);
+        assert_eq!(snapshot.sub_total_bytes, 100);
+        assert_eq!(snapshot.sub_last_error, "last error");
+        assert_eq!(snapshot.warp_ipv4, "172.16.0.2");
+        assert_eq!(snapshot.wg_endpoint, "endpoint.example.test:2408");
+    }
+
+    #[test]
+    fn source_view_node_projection_preserves_cached_duplicates_and_order() {
+        let input = SourceTagInputSnapshot {
+            id: "source-1".to_owned(),
+            cached_tags: vec![
+                "cached-a".to_owned(),
+                "cached-a".to_owned(),
+                "cached-b".to_owned(),
+            ],
+            proxy_links: vec![
+                "vless://11111111-1111-4111-8111-111111111111@example.test:443?security=tls&type=tcp#cached-b"
+                    .to_owned(),
+                "vless://11111111-1111-4111-8111-111111111111@example.test:443?security=tls&type=tcp#link-a"
+                    .to_owned(),
+            ],
+            is_fptn: false,
+            fptn_access_token: String::new(),
+            fptn_sni: String::new(),
+            sni: String::new(),
+            fptn_bypass_method: String::new(),
+            fptn_preferred_server: String::new(),
+        };
+        assert_eq!(
+            collect_source_node_tags_for_view(&input),
+            vec![
+                "cached-a".to_owned(),
+                "cached-a".to_owned(),
+                "cached-b".to_owned(),
+                "link-a".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn source_tag_input_skips_fptn_credentials_for_other_source_types() {
+        let mut data = RouterStoreData::empty_base();
+        data.outbound_sources.push(OutboundSource {
+            id: "subscription-1".to_owned(),
+            source_type: "subscription".to_owned(),
+            fptn_access_token: "unused-token".to_owned(),
+            fptn_sni: "unused-sni".to_owned(),
+            ..Default::default()
+        });
+        let snapshots = source_tag_inputs_from_store(&data);
+        assert_eq!(snapshots.len(), 1);
+        assert!(!snapshots[0].is_fptn);
+        assert!(snapshots[0].fptn_access_token.is_empty());
+        assert!(snapshots[0].fptn_sni.is_empty());
     }
 
     #[test]
