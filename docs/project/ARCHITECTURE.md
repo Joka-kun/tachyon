@@ -332,3 +332,23 @@ The code was ported from older CI-qualified #97/#98 branches by exact hunks. The
 
 
 The existing `store_generation` is currently persistence-oriented rather than a complete in-memory revision: `save_locked()` increments it only when serialized disk bytes change, while reload increments it separately. It must not be used as a stale-candidate compare token until every in-memory mutation advances a monotonic revision under the same write lock. Candidate capture and validation must be atomic with their respective data-lock operations.
+
+## Diagnostic read-model consolidation — PR #119 head e851fc7
+
+The existing neutral-module/store foundation in #119 was reused rather than copied from older branches:
+
+- #97's DoctorLiveSnapshot, AiDoctorSnapshot, Local Doctor store projection, Leak Check snapshot and FakeIP probe projection were ported by exact-context hunks into src/diagnostics.rs.
+- #119's existing GlobalSettings::projection_base(), RouterStoreData::empty_base(), route-explain projection and inert-default tests were retained. Five #97 patch hunks were intentionally skipped because their behavior was already present in #119.
+- Only #98's UBUS LeakCheckSettingsSnapshot, first-address accessor, finalizer changes and parity tests were ported into src/ubus_bridge.rs. The older #98 diagnostics/store files were not copied.
+- The UBUS leak-check path now reads the proxy group and five settings fields, then reads core_running as a scalar. It no longer clones the complete store and live telemetry for this operation.
+
+Static source scan between #119 heads 411f4d8 and e851fc7:
+
+| File | Full store clones | Full live clones |
+|---|---:|---:|
+| diagnostics.rs | 11 → 7 | 3 → 0 |
+| ubus_bridge.rs | 16 → 15 | 3 → 2 |
+
+These are source-level clone-site counts, not runtime performance measurements. The remaining diagnostic full-store clones are in other paths and require individual review. New exact-head run 47435173331 is pending; no speedup or package qualification is claimed for e851fc7 until it passes.
+
+The next narrow candidate is the UBUS check_fakeip CLI path: it is dispatched only after a generic full-store clone and before a generic full-live clone, although it consumes only the FakeIP projection and two live scalars. Route it through the already-tested FakeIP projection before the generic snapshot path; preserve output parity and command dispatch tests. The #100 API bootstrap borrow path remains deferred because JSON redaction under a read guard may increase writer wait time.
