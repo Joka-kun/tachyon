@@ -80,3 +80,19 @@ All code PRs remain unmerged and undeployed. A green run on an older head does n
 ## Safety boundary
 
 No merge, release, install, production deployment, router configuration change, service interruption or Tachyon Core change without separate authorization. No file deletion without an exact reference audit.
+
+
+## 2026-12-04 17:40 UTC — latest branch heads and CI
+
+| PR | Latest head | Latest exact-head CI | Note |
+|---|---|---|---|
+| #90 | `9f30bdc4321d77e0999391e4aab5505c886ddaae` | `47389074838` active; ShellCheck PASS, Frontend running | Old #82 base; currently unmergeable. |
+| #93 | `09a55145d4c21989adb1f25c6cf9d846611c3b06` | `47389188695` queued; ShellCheck PASS, Frontend installing | Feature-gated explicit imports; old #84 base. |
+| #96 | `cf32847246af9cb07ed93a2b76d36d9164a14b33` | `47389105634` active; ShellCheck PASS, Frontend running | Formatting fix included; old #82 base; unmergeable. |
+| #97 | `c3edc56f6c4c29c059aac21d584bb38028016621` | `47388997095` active; ShellCheck PASS, Frontend running | Three diagnostic snapshots use inert settings base. |
+| #98 | `bf3b141ff5e61347b56f7d5ace64a26248e699cb` | `47389010190` active; ShellCheck PASS, Frontend running | Old #90 base; mergeable but stale. |
+| #99 | `73d96ff4a8468b1a24e5aca93e270a2b4dfb5408` | No exact-head run observed; prior code-head run cancelled | Latest commit is formatting-only; current PR unmergeable. |
+| #100 | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | `47387932191` active at ARMv6/ARMv7 package build | Adds YACD/GitHub token redaction; old #90 base; mergeability stale. |
+
+- #91 passed 4/4 on its exact head. #100's predecessor passed 4/4; current redaction-enhanced head still needs exact-head completion.
+- No merges, package promotions, installs or router/service changes.
