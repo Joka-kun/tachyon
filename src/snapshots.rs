@@ -1755,8 +1755,9 @@ pub async fn snapshot_import(
         let _ = snapshot_save(state, current_sections, "pre-transfer").await;
 
         let current_store = state.data.read().await.clone();
-        let (next_store, next_sections) =
+        let (mut next_store, next_sections) =
             apply_profile_to_state_data(&current_store, current_sections, &prof, mode);
+        next_store.base_revision = current_store.base_revision;
         restore_certs(state, &prof.certs);
 
         if let Ok(mut guard) = import_buffer().lock() {
