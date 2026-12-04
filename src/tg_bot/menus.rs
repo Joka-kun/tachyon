@@ -1698,7 +1698,6 @@ fn snapshot_node_latencies(live: &LiveTelemetry, tags: &[String]) -> Vec<Option<
         .collect()
 }
 
-
 async fn render_section_view_no_core(
     state: &Arc<AppState>,
     sec_id: &str,
@@ -4572,12 +4571,8 @@ async fn handle_srv_sub(state: &Arc<AppState>) -> BotReply {
     } else {
         subscription_format.trim()
     };
-    let payload = build_router_subscription_payload_from_snapshot(
-        &servers,
-        &subscription_host,
-        host_ov,
-        fmt,
-    );
+    let payload =
+        build_router_subscription_payload_from_snapshot(&servers, &subscription_host, host_ov, fmt);
     let kb = inline_kb(vec![vec![cb_btn(
         tr(ru, "<- Серверы", "<- Servers"),
         "srv_list 0",
@@ -6060,11 +6055,7 @@ mod list_projection_tests {
         let mut live = LiveTelemetry::default();
         live.node_latencies_ms.insert("alpha".to_owned(), 12);
         live.node_latencies_ms.insert("beta".to_owned(), 34);
-        let visible_tags = vec![
-            "alpha".to_owned(),
-            "missing".to_owned(),
-            "beta".to_owned(),
-        ];
+        let visible_tags = vec!["alpha".to_owned(), "missing".to_owned(), "beta".to_owned()];
 
         assert_eq!(
             snapshot_node_latencies(&live, &visible_tags),
@@ -6347,7 +6338,6 @@ mod section_count_projection_tests {
         );
     }
 }
-
 
 #[cfg(test)]
 mod device_collection_snapshot_tests {
