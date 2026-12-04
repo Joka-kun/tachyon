@@ -9,7 +9,9 @@ use serde_json::{Map, Value, json};
 
 use crate::geo::detect_country_code;
 use crate::store::{ParsedProxyNode, parse_csqtt_hashes_tokens};
-use super::{decode_b64_flex, parse_query_params, split_host_port, url_decode, url_decode_percent};
+use super::{
+    decode_b64_flex, parse_query_params, split_host_port, url_decode, url_decode_percent,
+};
 
 fn parse_wdtt_port_val(raw: &str) -> Option<u16> {
     let p: u16 = raw.trim().parse().ok()?;
