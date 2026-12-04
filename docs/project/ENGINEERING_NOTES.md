@@ -623,3 +623,41 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 
 - No additional safe file deletion candidate was established. Preserve all translation sources, generated assets, referenced screenshots, package inputs and platform modules.
 - No performance number is claimed without matched same-device before/after measurement. No branch was merged, no release/package promoted, and no router/service mutation was performed.
+
+
+## 2026-12-04 17:28 UTC — continued architecture and performance review
+
+### #90 — inert settings base and deferred CLI snapshots
+
+- `GlobalSettings::empty_base()` is now a deterministic settings skeleton: no bootstrap password hashing, auth/API secret generation, or runtime LAN-interface discovery. `GlobalSettings::default()` still generates the real bootstrap credentials and calls `detect_default_lan_iface()`; `RouterStoreData::default()` and `factory_defaults()` use that real default path. Tests cover both behaviors.
+- `RouterStoreData::empty_base()` uses the inert settings constructor. This removes hidden side effects from read-only projections and avoids repeated cryptographic setup when producing snapshots.
+- `execute_pure_rust_tachyon_cli` now dispatches DNS-fuzzer commands before allocating full state snapshots; component handlers allocate only store data; early handlers receive a two-field `CliEarlyLiveSnapshot` (`core_running`, `core_version`) instead of full `LiveTelemetry`; route handlers still receive the full live snapshot because their consumers require it.
+- Method-set review: DNS-fuzzer handlers do not overlap component methods; component dispatch remains ahead of route handlers for shared start/stop aliases.
+- Current code head `c6be4fad770476d2c34b30fd1859e00fd25610eb`; run `47386964445` pending. Earlier head `96d2a1b` passed all four CI jobs and its ARM64 artifact was independently inspected, but the newer commits are not yet qualified.
+- The previous exact-head format failure was a single trailing blank line in the new store tests; current head includes the formatting correction and an additional no-interface-probe assertion.
+
+### #91 — exact ARM64 artifact verification
+
+- Exact source/tested SHA: `d38745b49600e9b88c718caaaae4d6425ba86c6a`; run `47380505668` all four jobs SUCCESS.
+- Artifact `15866995645` outer ZIP SHA256 `41924a63fa6d3f697dc637cd94cdfc5302ca84dd13804fa6ca8bfe980d3e0384`; build-info status `QUALIFIED_FOR_OWNER_DEPLOYMENT`, edition Full, source/tested SHA exact.
+- APK SHA256 `0d46b42ae350b4a9a8a1f68b57b833f8e6e919287b6eeeb8918d31fe7aa22035`; IPK SHA256 `ba8986a5b57905ec3032d01b70d13b91fec028af06529bfadcc48647aa13bd53`.
+- Independently extracted `usr/bin/tachyon` from both packages: 5,162,472 bytes, SHA256 `cc104995a8ac41cf082b3e8bc35c43a9b7db5893f69d2eafd91a3b07400a9a51`; payloads byte-identical and match build-info.
+- Compared with #82 baseline binary (5,140,216 bytes, SHA256 `f54e2bd1ed766e18a2cbdeda284ff5631d6c74d5b557f558d9f9da80b22fb666`), this binary is 22,256 bytes larger (~0.43%). This is a package-size observation only; it is not evidence of runtime regression or gain.
+
+### #93 — explicit CLI module dependencies
+
+- The four extracted modules now use explicit parent imports; no `use super::*` remains. Initial Clippy exposed missing imported functions/modules after the wildcard removal; these were added. A subsequent format check exposed import wrapping; corrected in commit `bab036282b44f91c2fc7b544f100be1d42812557`.
+- Current run `47386212327` is pending. The extraction is a source-organization improvement, not a measured runtime optimization. Preserve command precedence and output parity.
+
+### #96–#100 — snapshot safety and remaining work
+
+- #96 Telegram observer projection clears unused credential material after starting from the inert base; the latest head also inherits the no-interface-discovery empty settings base. The prior test failure was caused by generated default credentials appearing in a snapshot; current run `47387082190` must verify the fix.
+- #97 retains only FakeIP matcher conditions referenced by relevant sections and keeps selective-TProxy inputs. Latest head `1653da44`; run `47384471544` active.
+- #98 leak-check uses a typed five-field settings snapshot and moves the report object rather than cloning its map. It has been rebased onto an older #90 head; do not combine until it is reconciled with current #90.
+- #99 removes nested balancer-vector clones and adds failover-output parity tests. Remaining candidate is the custom-JSON parse/serialize/parse round trip; first measure read-lock duration and allocation cost.
+- #100 adds a separate API bootstrap snapshot. It is based on old #90 and must be reconciled after #90 stabilizes.
+
+### Cleanup decision
+
+- No new file was proven orphaned by this pass. Keep the cleanup set limited to the already verified obsolete compiled `.lmo`, orphan README divider SVG and stale SFTP `.env.example`; preserve all locale mirrors, generated edition bundles, fixtures, platform adapters and referenced assets.
+- All new performance work is structural. No numeric speedup, memory reduction or latency gain is claimed without a matched same-device benchmark.
