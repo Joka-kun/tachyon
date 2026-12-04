@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 18:12 UTC
+Last updated: 2026-12-04 18:18 UTC
 
 > Snapshot of the GitHub project at the time of this update. Generated PO/POT timestamp commits can move branch heads without changing source behavior; use the exact current PR head before any action.
 
@@ -33,16 +33,16 @@ Last updated: 2026-12-04 18:12 UTC
 | #87 | WDTT/CSQTT parser | `78aad7cced35eed4a287b866cde4dc190d229ad4` | `2f6194e9fb687caed05e97c09a578e4256c9219a` | Draft. Current #48 is an ancestor (32/0); latest commit changes only PO/POT timestamps. Code-bearing run `47386666727` was still running at last check. |
 | #88 | Rollback receipts | `a5d8cda3aa373a8b1377f3f687f0c84d67998b74` | `ac373f98776ecded4a16c8befa4e73af9176455c` | Draft; exact current-head CI and full failure-path qualification required. |
 | #89 | Geo allocation | `642e206b746e32834ab3239e346b2038c5b45d7a` | `2f6194e9fb687caed05e97c09a578e4256c9219a` | Draft. Current #48 is an ancestor (17/0); latest commit changes only PO/POT timestamps. Code-bearing run `47386686685` was still running at last check. |
-| #90 | Lazy/narrow CLI snapshots | `2232c180298492a1f652a7be4ea8a0c12a485354` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. Run `47394676099`: ShellCheck PASS; frontend in progress; Rust pending. Prior head failed only rustfmt on version_ok; current head applies formatter output after full source restoration. |
-| #91 | AdGuard/Smart Detect snapshots | `cafabf175b8149fa95de490e403d4f4988c127a7` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. Run `47392537075`: ShellCheck/frontend, formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package in progress. |
+| #90 | Lazy/narrow CLI snapshots | `5f053de447b6190d7de0873aa7346baa51234f2a` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft. Run `47395217062`: Frontend/ShellCheck PASS; Rust checks in progress. Now directly based on current #82. |
+| #91 | AdGuard/Smart Detect snapshots | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft. Run `47395344882`: Frontend/ShellCheck PASS; Rust checks in progress. Now directly based on current #82. |
 | #92 | Incremental HTTP header scan | `27c67d53dfac9fe21003acc64e3298cebb12a1b9` | `2f6194e9fb687caed05e97c09a578e4256c9219a` | Draft. Current #48 is an ancestor (10/0); latest commit changes only PO/POT timestamps. Code-bearing run `47386836135` was in progress at last check. |
 | #93 | UBUS CLI extraction | `c62121dfb775ff2f4b3eb58930c24e321affbfbd` | `4bd6a88800eab6c7be5c60465a629decd08e1d06` | Draft. #84→#93 diverged 47/3. Run `47394344802`: ShellCheck PASS; Frontend/Locale running; Rust pending. Explicit feature-gated imports retained. |
 | #94 | Duplicate geo extraction | `57e0c0a52968476b40d9986d0d59144378c87a49` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft duplicate of geo extraction already present in #39/#89; do not merge separately. |
 | #95 | URI dispatcher | `4ced63b0b4260cf7ad05aad452e4a9076df88c9f` | `b96cf3b3e44d007c86165b565decec04cefb0553` | Draft. Current #87 to #95 is diverged 15/4. Explicit imports replaced `use super::*`; code-bearing run `47386479775` was in progress before latest PO/POT-only commit. |
-| #96 | Telegram/AI Doctor snapshots | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. Run `47392200837`: ShellCheck/frontend, formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package in progress. |
+| #96 | Telegram/AI Doctor snapshots | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft. Run `47395592676`: Frontend/ShellCheck PASS; Rust checks in progress. Now directly based on current #82. |
 | #97 | Doctor/Leak/FakeIP snapshots | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `32f02512a21747563db645be098367ffec24384e` | Draft. #90→#97 diverged 24/34. Run `47393619910`: ShellCheck/Frontend PASS; Rust qualification running. Still needs parent rebase. |
 | #98 | UBUS leak-check snapshot | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | Draft. #90→#98 diverged 20/33. Run `47393635533`: ShellCheck/Frontend PASS; Rust qualification running. Still needs parent rebase. |
-| #99 | Pure-Rust telemetry snapshot | `993c27aa63658eb9156e0435c61aa217f0c3f7b2` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Draft. Run `47394760432` queued; no current-head qualification yet. Previous run was cancelled after the branch advanced. |
+| #99 | Pure-Rust telemetry snapshot | `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Draft. Run `47396036028`: ShellCheck PASS; frontend in progress; Rust pending. Still based on old #91. |
 | #100 | API bootstrap snapshot | `ab107d3fbc969070fc43e66385296146f1a6720d` | `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | Draft. #90→#100 diverged 3/34. Run `47392969543`: ShellCheck/Frontend PASS; Rust qualification running. |
 | #101 | Duplicate inert settings constructor | `d71a5275a5cc429fab60e9fbd324732a2df6abeb` | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Closed; superseded by the shared inert projection base in #90/#91/#96/#99. Do not reopen. |
 
@@ -54,7 +54,7 @@ All PRs remain unmerged. A successful parent/sibling run is not evidence for a n
 - Cleanup: #80 → #82 → #84. #84 is stale relative to current #82.
 - Performance: #82 → #90/#91/#96. Current #82 comparisons are diverged 58/7, 26/6 and 38/11 ahead/behind.
 - CLI: #84 → #93 (47/3 diverged from current #84), with overlap in `src/ubus_bridge.rs` against #90.
-- Children of performance branches: #90 → #97/#98/#100; #91 → #99. These branches must be reconciled after their parents stabilize.
+- Children of performance branches: #90 → #97/#98/#100; #91 → #99. #99 remains diverged 26/33 from current #91; #97/#98/#100 still target earlier #90 ancestry. Reconcile only after each parent qualifies.
 - Freeze new promotion branches. Rebase in dependency order, then run combined exact-head CI.
 
 ## Router snapshot — read-only
@@ -298,3 +298,19 @@ All rows remain open/Draft and are not merge approvals. Do not reconcile child b
 - #99 latest commit is formatting-only for the telemetry snapshot test. #93's feature fallback imports are now gated by the call-site feature predicates.
 
 No additional file deletion, merge, release, package promotion, install, router/Core/service change or deployment.
+
+## 2026-12-04 18:18 UTC — current parent-aligned snapshot queue
+
+| PR | Head | Base | Run | Latest evidence |
+|---|---|---|---|---|
+| #82 | `08bd4145664e8329786c709434af3ec4a9731b42` | `0779925a6abcdf5900e64699ad1b2927b3097468` | `47390790507` | 4/4 SUCCESS including ARM64 package |
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | #82 head | `47395217062` | Frontend/ShellCheck PASS; Rust checks in progress |
+| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | #82 head | `47395344882` | Frontend/ShellCheck PASS; Rust checks in progress |
+| #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | #82 head | `47395592676` | Frontend/ShellCheck PASS; Rust checks in progress |
+| #99 | `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8` | old #91 head | `47396036028` | ShellCheck PASS; frontend in progress; Rust pending |
+
+- #90 src/ubus_bridge.rs is complete at 23,569 lines; the prior truncated test tail is restored. The current head's exact CI is still required.
+- #101 is closed and superseded; no duplicate constructor branch should be reopened.
+- #90/#91/#96 are no longer behind #82. #99 still requires parent-first reconciliation onto current #91 after #91 CI passes.
+- REST route-trace and AI Doctor still retain full-store clones until the matcher projection is extended with all engine-path inputs and parity tests.
+- No further file deletion is justified. No merge, release, package promotion, install, router/Core/service change or deployment.
