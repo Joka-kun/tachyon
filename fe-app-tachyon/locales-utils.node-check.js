@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { copyLocaleIfChanged, writeLocaleIfChanged } from './locales-utils.js';
 
 function locale(date, body = 'msgid "Hello"\nmsgstr "Привет"\n') {
@@ -62,6 +63,77 @@ test('locale distribution mirrors exact bytes and skips only identical files', a
         await assert.rejects(copyLocaleIfChanged(source, dir));
         await assert.rejects(copyLocaleIfChanged(join(dir, 'missing.po'), target));
         assert.equal(await readFile(target, 'utf8'), later);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('real locale scripts are idempotent and propagate substantive changes', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tachyon-locale-pipeline-'));
+    const frontend = join(dir, 'fe-app-tachyon');
+    const source = join(frontend, 'locales');
+    const calls = join(source, 'calls.json');
+    const pot = join(source, 'tachyon.pot');
+    const po = join(source, 'tachyon.ru.po');
+    const mirrorPot = join(dir, 'luci-app-tachyon/po/templates/tachyon.pot');
+    const mirrorPo = join(dir, 'luci-app-tachyon/po/ru/tachyon.po');
+    const outputs = [pot, po, mirrorPot, mirrorPo];
+    function run(script, args = [], expected = 0) {
+        const result = spawnSync(process.execPath, [join(frontend, script), ...args], {
+            cwd: frontend,
+            encoding: 'utf8',
+            timeout: 10000,
+        });
+        assert.ifError(result.error);
+        assert.equal(result.status, expected, result.stdout + result.stderr);
+    }
+    function generate() {
+        run('generate-pot.js');
+        run('generate-po.js', ['ru']);
+        run('distribute-locales.js');
+    }
+    try {
+        await mkdir(source, { recursive: true });
+        await writeFile(join(frontend, 'package.json'), '{"type":"module"}');
+        for (const script of ['locales-utils.js', 'generate-pot.js', 'generate-po.js', 'distribute-locales.js']) {
+            await copyFile(new URL(script, import.meta.url), join(frontend, script));
+        }
+        const first = { key: 'Hello', ru: 'Привет', places: ['src/main.ts:1'] };
+        await writeFile(calls, JSON.stringify([first]));
+        generate();
+
+        // Simulate older generated headers without waiting for the clock to tick.
+        for (const path of [pot, po]) {
+            const data = await readFile(path, 'utf8');
+            const older = data.replace(/^(\"(?:POT-Creation-Date|PO-Revision-Date): )[^"\r\n]*\\n"$/gm,
+                (_, prefix) => prefix + '2000-01-01 00:00+0000\\n"');
+            assert.notEqual(older, data);
+            await writeFile(path, older);
+        }
+        run('distribute-locales.js');
+        for (const path of outputs) await utimes(path, 1000000000, 1000000000);
+        const before = await Promise.all(outputs.map(async path => ({
+            content: await readFile(path, 'utf8'),
+            mtime: (await stat(path)).mtimeMs,
+        })));
+        generate();
+        for (const [i, path] of outputs.entries()) {
+            assert.equal(await readFile(path, 'utf8'), before[i].content);
+            assert.equal((await stat(path)).mtimeMs, before[i].mtime);
+        }
+        assert.equal(await readFile(pot, 'utf8'), await readFile(mirrorPot, 'utf8'));
+        assert.equal(await readFile(po, 'utf8'), await readFile(mirrorPo, 'utf8'));
+
+        await writeFile(calls, JSON.stringify([first, { key: 'Goodbye', ru: 'Пока', places: ['src/main.ts:2'] }]));
+        generate();
+        assert.match(await readFile(pot, 'utf8'), /msgid "Goodbye"/);
+        assert.match(await readFile(po, 'utf8'), /msgid "Goodbye"\nmsgstr "Пока"/);
+        assert.equal(await readFile(pot, 'utf8'), await readFile(mirrorPot, 'utf8'));
+        assert.equal(await readFile(po, 'utf8'), await readFile(mirrorPo, 'utf8'));
+
+        await rm(calls);
+        run('generate-pot.js', [], 1);
+        run('generate-po.js', ['ru'], 1);
     } finally {
         await rm(dir, { recursive: true, force: true });
     }
