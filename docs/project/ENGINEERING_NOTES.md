@@ -2474,3 +2474,14 @@ At PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a`, source inventory is 
 - PR #117 run `47418085020`: ShellCheck/Packager PASS; Frontend/Locale is running; Rust job pending.
 - PR #110 run `47415741780` is still building real ARMv6/ARMv7 release packages. No completed package result is claimed.
 - PR #99 run `47414967746` was cancelled during package qualification. Earlier package-in-progress notes are superseded; no package pass is claimed.
+
+
+## 2026-12-04 23:24 UTC — bounded menu projection follow-up
+
+- Audited #99 source head `843db5642cf08cb5ac382603189f90434ea46dba`.
+- `render_guest_view` clones the full store but consumes only locale, guest mode booleans, mode label, two vector lengths and speed/time limits. A narrow scalar/string/length projection can replace it.
+- `render_section_conditions` currently resolves all referenced conditions and creates owned tuples for every linked row before pagination. A borrowed-reference list can be paginated under the read guard, then only the visible page copied into DTOs before the guard drops. Preserve reference order, missing-reference filtering and duplicates.
+- `render_server_view` needs only locale plus selected server display fields. `render_server_clients` needs selected server label/count and page-only client fields. Both should return an owned optional snapshot from a short guard scope and do missing-server fallback after the guard drops.
+- Current direct full-store clone inventory remains 41: 18 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- Exact-head run `47417682321`: ShellCheck/Packager, Frontend/Locale and rustfmt passed; Clippy is running; tests and target/package gates pending.
+- No source commit was made during the active workflow. PR #99 remains Draft.
