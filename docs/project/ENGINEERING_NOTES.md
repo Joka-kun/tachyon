@@ -3732,3 +3732,12 @@ The new `validate_and_compile_store_sync` path calls `transaction::analyze_confi
 `handle_config_validate` now reads the store once to build `core_config_projection()` and capture the three response counts, then releases the read guard before moving the detached projection into `spawn_blocking`. The projection is now shared by UBUS and Telegram/Core config generation, so its helper no longer needs the Telegram feature gate or a dead-code allowance.
 
 Tests compare the projected and full-store validation tuple and explicitly preserve invalid time-window errors. The Core compiler parity fixture also compares planner validity, errors, warnings and summary. This is a structural reduction in full-store copying and duplicate compilation; measure on target hardware before publishing numerical latency/CPU claims.
+
+
+## 2026-12-05 — UBUS validation projection and Route Explain audit
+
+- Current #119 head: `8f8d1676f35208df5e81c161bcb5661d16710d99`; run `47440879853`: ShellCheck/Packager PASS; Frontend/Locale running; Rust not yet started.
+- Current #143 head: `d5b19de52fef702fb8af75871d423a52c85d6aa6`, based on #119 `8f8d167`; run `47440947139`: ShellCheck/Packager PASS; Frontend/Locale running; Rust not yet started.
+- `handle_config_validate` now builds `core_config_projection()` and response counts under the store read lock, then releases the guard before `spawn_blocking`. `analyze_config_plan_with_compiled` returns both plan and compiled Core config so the handler no longer compiles twice. Full-store/projection parity tests cover errors, warnings, summary and invalid time-window input.
+- Static scan of #119 `8f8d167` still finds three read-only full-store clones in Route Explain: `src/ai_doctor.rs`, `src/api.rs` and `src/ubus_bridge.rs`. The existing `route_explain_snapshot` and route-result parity tests can be reused through one shared async helper. No code change made yet.
+- Recursive tracked tree: #119 `8f8d167` has 634 blobs / 29,508,148 bytes; #143 `d5b19de` has 634 blobs / 29,507,798 bytes. Only the two active PO/POT locale mirror groups remain duplicated; no safe orphan deletion was found.
