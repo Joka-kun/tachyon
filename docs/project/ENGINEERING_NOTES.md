@@ -1533,3 +1533,31 @@ PR #53 changes only the existing release build step: it verifies `git rev-parse 
 - Corrected only tests in PR #62 commit `d044e4b72c914c329783c3ed84288e04c7965022`: anchored include_regex and outbound/action-only unconditional catchall assertion. New CI [47360082098](https://github.com/Joka-kun/tachyon/actions/runs/47360082098) in_progress. Do not claim corrected fixtures pass yet.
 - PR #65 test commit `2f94658c4222c768580cf4eb2fd09175d5a230cd`: reused existing local mock Clash server; positive delay, zero, missing, unexpected tag; no individual fallback for valid partial batch, fallback to individual Core API for absent results map, no telemetry mutation. New CI [47360270294](https://github.com/Joka-kun/tachyon/actions/runs/47360270294) pending; initial #65 47359231337 still in_progress. This fixture verifies orchestration, not actual Core service semantics or leaf-path proof. No local Rust execution.
 - Beads hl4252bdf-fqh updated; ads task hl4252bdf-tkmf remains gated on exact existing rule export. Do not implement strict group admission until baseline tests qualified; no parallel duplicate subscription transaction (#60) or REST transaction (#66). Next qualify real Core per-leaf API, identity/freshness model, strict group/priority/fallback/selector intersection and dashboard parity. No router/Core/production changes, no merge/deployment.
+
+
+---
+
+## 27. ExpectedStore consolidation, REST migration and mirror-source authority (2026-12-04)
+
+### Canonical checked transaction branch
+- PR #60 now combines the shared ExpectedStore helper with both CoreManager subscription refresh and Smart Detect batch/remove. It retains the existing commit lock, checks expected state before compilation and again under the write lock before publication, and tests stale candidates, nested unversioned changes and ABA.
+- PR #61 is superseded by #60; do not merge independently. The staging consolidation branch is now a source reference, not a second canonical implementation.
+- Current #60 run 47359602326: Frontend/Locale, ShellCheck/Packager, rustfmt, Clippy, unit tests, Pure-Rust, MIPS32 and musl PASS; ARMv6/ARMv7 still in progress; ARM64 gated. No artifact yet.
+- Keep the checked and replacement APIs semantically distinct. The internal Option<ExpectedStore> path is still easy to misuse; before broad migration, expose a checked API requiring ExpectedStore and an explicitly named replacement API for intentional imports/restores/rollbacks.
+
+### REST checked partial edits
+- PR #66 is stacked on #60 and now protects 11 route arms: settings/save and agent/config/set alias; sections save/delete/reorder; section toggle; conditions save/delete; device registry; UI preferences; profile quota; device-to-profile/section assignment.
+- Current #66 HEAD 0c2c358e328957688eeddf894e6a0c8f5149efad; run 47360824346 is in progress. ShellCheck passed; Frontend and Rust Clippy were still running at checkpoint. Run 47360286620 was cancelled before Rust steps and is not evidence.
+- Existing tests cover stale REST edit rejection, independent live edit preservation, store byte identity and no LKG. A direct Core-config byte-identity assertion remains desirable. Post-commit JSON/UCI mirror sync is still void and can race; this PR does not fix that.
+- Only 11 of the REST partial/merge paths are checked. Remaining API, UBUS, Telegram, watchdog and UCI paths still need classification and migration. Full replacement/import/rollback paths must remain explicit.
+
+### Confirmed end-to-end lost update
+- PR #57 run 47357465368 evidence: accepted=true; live_label=baseline label; persisted_label=baseline label; live_quic=all; persisted_quic=all; core_unchanged=false. A stale candidate overwrote live RouterStore, persisted store and generated Core config.
+- The first diagnostic run proved the live-store failure; the later evidence run captured the persisted/Core effects before the intentional RED assertion. Keep PR #57 diagnostic-only and do not merge.
+
+### Mirror-source authority — separate concurrency class
+- ExpectedStore protects a candidate relative to the live RouterStore snapshot captured with it. It does not by itself protect an older JSON/UCI mirror snapshot if an importer reads that mirror, later clones a fresh live store, overlays the old mirror contents, and then captures ExpectedStore from the fresh state. That candidate is current relative to live state but stale relative to its external source.
+- Preserve explicit external JSON/UCI edits. Introduce a mirror source revision/mtime/content receipt captured at read time and revalidate it before import; distinguish external edits from self-generated mirror writes. A stale mirror should conflict/retry or be merged, not silently replace newer canonical state.
+- Fault-inject JSON and UCI destinations separately. Surface partial persistence outcomes; update cache and LAST_UCI_MTIME_NS only after the relevant writes succeed. Keep the compatibility mirror work coordinated with hl4252bdf-eh3.
+
+No merge, deployment, router or Tachyon Core runtime changes in this checkpoint.
