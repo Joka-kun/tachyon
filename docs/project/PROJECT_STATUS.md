@@ -964,3 +964,11 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Section and LAN registry deduplication now uses ordered HashSet membership; behavior/order is covered by regression tests. No numeric speedup claim is made without a benchmark.
 - #80/#82 cleanup PRs are CI-qualified but unmerged. #83 remains held pending #103. #122/#124 were closed because `copyToClipboard.ts` has live consumers. #131/#135 were closed after their code was integrated into #99.
 - No merge, release, package promotion, install, service restart, router change or deployment.
+
+
+## 2026-12-04 21:04 UTC — HashSet collector formatting fix
+
+- Head `c9f1304585d00e7517f4d0b5b88821758ee3c01b`; run `47424795752`.
+- Previous run `47424264602` failed rustfmt on one long expression. The correction is committed.
+- ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package checks pending.
+- Clone inventory unchanged at 26 (3 read-only, 21 checked mutation, 2 device); full LiveTelemetry clones zero.
