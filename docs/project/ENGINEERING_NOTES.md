@@ -2015,3 +2015,15 @@ No code correction has been published by this documentation update. The branch i
 - The new local async test creates an `AppState` directly but does not acquire `crate::ubus_bridge::test_uci_snapshot_lock()`. The existing `TempTestEnv::new` acquires this shared lock before creating its state. Add the same owned guard to prevent concurrent test interference with UCI snapshot/cache tests.
 - The test covers eight profiles, enabled/total counts, empty-label fallback, device/quota display, callback ID and two-page visibility. Add a whitespace-only label case to prove trimming, an empty-profile state, and an out-of-range page case; keep the test feature-gated with `parental`.
 - No code change was made to PR #106 in this review. The branch remains Draft and stacked on #99; no merge or deployment.
+
+
+## 2026-12-04 19:56 UTC — typed page projections and current clone inventory
+
+- Current source head: #99 `14544270e49d58af00ac27882eb585cbca025860`.
+- `InboundServerListEntry`, `OutboundSourceListEntry` and `ParentalProfileListEntry` now own their `From<&...>` projections and local display/quota formatting. This keeps projection logic beside its DTO and avoids duplicating field selection inside render functions.
+- `render_parental_list` now snapshots only the current page, along with locale and enabled/total counts.
+- Added projection tests for inbound server label fallback and fields, outbound source node/quota semantics including saturating traffic addition, and parental profile display/quota fields.
+- Remaining direct full-store clones in `src/tg_bot/menus.rs`: 43 total — 20 read-only, 21 checked mutation candidates, 2 device snapshots.
+- Commit `52e8594` corrected the four missing-section fallback paths by taking an `Option` snapshot under the read guard and awaiting the fallback only after the guard scope. This resolves the prior lock re-entrancy review blocker.
+- Remaining refinement: `render_section_conditions` still maps all linked conditions into owned tuples before pagination. Collect borrowed references, paginate, and only then copy the current page into DTOs.
+- Exact-head CI run `47413263277`: ShellCheck/Packager PASS; Frontend/Locale running at inspection; Rust and package gates pending. Earlier run `47412547664` failed at rustfmt; run `47413079113` was cancelled. No earlier result qualifies this head.
