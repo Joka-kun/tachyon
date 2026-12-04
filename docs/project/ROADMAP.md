@@ -26,7 +26,7 @@ Last updated: 2026-12-05
 1. **Keep the qualified parent stack intact.** #105 → #125 → #119 each passed exact-head 4/4 CI. #119 is the canonical geo/synchronization boundary candidate.
 2. **Reconcile PR #99 onto #119.** #99 head 4c5cb822391f2ab53b2caef223ab16d98bc49372 passed exact-head run [47427285511](https://github.com/Joka-kun/tachyon/actions/runs/47427285511), including Full/Light Rust, tests, service-probe, Pure-Rust/musl, MIPS32, cross-targets, ARMv6/ARMv7 and ARM64 packaging. But #119 → #99 is diverged 41 ahead / 153 behind from common ancestor 33e61a5. Map and port the 41 unique commits with function-level conflict resolution; do not copy whole files or force-push.
 3. **Keep PR #138 as a child of #99.** Original source head b87645a3fa73eec425446de133386d70f4d93a3f, run [47429563614](https://github.com/Joka-kun/tachyon/actions/runs/47429563614), passed 4/4 including ARMv6/ARMv7 and ARM64 package qualification. ARM64 artifact 15894500279 has verified source/tested SHA, AArch64 ELF, static linking and checksums. The three duplicated docs have since been removed; current head is 1a2ba68751059175ce50a1cd9dbb81349d33be49, and exact-head cleanup run [47432938522](https://github.com/Joka-kun/tachyon/actions/runs/47432938522) must finish before this head is called qualified.
-4. **Do not rebase #138 independently.** After #99 is reconciled, rebase/port the code-only device projection onto the final parent and rerun all exact-head checks.
+4. **Keep #139 stacked on #138.** It ports the previously qualified diagnostics and UBUS snapshots by exact matching hunks. Wait for #138 and #139 exact-head CI before further stack changes.
 5. **Keep #137 closed unmerged.** Its stale geo/sync work is superseded by #119; revive only if a unique behavior is proven missing.
 6. Freeze new sibling optimization branches. The repository currently has 58 open PRs and at least 100 listed branches. Close or consolidate a branch only after proving all unique behavior is retained.
 
@@ -70,3 +70,16 @@ No merge, release, package promotion, install, deployment, router configuration 
 - Add a two-build byte-identity test for IPK and APK. Keep the existing Entware repeat-build test.
 - Verify IPK `Installed-Size` semantics against upstream before changing metadata.
 - Evaluate official OpenWrt `ipkg-build` and `apk mkpkg` as pinned compatibility validators before considering a packager replacement. Do not add SDK dependencies or change the packaging contract without a measured benefit.
+
+
+## 2026-12-05 — diagnostics snapshot integration checkpoint
+
+- PR #138 remains the device/config projection parent at head `1a2ba68751059175ce50a1cd9dbb81349d33be49`; exact-head run `47432938522`: Frontend and ShellCheck/Packager passed, Rust qualification was still building ARMv6/ARMv7 release binaries at last poll.
+- PR #139 is a code-only child of #138: head `d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9`, base exactly `1a2ba68751059175ce50a1cd9dbb81349d33be49`. Its run `47435244396`: ShellCheck/Packager passed; Frontend/Locale was running; Rust job had not yet reported at last poll.
+- #139 ports the applicable Local Doctor, AI Doctor, Leak Check and FakeIP read-model changes from previously CI-green #97, plus the UBUS Leak Check settings/DNS snapshot from previously CI-green #98. Historical CI is not evidence for the combined #139 head.
+- Porting was hunk-based: 19 applicable #97 diagnostics hunks and all 7 #98 UBUS hunks applied. Three superseded Route Explain hunks and their two tests were deliberately omitted; current Route Explain code was preserved. Existing `projection_base()` / `empty_base()` helpers were reused, not duplicated.
+- Do not merge #139 before its exact-head Full/Light, frontend, packaging, cross-target and artifact checks finish and #138 is qualified. Keep the stack #119 → #99 → #138 → #139; no sibling fork or force-push.
+- The diagnostic read models are still compatibility projections into `RouterStoreData`, with sentinel entries for collections consumed only via `is_empty()`. A future typed DTO refactor must first isolate helper contracts and preserve behavior parity.
+- Store and live snapshots are acquired separately, not atomically. Treat their combined view as eventually consistent; do not extend lock lifetime across network, filesystem or blocking work.
+- No dependency, schema, package contract or runtime configuration change was made. No file was deleted, moved or archived.
+
