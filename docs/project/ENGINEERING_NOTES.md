@@ -1,5 +1,16 @@
 # Engineering Notes --- Tachyon optimization
 
+## JSON/UCI ownership and extraction review — 2026-12-04
+
+Source baseline: PR #39 head 0c3c692ccdfecd57941c09895a49e2955e0d82de. `ubus_bridge.rs` 8fae52c7af83f43adfc7d92be3a7e309128ffd1f lines 31–33 owns PURE_UCI_LOCK, JSON_SECTIONS_STORE, LAST_UCI_MTIME_NS; 123–219 cache load/mtime/persist; 221–231 snapshot; 348–382 Smart Detect sync; 384ff serialization; 6480ff runtime UI section-cache; 15873–16050 transaction/reload orchestration. `smart_detect.rs` 879e14a92b74a4308ce3ef1b59cf0f6d2904ba46 lines 825–835 and 1159–1171 commit, sync, then reload. `transaction.rs` 57aae0e85762f9a286622708afaf8fe2cba8a70b lines 790–920 acquires commit lock, plans/compiles in spawn_blocking, swaps store, saves and rolls back on Core config write error; live observation after commit. Preserve that boundary. Existing Beads eh3 already specifies extraction; no duplicate implementation.
+
+Separation: compatibility adapter owns exactly one existing JSON map and mtime marker, path detection, read/serialize/persist and targeted edits. Bridge retains transport/mutation serialization/rollback orchestration, runtime section-cache remains derived UI materialization, transaction remains authoritative for commit. Existing facade re-exports must compile Full/Light. Do not add a database, worker, framework, second mutex or dependency. Existing `serde_json` + standard Rust sync are sufficient for behavior-preserving extraction.
+
+Review: #44 bridge patch replaces two helper callsites (old 2998–3004 and 9887–9893); #45 moves old 3271–3912. No intersecting old-side hunks. #45 extracted body comparison: 636 removed source lines normalized for whitespace/visibility vs new module after imports; only one wrapped type alias differs. All substantive normalized lines match. This does not replace combined build/test or artifact provenance. CI jobs #39 and #45 4/4 success, #44 3/4 with ARM64 in progress. #47 packager patch binds full-edition artifact payload to target bin via cmp, validates ELF from APK, records checkout SHA; remaining check: immutable checkout source, negative fixture, artifact bytes. 
+
+New risk hypotheses for follow-up (not behavior changes): persist_json_sections ignores both write results; UCI mtime recorded even after attempted write; test failure paths for JSON-only and legacy-only disk failures, preserve preexisting behavior in extraction and fix separately if confirmed. Transaction serializes commit, but candidate snapshots may be built before acquiring commit lock (Smart Detect and bridge); concurrent stale candidate risk requires generation/lock test rather than assertion of an existing bug. Test deterministic concurrent edits to disjoint fields, verify no lost update and coherent persisted store/core config. No runtime experimentation on router.
+
+
 ## Checkpoint 2026-12-04 — fork delta и immutable ARM64 source
 
 - Cross-repo compare `2.0...Dushnilin:main`: identical, SHA `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. Qualification `qualification/product-upstream-20261204`: ahead 90/behind 0, 12 files; product: ahead 79/behind 143 (diverged). Не продвигать старый product автоматически.
