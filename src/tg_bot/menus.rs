@@ -344,7 +344,7 @@ impl ServerDetailViewSnapshot {
 fn snapshot_node_latencies(
     live: &crate::store::LiveTelemetry,
     tags: &[String],
-) -> Vec<Option<u64>> {
+) -> Vec<Option<u32>> {
     tags.iter()
         .map(|tag| live.node_latencies_ms.get(tag).copied())
         .collect()
