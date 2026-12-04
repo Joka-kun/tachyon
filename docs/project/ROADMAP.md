@@ -1163,3 +1163,14 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Device projection r6 run `47426368614` was cancelled; do not treat it as qualification. Keep its one-commit refactor as a review candidate only, and do not create another device branch.
 - #105 and #125 remain qualified on their exact recorded heads; #125 includes the earlier #99 parent `33e61a5`, not the current #99 head.
 - #110, #123, #130, #134 and #135 are closed unmerged as superseded. No new source-file deletion, merge, package promotion or deployment.
+
+
+## 2026-12-04 — section projection and current qualification checkpoint
+
+- PR #99 head `a86f69655346962db89dc138522ffbd9a99038c0` on `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204`; base remains `qualification/product-upstream-background-snapshot-optimizations-20261204`.
+- Three remaining read-only section screens now use `RouterStoreData::core_config_projection()`; the menu inventory is 23 direct store clones, all transaction snapshots (21 ordinary mutation candidates + 2 device-section/block transactions), with 0 read-only full-store clones. No full `LiveTelemetry` clones remain in Telegram menus.
+- `core_config_projection` is parity-tested against `compile_core_config`; it omits guest mode, device registry and migration markers while retaining config-generation inputs. Review follow-up: copy only `telegram.bot_proxy_section`, not the whole `TgBotConfig` (which includes bot credentials, admin IDs and webhook secret); `compile_core_config` reads only the proxy-section field.
+- The LAN registry merge now uses a `HashSet` for membership rather than repeated linear scans, with first-seen device behavior preserved.
+- Exact-head run `47426558104`: ShellCheck/Packager PASS, Frontend/Locale PASS, rustfmt PASS; Clippy is running, unit tests and target/package gates are pending. Keep PR Draft until one exact head passes all checks.
+- Repo cleanup audit: 632 tracked blobs, no temporary/backup/cache/build-output artifacts. Identical PO/POT catalogs are consumed by Frontend and LuCI, so retain them.
+- Next bounded source follow-up after #99 qualifies: narrow `run_ai_doctor_with_core` to a small summary snapshot (settings provider/model/proxy mode, enabled section labels/types and required live scalars); separately project `run_fakeip_probe` settings. Keep rollback/transaction candidate clones until delta-transaction semantics are designed.
