@@ -1,6 +1,6 @@
 //! execute cli part dns fuzzer command handler extracted from the ubus bridge.
 
-#[cfg(feature = "mcp")]
+#[cfg(all(feature = "mcp", not(feature = "fuzzer")))]
 use super::requires_full_json;
 use super::{
     AppState, CliExecOutput, CoreManager, build_dns_bench_stats_json, crypto_gen,
