@@ -1,5 +1,11 @@
 # Tachyon — текущее состояние проекта
 
+## Update: DNS dispatch detection consolidated — 2026-12-04
+
+- #84 latest source head b28bed71c90557eb6f46eb22fac7cddfc37dfc7b (main.rs; prior commits 375eb32, de22fd0, 5e0f54d, 50cbc306). Added dns_selftest_options_start to centralize command recognition and argument offsets; main match now uses one guarded arm. Tests assert direct and nested aliases resolve to offsets 1 and 2, unrelated dns speed-test is not captured, and both dns-selftest/dns are local commands. Corrected earlier Rustfmt and E0308 Arc type issues. Latest CI 47366985635 queued at observation; no PASS claim.
+- #78 run 47363207451 attempt 2: latest job 145152341575 has formatting, Clippy, Full/Light tests, service-probe fixture, Pure-Rust audit, MIPS32 atomic audit and six musl checks all SUCCESS. ARMv6/ARMv7 package build is running since 15:32:40 UTC. First attempt's single MASQUE rename test failure did not reproduce on attempt 2; no code change or test suppression.
+- #85 cleanup deletion and #73 checked source parsing still building ARMv6/ARMv7 package after preceding checks; no full CI claim. Next promote only after these complete and independent package identity is rechecked.
+
 ## Checkpoint: CI повторной сборки и cleanup/CLI PR — 2026-12-04
 
 - #78 run 47363207451 attempt 2 latest Rust job 145152341575: formatting, Clippy, Full/Light unit tests, service-probe fixture compile, Pure-Rust audit, MIPS32 atomic audit and all musl target checks SUCCESS. ARMv6/ARMv7 release package build is the only remaining Rust-job step in progress. First attempt had one Light MASQUE rename test failure (776 Full PASS, 608 Light PASS/1 fail); attempt 2 passed all tests without code changes. Treat first result as non-reproducible at current evidence, do not suppress test. #78 product ARM64 qualification job awaits Rust job completion.
