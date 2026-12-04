@@ -1,6 +1,6 @@
 # Architecture — Tachyon Fork
 
-Last inspected: 2026-12-04 20:56 UTC
+Last inspected: 2026-12-04 21:01 UTC
 
 ## Scope and evidence
 
@@ -227,3 +227,16 @@ At parent PR #99 head `4a9458ae960d1735992cd2c3fc52afe0c831986b`, the Telegram m
 - Subscription export copies enabled inbound servers, subscription host and format. The REST-facing store-based function remains as a wrapper around the same detached-input payload builder used by Telegram.
 - Section detail copies only `core_running` and the node-latency map. Section-node and source-detail views copy only the current page's latency values after pagination.
 - The current exact parent head is PR #99 `4a9458ae960d1735992cd2c3fc52afe0c831986b`; exact-head CI run `47423523291` was in progress at the last status inspection. ShellCheck/Packager passed; frontend and Rust/package qualification remained incomplete.
+
+
+### Ordered collection membership update — 2026-12-04
+
+The section/read-model path now uses ordered-set construction where the old code repeatedly scanned a Vec for duplicates:
+
+- Section list and domain collectors use HashSet membership but continue pushing to a Vec in source/condition order.
+- Candidate balancer groups preserve balancer-ref order, then sorted proxy-map keys, then the selector/output fallbacks.
+- Section outbound tags preserve group, compiled-config, source and balancer precedence while avoiding repeated linear membership scans.
+- Device registry reconciliation uses an IP HashSet to avoid a live-device scan for every registry record; existing live duplicates are not removed.
+- The tests explicitly pin ordering and case-sensitive equality. This is an algorithmic complexity improvement; no runtime benchmark is claimed.
+
+Current parent PR #99 head: `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`. Exact-head CI runs `47424264602` and `47424354331` were still in progress at last inspection; ShellCheck/Packager passed, while frontend and Rust/package gates remained unconfirmed.
