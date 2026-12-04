@@ -32,8 +32,13 @@ function getSubscriptionLatencyState(
  * omits a reason, there is nothing to show, and its generic message is not
  * one: it names no cause.
  */
-function readLatencyReason(data: unknown): string {
-  if (!data || typeof data !== 'object') return '';
+function readLatencyReason(response: unknown): string {
+  if (!response || typeof response !== 'object') return '';
+  const envelope = response as { data?: unknown };
+  const data =
+    envelope.data && typeof envelope.data === 'object'
+      ? envelope.data
+      : response;
   const payload = data as { reason?: unknown; message?: unknown };
   if (typeof payload.reason === 'string' && payload.reason.trim()) {
     return payload.reason.trim();
@@ -106,7 +111,7 @@ export async function runSectionsCheck() {
             );
           const proxySuccess =
             latencyProxy.success && !latencyProxy.data?.message;
-          const reason = readLatencyReason(latencyProxy.data);
+          const reason = readLatencyReason(latencyProxy);
 
           if (proxySuccess) {
             const delay = latencyProxy.data?.delay;
@@ -146,7 +151,7 @@ export async function runSectionsCheck() {
           section.code,
         );
         const success = latencyGroup.success && !latencyGroup.data?.message;
-        const reason = readLatencyReason(latencyGroup.data);
+        const reason = readLatencyReason(latencyGroup);
 
         if (success) {
           const latencyValues = Object.values(latencyGroup.data);
@@ -255,7 +260,7 @@ export async function runSectionsCheck() {
       );
 
       const success = latencyProxy.success && !latencyProxy.data?.message;
-      const reason = readLatencyReason(latencyProxy.data);
+      const reason = readLatencyReason(latencyProxy);
 
       if (success) {
         const delay = latencyProxy.data?.delay;
