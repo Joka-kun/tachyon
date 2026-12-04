@@ -3303,3 +3303,22 @@ Read-only review of PR #138 code-only head `1a2ba68751059175ce50a1cd9dbb81349d33
 - Existing device tests cover live-MAC precedence, registry metadata, first-section route selection, excluded-IP handling, visible-section order/limit and deterministic IP ordering.
 
 No benchmark has been run. The demonstrated change is narrower copying with parity coverage, not a measured runtime speedup.
+
+## 2026-12-04 21:55 UTC — verified artifacts and branch source comparison
+
+### PR #138 exact artifact
+
+- Code-bearing head `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`, completed 4/4. Artifact `15894500279` was downloaded and inspected independently.
+- Artifact ZIP SHA-256 `852c7c11a75f055ac469094fd6121087f6bd02f2ca0763a96b1e426b6dacd9cf`; `source_commit` and `tested_source_commit` both equal `b87645a3`.
+- Embedded binary SHA-256 `6f334c3cebccf1c737fd9ed47bb5be733ad0f96606f92af49efd8342ff516e21`; APK SHA-256 `0e409490f2993115d85ed732275b1a634988fee84b15f126b190db1494428689`; IPK SHA-256 `cf03bf79c30935c27f0a0ff743fe29e56e6d58d243dce82a75d5889b0518b4ca`.
+- APK and IPK contain the same 5,174,728-byte executable. ELF is AArch64 and has no `INTERP` program header; all archive `SHA256SUMS` entries match.
+- Current branch head `1a2ba68751059175ce50a1cd9dbb81349d33be49` removes duplicate docs only. Blob SHAs of `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs` are unchanged from `b87645a3`; run `47432938522` is the required exact-head rerun.
+
+### #99 / #119 / #137 source reconciliation
+
+- #99 and #119 share merge base `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`; #99 has 41 unique commits, #119 has 153. Net #99 delta against #119 touches `config_gen.rs`, `store.rs`, `tg_bot.rs`, `tg_bot/menus.rs` and `tg_bot/tests.rs`. Three files are high-risk overlaps; do not replace them wholesale.
+- The six source extraction files `src/geo.rs`, `src/sync_primitives.rs`, `src/main.rs`, `src/platform.rs`, `src/store.rs` and `src/config_gen.rs` are byte-identical between #119 and closed #137. Their remaining branch differences are `.github/workflows/ci.yml` and `.gitignore`; #119 passed 4/4 on exact head, so retain #119 as the canonical geo/sync source.
+- #119's tree contains zero tracked `.lmo` files. Its wildcard `*.lmo` ignore rule therefore hides no current tracked asset; PO/POT sources remain tracked.
+- Static scan of `src/tg_bot/menus.rs`: #125 has 41 full-store clone expressions and 10 full-live clone expressions; #119 has 39 and 10; #99 has 23 full-store clones and zero full-live clones. #99's remaining 23 full-store clones are checked mutation/transaction paths.
+- #99's observer now borrows data and live read guards across synchronous notification derivation, then releases them before Core requests, certificate I/O and outbox writes. #119 uses a detached observer projection. This is an allocation-vs-lock-hold trade-off: measure both wait/hold time and allocations before choosing the combined observer. A narrow DTO built under the lock and processed after release is a possible design, not an assumed improvement.
+- #119's diagnostic branch still contains full-store/live clones in `run_ai_doctor_with_core`, `run_fakeip_probe` and `run_leak_check`; the v4 telemetry DTO does not eliminate those separate paths. Existing #97/#98 read-model implementations should be reviewed and reused rather than reimplemented, after their projection-base overlap is reconciled.
