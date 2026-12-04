@@ -1,5 +1,20 @@
 ## Current checkpoint — 2026-12-04 15:55 UTC
 
+## Update: architecture baseline and qualification queue — 2026-12-04
+
+- Qualification baseline: `qualification/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`; compare against upstream mirror `2.0` at `0d3109340aad4ccbbce6602b6c9bac3f1a555e13` is **90 ahead / 0 behind**. The 12-file delta is limited to CI, frontend, packaging and tests; no Rust source file is in that comparison.
+- `Cargo.toml` and `Cargo.lock` are byte-identical to upstream `2.0`: 9 direct dependencies and 56 locked packages. Current evidence does not justify replacing the Rust stack or adding a framework.
+- Source inventory at the exact qualification base: 634 tracked blobs / 29,675,522 bytes. Largest Rust modules: `config_gen.rs` 38,910 lines; `ubus_bridge.rs` 23,542; `store.rs` 16,531; `diagnostics.rs` 13,246; `core_mgr.rs` 12,133; `net_stack.rs` 10,770. Treat these as structural indicators, not performance measurements.
+- PR qualification snapshot: #78 CI run 47363207451 **SUCCESS** on exact candidate 0d6221e; #84 run 47366985635 **SUCCESS** on b28bed71; #87 run 47369259449 **IN PROGRESS** on code-bearing commit 021969f (current head d2e719 is only a generated PO/POT timestamp sync with `[skip ci]`); #88 run 47370522160 **IN PROGRESS** on current head 2ce5373. #85 is closed without merge. #42 remains open, non-draft and mergeable; no merge or promotion is implied by these CI results.
+- There are 42 open PRs. Several are deliberately stacked (#39 → #48 → #87 and #75 → #88); do not merge them independently or create overlapping extraction branches. One cleanup PR targets old `main`, which is still the separate legacy ucode history.
+- Next priorities:
+  1. Finish exact CI for #87 and #88; inspect their complete parent chains and keep each result attached to its tested SHA.
+  2. Consolidate only qualified changes into one candidate; no automatic PR-chain merges.
+  3. Continue the `config_gen.rs` audit by mapping call dependencies and visibility before further extraction. Prefer cohesive protocol/import/routing modules over arbitrary line-count splitting; move tests with their owning module only when private-access and fixture behavior remain intact.
+  4. Audit `ubus_bridge.rs` / `store.rs` for one authoritative JSON/UCI writer and transaction owner; do not add another persistence framework.
+  5. Keep updating this ROADMAP and PROJECT_STATUS after every work session.
+- Safety gates unchanged: no merge, product promotion, release, deployment, router changes or Tachyon Core source changes without separate authorization and complete qualification.
+
 Этот блок — актуальная точка состояния. Более ранние checkpoints ниже сохраняются как история и не должны переопределять текущие статусы.
 
 ### Квалификация точных HEAD
