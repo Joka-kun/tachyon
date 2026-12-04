@@ -19,3 +19,6 @@ REFACTORING_PROGRESS.md
 __pycache__/
 *.pyc
 /site
+
+# Obsolete compiled LuCI dictionary; runtime uses i18n_ru.js / PO fallback.
+/luci-app-tachyon/po/ru/tachyon.ru.lmo
