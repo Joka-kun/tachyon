@@ -158,3 +158,11 @@ No Tachyon Core changes, router configuration changes, service interruption, mer
 - **#97** current head `9a009847cee28ca0df7964350963b47cfbacc28e`; run `47388393386` is active after a formatting-only correction.
 - **#98** current head `a790daa3a7d937fdf0b9407293969824c28cbc8e`; run `47388491973` is active after a formatting-only correction. It still needs final reconciliation against the latest #90 branch before integration.
 - No new cleanup deletion candidate has been identified. Do not merge any branch while its exact current head is unqualified.
+
+
+## Latest implementation follow-up — 2026-12-04
+
+- #90 current head is `21d3441c234a32f4d1d501a4d541d692c6959dee`; run `47388789767` is in progress. The projection-safe settings base has been consolidated as `GlobalSettings::projection_base() -> build_default(false, false)`. Real `Default` uses `build_default(true, true)`; one implementation now controls both secret generation and platform-path/interface discovery, while projection construction avoids both.
+- `RouterStoreData::empty_base()` is explicitly documented as an inert base for projections/test fixtures; actual `Default` and factory defaults still build real settings and migrations.
+- #93 current head remains `79e9699471e939d3cf823eba63c9c881663928d8`; run `47388440761` pending after feature-gated imports. #96 current head `94ff86a29607841047f9e948baf2807e1c6857de`, run `47388640329` active. #97 `9a009847cee28ca0df7964350963b47cfbacc28e`, run `47388393386` active. #98 `a790daa3a7d937fdf0b9407293969824c28cbc8e`, run `47388491973` active.
+- No new deletion candidates; no branch promotion until exact-head CI and stack reconciliation.
