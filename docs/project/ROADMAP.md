@@ -1,5 +1,41 @@
 # ROADMAP — Tachyon / Tachyon Core
 
+## Live checkpoint: MASQUE module extraction / CI repair — 2026-12-04 14:20 UTC
+
+**Authoritative checkpoint.** This section supersedes older dated status snapshots below; historical records remain preserved. Re-check live GitHub state before any merge, promotion, release or deployment.
+
+### Repository and branch identity
+
+- Upstream `Dushnilin/tachyon:main` and fork mirror `Joka-kun/tachyon:2.0` both point to `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Qualification base `qualification/product-upstream-20261204`: HEAD `3820165767c77011d4fcd39957b8ed8322f09f80`, 90 commits ahead / 0 behind the 2.0 mirror.
+- PR #39 is the architecture foundation branch; its head is `0c3c692ccdfecd57941c09895a49e2955e0d82de`. The current fork `main` and `product` are not safe substitutes for this qualification base.
+
+### Current PR and CI matrix
+
+| PR | Scope | Current status | Exact CI checkpoint |
+|---|---|---|---|
+| [#39](https://github.com/Joka-kun/tachyon/pull/39) | geo + portable sync primitives | Ready for review; open, not merged | Run `47344422726`: 4/4 jobs SUCCESS on code commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9` |
+| [#44](https://github.com/Joka-kun/tachyon/pull/44) | DNS helpers / diagnostics ownership | Draft; open, not merged | Run `47348826446`: 4/4 jobs SUCCESS on code commit `a7dd56fd2fcec7706262a60d407f662321284043` |
+| [#45](https://github.com/Joka-kun/tachyon/pull/45) | UBUS exit-country extraction | Draft; open, not merged | Run `47348663102`: 4/4 jobs SUCCESS on head `0cdb2421a4accf828c6aadf9db2a1a063c2125b4` |
+| [#43](https://github.com/Joka-kun/tachyon/pull/43) | router-local UI source import/reference audit | Draft; open, not merged; reference-only | Run `47346915545`: 4/4 jobs SUCCESS on code commit `114c5bf8b911cc572961aed65faefb3728a33e49`; this does not authorize importing router-specific backend into the product |
+| [#42](https://github.com/Joka-kun/tachyon/pull/42) | canonical docs + separate roadmap | Open, not merged; this branch is updated on each project continuation | Documentation-only |
+| [#48](https://github.com/Joka-kun/tachyon/pull/48) | extract MASQUE parsing from `config_gen.rs` | Draft; open, not merged | First run `47352239237` failed only `cargo fmt --all --check` (signature wrapping); corrected in `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`. Rerun `47352624272` is in progress; no Rust tests, cross-target or ARM64 PASS is claimed yet. |
+
+PR #44 and #45 remain siblings based on #39. Their individual green CI does not replace a combined integration/rebase CI after an authorized integration sequence. Do not merge any PR automatically.
+
+### Current architecture task
+
+- Beads task `hl4252bdf-wl68` — “Tachyon Fork: вынести MASQUE parsing и key validation из config_gen.rs в изолированный модуль”; status `in_progress`.
+- PR #48 changes only `src/config_gen.rs` and `src/config_gen/masque.rs` (+530/-515). A 516-line MASQUE-specific block was moved into the child module; existing callers and test suite remain in place.
+- The next code step is to finish the exact-head CI and review #48. Do not start a second large `config_gen` split before this gate is resolved.
+- After #48, inventory remaining cohesive parser families in `config_gen.rs` from source and call sites before choosing another boundary. Do not introduce generic parser traits, a registry or a plugin framework merely to split files.
+- The previously identified `uci_compat.rs` extraction still touches `ubus_bridge.rs`; wait until #39/#44/#45 have been integrated/rebased with authorization and combined CI. Preserve one cache owner, transaction ownership and the existing UCI rollback boundary.
+
+### Safety and evidence
+
+No merge, product promotion, release, package deployment or router operation was performed. Tachyon Core, router runtime/configuration, DNS policy, WireGuard, firewall and routing were not changed. No benchmark or runtime performance claim is made. Module extraction is a maintainability boundary, not evidence of lower CPU/RAM or faster execution.
+
+
 ## Дополнение к checkpoint — PR #44 Ready
 
 Проверен commit `53a645bb5ef660abc680cc0b9676683fb37580c9`: единственная разница относительно прошедшего CI `a7dd56fd2fcec7706262a60d407f662321284043` — POT-Creation-Date / PO-Revision-Date в четырёх PO/POT файлах, без изменения переводов/кода. Diff source callers просмотрен, inline review comments 0. PR #44 переведён в Ready for review (не слит). Сохраняются блокеры: последовательная интеграция #39 → #44 → #45, совместный CI и #47 package payload binding. 
