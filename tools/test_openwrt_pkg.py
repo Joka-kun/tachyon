@@ -133,15 +133,15 @@ class OpenWrtPackageTest(unittest.TestCase):
         settings = (
             ROOT / "luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/settings.js"
         ).read_text(encoding="utf-8")
-        match = re.search(r"const ALL_COMPONENTS=(.*?)\\];const visibility=", settings)
+        match = re.search(r"const ALL_COMPONENTS=(.*?)\];const visibility=", settings)
         self.assertIsNotNone(match, "component visibility list must remain discoverable")
         components = match.group(1)
-        ids = re.findall(r'\\{id:"([^"]+)"', components)
+        ids = re.findall(r'\{id:"([^"]+)"', components)
         self.assertEqual(ids, ["tachyon", "tachyon_core", "torrserver", "openwrt"])
         for component_id in ids:
             self.assertRegex(
                 components,
-                rf'\\{{id:"{re.escape(component_id)}".*?defaultVisible:true,fixed:false\\}}',
+                rf'\{{id:"{re.escape(component_id)}".*?defaultVisible:true,fixed:false\}}',
             )
 
 
