@@ -1518,7 +1518,9 @@ mod tests {
         let core_path = tmp_dir.join("tachyon-core-config.json");
 
         let state = AppState::load_or_create(&store_path).expect("load_or_create");
+        let base_revision = state.data.revision();
         let mut candidate = RouterStoreData::default();
+        candidate.base_revision = base_revision;
         candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
         candidate.settings.tun_inet4 = "172.19.0.1/30".to_string();
         candidate.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
@@ -1824,7 +1826,9 @@ mod tests {
         std::fs::write(&bad_trs, b"not-valid-trs-data-here").unwrap();
 
         let state = AppState::load_or_create(&store_path).expect("load_or_create");
+        let base_revision = state.data.revision();
         let mut initial = RouterStoreData::default();
+        initial.base_revision = base_revision;
         initial.settings.core_config_path = core_path.to_string_lossy().into_owned();
         initial.settings.tun_inet4 = "172.19.0.1/30".to_string();
         initial.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
@@ -1838,7 +1842,7 @@ mod tests {
         let before_store_bytes = std::fs::read(&store_path).expect("read initial store.json");
         let before_core_bytes = std::fs::read(&core_path).expect("read initial core config");
 
-        let mut bad_candidate = initial.clone();
+        let mut bad_candidate = state.data.read().await.clone();
         bad_candidate.sections[0].label = "Broken Label Must Not Persist".to_string();
         bad_candidate.sections[0]
             .rule_set_with_subnets
@@ -1890,7 +1894,9 @@ mod tests {
 
         rt.block_on(async {
             let state = AppState::load_or_create(&store_path).expect("load_or_create");
+            let base_revision = state.data.revision();
             let mut candidate = RouterStoreData::default();
+            candidate.base_revision = base_revision;
             candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
             candidate.settings.tun_inet4 = "172.19.0.1/30".to_string();
             candidate.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
