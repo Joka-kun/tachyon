@@ -221,3 +221,26 @@ Current #99 head remains `3c3077310a57fc2d571273f340f3863244c788b1`, run `474105
 ## 2026-12-04 — ARM package gate progress
 
 Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomic check, musl cross-target check and frontend artifact download have all passed. Real ARMv6/ARMv7 release package build is running. Do not mark the exact head fully qualified until this final package step and the overall Rust job complete successfully.
+
+
+## 2026-12-04 19:43 UTC — current #99 head and cleanup safety
+
+| Item | Current evidence |
+|---|---|
+| PR #99 head | `3c3077310a57fc2d571273f340f3863244c788b1` |
+| Exact-head CI | Run `47410531338`, in progress |
+| ShellCheck/Packager | PASS |
+| Frontend/Locale | PASS |
+| Rust unit tests | RUNNING |
+| Service-probe / Pure-Rust / MIPS / musl / ARM packages | PENDING |
+| PR #99 state | Open, Draft |
+| Remaining direct Telegram menu full-store clones | 52 = 29 read-only + 21 mutation candidates + 2 device snapshots |
+| #91→#99 / #96→#99 / #90→#99 | 40/103 / 45/120 / 45/80 ahead/behind |
+
+Commit `3c30773` replaces two full-store clones in the source/server list renderers with page-bounded DTOs. Previous run `47408638981` was cancelled after the branch advanced; its results do not qualify the new head.
+
+Cleanup evidence:
+- PR #82: two-file deletion, exact run `47390790507` passed 4/4 including ARM64.
+- PR #83: standalone root-note deletion; do not duplicate it in the current stacked branch.
+- README showcase SVGs are referenced and retained.
+- Local archival inspection returned `CURRENT_MANIFEST_HOLD`; registered source root remains `CANDIDATE_ROOT_REVIEW_REQUIRED`. No local cleanup or destructive Git operation was performed.
