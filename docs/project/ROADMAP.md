@@ -140,3 +140,36 @@ Next: finish run `47408638981`; then integrate #91/#96/#99 in dependency order. 
 ## 2026-12-04 19:29 UTC — CI progress correction for #99
 
 Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit is running. Within the Rust job, `cargo fmt --all --check` has passed and Clippy is running; unit tests, cross-target checks and ARM64 package gate remain pending. The PR is still Draft and not qualified.
+
+
+## 2026-12-04 19:33 UTC — Telegram snapshot integration and qualification checkpoint
+
+### Current exact-head evidence
+
+- #90 CLI snapshot / JSON-copy and lock-scope reduction: head `b0d79e07132e3f937ca3cffb9f388db954648e53`, run `47400565214`, 4/4 SUCCESS including ARM64 package.
+- #91 AdGuard/Smart Detect snapshots: head `a94878361b84fc7bdbdaf034598db48d64acafb6`, run `47400725982`, 4/4 SUCCESS including ARM64 package.
+- #96 Telegram Observer/AI Doctor snapshots: head `152bf7fe77f32b03e183742ec966da9914937da5`, run `47400831544`, 4/4 SUCCESS including ARM64 package.
+- #99 current head `32f1d759fb2146004c9e9447049aac54cb45f1a4`; run `47408638981`: ShellCheck/Packager and Frontend/Locale PASS; Rust unit tests are running. Cross-target, musl/MIPS and package steps have not completed. Keep Draft.
+- #100 remains 4/4 SUCCESS on its recorded head `ab107d3fbc969070fc43e66385296146f1a6720d` (run `47392969543`); parent reconciliation remains required.
+- #103 remains 4/4 SUCCESS on its recorded head `78dd19baf37f24f6ba7e03fc9c9817c25d0dda90` (run `47398290924`).
+
+### PR #99 integration correction
+
+- The earlier head `619fed312c6cdd62a82f7503ccca2692e3d3053c` failed Clippy compilation in run `47402215434`: five Telegram observer call sites referenced removed full-store helper functions.
+- Current source uses `telemetry_tag_display_snapshot`, `build_telemetry_tag_display_map_from_snapshot` and `resolve_telemetry_tag_display_name_from_snapshot` in both observer paths. The snapshot is display-only and excludes AdGuard inline-rule inputs.
+- Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` gates the snapshot constructor behind the existing `tg-bot` feature, matching `Cargo.toml` and `main.rs`.
+- Current branch comparisons (ahead/behind): #91→#99 = 39/103; #96→#99 = 44/120; #90→#99 = 44/80. The branch remains divergent from its intended parents; green sibling runs do not qualify the combined branch.
+- Correct the PR description to match its five-file scope before review. Do not mark Ready or promote until parent-first reconciliation and combined exact-head CI pass.
+
+### Parser branch #87
+
+- Current head `78aad7cced35eed4a287b866cde4dc190d229ad4` is seven commits beyond code-bearing commit `eeb4a4611a07782162aaa94b46ceb56316a15b14`. The delta includes a CI rerun-safety change in `.github/workflows/ci.yml` and generated PO/POT metadata.
+- Previous run `47381880033` was cancelled during package qualification; no current-head run was found. Keep #87 unqualified until the workflow change and package gates are verified on the exact head.
+
+### Next execution order
+
+1. Finish run `47408638981` on #99 head `32f1d75`; investigate any actual test or target failure before editing.
+2. Integrate #91 and #96 on the qualified #90 base and run combined Full/Light CI.
+3. Reconcile #99 against that combined parent with minimal conflict resolution; preserve the tag-display-only snapshot boundary.
+4. Re-run #87 on its exact current head, including the updated CI rerun-safety path.
+5. Keep new optimization branches frozen until the active DAG is reconciled. No merge, release, install, package promotion or deployment.
