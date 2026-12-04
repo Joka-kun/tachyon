@@ -25,23 +25,26 @@ Last checked: 2026-12-05
 
 | PR | Head | Base / relationship | Latest exact-head evidence |
 |---|---|---|---|
-| #119 — architecture, projections and transaction safety | `6ad097f6c9e641e1ee2121321abdfcfbf190f8aa` | #125 parent | Run `47442161567`: ShellCheck/Packager PASS; Frontend/Locale running; Rust qualification pending. Open Draft. |
-| #143 — device-detail projection child | `d5b19de52fef702fb8af75871d423a52c85d6aa6` | Previous #119 head `8f8d167`; behind current parent | Rebase/refresh after #119 head `6ad097f` qualifies, then rerun combined CI. Open Draft. |
-| #138 — device-detail source | `55b1918339911d51154879290ffa10213402faa5` | #99 head `4c5cb82` | Run `47438524513`: ShellCheck/Packager and Frontend/Locale PASS; ARMv6/ARMv7 package build running. Open Draft; latest menu work is ported to #143. |
-| #99 — telemetry/read-projection source | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | Stale #119 head `411f4d8` | Run `47427285511`: all four jobs PASS, including ARM64 package. Open Draft; dirty against stale parent; implementation incorporated into #119. |
-| #42 — engineering documentation | Live PR #42 head | Rust integration baseline `3820165` | Open, unmerged and mergeable; documentation-only migration. |
-
+| #119 — architecture, projections and transaction safety | `f7c4cf6bca95b2f6b73dbb90d318fddbebc0efc0` | #125 parent | New exact head; no check-runs attached yet. Previous run `47442161567` belongs to `6ad097f` and is not transferable. Open Draft. |
+| #147 — lazy component-CLI snapshot | `56e91802505e601e1faf23abfe2cc38593f368e8` | Previous #119 head `8f8d167` | Run `47441063518`: ShellCheck/Packager and Frontend/Locale PASS; Rust in progress. Open Draft; refresh against current parent before promotion. |
+| #148 — fw4 flow-offload projection | `6756c2ff82edcdb618ff13dd6f36449cf0d00c3c` | Previous #119 head `8f8d167` | Run `47442416483`: ShellCheck/Packager and Frontend/Locale PASS; Rust in progress. Open Draft; duplicate branch-local docs are being removed, so rerun the resulting exact head. |
+| #143 — device-detail projection source | `d5b19de52fef702fb8af75871d423a52c85d6aa6` | Previous #119 head `8f8d167` | Its device read-model implementation is already present in #119 head `f7c4cf6`; this child is stale and should be closed as superseded only after parent CI qualifies. |
+| #138 — device/config projection source | `55b1918339911d51154879290ffa10213402faa5` | #99 head `4c5cb82` | Source implementation is represented in #119. Retain branch for audit; close after parent qualification. |
+| #99 — telemetry/read-projection source | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | Stale #119 parent | Run `47427285511`: all four jobs PASS, including ARM64 package provenance. Work is incorporated into #119; do not merge the stale PR separately. |
+| #146 — checked subscription/Smart Detect writes | `6acf0a310a83e472de282dd30d2c89c894fbf92a` | Previous #119 parent | Run `47442223348`: ShellCheck/Packager and Frontend/Locale PASS; Rust in progress. Its full-store JSON `ExpectedStore` duplicates #119's revision guard; port only unique retry-attempt bookkeeping. |
+| #149 — checked REST/panel-auth edits | `e6d923a57a80b12f528f16dd11c2d703b0469643` | #146 old head `2b1fdb2` | Run `47441545309` failed formatting on its stale base. The targeted `PanelAuthFields` compare-and-persist path is the unique behavior worth adapting; do not port the full-store `ExpectedStore` helper. |
+| #42 — engineering documentation | `16471d9cacc3a561218b0126bb8f2d6d69f0bb94` | Rust integration baseline `3820165` | Open, unmerged and mergeable; canonical documentation migration. |
 Closed without merge: #137, #139, #140, #141 and #142. Branches retained for audit.
 
 ## Current integration line
 
-`#125 → #119 (6ad097f) → #143 (d5b19de; refresh required)`
+`#125 → #119 (f7c4cf6; current parent) → #147/#148 (independent Draft children; exact-head CI pending)`
 
-- #119 contains geo and portable-atomic boundaries, telemetry/Telegram projections, observer snapshot and delivery policy, diagnostics, UBUS snapshots and projected UBUS config validation.
-- #143 changes exactly `src/tg_bot/menus.rs`, porting the latest #138 device-detail implementation onto the current #119 head.
-- #143 keeps detail-only indexes out of list rendering, snapshots store data before taking the live lock, and moves discovery/reconciliation/sorting outside read guards.
-- #138 remains a source branch with older ancestry; do not merge it directly into #119. Close it only after #143 exact-head qualification.
-- #99 source changes are incorporated into #119; close the stale-base PR only after #119 exact-head qualification.
+- #119 contains geo and portable-atomic boundaries, telemetry/Telegram projections, observer snapshot and delivery policy, diagnostics, UBUS snapshots, projected UBUS config validation, the device-detail read model and revision-guarded rollback replacements.
+- The #143 device-detail implementation is already present in the current #119 tree; its separate child branch is stale and should not be merged a second time.
+- #147 and #148 are independent performance children: lazy component-CLI dispatch and compact fw4 flow-offload settings projection. Their checks apply only to their own exact heads.
+- #99/#138 source work is represented in #119; retain source branches for audit and close only after parent qualification.
+- PR #146/#149 are not integration targets as written: their full-store serialized `ExpectedStore` is redundant with the parent's `base_revision`; adapt only unique behavior.
 - PR #140 and #142 were earlier projection ports; they were closed without merge. No unique source change is lost by those closures.
 
 ## Performance and cleanup evidence

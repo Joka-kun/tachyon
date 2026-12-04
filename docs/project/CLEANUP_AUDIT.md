@@ -258,3 +258,11 @@ Audited the recursive Git tree at parent #119 head `a7da3a0cc5a7a2127a3125ba7450
 - No tracked file was deleted in this pass because the current tree contains no verified orphan. Avoid deleting runtime/package inputs based only on filename or apparent duplication.
 
 The latest source changes modify existing Rust files only; no new dependencies or tracked files were introduced. Re-run the tree audit after future merges because the parent/child branches are still being reconciled.
+
+
+## 2026-12-05 — PR #148 documentation de-duplication
+
+- PR #148 initially added root `ROADMAP.md` and `docs/development/architecture.md`. These duplicate the canonical `docs/project/ROADMAP.md` and `docs/project/ARCHITECTURE.md` already linked from the root README.
+- The useful flow-offload design and qualification details have been transferred into the canonical project roadmap/status/architecture documents.
+- Remove only the two duplicate documentation paths from the #148 feature branch. Retain its Rust source changes in `src/diagnostics.rs`, `src/net_stack.rs` and `src/store.rs`.
+- This cleanup does not remove runtime code, tests, generated assets, localization catalogs, package inputs or dependencies. The post-cleanup #148 head must receive a fresh exact-head CI run.

@@ -409,7 +409,7 @@ The original lost-update risk is addressed in the current #119 candidate head `6
 - `RouterStoreData.base_revision` is skipped by serde. It is not part of config JSON, backup format, API schema or history snapshots. Cloning the live store carries the revision automatically.
 - The transaction checks the candidate revision before expensive plan/compile work, then checks again under the write lock immediately before publication. This closes the window where a direct writer changes the store while validation is running.
 - The existing `store_generation` remains a persistence/disk-change counter; it is deliberately not treated as a complete in-memory revision.
-- External full replacements stamp the revision captured before their read/parse work: config import, raw/profile restore, snapshot restore, factory reset, known-good restore and history/automatic rollback. Snapshot certificate files are restored only after the store transaction succeeds.
+- External full replacements stamp the revision captured before their read/parse work: config import, raw/profile restore, snapshot restore, factory reset, known-good restore and history/automatic rollback. The latest parent commit also captures the revision before loading working/LKG rollback candidates and passes that expected revision to the replacement commit. Snapshot certificate files are restored only after the store transaction succeeds.
 - A deterministic regression test covers same-revision candidate conflict, direct-write invalidation and no store/Core byte changes after stale rejection.
 
 The revision guard preserves full-store candidate semantics; it does not yet introduce delta transactions or remove mutation clones. Stale conflicts are returned to callers rather than automatically retried, because arbitrary whole-store mutations cannot be safely replayed without knowing the user's intent. The current exact-head CI run is `47442161567`; until it passes Full/Light Rust, tests, portability and package provenance, this remains a candidate implementation rather than qualified release evidence.
@@ -439,3 +439,18 @@ The revision guard preserves full-store candidate semantics; it does not yet int
 - A failed rollback must not update JSON sections/cache or claim success. The CLI and UBUS paths now surface a stale/missing rollback baseline; HTTP returns the `reverted` boolean.
 
 The device-list projection remains an observational view: store metadata and live telemetry are read separately to avoid nested lock retention. It must not be used as a transaction candidate or security decision.
+
+
+## Read-only hot-path projections — 2026-12-05
+
+### Component CLI dispatch — PR #147 candidate
+
+The component CLI dispatcher has a narrow fast path for commands that do not consume a detached `RouterStoreData` snapshot. It first invokes the component handler without a store; only the four store-dependent commands (`subscription_update`, `subscription_update_async`, `subscription_update_if_due`, and `service_health_check`) request the snapshot. Unknown or unhandled methods fall through to the existing full dispatcher path. This preserves the existing command behavior while avoiding an unnecessary full-store clone for unrelated component operations. Exact head `56e91802505e601e1faf23abfe2cc38593f368e8`, run `47441063518`: ShellCheck/Packager and Frontend/Locale pass; Rust qualification is still running. The child is based on an older #119 head and must be refreshed before promotion.
+
+### fw4 flow-offload guard — PR #148 candidate
+
+`FlowOffloadGuardSnapshot` copies only the eight settings consumed by the fw4 guard: proxy mode, TUN interface, FakeIP enablement and ranges, and the three effective-IPv6 inputs. The value-based IPv6 resolver preserves the existing mode semantics. The quick-fix caller releases the store read guard before WAN probing, filesystem access and nftables commands. Store-based public/internal entry points remain compatibility wrappers around the projection implementation, and tests compare effective IPv6 state and generated guard rules. Exact head `6756c2ff82edcdb618ff13dd6f36449cf0d00c3c`, run `47442416483`: ShellCheck/Packager and Frontend/Locale pass; Rust qualification is still running. This is a source-level reduction in copied state, not a measured runtime speedup.
+
+### Avoid duplicate stale-write guards
+
+The parent #119 uses a process-local `base_revision` carried by candidate clones and checked before validation and publication. PR #146/#149's `ExpectedStore` serializes the entire store into a byte vector to detect the same stale-candidate condition. Do not retain both mechanisms: it adds a full-store serialization and allocation without improving the parent's revision contract. For partial writes that intentionally bypass the transaction engine, use a small domain-specific expected-value snapshot (for example `PanelAuthFields`) and compare only the fields being updated under the write lock.
