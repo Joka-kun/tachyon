@@ -4135,14 +4135,14 @@ async fn handle_import_subscription_or_uri(
 // =========================================================================
 
 fn resolve_public_host_override<'a>(
-    d: &'a RouterStoreData,
-    srv: &'a InboundServer,
+    srv: &InboundServer,
+    subscription_host: &'a str,
     wan_ip: &'a str,
 ) -> Option<&'a str> {
     if !srv.public_host.trim().is_empty() {
         None
-    } else if !d.settings.server_subscription_host.trim().is_empty() {
-        Some(d.settings.server_subscription_host.trim())
+    } else if !subscription_host.trim().is_empty() {
+        Some(subscription_host.trim())
     } else if !wan_ip.trim().is_empty() {
         Some(wan_ip.trim())
     } else {
@@ -4347,14 +4347,25 @@ async fn handle_srv_toggle(
 }
 
 async fn handle_srv_uri(srv_id: &str, state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.servers
+            .iter()
+            .find(|server| server.id == srv_id)
+            .map(|server| {
+                (
+                    is_ru(&data),
+                    server.clone(),
+                    data.settings.server_subscription_host.clone(),
+                )
+            })
+    };
+    let Some((ru, srv, subscription_host)) = snapshot else {
         return render_servers_list(state, 0, None).await;
     };
     let (_lan, wan_ip) = detect_router_ips();
-    let host_ov = resolve_public_host_override(&d, srv, &wan_ip);
-    let uri = build_server_share_uri(srv, host_ov);
+    let host_ov = resolve_public_host_override(&srv, &subscription_host, &wan_ip);
+    let uri = build_server_share_uri(&srv, host_ov);
 
     let kb = inline_kb(vec![vec![
         cb_btn(
@@ -4375,14 +4386,25 @@ async fn handle_srv_uri(srv_id: &str, state: &Arc<AppState>) -> BotReply {
 }
 
 async fn handle_srv_wg(srv_id: &str, state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.servers
+            .iter()
+            .find(|server| server.id == srv_id)
+            .map(|server| {
+                (
+                    is_ru(&data),
+                    server.clone(),
+                    data.settings.server_subscription_host.clone(),
+                )
+            })
+    };
+    let Some((ru, srv, subscription_host)) = snapshot else {
         return render_servers_list(state, 0, None).await;
     };
     let (_lan, wan_ip) = detect_router_ips();
-    let host_ov = resolve_public_host_override(&d, srv, &wan_ip);
-    let conf = build_server_wg_conf(srv, host_ov);
+    let host_ov = resolve_public_host_override(&srv, &subscription_host, &wan_ip);
+    let conf = build_server_wg_conf(&srv, host_ov);
     let safe_name: String = srv
         .id
         .chars()
@@ -4803,6 +4825,10 @@ struct DeviceCollectionSnapshot {
 
 impl DeviceCollectionSnapshot {
     fn from_store_and_live(data: &RouterStoreData, live: &LiveTelemetry) -> Self {
+        Self::from_store_and_devices(data, &live.lan_devices)
+    }
+
+    fn from_store_and_devices(data: &RouterStoreData, live_devices: &[LanDevice]) -> Self {
         let registry = data
             .device_registry
             .iter()
@@ -4829,7 +4855,7 @@ impl DeviceCollectionSnapshot {
         }
 
         Self {
-            live_devices: live.lan_devices.clone(),
+            live_devices: live_devices.to_vec(),
             registry,
             routed_sections,
         }
@@ -4914,8 +4940,11 @@ fn collect_devices_from_snapshot(snapshot: DeviceCollectionSnapshot) -> Vec<LanD
     devices
 }
 
-fn collect_devices(data: &RouterStoreData, live: &LiveTelemetry) -> Vec<LanDevice> {
-    collect_devices_from_snapshot(DeviceCollectionSnapshot::from_store_and_live(data, live))
+fn collect_devices(data: &RouterStoreData, live_devices: &[LanDevice]) -> Vec<LanDevice> {
+    collect_devices_from_snapshot(DeviceCollectionSnapshot::from_store_and_devices(
+        data,
+        live_devices,
+    ))
 }
 
 fn device_display_name(dev: &LanDevice) -> &str {
@@ -5135,9 +5164,9 @@ async fn handle_dev_section(
     core: &Arc<CoreManager>,
 ) -> BotReply {
     let d_snap = Box::new(state.data.read().await.clone());
-    let live_snap = state.live.read().await.clone();
+    let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d_snap);
-    let devices = collect_devices(&d_snap, &live_snap);
+    let devices = collect_devices(&d_snap, &live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5194,9 +5223,9 @@ async fn handle_dev_section(
 
 async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let d_snap = Box::new(state.data.read().await.clone());
-    let live_snap = state.live.read().await.clone();
+    let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d_snap);
-    let devices = collect_devices(&d_snap, &live_snap);
+    let devices = collect_devices(&d_snap, &live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -6099,5 +6128,25 @@ mod section_count_projection_tests {
             count_section_lists(&data, &section),
             collect_section_lists(&data, &section).len()
         );
+    }
+}
+
+
+#[cfg(test)]
+mod device_collection_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn store_and_live_device_projection_matches_slice_constructor() {
+        let data = RouterStoreData::empty_base();
+        let live = LiveTelemetry::default();
+
+        let from_live = DeviceCollectionSnapshot::from_store_and_live(&data, &live);
+        let from_devices =
+            DeviceCollectionSnapshot::from_store_and_devices(&data, &live.lan_devices);
+
+        assert_eq!(from_live.live_devices, from_devices.live_devices);
+        assert_eq!(from_live.registry.len(), from_devices.registry.len());
+        assert_eq!(from_live.routed_sections, from_devices.routed_sections);
     }
 }
