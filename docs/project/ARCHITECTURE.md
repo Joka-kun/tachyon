@@ -299,4 +299,4 @@ The unified projection preserves source order for first-route precedence and vis
 
 One trade-off remains to validate: list/WOL paths construct detail-only exclusion/label/button indexes that they do not consume. Retain the shared model unless same-device allocation/latency measurements justify a narrower construction path. Structural copy reduction is not a measured runtime speedup.
 
-At the latest checkpoint, exact-head run `47429563614` had passed ShellCheck/Packager, Frontend/Locale, rustfmt and Clippy; unit tests and subsequent target/package gates were still pending. Keep the candidate Draft until the complete exact-head run and parent-stack qualification pass.
+At the latest checkpoint, exact-head run `47429563614` had passed ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit and MIPS32. Musl cross-compilation was in progress; ARMv6/ARMv7 and package provenance remained pending. Keep the candidate Draft until the complete exact-head run and parent-stack qualification pass.
