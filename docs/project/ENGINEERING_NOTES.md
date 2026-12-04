@@ -675,3 +675,11 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - The previous exact head `1b36606102c7de6355437aea7aa386210bdbc8da` passed all four CI gates, including the qualified ARM64 package artifact. Review found that `redact_store_for_bootstrap` masked `clash_api_secret`, `agent_api_token`, `ai_doctor_api_key` and `server_subscription_token`, but omitted `yacd_secret_key` and `github_token` from the serialized `GlobalSettings` object.
 - Commit `ed32099e94f5ccc510f579c9741e24cace7b95c4` adds both fields to the redaction list and to `test_bootstrap_redacts_internal_auth_and_bot_secrets`. New exact-head run `47387932191` is active; no qualification claim until all gates finish.
 - The read-lock tradeoff remains: the bootstrap endpoint builds the full redacted store `Value` and live telemetry `Value` under separate read guards. Benchmark read-lock hold time, writer wait and peak RSS before claiming a latency win.
+
+
+## Additional review findings — 2026-12-04
+
+- #90's inert settings base now avoids the platform LAN-interface probe as well as password hashing and API-secret generation. Real `GlobalSettings::default()` still performs the probe and generates bootstrap material; projection construction does neither.
+- #93's explicit import cleanup must preserve feature gates. Helpers compiled only under `fuzzer`, `server-inbounds` and `tg-bot` must be imported under matching `#[cfg]` attributes. Keep non-optional helpers such as `requires_full_json` in a separate import to prevent one unresolved optional symbol from invalidating the entire import list.
+- #96, #97 and #98 recent exact-head failures were formatting-only; their current branch heads include formatting corrections and have fresh runs. Do not treat cancelled or prior failed runs as evidence.
+- #97 and #98 both inherit route snapshot code from #90 and must be reconciled to the final #90 head before a combined integration build. #99 separately modifies UBUS telemetry code on the #91 line; resolve function-level overlap before integrating #98/#99.
