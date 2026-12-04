@@ -2,57 +2,57 @@
 
 Last updated: 2026-12-04
 
-> Актуальный план действий. Подробные source-backed доказательства, полные SHA, CI run IDs и история решений находятся в `PROJECT_STATUS.md` и `ENGINEERING_NOTES.md`. Не дублировать историю запросов здесь.
+> Актуальный план действий. Полные SHA, CI run IDs, source-level доказательства и история решений находятся в `PROJECT_STATUS.md` и `ENGINEERING_NOTES.md`. Историю запросов здесь не дублировать.
 
 ## Baseline
 
-- Fork: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
-- Rust integration base: `integration/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80` (90 commits ahead / 0 behind upstream at the recorded baseline). Mirror `2.0` remains `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`; default `main` is the historical ucode line.
-- Target shape: one Tachyon control-plane daemon plus the separate upstream Tachyon Core process. Reuse OpenWrt `procd`, UCI and ubus; retain Entware init support. No microservices or parallel control plane.
-- Canonical docs are maintained on `docs/project-source-of-truth-20261204` in PR #42 until that documentation PR is merged. Update this roadmap and project status on every continuation.
+- Fork: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`. Rust integration baseline: `integration/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80` (90 ahead / 0 behind upstream at recorded baseline). Upstream `2.0` mirror: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. Default `main` is the historical ucode line.
+- Target shape: one Tachyon control-plane daemon plus separate upstream Tachyon Core. Reuse OpenWrt `procd`, UCI and ubus; retain Entware init. No microservices or parallel control plane.
+- Canonical docs are maintained on `docs/project-source-of-truth-20261204` in PR #42 until merged. Update this roadmap and project status on every continuation.
 
 ## P0 — reconcile existing branches and qualify one integration line
 
-### 1. Parser and config-generation stack
+### 1. Parser/config-generation stack
 
-- #48 is the MASQUE extraction parent, current head `2f6194e9fb687caed05e97c09a578e4256c9219a`, Ready for review. Its earlier run `47352624272` passed four jobs, but its ARM64 artifact is not accepted as deployment evidence because source/artifact provenance was not independently valid. The current head includes later CI/frontend commits and still needs exact-head qualification.
-- #87 (WDTT/CSQTT) now targets current #48 head `2f6194e9fb687caed05e97c09a578e4256c9219a`. Its current head `73374c9044e212bce658ac250e4bd66333189e12` has no workflow run yet; the earlier `47377349206` 4/4 PASS belongs to a prior code head and does not qualify this commit. #95 remains based on the older #87 head `b96cf3b3e44d007c86165b565decec04cefb0553` and must be reconciled after #87 qualification.
-- #89 (geo allocation) and #92 (incremental HTTP header scan) are also based on the older #48 head: respectively 11/2 and 4/2 ahead/behind. Their earlier runs `47376023912` and `47376015091` passed four jobs, but both branches require base reconciliation and a new combined exact-head run.
-- #95 (URI dispatcher) is stacked on #87. `parse_proxy_uri` is isolated in `src/config_gen/proxy_uri.rs`; the parent keeps the compatible `pub use` entry point. Explicit imports replaced `use super::*` in code commit `50452c48c26e2d2c3639e6d8e97269e3693c66be` after review comment `7418022956`; branch head `5b84c2fded32477e29064376ed56e193a50ce4c9` adds generated locale files. No workflow run is visible on the current head; its base is old #87 head `b96cf3b3e44d007c86165b565decec04cefb0553`, so reconcile after #87 qualification. Keep Draft.
+- #48 is the MASQUE extraction parent, current head `2f6194e9fb687caed05e97c09a578e4256c9219a`, Ready for review. Earlier run `47352624272` passed four jobs, but its ARM64 artifact is not accepted as deployment evidence because source/artifact provenance was not independently valid. Current head includes later CI/frontend commits and still needs exact-head qualification.
+- #87 has been rebased onto current #48: base `2f6194e9fb687caed05e97c09a578e4256c9219a`, current branch head `73374c9044e212bce658ac250e4bd66333189e12`, mergeable. Its previous run `47377349206` passed four jobs before the rebase; no post-rebase exact-head run has been observed.
+- #89 has also been rebased onto current #48: current head `18faf25e14d26c6e874a772758a2366f6a4a3e3c`, mergeable. Previous run `47376023912` passed four jobs before the rebase; no post-rebase exact-head run has been observed.
+- #92 remains based on the old #48 head `474badac6ce8da9f2d997a36170398a32a27931a`; current comparison is diverged 4 ahead / 2 behind. Its earlier run `47376015091` passed four jobs, but it needs base reconciliation and new exact-head CI.
+- #95 (URI dispatcher) remains based on old #87 head `b96cf3b3e44d007c86165b565decec04cefb0553`; current #87 is `73374c9044e212bce658ac250e4bd66333189e12`, so the branches are diverged 9/4 and #95 is unmergeable. Code commit `50452c48c26e2d2c3639e6d8e97269e3693c66be` replaces `use super::*` with explicit imports; current branch head `5b84c2fded32477e29064376ed56e193a50ce4c9` is a generated PO/POT-only child. Earlier run `47380112087` failed rustfmt on the pre-fix commit; no CI run on the corrected code SHA has been observed. Rebase after #87 is qualified.
 
-### 2. Performance and snapshot stack
+### 2. Performance/snapshot stack
 
-- #90, #91 and #96 are siblings based on old cleanup head `6fc20c3019956927bb369460edb88ce31cc999f1`; current #82 head is `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`. Comparisons are diverged: #90 26/2, #91 5/2, #96 3/2. Reconcile all three onto the current #82 line before promotion.
-- #90 current head `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4`; run `47381539881` has Frontend/ShellCheck PASS and Rust/Full/Light in progress. The side-effect blocker was fixed after review ID `6193085691`: route projection now uses `RouterStoreData::empty_base()` and the test fixture uses the same inert base. Exact-head qualification remains pending.
-- #91 current head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; run `47380505668` has ShellCheck PASS and Frontend/Rust setup in progress. The latest change uses `RouterStoreData::empty_base()` for the Smart Detect projection to avoid `Default` legacy-file import/migration side effects; current exact-head qualification is pending.
-- #96 current head `86c532508fc7eefaace3cc9289c55b8fada20e86`; run `47381610217` has ShellCheck PASS and Frontend in progress; Rust checks have not yet appeared. Its source is ported from upstream PRs #676/#677; the latest commit also replaces two read-only AI Doctor full LiveTelemetry clones with borrowed guards, preserving the JSON response.
-- No numeric performance improvement is claimed for these structural copy/lock reductions. Require same-device before/after benchmarks after exact-head qualification.
+- #90, #91 and #96 are siblings based on old cleanup head `6fc20c3019956927bb369460edb88ce31cc999f1`; current #82 head is `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`. Comparisons are diverged: #90 28/2, #91 5/2, #96 4/2 ahead/behind. Reconcile onto current #82 before promotion.
+- #90 current head `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4`; run `47381539881` has ShellCheck/Frontend PASS and Rust cross-target checks in progress. Route projections now use `RouterStoreData::empty_base()` so they do not import legacy files or run migrations. Earlier dead-code Clippy failure was corrected.
+- #91 current head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; run `47380505668` has Frontend/ShellCheck PASS and ARMv6/ARMv7 package qualification in progress. Smart Detect projections also use `empty_base()` instead of side-effectful `Default`.
+- #96 current head `86c532508fc7eefaace3cc9289c55b8fada20e86`; run `47381610217` has Frontend/ShellCheck PASS and Rust unit tests in progress. In addition to Telegram and AI Doctor v4 snapshots, the latest commit removes two more full `LiveTelemetry` clones in AI Doctor read-only fallbacks by borrowing only the required fields.
+- All three remain Draft. Structural copy/lock reductions are not numeric performance claims; require same-device before/after benchmarks after exact-head and combined-base qualification.
 
 ### 3. Cleanup and CLI stack
 
-- Cleanup stack is now aligned: #80 head `0779925a6abcdf5900e64699ad1b2927b3097468` removes the obsolete compiled LuCI `.lmo` and has four-job CI PASS (`47375805717`); #82 is based on #80 and current head is `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`; #84 is based on #82 and current head is `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`.
-- Current #82 run `47379867917` and #84 run `47380146614`: Frontend/ShellCheck PASS; Rust cross-target qualification is still running.
-- #82 removes only the verified orphan divider SVG and stale SFTP `.env.example`. #93 (UBUS CLI extraction) is based on an older #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; comparison with current #84 is diverged 9 ahead / 3 behind. Run `47378354695` completed 4/4 SUCCESS, including ARM64 package qualification. Rebase onto current #84 and rerun combined CI. Review its broad `use super::*` imports before promotion; this is organization, not runtime optimization.
-- #94 duplicates the geo extraction already present in #39; run `47378623008` completed 4/4 SUCCESS, but this does not change the duplicate decision. Do not merge or promote it separately.
+- Cleanup chain is aligned: #80 head `0779925a6abcdf5900e64699ad1b2927b3097468` removes the obsolete compiled LuCI `.lmo` and run `47375805717` passed four jobs; #82 is based on #80 and current head is `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`; #84 is based on #82 and current head is `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`.
+- Current #82 run `47379867917` and #84 run `47380146614`: Frontend/ShellCheck PASS; Rust ARMv6/ARMv7 package qualification is in progress.
+- #82 removes only the verified orphan divider SVG and stale SFTP `.env.example`. #93 (UBUS CLI extraction) is based on old #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; current #84 vs #93 is diverged 9/3. Run `47378354695` passed four jobs, but the branch must be rebased and requalified. Review its broad `use super::*` imports; this is organization, not runtime optimization.
+- #94 duplicates the geo extraction already present in #39; do not merge or promote it separately.
 
 ### 4. Updater and artifact provenance
 
 - #88 keeps rollback receipts truthful when config commit, apply, binary restore or service restart fails. It remains Draft; qualify the exact current head before promotion.
-- Keep #47 package-source/payload provenance work and #48's ARM64 artifact acceptance separate from source-refactor CI. An all-green build is not sufficient until metadata, APK payload, IPK payload and exact source SHA identify the same binary.
+- Keep #47 package-source/payload provenance work and #48's ARM64 artifact acceptance separate from source-refactor CI. An all-green build is insufficient until metadata, APK payload, IPK payload and exact source SHA identify the same binary.
 
 ### 5. Branch policy
 
-- Freeze new parallel qualification branches until the existing stacks above are reconciled. Prefer extending one existing stack over opening another branch.
+- Freeze new parallel qualification branches until the existing stacks are reconciled. Prefer extending one existing stack over opening another branch.
 - Do not infer combined qualification from parent or sibling PRs. Every promoted stack needs CI on its exact combined HEAD.
-- Keep all PRs Draft until their own gates and their current base-stack gates pass. No automatic PR merge.
+- Keep PRs Draft until their own gates and current base-stack gates pass. No automatic PR merge.
 
 ## P1 — measured optimization and adoption
 
-- After #90/#91/#96 are rebased and qualified, profile remaining read-only full-store/telemetry clones. Preserve candidate clones used for checked transactions; do not trade allocations for longer writer-blocking locks.
-- #96 follow-up: the two `execute_readonly_tool` full LiveTelemetry clones were replaced by borrowed read guards in head `86c5325` after comment `7418113287`; validate exact-head CI and preserve JSON output. The full `RouterStoreData` clone in Telegram `observe_and_notify_events` remains; map its reads and build a typed projection with output-parity tests only after the current stack stabilizes.
+- After #90/#91/#96 are rebased and qualified, profile remaining read-only full-store/telemetry clones. Preserve candidate clones used by checked transactions; do not trade allocations for longer writer-blocking locks.
+- The two additional AI Doctor fallback clones identified in review are now removed in #96 head `86c5325`: `get_core_health` borrows the required health fields and `get_config_diff` borrows drift/digest fields. Keep regression coverage for output shape and lock lifetime.
 - Do not narrow engine route trace using the matcher-only snapshot from #90: the engine path also reads DNS/IPv6/firewall/TUN settings and outbound-source metadata, and currently calls the full core-config compiler through outbound-tag resolution. Expand only with a complete consumer map and output-parity tests.
 - After #95 stabilizes, extract protocol decoder families one at a time behind explicit imports and golden tests. Do not move all decoders in one change.
-- Continue build-versus-adopt evaluation: OpenWrt-native `ipkg-build` / `apk mkpkg` for archive assembly; official Rust `rmcp` for MCP only after adapter, feature graph, cross-target, binary-size and RAM checks; `uhttpd-mod-ubus` only as an OpenWrt-specific adapter. Keep the current Tokio HTTP host and regex implementation until alternatives pass compatibility and resource benchmarks.
+- Continue build-versus-adopt evaluation: OpenWrt-native `ipkg-build` / `apk mkpkg` for archive assembly; official Rust `rmcp` for MCP only after adapter, feature graph, cross-target, binary-size and RAM checks; `uhttpd-mod-ubus` only as an OpenWrt-specific adapter. Keep current Tokio HTTP host and regex implementation until alternatives pass compatibility and resource benchmarks.
 
 ## P2 — cleanup and maintainability
 
