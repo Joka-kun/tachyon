@@ -1,5 +1,54 @@
 ## Source-backed architecture audit — 2026-12-04 15:55 UTC
 
+## Source-backed architecture inventory — 2026-12-04
+
+### Evidence boundary
+
+All counts below were measured from GitHub source at `qualification/product-upstream-20261204` commit `3820165767c77011d4fcd39957b8ed8322f09f80`. This branch compares to upstream `2.0` at 90 ahead / 0 behind, with no Rust source paths in the 12-file delta. These metrics describe the upstream-derived baseline, not every unmerged feature branch.
+
+### Dependency footprint
+
+- `Cargo.toml` and `Cargo.lock` are byte-identical to upstream `2.0`.
+- Direct dependencies: 9 (`anyhow`, `base64`, `num-bigint`, `rand`, `serde`, `serde_json`, `sha2`, `tokio`, `x25519-dalek`).
+- Lockfile: 56 package entries.
+- Conclusion: dependency sprawl is not the first optimization target. Do not introduce a framework, database or replacement runtime without a demonstrated requirement and benchmark.
+
+### Module concentration
+
+| Module | Lines | Function definitions | Test attributes |
+|---|---:|---:|---:|
+| `config_gen.rs` | 38,910 | 550 | 161 |
+| `ubus_bridge.rs` | 23,542 | 420 | 90 |
+| `store.rs` | 16,531 | 318 | 64 |
+| `diagnostics.rs` | 13,246 | 206 | 49 |
+| `core_mgr.rs` | 12,133 | 295 | 54 |
+| `net_stack.rs` | 10,770 | 272 | 60 |
+| `updater.rs` | 7,416 | 214 | 42 |
+| `api.rs` | 6,203 | 105 | 27 |
+
+Counts are source-text heuristics; function counts include test helpers and methods, and are not cyclomatic-complexity or runtime-performance measurements.
+
+### `config_gen.rs` — first decomposition target
+
+- 38,910 lines and 1,471,893 characters at the qualification baseline; 39 `parse_*`, 48 `build_*`, 20 `normalize_*`, 20 `resolve_*` and 10 `compile_*` function names were found by source scan.
+- The file combines protocol URI parsing, source/subscription normalization, outbound construction, routing/DNS rule generation and inline test modules. Three test modules begin at lines 26,042, 26,761 and 26,905; the final module extends to EOF. This confirms that simple file size alone is not the issue: several distinct responsibilities and a large test body share one compilation unit.
+- Existing extraction work: [#48 MASQUE module](https://github.com/Joka-kun/tachyon/pull/48) and [#87 WDTT/CSQTT module](https://github.com/Joka-kun/tachyon/pull/87). #87 changes six files (+1,002/-985), adds no dependency, and moves the WDTT parser block into a submodule. The PR discussion records a byte-for-byte comparison of the 31,790-character moved block after visibility-only adjustments. CI run 47369259449 is still in progress on code-bearing parent `021969f`; current branch head `d2e7192` is a generated PO/POT timestamp-only `[skip ci]` child.
+- Do not count module extraction as simplification by itself. For the next change, build a call/reference map first; identify shared helpers and visibility needs; preserve URI fixtures, normalized JSON, ordering and Full/Light behavior. Candidate boundaries to validate are protocol parsing, subscription import/normalization and routing/rule compilation. Move tests with the owning code only when they remain able to exercise private behavior without widening production APIs.
+
+### Other large boundaries
+
+- `ubus_bridge.rs` is the next major integration hotspot (23,542 lines, 420 function definitions, 90 test attributes). Prior work on checked UBUS mutations and compatibility JSON/UCI write receipts must be reconciled before extracting a second persistence owner.
+- `store.rs` (16,531 lines) should be reviewed after the UBUS write path is mapped; separate schema/serialization from transaction ownership only where the current call graph supports it.
+- `core_mgr.rs` and `updater.rs` must retain one owner for component lifecycle, backups, binary operations and rollback. PR #88 is still under CI; do not promote its rollback semantics before checking commit/apply/restart failure paths.
+
+### Immediate method
+
+1. Use source references and call-site inventory to establish module boundaries before moving code.
+2. Keep the public crate/API surface stable; prefer `pub(super)` or private submodule access over broad `pub`.
+3. Compare behavior using existing parser/config fixtures and exact serialized output; do not rewrite parsers during a mechanical extraction.
+4. Run the repository's existing Full/Light, Clippy, formatting, package and architecture gates on the exact candidate SHA.
+5. Measure binary/package size and runtime resources only after a reproducible baseline and matching target hardware are available.
+
 ### Исходный срез
 
 Проверен GitHub source tree на exact PR #87 HEAD `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`. Это чтение исходников и структуры, не локальный build и не независимый runtime benchmark.
