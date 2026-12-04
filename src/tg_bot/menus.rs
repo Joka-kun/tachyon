@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::config_gen::{
-    build_router_subscription_payload, build_server_share_uri, build_server_wg_conf,
+    build_router_subscription_payload_from_snapshot, build_server_share_uri, build_server_wg_conf,
     compile_core_config, count_fptn_token_servers, decode_fptn_token_json_with_core_bin,
     expand_fptn_token_outbounds, normalize_fptn_token_input, parse_proxy_uri,
 };
@@ -4533,9 +4533,20 @@ async fn handle_srv_wg(srv_id: &str, state: &Arc<AppState>) -> BotReply {
 }
 
 async fn handle_srv_sub(state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let enabled_cnt = d.servers.iter().filter(|s| s.enabled).count();
+    let (ru, servers, subscription_host, subscription_format) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.servers
+                .iter()
+                .filter(|server| server.enabled)
+                .cloned()
+                .collect::<Vec<_>>(),
+            data.settings.server_subscription_host.clone(),
+            data.settings.server_subscription_format.clone(),
+        )
+    };
+    let enabled_cnt = servers.len();
     if enabled_cnt == 0 {
         return render_servers_list(
             state,
@@ -4553,15 +4564,20 @@ async fn handle_srv_sub(state: &Arc<AppState>) -> BotReply {
     }
 
     let (_lan, wan_ip) = detect_router_ips();
-    let host_ov = (!d.settings.server_subscription_host.trim().is_empty())
-        .then_some(d.settings.server_subscription_host.trim())
+    let host_ov = (!subscription_host.trim().is_empty())
+        .then_some(subscription_host.trim())
         .or((!wan_ip.trim().is_empty()).then_some(wan_ip.as_str()));
-    let fmt = if d.settings.server_subscription_format.trim().is_empty() {
+    let fmt = if subscription_format.trim().is_empty() {
         "plain"
     } else {
-        d.settings.server_subscription_format.trim()
+        subscription_format.trim()
     };
-    let payload = build_router_subscription_payload(&d, host_ov, fmt);
+    let payload = build_router_subscription_payload_from_snapshot(
+        &servers,
+        &subscription_host,
+        host_ov,
+        fmt,
+    );
     let kb = inline_kb(vec![vec![cb_btn(
         tr(ru, "<- Серверы", "<- Servers"),
         "srv_list 0",
