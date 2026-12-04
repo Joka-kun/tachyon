@@ -1895,12 +1895,12 @@ async fn dispatch_api(
                     return send_json(stream, 400, &json!({"error": "invalid telegram config"}))
                         .await;
                 };
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 let proxy_changed =
                     candidate.telegram.bot_proxy_section.trim() != tg.bot_proxy_section.trim();
                 candidate.telegram = tg;
                 let saved_tg = candidate.telegram.clone();
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         ubus_bridge::sync_telegram_section_to_json(&saved_tg);
                         if proxy_changed {
@@ -2581,9 +2581,9 @@ async fn dispatch_api(
             send_json(stream, 200, &json!({"ok": true, "jobs": jobs})).await
         }
         ("POST", "/api/system/import-legacy") => {
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = capture_partial_edit(state).await?;
             let count = candidate.import_legacy_router_files();
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(
