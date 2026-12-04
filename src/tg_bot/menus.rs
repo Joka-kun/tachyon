@@ -5313,6 +5313,85 @@ async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreMan
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
 }
 
+async fn render_parental_list(
+    state: &Arc<AppState>,
+    page: usize,
+    notice: Option<String>,
+) -> BotReply {
+    let (ru, safe_page, total_pages, enabled_count, total_count, profile_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(d.profiles.len(), page, PER_PAGE);
+        let profile_entries = d.profiles[start..end]
+            .iter()
+            .map(ParentalProfileListEntry::from)
+            .collect::<Vec<_>>();
+
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.profiles.iter().filter(|profile| profile.enabled).count(),
+            d.profiles.len(),
+            profile_entries,
+        )
+    };
+
+    let mut lines = Vec::new();
+    if let Some(n) = notice {
+        lines.push(n);
+        lines.push(String::new());
+    }
+    lines.push(format!(
+        "<b>{}</b> ({}/{})",
+        tr(ru, "Родительский контроль", "Parental Control"),
+        enabled_count,
+        total_count
+    ));
+
+    let mut rows = Vec::new();
+    if total_count == 0 {
+        lines.push(
+            tr(
+                ru,
+                "Профили не настроены.",
+                "No parental profiles configured.",
+            )
+            .to_string(),
+        );
+    } else {
+        for prof in profile_entries {
+            let pname = prof.display_name();
+            lines.push(format!(
+                "{} <b>{}</b> | IP:{} | {}: {} | SafeSearch:{} DoH:{}",
+                status_badge(prof.enabled),
+                escape_html(pname),
+                prof.device_ip_count,
+                tr(ru, "Квота", "Quota"),
+                prof.quota_label(),
+                status_badge(prof.safe_search),
+                status_badge(prof.block_doh)
+            ));
+            rows.push(vec![cb_btn(
+                &format!(
+                    "{} {}",
+                    status_badge(prof.enabled),
+                    truncate_label(pname, 24)
+                ),
+                &format!("par_tog {}", prof.id),
+            )]);
+        }
+    }
+
+    add_pagination_row(&mut rows, "par_list", safe_page, total_pages);
+    rows.push(vec![
+        cb_btn(tr(ru, "Гостевой Wi-Fi", "Guest Wi-Fi"), "guest_view"),
+        cb_btn(tr(ru, "Расписание", "Schedules"), "sched_list"),
+    ]);
+    rows.push(vec![cb_btn(tr(ru, "<- Меню", "<- Menu"), "menu")]);
+
+    BotReply::with_kb(lines.join("\n"), inline_kb(rows))
+}
+
 async fn handle_parental_toggle(
     prof_id: &str,
     state: &Arc<AppState>,
