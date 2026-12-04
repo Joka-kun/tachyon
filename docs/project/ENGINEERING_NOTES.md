@@ -1737,3 +1737,21 @@ Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `4740
 - Exact-head push run `47408638981` on `32f1d759fb2146004c9e9447049aac54cb45f1a4`: ShellCheck/Packager SUCCESS; Frontend/Locale SUCCESS; `cargo fmt --all --check` SUCCESS; Clippy SUCCESS; unit tests are running.
 - Service-probe prerequisites, Pure-Rust musl dependency checks, MIPS32 atomic audit, musl cross-compilation and ARMv6/ARMv7 package build are still pending. The push run does not include the qualified ARM64 package job; no `pull_request` event run is visible for this head.
 - Keep PR #99 Draft and do not claim qualification until the full required PR-event and package matrix completes.
+
+
+## 2026-12-04 19:34 UTC — PR #99 target qualification progress
+
+On exact branch head `32f1d759fb2146004c9e9447049aac54cb45f1a4`, push run `47408638981` now reports:
+
+- ShellCheck/Packager: PASS
+- Frontend/Locale: PASS
+- `cargo fmt --all --check`: PASS
+- Clippy Full/Light: PASS
+- Unit tests: PASS
+- Service-probe integration prerequisites: PASS
+- Pure-Rust dependency audit on musl targets: PASS
+- MIPS32 64-bit atomic compatibility: PASS
+- musl cross-compilation: in progress
+- Frontend artifact download and ARMv6/ARMv7 package build: pending
+
+This is meaningful exact-head evidence after the Light-only dead-code correction, but it is not yet a completed package qualification. No ARM64 package job has been reported for this push run, and the branch still requires parent-first reconciliation plus combined-head CI. Keep #99 Draft.
