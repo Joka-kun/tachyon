@@ -12507,7 +12507,11 @@ mod config_validate_projection_tests {
         assert_eq!(projected.0, full.0);
         assert_eq!(projected.1, full.1);
         assert_eq!(projected.2, full.2);
-        assert!(full.0.iter().any(|error| error.contains("invalid time_window")));
+        assert!(
+            full.0
+                .iter()
+                .any(|error| error.contains("invalid time_window"))
+        );
     }
 }
 
