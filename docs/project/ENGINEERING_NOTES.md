@@ -298,7 +298,7 @@ Required regression tests: concurrent partial edits from one revision must merge
 - AdGuard/hosts update captures only active URLs and inline-rule inputs before network fetch; DNS telemetry uses detached rule inputs; DNS block stats copies only device registry and LAN-device fields.
 - Smart Detect worker uses a narrow configuration snapshot and four-field live telemetry snapshot rather than full RouterStoreData/LiveTelemetry copies.
 - Smart Detect status now builds the public JSON payload from borrowed store state and releases the store guard before reading runtime state; it no longer clones the full store.
-- Regression tests cover worker snapshot matching and public status fields. Exact head `d8b39d2630b904fd040c40009e5ac28857b07588`; CI run `47375390184` active; Frontend/ShellCheck, formatting, Clippy, tests and musl cross-target checks PASS; ARMv6/ARMv7 package build in progress.
+- Regression tests cover worker snapshot matching and public status fields. Exact head `d8b39d2630b904fd040c40009e5ac28857b07588`; CI run `47375390184` all four jobs SUCCESS; ARM64 artifact 15862637083 independently verified. No deployment.
 - Source was ported from upstream PRs #675/#678 only after confirming the fork files matched the upstream PR bases by blob SHA and upstream main had no intervening edits to those files.
 
 ### Performance evidence and limits
