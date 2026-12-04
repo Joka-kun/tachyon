@@ -1276,11 +1276,7 @@ impl BotNotificationPolicy {
     }
 }
 
-fn notify_if_enabled_with_policy(
-    policy: &BotNotificationPolicy,
-    kind: &str,
-    text: &str,
-) {
+fn notify_if_enabled_with_policy(policy: &BotNotificationPolicy, kind: &str, text: &str) {
     if !policy.enabled || text.trim().is_empty() {
         return;
     }
