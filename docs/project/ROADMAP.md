@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 20:56 UTC
+Last updated: 2026-12-04 21:01 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -960,3 +960,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Full-store clone inventory remains 26 = 3 read-only section screens, 21 checked mutation candidates, 2 device-view snapshots. Full LiveTelemetry clones remain zero in menus.
 - Current run: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
 - #99 is 81 ahead / 0 behind its base, and 81 ahead / 144 behind PR #105.
+
+
+## 2026-12-04 21:01 UTC — ordered hash membership and exact-head CI retry
+
+- Parent PR #99 head: `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`.
+- Section list/domain collection, candidate group tags and resolved outbound tags now use HashSet membership while retaining Vec insertion order. Tests pin first-seen ordering, case-sensitive equality, sorted proxy-group candidates and output parity.
+- Device registry reconciliation also uses an IP HashSet rather than rescanning the live device vector for each registry entry; existing live duplicates remain untouched, and registry-only devices are appended once.
+- Parent source inventory remains 26 full-store clone sites and zero full-`LiveTelemetry` clone sites: 23 checked mutation/transaction candidates and 3 complex section views.
+- Exact-head runs `47424264602` and `47424354331` are running on the same SHA. ShellCheck/Packager passed; Frontend/Locale is in progress; Rust and ARM package qualification have not completed.
+- The previous run `47423746260` failed at rustfmt only. The formatting findings were corrected in the subsequent style commit; the new exact-head runs must confirm this.
+- Cleanup state unchanged: no new safe orphan; no deletion this pass. Next, finish exact-head CI and then evaluate whether the three section-view config dependencies can be projected without moving `compile_core_config` under a long-lived read lock.
