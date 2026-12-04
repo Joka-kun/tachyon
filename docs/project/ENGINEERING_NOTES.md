@@ -2845,3 +2845,10 @@ Canonical parent: PR #99, exact head `4a9458ae960d1735992cd2c3fc52afe0c831986b`.
 - Three read-only section views still need broader configuration inputs because `resolve_section_outbounds` calls `compile_core_config`. A minimal projection must be proven equivalent before changing that path; simply holding the store read lock while compiling would trade allocation reduction for longer lock hold time.
 - CI run `47423523291` was in progress at the recorded checkpoint: ShellCheck/Packager passed; Frontend/Locale was running; Rust and ARM package gates had not completed. No runtime benchmark is claimed.
 - Cleanup scan found no additional safe orphan. Mirrored locale catalogs and generated frontend/LuCI assets are build inputs, not duplicate debris.
+
+
+## 2026-12-04 20:58 UTC — subscription test formatting checkpoint
+
+- Current head `222353b77f2d6c59fe236aec786f78d1273b9975` changes only rustfmt layout of the source-tag dedup assertion.
+- No runtime behavior or clone count changed. Remaining full-store read-only menu paths are the three section renderers.
+- Exact-head run `47423746260`: Frontend/Locale and ShellCheck/Packager running; Rust pending.
