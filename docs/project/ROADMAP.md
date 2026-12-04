@@ -1173,3 +1173,13 @@ PR #43 source changes and its CI checks passed, but artifact `15849572187` has i
 
 
 - Follow-up #55 CI run 47354136039: ShellCheck & Packager Check SUCCESS, including service hooks, ShellCheck and packaging tests. Rust at Clippy and frontend at locale/CI remained IN_PROGRESS at last check; ARM64 not yet confirmed. Keep Draft.
+
+
+### 2026-12-04 14:29 UTC — shared atomic writer for streamed backup / rollback
+
+- Implemented independent stacked Draft PR [#56](https://github.com/Joka-kun/tachyon/pull/56), Beads `hl4252bdf-8u92` depends on `hl4252bdf-40ze` (#52). Code commit `93f15c2889fbbb3377dcb1df9b394ed8d7b6ee57`; base #52 exact `7d0a1ec8a0b071cea300e948e9c3248187d77761`. GitHub compare confirms precisely two files: src/platform.rs +13/-2, src/snapshots.rs +69/-21. No new dependencies.
+- Previous stream_copy_executable used PID-only temp, File::create, ignored chmod errors, synced before chmod, and on rename error fell back to non-atomic copy. Precomputed hash did not bind bytes actually staged.
+- New platform::write_file_durable_with reuses existing create_new collision handling, sibling temp, sync_all, rename, temp cleanup and best-effort parent fsync. Existing write_file_if_changed_durable retains same-content shortcut. Backup/rollback streams 64 KiB buffer, checks SHA-256 and length before publish, sets permissions on the open staged file before sync, propagates rename failure instead of direct overwrite. Existing metadata/API unchanged; no full-binary heap buffer.
+- Added Rust regression fixture: same-length changed source rejects and preserves existing destination, successful verified copy preserves bytes and 0755, failed rename to directory leaves directory and removes temp. Existing #52 repair/rollback fixture remains. Static source and exact diff inspected; rustc/cargo unavailable locally, tests not executed locally. CI [47354254145](https://github.com/Joka-kun/tachyon/actions/runs/47354254145) in progress at observation; keep Draft.
+- Remaining limitations: individual file rename is atomic on supporting filesystem, not the binary+meta.json pair. Parent directory sync remains best-effort; do not claim power-loss durability or serialized concurrent backup publication. Investigate existing transaction/lifecycle ownership and metadata binding before further abstraction. Verify #52 + #56 on combined exact source and current #47 provenance workflow before admission.
+- Next: qualify #47/#50/#51/#53 packaging stack, #39/#44/#45/#48 architecture stack, #52/#56 backup stack. Keep jtiy native SDK comparison open. No merge, release, deployment, router or Tachyon Core changes.
