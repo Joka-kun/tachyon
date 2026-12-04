@@ -2445,3 +2445,12 @@ Six device-related paths still clone all `LiveTelemetry`, while `collect_devices
 - #80/#82 are cleanup-only stacked PRs with 4/4 CI PASS. #82's deleted `.env.example` was an obsolete SFTP deployment template; the repo has no corresponding deployment consumer. #83's `tmp_msg.txt` describes a diagnostics behavior already represented by #103's code/tests, but the cleanup is held until #103 is validated.
 - #99's complete tree scan found 632 tracked blobs, no empty files, no build outputs or transient artifacts. Duplicate PO/POT locale catalogs are required mirrors, not dead files. Do not delete generated LuCI assets or locale copies.
 - No runtime benchmark has been run. No measured latency/RSS improvement is claimed; only the removal of two full deep-clone operations is established.
+
+
+## 2026-12-04 20:23 UTC — Telegram observer outbox I/O under read locks
+
+- Reviewed PR #99 head `843db5642cf08cb5ac382603189f90434ea46dba`. `observe_and_notify_events` now holds `state.data.read()` and `state.live.read()` while running observer diff logic. Although no `await` occurs inside the main scope, it calls `notify_if_enabled` repeatedly before releasing the guards.
+- `notify_if_enabled` is not a pure policy check: it calls `queue_or_send_notification`, which calls `queue_plain_outbox_notice_in`; that performs synchronous `create_dir_all`, `read_dir`, `read_to_string`, `write` and outbox-limit enforcement. This can block store writers while both read guards are held. The same issue exists in the post-Clash and certificate notification branches, which reacquire `state.data.read()` and call `notify_if_enabled` before dropping it.
+- Required correction before promotion: split the pure policy decision from the side effect. Add a helper that returns `Option<String>` after `should_emit_notification_at`; collect allowed messages under the read guard; release the guard; then call `queue_or_send_notification`. Apply this to event, Clash and certificate notices, preserving message order and deduplication.
+- The lock-order scan found data→live nested acquisitions in the observer and existing status paths; no reverse live→data simultaneous acquisition was found in the inspected files. Keep the order consistent and avoid adding awaits or filesystem work inside either guard.
+- Current exact-head run `47417682321` on `843db564`: ShellCheck and Frontend PASS; rustfmt PASS; Clippy is running. Do not interrupt this run for the notification refactor unless the owner explicitly prioritizes the lock-scope fix over preserving the current CI result.
