@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:44 UTC
+Last updated: 2026-12-04 19:46 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -36,7 +36,7 @@ Last updated: 2026-12-04 19:44 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry snapshot + page-only Telegram list projections | `3c3077310a57fc2d571273f340f3863244c788b1` | `47410531338` | Push run: ShellCheck/Packager, Frontend/Locale and rustfmt PASS; Clippy running. Tests, cross-target and package gates pending. Previous run `47408638981` was cancelled after this newer push. No ARM64 package result yet. |
+| #99 | Pure-Rust telemetry + Telegram list projections | `3c3077310a57fc2d571273f340f3863244c788b1` | `47410531338` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy and unit tests PASS; musl cross-compilation running; ARMv6/ARMv7 and ARM64 package gates pending. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
 | #103 | Latency failure reasons | 78dd19baf37f24f6ba7e03fc9c9817c25d0dda90 | 47398290924 | 4/4 on recorded exact head |
 
@@ -44,7 +44,7 @@ A passing parent or sibling run does not qualify a rebased or combined head. All
 
 ## PR #99 — current implementation and blockers
 
-Current head is `3c3077310a57fc2d571273f340f3863244c788b1`. Push run `47410531338`: ShellCheck/Packager and Frontend/Locale SUCCESS; rustfmt SUCCESS; Clippy is in progress. Unit tests, cross-target and package qualification have not completed. The previous push run `47408638981` on head `32f1d75` was cancelled after a newer commit; it is not a full pass or a source failure.
+Current head is `3c3077310a57fc2d571273f340f3863244c788b1`. Push run `47410531338`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy and unit tests passed; musl cross-compilation is running; ARMv6/ARMv7 and ARM64 package gates are pending.
 
 
 - src/ubus_bridge.rs defines the typed TelemetryStoreSnapshot and snapshot-based tag display map/resolver.
@@ -79,7 +79,7 @@ Current comparisons are ahead / behind:
 - #84 → #93: 52/13.
 - #90 → #97: 24/52; #90 → #98: 20/51; #90 → #100: 3/52.
 
-#91 and #96 are individually green sibling branches. Integrate them on top of #90 first, then reconcile #99 against that combined parent. Resolve overlaps in src/store.rs, src/adguard_hosts.rs and src/tg_bot.rs with minimal source-level changes; do not copy whole files from stale branches. #93 also overlaps #90 in src/ubus_bridge.rs.
+#91 and #96 are individually green sibling branches. Their combined tree is now preserved on `qualification/product-upstream-snapshot-stack-20261204` (head `253032fbdacc70ab12dbe6ed0c033445e6a90250`) and tracked by Draft PR #105 against #90. Push run `47411287623`: ShellCheck/Packager PASS; Frontend/Locale is in progress; Rust/package gates pending.
 
 ## Router snapshot — last recorded read-only observation
 
@@ -215,3 +215,4 @@ No PR merged, package promoted, release/install or router/Core/service deploymen
 ## 2026-12-04 — exact-head CI progress refresh
 
 Current #99 head remains `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`. ShellCheck/Packager and Frontend/Locale passed. In Rust Check/Test/Pure-Rust Audit, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility have passed. Musl cross-compilation target check is running; frontend artifact download and ARMv6/ARMv7 package qualification have not yet started/completed. Do not mark the exact head fully qualified until the remaining steps and package gate pass.
+\n## 2026-12-04 19:46 UTC — combined stack status\n\n- PR #104 was closed as superseded; its combined merge commit `253032fbdacc70ab12dbe6ed0c033445e6a90250` remains as branch `qualification/product-upstream-snapshot-stack-20261204`.\n- PR #105 is open Draft, base PR #90 (`b0d79e0`), head combined stack `253032f`. Its synthetic merge commit is `a44839c1afaa51a0371f8edbf9d1fba16b136bf6`; mergeable=true at last inspection.\n- Combined push run `47411287623`: ShellCheck/Packager SUCCESS; Frontend/Locale in progress; Rust and package checks pending.\n- PR #99 current head `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy and unit tests PASS; musl cross-compilation in progress; ARMv6/ARMv7 and ARM64 package qualification pending.\n- At `3c30773`, the Telegram menu source scan finds 52 full-store clones (29 read-only, 21 mutation candidates, 2 device transaction snapshots) and 12 full LiveTelemetry clones. The current commit removes two full-store clones in source/server list renderers.\n- Six device handlers use `collect_devices`, which reads only `LiveTelemetry.lan_devices`; this is the next low-risk live telemetry projection candidate. No source changes have been made for that follow-up while CI is active.\n- #99 remains stale against current #91/#96 parents: #91→#99 39/103, #96→#99 44/120, #90→#99 44/80 ahead/behind. Parent-first reconciliation and combined-head CI remain mandatory.\n- No additional safe file deletion was found. `tmp_msg.txt` is absent from the Rust integration tree; preserve the separate legacy `main` history. No merge, package promotion, release, install or deployment.\n
