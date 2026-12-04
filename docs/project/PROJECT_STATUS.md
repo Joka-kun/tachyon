@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 20:16 UTC
+Last updated: 2026-12-04 20:56 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -872,3 +872,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Existing store-based builder remains as a wrapper; parity test covers plain/base64/Clash/JSON/WireGuard.
 - Full-store clones in menus: 26 = 3 read-only + 21 checked mutations + 2 device snapshots. Full LiveTelemetry clones: zero.
 - Frontend/Locale IN PROGRESS; ShellCheck/Packager PASS; Rust/package gates pending.
+
+
+## 2026-12-04 20:56 UTC — exact-head Telegram snapshot update
+
+- Canonical optimization PR #99: `https://github.com/Joka-kun/tachyon/pull/99`, head `4a9458ae960d1735992cd2c3fc52afe0c831986b`, Draft/open.
+- Exact-head push run `47423523291`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS at last inspection; Rust, cross-target and ARM package gates pending. Earlier run `47422959913` was superseded by subsequent parent commits; do not use it as final qualification evidence.
+- `menus.rs` static inventory at this head: 26 full-store clone sites, 0 full-`LiveTelemetry` clone sites. The 26 consist of 23 checked mutation/transaction candidates and 3 complex section views whose outbound resolution still depends on `compile_core_config`.
+- Device route/block handlers now snapshot only the LAN-device vector from live telemetry. Server URI/WireGuard exports snapshot one selected server plus locale and configured host. Subscription export snapshots enabled servers and host/format settings; the config generator retains its store-based API wrapper for REST while exposing a detached-input helper for Telegram.
+- Section-node and source-detail views copy latency values only for the visible page. Source detail uses a dedicated DTO and indexed tag lookup. Focused parity/order tests were added for the new projections.
+- Cleanup scan: 632 tracked blobs in the current qualification tree; no new safe orphan deletion. Locale catalogs, generated LuCI assets, language-specific docs/screenshots and test/package inputs remain required.
+- No merge, installation, service restart, router modification or deployment has been performed.
