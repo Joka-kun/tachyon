@@ -68,8 +68,8 @@ Quick source scan counted approximately 550 top-level function declarations / 16
 | #39 | Head `0c3c692ccdfecd57941c09895a49e2955e0d82de`; no check-runs on this exact head observed. Older run `47344422726` is for another SHA. | Draft, open |
 | #42 | Docs branch head `3c5609ee9f50e7210dc0d4f1f66de070c812ab75`. | Open, unmerged |
 | #82 | Head `6fc20c3019956927bb369460edb88ce31cc999f1`; all four check-runs SUCCESS. | Draft, open |
-| #87 | PR head `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`; latest observed run `47369259449` is on `021969f5cb3c34bfd0da33eb6d300b2fbd2cd661`, still running. | Draft, open; SHA mismatch to reconcile |
-| #88 | PR head `3a91425e63cd668416a1cebd5c07ca2ca7be5a4e`; latest observed run `47370522160` is on `2ce53732463564c163570483ec02c67694a2f383`, still running. | Draft, open; SHA mismatch to reconcile |
+| #87 | PR head `0d256bbcff7eddfca4b342121300e857657b4b9a` is locale-only `[skip ci]` child of code-bearing `cc2ebada8baac39aebafeb60269920bb4d3c6b9b`; run `47371924064` IN PROGRESS on the code-bearing parent (ShellCheck PASS; Rust Clippy/Frontend running). | Draft, open; no PASS yet |
+| #88 | PR head `3a91425e63cd668416a1cebd5c07ca2ca7be5a4e` is locale-only `[skip ci]` child of code-bearing `2ce53732463564c163570483ec02c67694a2f383`; run `47370522160` IN PROGRESS on parent (ShellCheck/Frontend PASS; Rust ARMv6/ARMv7 package running). | Draft, open; no full qualification yet |
 | #86 | Closed unmerged. | Closed |
 
 Do not transfer CI results between commits. A green run qualifies only the exact source SHA and exact artifact that it built. PR state, branch state and artifact provenance are separate facts.
