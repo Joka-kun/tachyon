@@ -224,3 +224,6 @@ This is a structural inventory, not a speedup measurement. Continue by auditing 
 
 Current ahead/behind comparisons: #91→#99 = 40/103; #96→#99 = 45/120; #90→#99 = 45/80. Reconcile #99 parent-first with #91/#96 and run combined exact-head CI before promotion. No merge, release, package promotion, install, router/Core/service change or deployment. No numeric performance improvement is claimed; benchmark on identical target hardware after integration.
 
+## 2026-12-04 — exact-head CI progress refresh
+
+Current #99 head remains `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`. ShellCheck/Packager and Frontend/Locale passed. In Rust Check/Test/Pure-Rust Audit, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility have passed. Musl cross-compilation target check is running; frontend artifact download and ARMv6/ARMv7 package qualification have not yet started/completed. Do not mark the exact head fully qualified until the remaining steps and package gate pass.
