@@ -778,3 +778,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #130 head `eda6e34e451439693b91ee454192bcf717c77a53`, run `47421371251`: ShellCheck passed; Frontend running; Rust pending.
 - At #130 head: 30 full RouterStoreData clones, zero full LiveTelemetry clones in `menus.rs`. Remaining read-only full-store clones are the two section-view wrappers; other full clones are retained mutation/transaction candidates.
 - All optimization PRs remain Draft and stacked. No merge, package install, router change, service restart or deployment.
+
+ 
+## 2026-12-04 20:45 UTC — parent absorbed server/guest/device projections
+
+- Parent #99 includes server/guest detail snapshots and the richer `DeviceCollectionSnapshot` / `DeviceViewContextSnapshot` implementation from commit `c22b548`; `render_parental_list` was restored in `7128941`.
+- Current parent head `4f0b472a`, run `47421644379` pending; previous exact-head runs cancelled due further pushes. Not yet qualified.
+- #114/#116 server/guest and #117's simpler device snapshot are now duplicates of code integrated in #99; close after parent CI passes.
+- #110's FPTN/prompt changes are already present in #99; only its page-sized latency snapshot in `render_section_nodes` remains unique and should be ported separately after parent stabilization.
+- Next device improvement candidate: HashSet-backed registry IP membership in `collect_devices_from_snapshot`; also consider sequential store/live snapshots to avoid holding both read guards during copies.
