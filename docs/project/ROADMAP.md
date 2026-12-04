@@ -52,3 +52,15 @@ Last updated: 2026-12-05
 ## Safety boundary
 
 No upstream Core changes, production router writes, service restarts, package installation, release, promotion, deployment, force-push or destructive history rewrite without explicit authorization. Never bypass a service-running or workspace-integrity hold to make a test pass.
+
+## 2026-12-05 — compact Telegram device projection integrated into architecture candidate
+
+- Current PR #119 exact head: `aaf3ec65d787d66436225e3da5c7050bbca8b57a`. New exact-head CI run `47439419938` is pending; do not treat any previous run as qualification for this SHA.
+- The architecture candidate now includes the latest PR #138 device snapshot refactor from exact source `368c620db08f5265a211559b9f72da1bdfad1f3e`. Only `src/tg_bot/menus.rs` needed porting: direct file comparison showed the differences were confined to device projection, its call sites and device tests.
+- The new read model uses compact `DeviceViewEntry` fields instead of cloning complete `LanDevice` records; registry snapshots retain only MAC/custom-name fields; `DeviceDetailSnapshot` builds exclusions, labels and the six visible section buttons only for detail screens; the IP membership set borrows existing IP strings; registry merging and sorting run after locks are released.
+- List/detail capture store and live projections in the established data→live order and projects only rendered live fields while guards are held. Mutation handlers use a detached store snapshot and then a separate live read; their full checked mutation candidate remains intact. No I/O, discovery, merge or sorting occurs under the paired read guards.
+- The expanded Core config projection parity test and Telegram-only projection are already present on #119: the parity fixture covers sections, conditions, outbound sources, balancers, outbound groups, servers, profiles, schedules and the Telegram routing reference; `core_config_projection` copies only `telegram.bot_proxy_section`, leaving credentials and other bot state default.
+- The Telegram observer was repaired and formatted: store projection and notification policy are captured under the store read guard; only required live fields are copied afterwards; notification outbox, Core network polling and certificate file checks happen after both guards are released.
+- Temporary candidate PR #141 was closed without merging after the architecture branch independently advanced. Backup branch `backup/pr99-before-integration-20261205` preserves old #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`. No force-push or history rewrite was used.
+- PR #99 and PR #138 remain unmerged/superseded candidates until #119's current exact-head CI and package qualification complete. Do not merge, promote, install or deploy.
+- Next: finish run `47439419938`; then complete Full/Light Rust, service-probe, Pure-Rust/musl, MIPS32, ARM package and ARM64 artifact/provenance checks on the final #119 head. Only after a terminal all-green result should duplicate PRs be closed as superseded. Benchmark allocation/lock/latency on the target device before claiming a runtime gain.
