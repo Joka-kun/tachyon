@@ -1,5 +1,19 @@
 # Tachyon — текущее состояние проекта
 
+## Update: first-principles architecture reassessment baseline — 2026-12-04 15:55 UTC
+
+- Read-only baseline for the independent architectural reassessment of `Joka-kun/tachyon`; no source, package, release, router or Tachyon Core files were changed in this session.
+- Repository metadata confirms public fork `Joka-kun/tachyon`, default branch `main`. The current qualification line is separate from the default branch. Comparing `2.0` with `qualification/product-upstream-20261204` reports **90 commits ahead, 0 behind, 12 changed paths**. The 12-path diff is limited to CI, package build/test tooling, dashboard/update UI and locale assets; it is not a broad source-code fork divergence.
+- Baseline Rust manifest has **9 direct dependencies** and explicit `full`/`light` feature sets. The architecture is a single Rust binary with Tokio-native HTTP/network/process primitives and an existing TypeScript/LuCI frontend; this does not by itself prove the current subsystem boundaries are optimal.
+- Largest source hotspots on the inspected qualification ref: `src/config_gen.rs` 38,910 lines; `src/ubus_bridge.rs` 23,542; `src/store.rs` 16,531; `src/diagnostics.rs` 13,246; `src/core_mgr.rs` 12,133; `src/net_stack.rs` 10,770; `src/updater.rs` 7,416; `src/api.rs` 6,203. These are investigation priorities, not automatic extraction/deletion targets.
+- `src/ubus_bridge.rs` currently documents and implements several distinct responsibilities: LuCI HTML/static assets/translations, JSON-RPC ubus, UCI endpoints, CGI helpers and CLI bridge. `src/api.rs` separately provides HTTP/REST/MCP entry points. `config_gen.rs` combines protocol URI parsing with Core configuration compilation. The reassessment must trace actual callers, state ownership, side effects, feature gates and test boundaries before deciding whether to split, consolidate or adopt native platform services.
+- Recent candidate evidence: PR #78 remains Draft/open, but workflow run [47363207451](https://github.com/Joka-kun/tachyon/actions/runs/47363207451) completed all four jobs successfully, including formatting, Clippy, unit tests, musl checks, ARMv6/ARMv7 package build and exact-source ARM64 package/artifact binding. This is qualification evidence for that exact commit `0d6221e95f59684df4cc1efeb8fafbc35589a487`, not merge/release approval.
+- PR #85 workflow [47364931873](https://github.com/Joka-kun/tachyon/actions/runs/47364931873) also completed all four jobs successfully for its own candidate. PR #85 is closed unmerged; do not transfer its result to the distinct combined cleanup candidate PR #82.
+- Current review candidates include Draft/open PR #88 (manual rollback receipts; head `2086cda9bc10e05159e089de4c11902053b20a32`), #87 (WDTT/CSQTT parser extraction; head `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`), #82 (repository cleanup; head `6fc20c3019956927bb369460edb88ce31cc999f1`) and #84 (DNS self-test CLI deduplication). No workflow runs/status checks were returned for #87/#88/#82 at this observation; this is **unverified**, not a pass or failure.
+- Documentation migration PR #42 remains open and unmerged. This update is made on its designated working branch `docs/project-source-of-truth-20261204`; do not maintain parallel Library copies as live documents and do not merge automatically.
+- Next: build a source-backed component/call/dependency/side-effect map; inventory actual runtime and package contracts; then compare the current embedded services with OpenWrt-native `uhttpd`/`rpcd`/ubus/UCI/procd and the existing OpenWrt SDK/package system, while explicitly testing Entware portability, Full/Light behavior and the single-binary requirement. Do not extract code solely to reduce file length.
+
+
 ## Current checkpoint — 2026-12-04 15:57 UTC
 
 ## Repository and branch facts
