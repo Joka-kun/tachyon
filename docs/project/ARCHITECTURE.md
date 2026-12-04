@@ -285,3 +285,18 @@ PR #119 contains an exact-head-qualified version on an older telemetry parent. P
 The branch graph is now a first-order maintenance risk: 59 open PRs, at least 100 listed branches, and current #99 diverges from qualified #125 by 41/149 commits. Stop creating sibling optimization branches. Use range-diff, source-level conflict review and exact-head combined CI before integrating.
 
 The remaining 23 full-store clones in Telegram menus are checked mutation/transaction candidates, not read-only views. Keep them until a separately designed transaction/delta mechanism proves equivalent concurrency, persistence and rollback guarantees.
+
+
+### Telegram LAN-device read model — PR #138 candidate
+
+The current unmerged candidate is PR #138, head `b87645a3fa73eec425446de133386d70f4d93a3f`, based on parent PR #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`. It is not part of the qualified integration baseline yet.
+
+The candidate uses one detached `DeviceCollectionSnapshot` for the Telegram device list, detail, section assignment, block and Wake-on-LAN paths. It contains the registry overlay fields, first-match route-by-IP map, exclusion set, section-label map, and first six visible section entries. Read-only handlers acquire the store snapshot first, release the store guard, then copy only `LiveTelemetry.lan_devices`; the collection step owns the vector and runs after both locks are released.
+
+The two state-changing device handlers intentionally retain full checked store candidates because they mutate routing sections and commit through `commit_and_reload`. They are not candidates for replacing with the read-only projection.
+
+The unified projection preserves source order for first-route precedence and visible sections, and tests cover registry-only devices, live MAC precedence, exclusions, sorting and the six-button limit. It adds no dependency or store-schema change.
+
+One trade-off remains to validate: list/WOL paths construct detail-only exclusion/label/button indexes that they do not consume. Retain the shared model unless same-device allocation/latency measurements justify a narrower construction path. Structural copy reduction is not a measured runtime speedup.
+
+At the latest checkpoint, exact-head run `47429563614` had passed ShellCheck/Packager, Frontend/Locale, rustfmt and Clippy; unit tests and subsequent target/package gates were still pending. Keep the candidate Draft until the complete exact-head run and parent-stack qualification pass.
