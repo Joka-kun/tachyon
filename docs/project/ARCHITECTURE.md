@@ -174,3 +174,18 @@ Every architectural change needs:
 
 - Combined #91+#96 stack on #90 passed 4/4 CI including native ARM64 package. Artifact source/tested SHA `253032fbdacc70ab12dbe6ed0c033445e6a90250`; `aarch64-musl`; APK/IPK binaries are identical and hash-verified. PR remains Draft/unmerged; no deployment.
 - PR #107 ports the exact #89 `geo.rs` blob and moves portable atomic behavior into `sync_primitives.rs`, removing `platform -> store` dependency while preserving compatibility re-exports.
+
+
+## Telegram read-model boundaries — 2026-12-04
+
+The menu layer should render detached, purpose-built projections rather than cloning the canonical store for read-only screens:
+
+- List screens copy only the current page's display fields and summary counters.
+- Detail screens copy only the selected entity's displayed scalar/string fields.
+- Nested collections copy only the visible page; credentials, keys and off-page records stay in the canonical store.
+- Screens that display counts should copy counts, not the underlying device/address vectors.
+- Snapshot construction happens under a short read lock; formatting, keyboard construction, Core calls and host discovery happen after the lock is released.
+
+The current Telegram qualification stack applies this to routing sections, sources, servers, parental profiles, schedules, system status, server detail/client pages and guest mode. PR #114 is stacked on PR #110 and still requires exact-head CI. The current source inventory at #114 head is 35 full store clones (6 read-only, 29 transaction/mutation) and 9 full live telemetry clones; the remaining read-only paths are being reviewed individually.
+
+Full candidate clones in checked mutation handlers are intentionally retained. They provide a stable candidate for validation, persistence and rollback; replacing them with field-level writes requires a separate concurrency and transaction design. Structural clone counts are diagnostic only. Runtime improvement must be established with same-device allocation, lock wait/hold, CPU/RSS and p50/p95 measurements.
