@@ -141,7 +141,7 @@ References: [Hyper](https://docs.rs/hyper/latest/hyper/), [Axum](https://docs.rs
 
 ### 6.5 Request-path allocation and lock-duration optimization (#90)
 
-Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyon/pull/90), branch `qualification/product-upstream-mcp-borrowed-params-20261204`, exact head `23b81e105a9de87b3884e11e6a3916f07d0678cc`. CI run `47376577748` is active; ShellCheck/Packager and Frontend SUCCESS, Rust formatting in progress.
+Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyon/pull/90), branch `qualification/product-upstream-mcp-borrowed-params-20261204`, exact head `23b81e105a9de87b3884e11e6a3916f07d0678cc`. CI run `47376577748` completed FAILURE at `cargo fmt --check` in `src/diagnostics.rs`; ShellCheck/Packager and Frontend succeeded. Reformat and rerun before qualification.
 
 - `crypto_gen::redact_json_value_in_place` walks and mutates an owned JSON value rather than constructing a second object/array tree. `redact_string` now delegates to the same in-place string redactor. An equivalence test compares the in-place JSON result with the established clone-based redactor. This reduces tree-copy allocations; it does not mean every string allocation is eliminated.
 - `api.rs` config-plan and agent-config handlers now release the state read guard before redaction and HTTP response serialization/send. `diagnostics.rs`, `mcp.rs` and `ubus_bridge.rs` use the in-place redactor for owned response values.
