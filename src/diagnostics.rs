@@ -4601,7 +4601,7 @@ fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
         fakeip_inet4_range: store.settings.fakeip_inet4_range.clone(),
         fakeip_inet6_range: store.settings.fakeip_inet6_range.clone(),
         emergency_direct_bypass: store.settings.emergency_direct_bypass,
-        ..crate::store::GlobalSettings::empty_base()
+        ..crate::store::GlobalSettings::projection_base()
     };
 
     let sections = store
@@ -13577,4 +13577,3 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert!(snapshot.device_registry.is_empty());
     }
 }
-
