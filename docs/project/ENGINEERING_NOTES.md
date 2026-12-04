@@ -2728,3 +2728,11 @@ CI: PR #130 run `47421371251` has ShellCheck/Packager PASS, Frontend/Locale runn
 - `render_source_view` now clones only the selected source plus tag inputs and the latency map, rather than all of `RouterStoreData` and `LiveTelemetry`. Remaining opportunity: it still clones the full `node_latencies_ms` map; after deriving visible source nodes/page, snapshot only those tags' latency values.
 - The import parser was restored in `4f0b472` after `1c7ffef` removed it while call sites remained; preserve this helper until an explicit replacement and tests are added.
 - PR #131 keeps the existing full store snapshot in `render_section_nodes` because `resolve_section_outbounds` needs compiled outbound configuration, but removes the full LiveTelemetry clone. Run `47421851103`: ShellCheck PASS; Frontend running; Rust pending.
+
+
+## 2026-12-04 20:48 UTC — per-source tag deduplication
+
+- `render_source_view` now seeds `seen_src_nodes` from cached tags and uses HashSet insertion for proxy-link and FPTN-expanded tags. The vector remains the output order, so UI display and `src_exit` callback indexes retain first-seen semantics.
+- The global tag index uses the same HashSet + Vec pattern in `collect_all_source_node_tags_from_inputs`.
+- This removes repeated linear duplicate scans for both source-local and global node tag lists. No new dependencies.
+- Current exact head `fe626d85a39d0a391948ebccfa36161b7c3b8b4d`, run `47422176923`: Frontend/Locale running, ShellCheck/Packager queued, Rust pending.
