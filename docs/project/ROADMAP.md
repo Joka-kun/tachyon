@@ -258,3 +258,13 @@ Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: Shel
 - Parent PR #99 head remains `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32 atomic check, musl cross-compilation and frontend artifact download PASS; ARMv6/ARMv7 package build is still running.
 - Branch comparisons (ahead/behind): #91→#99 = 40/103; #96→#99 = 45/120; #90→#99 = 45/80. Keep the parent-first reconciliation gate; no merge, release, install or deployment.
 - Cleanup remains conservative: PR #82 removes two previously verified orphan/stale files and has 4/4 exact-head CI PASS; PR #83's `tmp_msg.txt` deletion remains coordinated with PR #103. No additional file deletion was made in this iteration.
+
+
+## 2026-12-04 19:54 UTC — Telegram menu clone reduction and lock review
+
+- PR #99 current head `d07f715a17cdc7d3370bbc7f136144d4300256b9`; exact-head push run `47412547664` is active. ShellCheck/Packager passed; Frontend/Locale is running; Rust and package gates have not yet completed.
+- The latest menu refactor reduces direct full-store clones from 52 to 44. Remaining exact inventory: 21 read-only snapshots, 21 checked mutation candidates, 2 device-view snapshots.
+- The new read-only reductions cover main/system status, section modes/desync/conditions/lists, source-delete confirmation and ping-all locale lookup.
+- Review blocker: the missing-section fallback in `render_section_modes`, `render_section_desyncs`, `render_section_conditions` and `render_section_lists` executes `render_sections_list(...).await` inside the block holding `state.data.read()`. Move the lookup into an `Option` snapshot, leave the guard scope, then await the fallback. This avoids holding a read guard over an await and prevents writer-preferring RwLock re-entrancy stalls.
+- `render_section_conditions` currently copies row DTOs for all linked conditions before pagination; next refinement should paginate borrowed condition references first and copy only the current page.
+- Keep #99 Draft; do not promote based on sibling checks or prior cancelled runs. No new source commit is being published while the current exact-head workflow is active.
