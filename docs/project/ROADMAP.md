@@ -86,3 +86,26 @@ These are individually qualified, not yet one combined integration head. Current
 ## Safety boundary
 
 No Tachyon Core changes, router configuration changes, service interruption, merge, release, install, production deployment or package promotion without explicit authorization. Do not stop services to bypass SERVICE_RUNNING_HOLD. A green parent or sibling CI does not qualify a combined branch.
+
+## 2026-12-04 19:25 UTC — #99 follow-up: eliminate redundant menu clone
+
+### Current exact-head CI
+
+- #99 current head: `5ed0ab88fccfab8834033b8f42725e22b6c0b204`.
+- Run `47407906612`: ShellCheck/Packager SUCCESS; Frontend/Locale SUCCESS; Rust Check/Test/Pure-Rust Audit is running Clippy. Unit tests, cross-target checks and ARM package gate have not yet been reported.
+- Run `47407602484` was cancelled after a newer commit was pushed; it is not a failed qualification.
+- Previous run `47407046163` failed only `cargo fmt --all --check` after the compile break had been fixed. Formatting was corrected in commit `c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6`.
+- Do not mark #99 qualified until run `47407906612` completes all required jobs on the exact current head.
+
+### Additional source optimization
+
+Commit `5ed0ab88fccfab8834033b8f42725e22b6c0b204` removes a redundant full `RouterStoreData` clone in Telegram `handle_sec_pick`. The path previously cloned the entire store only to build a tag-display snapshot. It now constructs `telemetry_tag_display_snapshot(&store)` while holding the existing read guard, releases the guard, then builds the map and resolves the label. No `await` occurs under the guard. This is a genuine copy reduction in that display-only path; no numeric runtime gain is claimed.
+
+A source scan confirms the five old store-based telemetry helper references are gone from `src/tg_bot.rs`; the replacement `pub(crate)` snapshot helpers are present. Other full-store clones remain in `src/tg_bot/menus.rs`; inspected render and mutation paths consume broader store fields, so do not bulk-replace them without a field-level ownership audit.
+
+### Branch integration remains blocked
+
+Current comparisons (ahead/behind): #91→#99 = 38/103; #96→#99 = 43/120; #90→#99 = 43/80. #99 remains substantially diverged from current #91/#96. After exact-head CI, reconcile parent-first and review overlap in `src/store.rs`, `src/adguard_hosts.rs`, `src/tg_bot.rs` and `src/tg_bot/menus.rs`; then run combined exact-head CI. Keep #99 Draft.
+
+No merge, release, package promotion, install, router/Tachyon Core/service change or deployment. Same-device A/B benchmarks remain outstanding; no numeric speedup is claimed.
+
