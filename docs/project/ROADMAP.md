@@ -26,7 +26,7 @@ Last updated: 2026-12-04 18:26 UTC
 - #80 removes the proven obsolete compiled LuCI `.lmo`. #82 removes the proven orphan divider SVG and stale SFTP `.env.example`.
 - Keep the inert projection builder with its first production consumer rather than adding an unused helper to cleanup-only #82. The parent retains its existing `RouterStoreData::empty_base()` behavior; #90 introduces `GlobalSettings::projection_base()` and makes its projection path credential- and platform-probe-free while preserving full `Default` semantics.
 - #84 now includes current #82 head (8/0 ahead/behind); qualify its exact head before rebasing #93.
-- #93 extracts UBUS CLI handlers into four modules with explicit feature gates. Current head `39250a24a3bead909c7d07fa14b829a194213504`; run `47395048572` has ShellCheck/Frontend PASS and Rust Clippy in progress. It remains diverged 52/13 from current #84 and overlaps #90 in `src/ubus_bridge.rs`.
+- #93 extracts UBUS CLI handlers into four modules with explicit feature gates. Current head `39250a24a3bead909c7d07fa14b829a194213504`; run `47395048572` has ShellCheck/Frontend/Rust PASS and ARM64 package qualification in progress. It remains diverged 52/13 from current #84 and overlaps #90 in `src/ubus_bridge.rs`.
 
 ### 3. Store/telemetry performance stack
 
@@ -35,8 +35,8 @@ Last updated: 2026-12-04 18:26 UTC
 - #91 narrows AdGuard/Smart Detect projections. Its recurring Smart Detect worker uses `GlobalSettings::projection_base()` rather than `Default`, avoiding the 10,000-round SHA-256 password-hash loop and random credential generation on each worker snapshot. Current head `05f3590fb8f88445e0eea8f3a4bb176268eaf92e`; run `47395344882` is in Rust cross-compilation.
 - #96 narrows Telegram observer and AI Doctor snapshots. It excludes admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs and webhook secrets. Current head `0ab91d78578ffc4b1df38445f972a9e508140c76` now includes current #82 (39/0); run `47395592676` is in Rust unit tests.
 - #97 and #98 are children of older #90 heads; current #90 comparisons are diverged 24/43 and 20/42. #100 is also based on older #90 ancestry (3/43). Rebase only after #90 is stable. #97/#98 now share the `src/store.rs` projection constructor blob `26a612f03e3fb13d74c7854a53083a9706af947a` with #90/#91/#96/#99.
-- #99 is based on older #91 ancestry; current #91 to #99 is diverged 26/33. Rebase after #91 is stable. Its typed `TelemetryStoreSnapshot` separates tag-display-only snapshots from the full AdGuard inline-rule snapshot.
-- #99's typed telemetry projection retains only identity/display/association fields and a scalar balancer member count; custom-source JSON is parsed into a tag-only structure. Tag-display-only paths do not copy AdGuard inline rules; regression tests cover balancer and inline-rule parity.
+- #99 is based on older #91 ancestry; current #91 to #99 is diverged 30/33. Current head `71294131774f33e499f62b8ef7f7cce769222047`; run `47398191864` has ShellCheck/Frontend PASS and Rust Clippy in progress. Its typed `TelemetryStoreSnapshot` separates tag-display-only snapshots from the full AdGuard inline-rule snapshot.
+- #99's typed telemetry projection retains only identity/display/association fields and a scalar balancer member count; custom-source JSON is parsed into a tag-only structure. Tag-display-only paths do not copy AdGuard inline rules. The production ingest API now accepts only the detached `InlineRulesInputSnapshot`; store-shaped adapters are test-only.
 
 ### 4. Integration order
 
@@ -265,7 +265,7 @@ No new source deletion, merge, release, package promotion, install, router/Core/
 - #98 head `8e71835dc22eb2db7c793b5a215704ef00f2db05`, run `47393635533`: 4/4 SUCCESS, including ARM64 package. It remains 20/42 ahead/behind current #90.
 - #99 current head `50ce05d5b73394408a80fe3027acb0199d556cd4`, run `47397367708`: ShellCheck and Frontend PASS; Rust Clippy is running. The preceding run `47396673342` failed Clippy because obsolete store-shaped AdGuard ingestion adapters were dead code. Commit `50ce05d` removes those adapters and makes the detached-input ingestion path the single production API.
 - #82, #84, #90, #91, #96 and #100 have current #82 ancestry. #93 remains 13 commits behind #84. #97/#98/#100 still descend from older #90; #99 still descends from older #91.
-- #90 (`47395217062`), #91 (`47395344882`), #93 (`47395048572`) and #96 (`47395592676`) have Frontend/ShellCheck PASS and are at Rust ARMv6/ARMv7 package qualification. #98 is already green; #99 is at Clippy.
+- #90 (`47395217062`), #91 (`47395344882`), #93 (`47395048572`) and #96 (`47395592676`) have Frontend/ShellCheck/Rust PASS and are at ARM package qualification. #97 (`47393619910`) and #98 (`47393635533`) are 4/4 SUCCESS on their exact older-parent heads. #99 (`71294131774` / `47398191864`) is at Clippy.
 - #100's 4/4 success and artifact `15873880853` remain verified for exact source SHA `ab107d3`; package checksums and APK/IPK binary equality pass. It is not promoted because it remains stale against current #90.
 
 Next: finish #90/#91/#93/#96/#99 exact-head CI; only then reconcile #93 to #84, #97/#98/#100 to #90, and #99 to #91, running combined-head CI after each parent-first update. No PR merge, release, install, package promotion, router/Core/service change or deployment occurred.
