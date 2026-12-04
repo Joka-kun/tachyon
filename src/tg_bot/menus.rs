@@ -5244,7 +5244,10 @@ mod device_callback_identity_tests {
             entry("192.168.1.20"),
             entry("192.168.1.40"),
         ];
-        assert_ne!(reordered[1].ip, selected_ip, "the old array index now points elsewhere");
+        assert_ne!(
+            reordered[1].ip, selected_ip,
+            "the old array index now points elsewhere"
+        );
         let resolved = find_device_index_by_ip(&reordered, callback_ip)
             .map(|index| reordered[index].ip.as_str());
         assert_eq!(resolved, Some("192.168.1.40"));
