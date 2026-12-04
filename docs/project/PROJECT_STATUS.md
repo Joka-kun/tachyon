@@ -272,7 +272,7 @@ All CI states are point-in-time and apply only to the exact SHAs above. No merge
 | #96 | 9ff35dba93e486e789d1c0038784a4765a1f210e | 47392200837 | In progress; prior ShellCheck/Frontend jobs passed, ARM packaging still running. |
 | #97 | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | In progress; prior ShellCheck/Frontend jobs passed, musl checks still running. |
 | #98 | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | In progress; prior ShellCheck/Frontend jobs passed, musl checks still running. |
-| #99 | 54359f4e66438e71a36711d69d2e925678feaf9c | 47395310835 | In progress after rustfmt-only correction. |
+| #99 | 842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8 | 47396036028 | Pending; latest formatting-only follow-up after exact-head rustfmt failure. |
 | #100 | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | In progress; ShellCheck/Frontend passed, ARMv6/ARMv7 packaging running. |
 
 All rows remain open/Draft and are not merge approvals. Do not reconcile child branches before parent-first CI and combined-head checks. No new source deletions, merges, releases, installs or router/Core/service changes.
