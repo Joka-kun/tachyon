@@ -183,3 +183,44 @@ Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `4740
 - Current comparisons (ahead/behind): #91→#99 = 39/103; #96→#99 = 44/120; #90→#99 = 44/80. Reconcile parent-first and run combined-head CI before promotion.
 - The PR description was corrected to reflect its five-file diff, the Telegram node-selection clone removal, the Light-only feature gate and current CI evidence.
 - No merge, release, package promotion, install, router/Tachyon Core/service change or deployment.
+
+## 2026-12-04 — Telegram list projection optimization and cleanup qualification
+
+### New source change
+
+Commit `3c3077310a57fc2d571273f340f3863244c788b1` replaces two full `RouterStoreData` clones in `src/tg_bot/menus.rs`:
+
+- `render_servers_list`: builds `InboundServerListEntry` for only the visible page, retaining ID, enabled state, label, protocol, port and client count.
+- `render_sources_list`: builds `OutboundSourceListEntry` for only the visible page, retaining ID, enabled state, display name/type, node count and traffic quota counters. It no longer clones cached proxy nodes, proxy links, subscription configuration or unrelated store state for this menu.
+
+Both handlers calculate summary counts and build detached, page-sized projections inside a short read-lock scope; formatting and keyboard construction happen after the guard is released. No await occurs while holding the read guard. Existing text, fallback labels, pagination, node-count selection, quota arithmetic and callbacks are preserved.
+
+### Exact-head qualification
+
+- Current #99 head: `3c3077310a57fc2d571273f340f3863244c788b1`.
+- Run `47410531338`: ShellCheck/Packager SUCCESS; Frontend/Locale SUCCESS; Rust Check/Test/Pure-Rust Audit running at last inspection. ARMv6/ARMv7 package gate is downstream and not yet qualified.
+- Previous run `47408638981` on parent head `32f1d75` passed Frontend, ShellCheck, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomics and musl target checks; it was cancelled during the ARM package step when the new source commit was pushed. It is not a full successful qualification.
+
+### Clone inventory after this commit
+
+A source scan now finds 52 explicit `state.data.read().await.clone()` sites in `src/tg_bot/menus.rs`, down from 54:
+
+| Class | Remaining |
+|---|---:|
+| Read-only snapshots | 29 |
+| Mutable transaction candidates | 21 |
+| Device-view snapshots | 2 |
+| Total | 52 |
+
+This is a structural inventory, not a speedup measurement. Continue by auditing simple read-only menus such as parental-profile and section lists. Do not remove or weaken the 21 mutable candidate/checked-transaction paths without preserving concurrency semantics. The two device paths require field-use analysis of `collect_devices`.
+
+### Cleanup status
+
+- PR #82 removes only the orphan `assets/readme/divider_stream.svg` and stale `fe-app-tachyon/.env.example`. Exact-head run `47390790507` passed all four jobs, including qualified ARM64 package. PR remains Draft and stacked on the earlier cleanup/locale branch; do not merge it out of dependency order.
+- PR #83 removes only `tmp_msg.txt`. Its content is transferred into PR #103's implementation and regression tests; keep the deletion coordinated with #103.
+- PR #103 current head `78dd19b` had exact-head run `47398290924` pass 4/4. It remains Draft and stacked on #82.
+
+### Integration gate
+
+Current ahead/behind comparisons: #91→#99 = 40/103; #96→#99 = 45/120; #90→#99 = 45/80. Reconcile #99 parent-first with #91/#96 and run combined exact-head CI before promotion. No merge, release, package promotion, install, router/Core/service change or deployment. No numeric performance improvement is claimed; benchmark on identical target hardware after integration.
+
