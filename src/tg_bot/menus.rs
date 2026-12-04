@@ -5260,7 +5260,6 @@ mod device_callback_identity_tests {
     }
 }
 
-
 async fn render_devices_list(
     state: &Arc<AppState>,
     page: usize,
