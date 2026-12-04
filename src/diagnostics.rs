@@ -5031,7 +5031,6 @@ pub(crate) fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData
     }
 }
 
-
 /// Capture only route-matching inputs while holding the canonical store read lock.
 /// The returned projection is detached before rule-set, ARP, IPv6 or Core I/O begins.
 pub(crate) async fn route_explain_snapshot_from_state(
