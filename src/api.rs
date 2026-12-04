@@ -1380,10 +1380,21 @@ async fn dispatch_api(
             let Ok(mut src) = serde_json::from_slice::<OutboundSource>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid source"})).await;
             };
-            if !src.proxy_links.is_empty() {
-                if let Err(err) = validate_source_proxy_links(&src.proxy_links) {
-                    return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
+            if !src.proxy_links.is_empty()
+                && let Err(err) = validate_source_proxy_links(&src.proxy_links)
+            {
+                return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
+            }
+            // Capture before the asynchronous parser so an intervening source edit
+            // or deletion cannot be overwritten by this request.
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
                 }
+            };
+            if !src.proxy_links.is_empty() {
                 src.cached_nodes.clear();
                 let mut taken_tags = std::collections::HashSet::new();
                 for link_or_b64 in &src.proxy_links {
@@ -1399,13 +1410,6 @@ async fn dispatch_api(
             src.last_updated_unix = unix_now_secs();
             let src_id = src.id.clone();
             let is_sub = src.source_type == "subscription" && src.cached_nodes.is_empty();
-            let (expected, mut candidate) = match capture_partial_edit(state).await {
-                Ok(edit) => edit,
-                Err(e) => {
-                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
-                        .await;
-                }
-            };
             if let Some(existing) = candidate
                 .outbound_sources
                 .iter_mut()
@@ -5166,6 +5170,49 @@ mod p5_api_contract_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_source_edit_cannot_resurrect_deleted_source_after_parse() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-api-source-stale-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let id = "source-stale-fixture";
+        {
+            let mut current = state.data.write().await;
+            current.outbound_sources.push(OutboundSource {
+                id: id.into(),
+                ..Default::default()
+            });
+            state.bump_generation();
+        }
+        let (expected, mut candidate) = capture_partial_edit(&state).await.unwrap();
+        // Model a deletion while asynchronous parsing is in progress.
+        {
+            let mut current = state.data.write().await;
+            current.outbound_sources.retain(|source| source.id != id);
+            state.bump_generation();
+        }
+        let before = std::fs::read(&state.path).unwrap();
+        candidate
+            .outbound_sources
+            .iter_mut()
+            .find(|source| source.id == id)
+            .unwrap()
+            .last_updated_unix = 123;
+        let err = commit_and_sync_checked(&state, candidate, expected)
+            .await
+            .expect_err("stale source request must not resurrect a deleted source");
+        assert!(err.to_string().contains("Transaction conflict"));
+        assert!(
+            !state.data.read().await.outbound_sources.iter().any(|source| source.id == id)
+        );
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+        assert!(!state.lkg_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[tokio::test]
     async fn test_partial_api_edit_rejects_stale_store_before_sync() {
