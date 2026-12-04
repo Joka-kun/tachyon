@@ -5048,6 +5048,7 @@ impl DeviceCollectionSnapshot {
         devices
     }
 
+    #[cfg(test)]
     fn collect_devices(&self, live_devices: &[LanDevice]) -> Vec<DeviceViewEntry> {
         self.finish_devices(self.project_live_devices(live_devices))
     }
