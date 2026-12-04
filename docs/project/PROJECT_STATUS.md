@@ -28,6 +28,15 @@ Last updated: 2026-12-05
 - The AI Doctor v4 entry future is now heap-boxed at the public wrapper and direct async test call sites. This reduces future storage on the constrained stack without increasing the stack size or skipping the test.
 - The new exact-head CI run is pending; no passing test result is claimed yet.
 
+## Follow-up correctness work — guarded JSON/UCI publication
+
+- Branch: `qualification/product-upstream-snapshot-json-publication-r2-20261205`, stacked on architecture integration PR #119.
+- Replaced detached JSON/UCI map publication in REST and UBUS snapshot restore, profile apply, ticket import, reset and UCI rollback with a canonical merge against the current committed store under its read guard.
+- Managed fields are regenerated from the current store; frontend-only/unknown fields remain sourced from the supplied map.
+- Removed redundant post-commit full-store clones in snapshot restore and ticket import, and removed the detached factory-default clone/serialization during reset.
+- Added a focused merge regression test. End-to-end REST/UBUS interleaving tests and exact-head CI remain pending.
+- Keep this follow-up Draft until its exact head and the parent integration head pass the required gates.
+
 ## Qualification state
 
 - No local build or benchmark result is claimed by this pass.
