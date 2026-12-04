@@ -858,3 +858,38 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - Current heads/runs: #82 `11d5363` / `47389660243`; #90 `8ef92bf` / `47390061834`; #91 `9cdef0e` / `47390076285`; #93 `6dfc66f` / `47389937763`; #96 `2b1b5e4` / `47390090561`; #97 `2e0bf67` / `47390104463`; #98 `b0f70d6` / `47390121578`; #99 `cc4194e` / `47390134536`; #100 `ed32099` / `47387932191`.
 - These branches are significantly diverged. Do not start new PRs or cherry-pick blindly. Reconcile one parent stack at a time, then rerun the combined exact HEAD.
 - No additional safe deletion candidate was identified. Preserve generated assets, translations, documentation images, packaging inputs and referenced modules.
+
+## 2026-12-04 — consolidated architecture and CI audit
+
+### Store projection boundary
+
+- #82's Clippy run identified production-only projection constructors as dead code in the cleanup parent. The cleanup branch now keeps `RouterStoreData::empty_base` test-only; runtime projection constructors belong in the first consuming PR (#90), not in an unrelated file-cleanup parent.
+- Preserve the distinction between `Default` and `empty_base`: `Default` still generates the administrator identity, password hash/salt, runtime secrets and platform paths. `empty_base` is an inert projection/test base and must not run platform probes or create credentials.
+- #90 defers store/telemetry snapshots until a selected CLI branch needs them. Status-only commands use narrow projections; route-explain still needs a broader configuration snapshot and must retain DNS/IPv6/firewall/TUN/outbound metadata.
+
+### Telegram and AI Doctor projection safety
+
+- #96 starts its observer projection from an inert store base and copies only notification/report fields. It excludes admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs and webhook secrets.
+- The Telegram snapshot test now seeds sentinel values in the source store and asserts the resulting projection has empty secret fields. This is stronger than comparing default values.
+- The #96 branch also preserves normal default administrator identity while keeping projection construction credential-free. Current exact-head CI is tracked in PROJECT_STATUS.
+
+### UBUS CLI module boundaries
+
+- #93 moves CLI handlers into `cli_early.rs`, `cli_dns_fuzzer.rs`, `cli_components.rs` and `cli_routes.rs`. All four now use explicit parent imports; no `use super::*` remains in those extracted modules.
+- The first explicit-import pass exposed missing helpers and an unused `requires_full_json` import. The missing imports were added to the modules that actually use them; the unused import was removed from `cli_dns_fuzzer.rs`. Current run `47389296884` is the qualification gate for this corrected head.
+- #90 and #93 both modify `src/ubus_bridge.rs`; integrate them in one combined branch and verify command dispatch precedence and output parity.
+
+### Telemetry and child snapshot work
+
+- #91 narrows AdGuard/Smart Detect inputs and uses an inert base for read-only worker projections.
+- #97 narrows Doctor/Leak/FakeIP snapshots and removes a duplicate condition projection.
+- #98 narrows UBUS leak-check inputs.
+- #99 replaces a full nested balancer clone with a small projection and member-count map. The remaining custom JSON parse/sanitize/parse path is a separate optimization candidate; do not change it without output-parity tests.
+- #100 removes YACD/GitHub credentials from the API bootstrap snapshot without changing the external API contract.
+
+### Branch-DAG and CI discipline
+
+- #48 current head `c0cdf904` is followed by #87/#89/#92 heads whose latest commits change only PO/POT timestamps and carry `[skip ci]`. These are generated metadata changes, not source changes; do not create repeated rebases for timestamp-only commits.
+- Current compare results: #48→#87 32/0, #48→#89 17/0, #48→#92 10/0; #87→#95 15/4; #82→#84 7/6; #82→#90 47/4; #82→#91 17/3; #82→#96 32/8; #84→#93 37/3; #90→#97 19/23; #90→#98 16/22; #90→#100 2/23; #91→#99 13/17.
+- #82 current run `47389569899` is queued after removing unused production projection constructors from the cleanup parent. #90/#91/#93/#96/#97/#98/#99/#100 current exact-head runs are recorded in PROJECT_STATUS.
+- Keep PRs Draft and do not infer combined qualification from a green sibling. Rebase in dependency order and run CI on the exact combined HEAD.
