@@ -380,3 +380,10 @@ Current refs:
 - #139: closed unmerged as superseded; branch retained for audit.
 
 The latest #119 observer integration is not yet qualified. Static source review found an undeclared `pending_notifications` variable and a duplicate `return` in `observe_and_notify_events`; PR comment `7425909154` records the issue. The observer projection also appears to duplicate notification-policy flags and quiet-hours strings already held by `BotNotificationPolicy`. Fix these issues and pass exact-head Full/Light CI before treating the observer path as stable.
+
+
+## Observer policy snapshot refinement — current source audit, 2026-12-05
+
+The previous #119 head `7e68a8a` contained an undeclared notification queue and duplicate `return`; current head `538053a` fixes both. Its exact-head Rust job has started but is not yet qualified.
+
+The observer currently copies notification booleans and quiet-hours fields into its `RouterStoreData` projection and also builds a `BotNotificationPolicy` from the same configuration. A field-use audit found that the projected `notify_server_switch` is consumed by `collect_clash_node_switch_notifications_at`; the other notification flags and quiet-hours values are consumed through the policy snapshot. A clean boundary is to pass the single switch-notification boolean explicitly to that helper and retain only the language field in the observer projection. This is a proposed simplification, not yet implemented.
