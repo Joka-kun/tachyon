@@ -21,9 +21,11 @@ Last updated: 2026-12-05
 - [x] Add an explicit replacement transaction API for imports, snapshots, LKG, history and reset operations; require the revision to be captured before loading or parsing the replacement.
 - [x] Migrate UBUS import, LKG restore, snapshot restore/reset, diagnostics rollback and CoreManager rollback to explicit replacement semantics.
 - [x] Migrate REST `/api/store`, `/api/wizard/apply` and `/api/restore` to capture and pass the expected revision.
-- [x] Publish restored JSON/UCI sections only after a successful transaction; keep publication within the committed-store read-lock scope.
+- [x] Rebase caller-supplied restore/import/reset/UCI section maps against the current committed store at publication; preserve frontend-only and unknown fields while managed fields come from the guarded store.
 - [x] Remove avoidable full-store clones from REST mirror synchronization and use the current committed snapshot for UBUS/CoreManager synchronization.
 - [ ] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
+- [x] Add a focused merge regression proving a stale supplied managed value is replaced by the current store while `ui_prefs_json` survives.
+- [ ] Add end-to-end REST/UBUS concurrency tests that exercise the publication window, not only the pure merge helper.
 - [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
 - [ ] Re-run the full Full/Light test suites with `RUST_MIN_STACK=524288` and confirm the AI Doctor tool-loop regression passes.
@@ -37,6 +39,7 @@ Last updated: 2026-12-05
 - [x] Replace device-list index callbacks with stable IP identity and fail closed when the selected device disappears.
 - [x] Keep mutation candidates as versioned full-store snapshots; do not weaken transaction checks to optimize read-only paths.
 - [ ] Continue auditing remaining full-store clones in API, UBUS, diagnostics, subscription and Telegram paths; distinguish required mutation snapshots from read-only projections.
+- [x] Remove redundant post-commit full-store clones from snapshot restore and ticket import; avoid cloning and serializing a detached factory-default store during reset.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
 
