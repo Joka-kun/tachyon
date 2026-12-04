@@ -1234,3 +1234,25 @@ Beads chain updated: `yfv -> gxe -> vd2 -> bgp -> eh3 -> mee`; `bgp` depends on 
 - PR #50 is stacked on #47 and adds full/light frontend preflight plus `--locked` to build.sh; PR #53 pins `SOURCE_DATE_EPOCH`. Reconcile these before a combined final ARM64 artifact run.
 - Keep all pre-fix artifacts quarantined. No router, Tachyon Core or production configuration changes.
 
+
+
+
+## 22. Correction: PR #44 artifact was independently inspected
+
+The earlier note in section 21 that PR #44 artifact `15850599819` had not yet been extracted is superseded. It was downloaded and unpacked from the exact run `47348826446`.
+
+- Artifact name source SHA: `a7dd56fd2fcec7706262a60d407f662321284043`.
+- `build-info.source_commit`: `53a645bb5ef660abc680cc0b9676683fb37580c9`.
+- Extracted APK and IPK payload SHA-256: `085a232e2e28ae43301c1d0bffecf64a79fcc99252fe518f8b71b0dde5740ea0`.
+- `build-info.binary_sha256`: `d3a2aa40bdcbb5f28e6f905d1f9dc99e04a1f5ed9a0ac4c6cc04eee167472126`.
+- APK and IPK payloads are byte-identical to each other, but not to the recorded hash. Source identity also differs between artifact name and build-info.
+
+The four-artifact audit is now complete for #39/#43/#44/#45. All four artifacts fail payload-to-metadata binding. Top-level PR comments were added: #39 comment 7414468431, #43 comment 7414469367, #44 comment 7414470295, #45 comment 7414471254. Do not rely on the CI's `QUALIFIED_FOR_OWNER_DEPLOYMENT` string until PR #47 is integrated and a fresh artifact passes independent extraction.
+
+## 23. PR #47 current workflow and locale guard follow-up
+
+- Current PR #47 HEAD `346afae3eba0182bdca6320629ff01f08a94805f`; run `47355151541`: Frontend/Locale and ShellCheck/Packager SUCCESS; Rust Check/Test/Pure-Rust Audit is at musl cross-compilation; ARM64 qualification is gated.
+- `render.ts` was normalized in separate source commit `f9863bf59ab208be86eb7689af210cd605fff397`. It is not a generated asset; current workflow correctly keeps it out of generated.patch and the generated-only commit allowlist. The exact-head frontend job passes.
+- The earlier run `47352929806` failed because the source file was not yet normalized; `47353874639` and `47354763600` were cancelled during workflow iteration. Do not count those as current-head qualification.
+- Separate local Git fixture exposed a false negative in `git diff -I "POT-Creation-Date" -I "PO-Revision-Date" --quiet`: a substantive PO body change was also ignored. PR #51 implements byte-preserving exact header normalization and tests body-change propagation. Remove the broad `-I`/restore guard from the combined workflow after #51 passes; do not weaken the strict unexpected-change guard.
+- PR #51 run `47353517308`: Frontend/Locale and ShellCheck/Packager SUCCESS; Rust at ARMv6/ARMv7 package build. PR #50 run `47354065081`: Frontend and ShellCheck SUCCESS; Rust at ARMv6/ARMv7. PR #55 run `47354136039`: Frontend and ShellCheck SUCCESS; Rust at ARMv6/ARMv7. All remain Draft; exact-head recheck required after parent synchronization.
