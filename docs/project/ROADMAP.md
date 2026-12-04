@@ -39,7 +39,7 @@ Last updated: 2026-12-04
 
 - #80 removes the generated LuCI `.lmo` artifact and now ignores generated `*.lmo` files generically; its current CI run is active (Frontend/ShellCheck PASS, Rust setup running). #82 removes the unreferenced divider SVG and stale SFTP `.env.example`; README.md/README.en.md contain no reference to the divider, and the frontend npm scripts do not consume the SFTP env template. #82 exact-head CI passed 4/4. #83 removes only a temporary note from legacy `main`; it is not part of the 2.0 integration line.
 - Keep duplicate PO/POT mirrors: the same blobs are consumed by different frontend and LuCI packaging paths. Keep referenced documentation images and generated Full/Light assets.
-- No further safe orphan deletion is established. Audit references, generators, tests, package inputs and runtime consumers before every removal.
+- Cleanup audit on PR #90 tree `839afdc461c5f73ea65751d906f2475c6a788ba8`: 632 tracked blobs / 29,345,251 bytes; no tracked temp, backup, log, `.DS_Store`, `.env` or `.lmo` artifacts found. All 36 EN/RU documentation screenshots and the README illustrations are referenced. PO/POT mirror pairs share identical Git blob objects and are consumed from separate frontend/LuCI paths, so deleting one path would not save Git object storage and could break packaging. `platform_keenetic.rs` is referenced by `sys_info.rs`; no further orphan source file was proven. #82 already removes the unreferenced divider SVG and stale SFTP `.env.example`; `tmp_msg.txt` belongs only to legacy `main`, not the Rust 2.0 tree. No further deletion is justified without new evidence.
 - Keep ROADMAP and PROJECT_STATUS concise. Git history is the activity log; do not duplicate request history across documents.
 
 ## Acceptance gates
