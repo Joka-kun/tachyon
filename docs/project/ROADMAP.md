@@ -767,9 +767,9 @@ Run `47346915545` advanced on source code commit `114c5bf8b911cc572961aed65faefb
 
 ### Beads dependency graph
 - `hl4252bdf-yfv`: PortableAtomicU64 / consolidated PR #39; remains in progress pending review/integration.
-- `hl4252bdf-gxe`: remove `core_mgr/updater -> diagnostics`; in progress, PR #44; depends on `yfv`.
-- `hl4252bdf-vd2`: reapply exit-country extraction to consolidated base; open, PR #45; depends on `yfv`.
-- `hl4252bdf-mee`: UI/static assets and translations extraction; open and blocked by both `gxe` and `vd2`. Do not start before both architecture PRs pass and their stack is reviewed.
+- `hl4252bdf-gxe`: remove `core_mgr/updater -> diagnostics`; in progress, PR #44; depends on `gxe`.
+- `hl4252bdf-vd2`: reapply exit-country extraction to consolidated base; open, PR #45; depends on `gxe`.
+- `hl4252bdf-mee`: UI/static assets and translations extraction; open and blocked by `vd2`, which depends on `gxe` (and transitively `yfv`). Do not start before PRs #44 and #45 pass and their stack is reviewed.
 
 ### P0 — finish current qualifications
 1. Complete PR #44 full CI, including ARMv6/ARMv7 and qualified ARM64 package; review the final diff on the exact code head.
@@ -826,3 +826,6 @@ Tachyon Core, router runtime, DNS policy, WireGuard, firewall, routing and produ
 5. Свернуть устаревшие повторяющиеся записи в читаемый текущий статус с сохранением Git history после согласования; не плодить новые roadmap файлы.
 
 В этом проходе сделана ревизия исходников и документации, а не новая реализация. Router/Core/production, merge, release и deployment не затронуты.
+
+
+2026-12-04 14:13 UTC: Beads canonical-task reconciliation: `hl4252bdf-vd2` is the canonical task for PR #45 and depends on `hl4252bdf-gxe`; `hl4252bdf-hot` is closed as its duplicate. UI task `hl4252bdf-mee` remains blocked by `vd2` (transitively by `gxe` and `yfv`).
