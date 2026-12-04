@@ -4343,11 +4343,10 @@ async fn try_fast_core_and_crypto(
                 let d = state.data.read().await;
                 config_gen::compile_core_config(&d).unwrap_or_else(|_| json!({}))
             };
-            let out_val = if want_raw {
-                val
-            } else {
-                crypto_gen::redact_json_value(&val)
-            };
+            let mut out_val = val;
+            if !want_raw {
+                crypto_gen::redact_json_value_in_place(&mut out_val);
+            }
             let s = serde_json::to_string_pretty(&out_val).unwrap_or_else(|_| "{}".to_string());
             Some((0, format!("{s}\n"), String::new()))
         }
@@ -15859,7 +15858,8 @@ pub(crate) fn format_show_config_value(
         }
     }
 
-    crypto_gen::redact_json_value(&val)
+    crypto_gen::redact_json_value_in_place(&mut val);
+    val
 }
 
 #[inline(never)]
