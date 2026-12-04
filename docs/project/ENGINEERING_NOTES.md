@@ -2751,3 +2751,28 @@ CI: PR #130 run `47421371251` has ShellCheck/Packager PASS, Frontend/Locale runn
 - Parent #99 is the source of truth for server/guest and LAN device snapshots. #114/#116/#117 were closed without merge to prevent duplicate implementations; #117's full CI passed but its device snapshot was superseded by the richer parent implementation.
 - #133 now carries the only remaining part of #110 not yet present in the parent: a scalar `core_running` read plus a page-sized latency vector for `render_section_nodes`.
 - Do not resurrect old branches wholesale. Future device optimization should be a narrow follow-up on #99: HashSet-backed IP membership, live-device-only snapshots for mutation handlers, and sequential lock acquisition to reduce read-lock overlap.
+
+
+## 2026-12-04 20:52 UTC — PR #117 artifact verification
+
+PR #117 run `47418773116` completed 4/4. Artifact `15887757196` was inspected:
+
+- Build metadata source/tested commit equals `94303009e65683bd4bf0a8df7fe51c367f1ba881`.
+- All six SHA256SUMS entries verify.
+- APK/IPK embedded binaries are byte-identical, 5,168,712 bytes, SHA-256 `9d1c7b0ee71423577cddd8fd41d3a478634c747d82dafc103fb49e05eb4e8ae2`.
+- ELF is AArch64. No installation or deployment.
+
+## 2026-12-04 20:52 UTC — PR #134: device store projections
+
+PR #134 is stacked on PR #130 and changes only `src/tg_bot/menus.rs`.
+
+- `DeviceCollectionSnapshot` copies locale, `device_registry` and an IP-to-section map. The map uses `entry.or_insert` to preserve the original first-matching-section behavior.
+- `DeviceDetailSnapshot` adds the union of excluded IPs and the displayed section ID/label list. It does not copy full `RoutingSection` objects.
+- `collect_devices` consumes the detached live device vector, overlays registry metadata, applies route IDs and sorts by IP.
+- Four full-store clones are removed from `render_devices_list`, `render_device_view`, `handle_dev_wol` and `handle_wol_command`.
+- Tests cover device ordering, registry metadata, route assignment, section label and excluded-IP projection.
+- Empty live telemetry still falls back to `discover_lan_devices()`, after the store read lock is released.
+
+At PR #134 head `c8b71b6d45503e3fba557f18890f71dc1f5fa141`, there are 26 full-store clone sites and zero full-live clone sites: 23 mutation/transaction candidates and 3 complex read-only section views. The three views are section detail, section-node list and section detail without Core; all use `resolve_section_outbounds`/ `compile_core_config` and remain intentionally unchanged until a safe config projection is proven.
+
+CI: PR #134 run `47422519204` has ShellCheck PASS, Frontend running, Rust pending. Parent #130 run `47422263081` has ShellCheck/Frontend PASS and is in Clippy. PR #120 run `47420628181` is at ARMv6/ARMv7 package build after source/test/cross-compile gates passed.
