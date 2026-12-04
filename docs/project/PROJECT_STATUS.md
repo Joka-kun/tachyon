@@ -125,7 +125,7 @@ No PR merged, no package promoted, no release/install, and no router/Tachyon Cor
 
 ## 2026-12-04 19:28 UTC — current #99 feature-gate checkpoint
 
-PR #99 current head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/Clippy, unit tests, cross-target and ARM64 package qualification pending.
+PR #99 current head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit in progress; ARM64 package job not yet reported.
 
 Run `47407906612` passed formatting but failed Clippy because `telemetry_tag_display_snapshot` was unused in Light, where `tg_bot` is excluded. Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` correctly gates that helper with `#[cfg(feature = "tg-bot")]`, matching the module declaration in `src/main.rs`; no dead-code suppression was added. The new exact-head run must pass all required jobs.
 
