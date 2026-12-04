@@ -36,7 +36,9 @@ Last updated: 2026-12-05
 
 ## P2 — cleanup
 
-- Latest exact cleanup tree at #99 head: 632 tracked blobs / 29,419,092 bytes. The only duplicate-content groups are active frontend/LuCI PO/POT locale mirrors. No additional orphan is established.
+- Latest exact cleanup tree at #99 head: 632 tracked blobs / 29,419,092 bytes. Locale PO/POT mirrors are active inputs and must remain.
+- Existing cleanup candidates: #80 removes generated `tachyon.ru.lmo` (the package builder regenerates it from `.po` with `po2lmo`); #82 removes an unreferenced divider SVG and an environment-specific `.env.example` containing a private LAN address/root SFTP user. Both have old-parent CI PASS but need parent-first rebase and reference checks before merge. #83 deletes `tmp_msg.txt`, which is already absent from the current integration branch; do not port it.
+- Release reproducibility PR #53 is already present in the #140 parent: release workflow derives `SOURCE_DATE_EPOCH` from the source commit and package tests verify timestamp-controlled byte-for-byte output. Local `build.sh` still relies on the caller to set the epoch; consider a deterministic Git-commit fallback after the stack stabilizes.
 - Retain generated assets, locale catalogs, screenshots, fixtures, contracts, package/build scripts and OpenWrt/Entware integration files.
 - Delete only after checking tracked references, generators, tests, package inputs, install/uninstall scripts and runtime consumers on the exact candidate commit.
 - No files were deleted in this continuation. See [CLEANUP_AUDIT.md](CLEANUP_AUDIT.md).
@@ -64,3 +66,13 @@ No upstream Core changes, production router writes, service restarts, package in
 - Temporary candidate PR #141 was closed without merging after the architecture branch independently advanced. Backup branch `backup/pr99-before-integration-20261205` preserves old #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`. No force-push or history rewrite was used.
 - PR #99 and PR #138 remain unmerged/superseded candidates until #119's current exact-head CI and package qualification complete. Do not merge, promote, install or deploy.
 - Next: finish run `47439419938`; then complete Full/Light Rust, service-probe, Pure-Rust/musl, MIPS32, ARM package and ARM64 artifact/provenance checks on the final #119 head. Only after a terminal all-green result should duplicate PRs be closed as superseded. Benchmark allocation/lock/latency on the target device before claiming a runtime gain.
+
+
+## 2026-12-05 — cleanup and reproducible-build candidate audit
+
+- PR #53's release workflow change is already present in the current #140 tree: it sets `SOURCE_DATE_EPOCH` from `git show -s --format=%ct HEAD` after verifying the checked-out SHA, and `tools/test_openwrt_pkg.py` checks identical IPK/APK bytes for a fixed epoch and changed bytes for a changed epoch. Do not duplicate this work.
+- The package scripts still use `time.time()` when `SOURCE_DATE_EPOCH` is absent. Release CI supplies it; local/manual `build.sh` currently does not derive it. A later bounded follow-up can add an explicit environment override plus Git-commit-time fallback and deterministic archive-source behavior.
+- PR #80 deletes the tracked compiled `tachyon.ru.lmo` and adds `*.lmo` to `.gitignore`. The current packager creates `luci-i18n-tachyon-ru.lmo` from `luci-app-tachyon/po/ru/tachyon.po` using SDK `po2lmo`, so the tracked binary is generated output. Exact old-parent run `47375805717` passed.
+- PR #82 deletes `assets/readme/divider_stream.svg` and `fe-app-tachyon/.env.example`. The root README does not reference the SVG; the env example contains a private LAN IP and root SFTP username and is not referenced by the frontend package scripts. Exact old-parent run `47390790507` passed. Recheck markdown/build/deploy references on the current stack before porting.
+- PR #83 deletes `tmp_msg.txt`, but that file is already absent from `integration/product-upstream-20261204`; no change is needed on the Rust integration line.
+- No cleanup PR was merged or ported during this continuation; preserve the active parent-first qualification freeze.
