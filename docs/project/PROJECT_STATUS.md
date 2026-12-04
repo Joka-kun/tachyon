@@ -49,9 +49,9 @@ Source scan of the integration baseline `qualification/product-upstream-20261204
 | #80 legacy LMO cleanup | Run 47363633622 — 4/4 PASS |
 | #82 cleanup stacked on #80 | Run 47365236027 — 4/4 PASS |
 | #84 DNS self-test dedup, now stacked on #82 | Head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; run 47373433526: Frontend and ShellCheck SUCCESS; Rust checks still in progress at musl cross-compilation; package gate not yet reported |
-| #87 WDTT/CSQTT extraction | Current code-bearing HEAD `f25cbf425638a3c050964fab3a283c0f22c4a4a2`; run 47374204626 active; ShellCheck SUCCESS; Rust and Frontend jobs in progress. Earlier run 47371924064 was cancelled |
-| #88 manual rollback receipts | Code-bearing SHA `2ce53732463564c163570483ec02c67694a2f383`; run 47370522160: Rust, ShellCheck and Frontend SUCCESS; qualified ARM64 package build still in progress |
-| #89 geo allocation reduction | Code-bearing SHA `33a1a62ae794a0073af5c66ad838a445db24f207`; current HEAD `689474373bb472d1f14ff9c78ce2c717a19eb298` is generated locale sync only; run 47372848423 active, ShellCheck/Frontend SUCCESS and Rust cross-target/package checks in progress. No qualification or runtime benchmark yet |
+| #87 WDTT/CSQTT extraction | Current code-bearing HEAD `300bf115a04cd10649a34cc63fc57389b92a7b6b`; run 47374915622 active on exact head; ShellCheck SUCCESS, Rust and Frontend jobs in progress. Parser imports shared base64/URI helpers directly from `uri_common` |
+| #88 manual rollback receipts | Code-bearing SHA `2ce53732463564c163570483ec02c67694a2f383`; run 47370522160 — all 4 jobs SUCCESS. ARM64 artifact `product-openwrt-aarch64-2.0.0-ci-2ce53732463564c163570483ec02c67694a2f383.zip` (artifact ID `15859443278`) includes exact source SHA, static AArch64 ELF, package SHA and toolchain evidence. Not installed or deployed |
+| #89 geo allocation reduction | Code-bearing SHA and current HEAD `33a1a62ae794a0073af5c66ad838a445db24f207`; run 47374800652 active on exact head; ShellCheck SUCCESS, Rust Clippy and Frontend in progress. No qualification or runtime benchmark yet |
 | #74 service-probe boundary | Draft; no exact-head workflow run observed |
 
 Generated PO/POT timestamp-only commits can make the branch HEAD differ from the code-bearing SHA. Always record both and inspect the exact workflow run. None of these PRs is merged or deployed.
