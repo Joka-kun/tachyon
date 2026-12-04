@@ -2211,3 +2211,11 @@ This removes the production `store -> config_gen` and `platform -> store` edges.
 - PR #105 combines #91 and #96 on top of #90 at exact head `253032fbdacc70ab12dbe6ed0c033445e6a90250`.
 - Exact push run `47411287623` completed 4/4 SUCCESS, including qualified ARM64 package provenance. PR #105 remains Draft/unmerged.
 - PR #99 is still based on the #91 branch and remains divergent from the #105 combined stack. Next integration step is a draft merge-qualification of #99 onto #105; do not merge or promote until the combined tree receives its own exact-head CI.
+
+
+## 2026-12-04 20:09 UTC — exact-head Clippy progress
+
+- PR #99 head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`.
+- ShellCheck/Packager and Frontend/Locale completed successfully.
+- Rust formatting passed; Clippy is running. Unit tests, service-probe, Pure-Rust/musl, MIPS and package steps remain pending.
+- No performance claim or package qualification is made before the full run completes.
