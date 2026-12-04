@@ -13458,29 +13458,36 @@ IP address       HW type     Flags       HW address            Mask     Device
 
     #[test]
     fn route_explain_snapshot_copies_only_routing_inputs() {
-        let mut store = RouterStoreData::default();
-        store.settings.lang = "en".to_string();
-        store.settings.routing_strategy = "full_tunnel".to_string();
-        store.settings.admin_pass_hash = "must-not-be-copied".to_string();
+        let mut store = RouterStoreData {
+            settings: crate::store::GlobalSettings {
+                lang: "en".to_string(),
+                routing_strategy: "full_tunnel".to_string(),
+                admin_pass_hash: "must-not-be-copied".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
 
-        let mut section = crate::store::RoutingSection::default();
-        section.id = "vpn".to_string();
-        section.enabled = true;
-        section.label = "VPN".to_string();
-        section.action = "proxy".to_string();
-        section.connection_type = "proxy".to_string();
-        section.match_all = true;
-        section.fail_policy = "block".to_string();
-        section.description = "unrelated UI metadata".to_string();
-        store.sections.push(section);
+        store.sections.push(crate::store::RoutingSection {
+            id: "vpn".to_string(),
+            enabled: true,
+            label: "VPN".to_string(),
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            match_all: true,
+            fail_policy: "block".to_string(),
+            description: "unrelated UI metadata".to_string(),
+            ..Default::default()
+        });
 
-        let mut condition = crate::store::TrafficCondition::default();
-        condition.id = "youtube".to_string();
-        condition.enabled = true;
-        condition.name = "YouTube".to_string();
-        condition.domains.push("youtube.com".to_string());
-        condition.expression = "unrelated expression".to_string();
-        store.conditions.push(condition);
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "youtube".to_string(),
+            enabled: true,
+            name: "YouTube".to_string(),
+            domains: vec!["youtube.com".to_string()],
+            expression: "unrelated expression".to_string(),
+            ..Default::default()
+        });
 
         let snapshot = route_explain_snapshot(&store);
 
