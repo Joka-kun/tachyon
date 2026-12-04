@@ -5,8 +5,8 @@ Last audited: 2026-12-04
 ## Confirmed cleanup candidates
 
 - **PR #80 — compiled LuCI LMO:** removes the obsolete `luci-app-tachyon/po/ru/tachyon.ru.lmo` (364,404 bytes) and adds the ignore rule. Latest exact-head run `47375805717`: 4/4 jobs SUCCESS, including ARM64 package qualification.
-- **PR #82 — stale assets:** removes the unreferenced `assets/readme/divider_stream.svg` and stale `fe-app-tachyon/.env.example` SFTP template. Exact-head run `47365236027`: 4/4 jobs PASS.
-- **PR #84 — CLI dedup:** now explicitly stacked on the current #82 head; its diff relative to #82 is only `src/main.rs`. Earlier head run `47373433526` completed 4/4 SUCCESS and artifact `15860744410` matched its tested source. The current rebased head `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80` is being requalified by run `47380146614`; Frontend/ShellCheck PASS, Rust checks in progress, ARM64 gate pending. No install or deployment.
+- **PR #82 — stale assets:** removes the unreferenced `assets/readme/divider_stream.svg` and stale `fe-app-tachyon/.env.example` SFTP template. Current aligned head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`; exact-head run `47379867917`: 4/4 jobs PASS.
+- **PR #84 — CLI dedup:** now explicitly stacked on the current #82 head; its diff relative to #82 is only `src/main.rs`. Current head `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`; exact-head run `47380146614`: 4/4 jobs SUCCESS, including ARM64 package qualification. No install or deployment.
 - **PR #83 — `tmp_msg.txt`:** targets legacy `main`; the path is absent from the Rust 2.0 integration tree. Do not transplant this deletion into the 2.0 line.
 
 ## Keep intentionally
