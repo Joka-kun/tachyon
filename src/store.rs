@@ -4195,7 +4195,7 @@ impl RouterStoreData {
     }
 
     pub fn factory_defaults() -> Self {
-        let mut s = Self::empty_base();
+        let mut s = Self::base_with_settings(GlobalSettings::default());
         s.seed_defaults();
         s.apply_relax_probe_intervals_v1();
         s.apply_fail_closed_auto_defaults();
