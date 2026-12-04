@@ -28,6 +28,7 @@ Last updated: 2026-12-04 19:37 UTC
 |---|---|---|---|---|
 | #82 | Safe file cleanup | 08bd4145664e8329786c709434af3ec4a9731b42 | 47390790507 | 4/4 SUCCESS, including ARM64 package |
 | #84 | DNS CLI self-test dedup | 7badeca9f72532febdb6f10fec7b0721d190be5b | 47394511412 | 4/4 SUCCESS, including ARM64 package |
+| #89 | Geo helper extraction / allocation reduction | 642e206b746e32834ab3239e346b2038c5b45d7a | 47386686685 (code-bearing SHA dfb102d) | 4/4 SUCCESS on code-bearing SHA; current head differs only in four PO/POT timestamp files; 17/0 ahead/behind current #48. Reuse after parent qualification; current-head artifact provenance still required. |
 | #90 | Narrow CLI snapshots / JSON-copy and lock reduction | b0d79e07132e3f937ca3cffb9f388db954648e53 | 47400565214 | 4/4 SUCCESS, including ARM64 package |
 | #91 | AdGuard and Smart Detect snapshots | a94878361b84fc7bdbdaf034598db48d64acafb6 | 47400725982 | 4/4 SUCCESS, including ARM64 package |
 | #96 | Telegram observer and AI Doctor snapshots | 152bf7fe77f32b03e183742ec966da9914937da5 | 47400831544 | 4/4 SUCCESS, including ARM64 package |
@@ -35,7 +36,7 @@ Last updated: 2026-12-04 19:37 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry snapshot | `32f1d759fb2146004c9e9447049aac54cb45f1a4` | `47408638981` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomics PASS; musl cross-compilation running; frontend artifact download and ARMv6/ARMv7 package pending. Qualification branches use the push workflow; no PR-event run is expected for this base. ARM64 job is gated on Rust/Frontend/ShellCheck completion. |
+| #99 | Pure-Rust telemetry snapshot | `32f1d759fb2146004c9e9447049aac54cb45f1a4` | `47408638981` | Push-only run: ShellCheck/Packager, Frontend/Locale, rustfmt, Full/Light Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomics PASS; musl cross-compilation running; frontend artifact download and ARMv6/ARMv7 package pending. No PR-event/ARM64 package evidence yet. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
 | #103 | Latency failure reasons | 78dd19baf37f24f6ba7e03fc9c9817c25d0dda90 | 47398290924 | 4/4 on recorded exact head |
 
@@ -43,7 +44,7 @@ A passing parent or sibling run does not qualify a rebased or combined head. All
 
 ## PR #99 — current implementation and blockers
 
-Current head is `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Exact-head run `47408638981` is active: ShellCheck/Packager and Frontend/Locale passed; Rust Check/Test/Pure-Rust Audit is running unit tests. Cross-target, musl/MIPS and package qualification are pending.nd Frontend/Locale passed; Rust Check/Test/Pure-Rust Audit is running `cargo clippy`. Unit tests, cross-target checks and package qualification have not yet reported.
+Current head is `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Push run `47408638981` (event `push`) has ShellCheck/Packager, Frontend/Locale, rustfmt, Full/Light Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomic checks SUCCESS. Musl cross-compilation is in progress; frontend artifact download and ARMv6/ARMv7 packaging are pending. The run has no ARM64 package job and is not the full PR-event qualification workflow.
 
 - src/ubus_bridge.rs defines the typed TelemetryStoreSnapshot and snapshot-based tag display map/resolver.
 - Tag-display-only paths avoid copying AdGuard inline-rule inputs. Full telemetry attaches the detached InlineRulesInputSnapshot only where ingestion needs it.
@@ -58,6 +59,7 @@ Failure and correction trail:
 - Head 6c86535e02a0d2ba39f9f0b1834b5dcea23d9351 migrated those call sites to the typed snapshot API, but run 47407046163 failed rustfmt in src/tg_bot.rs.
 - Head c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6 applied rustfmt's formatting.
 - Head 5ed0ab88fccfab8834033b8f42725e22b6c0b204 removes the remaining full-store clone from Telegram node selection. Run 47407906612 must qualify this exact head.
+- Run 47407906612 failed Light Clippy because `telemetry_tag_display_snapshot` was unused when `tg-bot` was disabled. Commit `32f1d759` gates that wrapper with `#[cfg(feature = "tg-bot")]`; push run `47408638981` has Full/Light Clippy and unit tests passing, but its cross-target/package steps and a full PR-event run remain outstanding.
 
 No performance benchmark has been run; no numeric speedup is claimed.
 
@@ -67,6 +69,7 @@ Current comparisons are ahead / behind:
 
 - #82 → #84: 8/0.
 - #84 → #90: 61/0.
+- #48 → #89: 17/0.
 - #90 → #91: 28/0.
 - #90 → #96: 40/0.
 - #91 → #99: 39/103.
