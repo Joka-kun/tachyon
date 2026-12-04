@@ -492,3 +492,7 @@ PRs #106/#108/#109 are closed as superseded; parental-profile projection and foc
 - Static clone inventory on #110 head: 38 full-store clones / 9 full-live clones in menus.rs (parent #99 head: 41/10). No numeric performance claim.
 - Run 47415741780: Frontend/Locale in progress; ShellCheck queued; Rust and package gates pending.
 - Parent #99 run 47414967746: Frontend/Locale PASS, ShellCheck/Packager PASS, Rust job in progress.
+
+## 2026-12-04 — exact-head Rust qualification progress
+
+On current source head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746` now reports ShellCheck/Packager PASS, Frontend/Locale PASS, rustfmt PASS and Clippy PASS. Unit tests are still running; service-probe, Pure-Rust musl audit, MIPS32, musl cross-target and ARMv6/ARMv7 package steps are pending. The exact head is not yet fully qualified. Do not start another source push until this run finishes unless a correctness blocker is found; a new push cancels this qualification run.
