@@ -16,7 +16,7 @@ Backend `tachyon-torrserver-manager` содержит firmware update actions и
 
 ## Настройки видимости
 
-В актуальном upstream `settings.js` внесено только точечное изменение массива `ALL_COMPONENTS`: четыре независимых переключателя `tachyon`, `tachyon_core`, `torrserver`, `openwrt`; каждый имеет `defaultVisible:true` и `fixed:false`. Это управляет только видимостью UI. Оно не запускает/останавливает Core и не меняет его бинарник или конфигурацию.
+В исходнике `fe-app-tachyon/src/views/settings.ts` внесено точечное изменение массива `ALL_COMPONENTS`; generated LuCI `settings.js` формируется frontend CI: четыре независимых переключателя `tachyon`, `tachyon_core`, `torrserver`, `openwrt`; каждый имеет `defaultVisible:true` и `fixed:false`. Это управляет только видимостью UI. Оно не запускает/останавливает Core и не меняет его бинарник или конфигурацию.
 
 ## Что намеренно не импортировано
 
