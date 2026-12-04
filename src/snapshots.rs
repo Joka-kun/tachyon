@@ -1953,33 +1953,39 @@ fn binary_matches(path: &Path, expected_sha: &str, expected_size: u64) -> anyhow
     Ok(actual_size == expected_size && actual_sha == expected_sha)
 }
 
-fn stream_copy_executable(src: &Path, dst: &Path) -> anyhow::Result<()> {
-    if let Some(parent) = dst.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = dst.with_extension(format!("tmp.{}", std::process::id()));
-    {
-        let mut reader = std::fs::File::open(src)?;
-        let mut writer = std::fs::File::create(&tmp)?;
+fn stream_copy_executable(
+    src: &Path,
+    dst: &Path,
+    expected_sha: &str,
+    expected_size: u64,
+) -> anyhow::Result<()> {
+    let mut reader = std::fs::File::open(src)?;
+    crate::platform::replace_file_durable(dst, |writer| {
+        let mut hasher = Sha256::new();
         let mut buf = [0u8; 65_536];
+        let mut total = 0u64;
         loop {
             let n = reader.read(&mut buf)?;
             if n == 0 {
                 break;
             }
             writer.write_all(&buf[..n])?;
+            hasher.update(&buf[..n]);
+            total += n as u64;
         }
-        writer.sync_all()?;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
-    }
-    if std::fs::rename(&tmp, dst).is_err() {
-        std::fs::copy(&tmp, dst)?;
-        let _ = std::fs::remove_file(&tmp);
-    }
+        if total != expected_size || crypto_gen::bytes_to_hex(&hasher.finalize()) != expected_sha {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "binary changed during copy",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            writer.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -2023,7 +2029,7 @@ pub fn backup_binary(
         && binary_matches(&dst_bin, &sha256, size).unwrap_or(false);
 
     if !existing_matches {
-        stream_copy_executable(src_bin_path, &dst_bin)?;
+        stream_copy_executable(src_bin_path, &dst_bin, &sha256, size)?;
     }
 
     let meta = BinaryBackupMeta {
@@ -2054,7 +2060,7 @@ pub fn rollback_binary(
     if !binary_matches(&src_bin, &meta.sha256, meta.size)? {
         anyhow::bail!("Контрольная сумма резервной копии '{norm}' повреждена");
     }
-    stream_copy_executable(&src_bin, target_bin_path)?;
+    stream_copy_executable(&src_bin, target_bin_path, &meta.sha256, meta.size)?;
     Ok(meta)
 }
 
@@ -2611,6 +2617,39 @@ mod tests {
             Some(PROFILE_FORMAT)
         );
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_stream_copy_rejects_changed_source_without_replacing_target() {
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon_bin_copy_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("mkdir");
+        let src = tmp.join("source");
+        let dst = tmp.join("target");
+        std::fs::write(&src, b"expected").unwrap();
+        std::fs::write(&dst, b"original").unwrap();
+        let (sha, size) = sha256_file_streaming(&src).unwrap();
+        std::fs::write(&src, b"modified").unwrap();
+        assert!(stream_copy_executable(&src, &dst, &sha, size).is_err());
+        assert_eq!(std::fs::read(&dst).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 2);
+
+        std::fs::write(&src, b"expected").unwrap();
+        stream_copy_executable(&src, &dst, &sha, size).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"expected");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
+        }
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
