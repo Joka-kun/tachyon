@@ -281,7 +281,7 @@ Read-only scan of `qualification/product-upstream-20261204` at `3820165767c77011
 - UCI state is not merely dead duplication: `JSON_SECTIONS_STORE`, `config_sections.json`, `/etc/config/tachyon`, mtime tracking and pending reload state preserve LuCI batch edit/apply and external UCI compatibility. Treat it as a versioned staging adapter around the canonical `RouterStoreData`/`tachyon.json` state; prove set/add/delete/changes/apply/confirm/revert and external edit reconciliation before simplifying it.
 - `commit_transaction` persists validated state and generated Core configuration; runtime Core/network apply and verification occur later through caller paths. The actual operation boundary is therefore distributed. Define one internal coordinator and typed receipt distinguishing persisted, applied, verified, rolled back and recovery-required states. Do not mechanically replace every ignored result or add another store/lock/daemon.
 
-The #88 fix that reports `changed=true` with `applied=false` after a committed-but-not-applied rollback is the right direction for truthful partial-failure reporting. It does not by itself make the whole persistence/apply/verify sequence atomic.
+The #88 rollback receipt distinguishes commit failure from apply failure. If the transaction reports that persistence rollback itself failed, it returns `changed=null`, `rollback_confirmed=false` and `stage=commit_rollback` rather than claiming `changed=false`; ordinary commit failures report unchanged only when restoration is confirmed. A regression test covers the uncertain state. This improves truthfulness but does not make the full persistence/apply/verify sequence atomic.
 
 Required regression tests: concurrent partial edits from one revision must merge safely or return a conflict; injected persistence/apply/verify failures must never return false success; Last Known Good must advance only after verified apply; process restart at each transaction phase must recover deterministically.
 
@@ -435,3 +435,15 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - No new dependency was introduced by these optimizations. No same-device benchmark has established numeric CPU, latency, throughput or RSS gains.
 - Recursive cleanup audit found no further safe deletion. Preserve PO/POT mirrors, generated edition assets, screenshots, fixtures, package hooks and platform adapters.
 - No merge, release, install, deployment, router mutation, service interruption or Tachyon Core modification occurred.
+
+
+### Manual rollback receipts and ARM64 package provenance (#88)
+
+- Rollback receipt code commit: `69e89ac4336481b871faaf60421c2dfff46c4a93`. Workflow source-pin/rerun-safety commit: `be0806f76c434576d679410b9c79049443d9c3a1`. Current branch HEAD `a5d8cda3aa373a8b1377f3f687f0c84d67998b74` is a generated-assets-only child.
+- Run `47379344906` attempt 2 is active: ShellCheck and Frontend PASS; Rust job is in ARMv6/ARMv7 package qualification; native ARM64 package gate is pending.
+- The previous ARM64 job checked out a mutable branch name. Frontend locale generation can advance that branch after the workflow event, so a valid package checksum did not prove that the packaged source was the exact source tested by the workflow.
+- The workflow now exports `package_source_sha` after frontend generation, checks out that immutable SHA in the ARM64 job, and verifies it is either `GITHUB_SHA` or exactly one generated-assets child. Build metadata records both `source_commit` and `tested_source_commit`.
+- The frontend job is rerun-safe: if a prior attempt already pushed one generated-assets child, it verifies the parent and changed-path allowlist, resets to that immutable child and reuses it instead of attempting a non-fast-forward second push.
+- The ARM64 job builds only Full (Full/Light are covered by general checks) and extracts the binary from APK and IPK, requiring byte-for-byte equality with each other and the build output. Artifact naming is tied to the exact packaged SHA.
+- Prettier check-only guards run before and after the write-mode frontend CI script. A first run caught two stale indentation changes in `render.ts`; they were normalized. Unexpected source/untracked changes now fail the frontend job.
+- No package was installed and no router configuration or running service was changed.
