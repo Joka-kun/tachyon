@@ -1089,3 +1089,12 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - #120 closed unmerged as superseded by #99. #110, #123, #130, #134 and #135 remain closed unmerged.
 - #105 and #125 retain 4/4 exact-head qualification on their recorded SHAs; #125 does not include current #99 head.
 - No merge, release, install, service restart or deployment.
+
+
+## 2026-12-04 — current section projection checkpoint
+
+- Current PR #99 head `a86f69655346962db89dc138522ffbd9a99038c0`; exact-head run `47426558104`.
+- ShellCheck/Packager PASS, Frontend/Locale PASS, rustfmt PASS; Clippy in progress; unit tests, MIPS/musl and ARM packaging pending.
+- Telegram menu direct full-store clones: 23, all transactional (21 ordinary mutations + 2 device routing transactions); 0 read-only full-store clones. Full LiveTelemetry clones in menus: 0.
+- Three section read paths use `core_config_projection()`; LAN registry merge uses HashSet membership.
+- PR #99 remains Draft. No merge/deployment.
