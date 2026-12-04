@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 20:08 UTC
+Last updated: 2026-12-04 20:10 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -473,3 +473,13 @@ PRs #106/#108/#109 are closed as superseded; parental-profile projection and foc
 - PR #105 combined #91+#96 exact head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, run `47411287623`: 4/4 PASS including ARM64 package qualification; remains Draft/unmerged.
 - PR #99 exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager and Frontend/Locale PASS; Rust/Clippy, tests, cross-target and package gates are still running/pending. #99 is 51 ahead / 144 behind #105 from common base `d38745b49600e9b88c718caaaae4d6425ba86c6a`.
 - No file deletion, merge, release, package promotion, install or deployment.
+
+
+## 2026-12-04 20:10 UTC — PR #107 rebase receipt
+
+- PR #99 exact head remains `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`; run `47414967746`: ShellCheck/Packager PASS, Frontend/Locale PASS, Clippy PASS, unit tests IN PROGRESS. Cross-target and package gates pending.
+- PR #107 was rebased onto the exact #99 head `33e61a5d`. New exact head: `21e569c4ff789d5a5fef00e28df14fb91b6c169a`; base: `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`; mergeable.
+- PR #107 push run `47415696712`: Frontend/Locale and ShellCheck/Packager are in progress; Rust Full/Light and package gates have not yet started.
+- Prior PR #107 run `47414301496` failed only at rustfmt on the older parent; it did not reach Clippy or tests. The corrected parent is now included in the new branch.
+- PR #105 combined #91+#96 stack `253032f`, run `47411287623`: 4/4 SUCCESS including ARM64 package qualification. It remains Draft/unmerged.
+- No new deletion, merge, package promotion, install, release, router/Core/service change or deployment.
