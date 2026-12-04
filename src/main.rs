@@ -330,7 +330,7 @@ fn parse_dns_selftest_options(args: &[String], options_start: usize) -> (u64, St
 }
 
 async fn run_dns_selftest_cli(
-    state: &AppState,
+    state: &Arc<AppState>,
     args: &[String],
     options_start: usize,
 ) -> anyhow::Result<()> {
