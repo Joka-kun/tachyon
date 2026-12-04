@@ -29,13 +29,13 @@ Last updated: 2026-12-04
 
 | PR | Текущий HEAD | Состояние проверок | Следующее действие |
 |---|---|---|---|
-| #82 cleanup | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | ShellCheck PASS; Frontend in progress; Rust/ARM64 ещё не подтверждены | Дождаться exact-head CI |
-| #90 JSON/MCP/route snapshots | `8edf5508b9fdbc49364f9af132399bbf3d6b252b` | ShellCheck PASS; Frontend in progress; предыдущая попытка отменена после смены HEAD | Зафиксировать HEAD и повторить Rust/Full/Light/ARM64 |
-| #91 AdGuard/Smart Detect | `d8b39d2630b904fd040c40009e5ac28857b07588` | 4/4 PASS, включая qualified ARM64 package | Перебазировать на актуальный cleanup stack и повторить combined CI |
+| #82 cleanup | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Run `47379867917`: Frontend/ShellCheck SUCCESS; Rust musl cross-target in progress; package pending | Дождаться exact-head CI |
+| #90 JSON/MCP/route snapshots | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | Run `47380386891`: Frontend/ShellCheck SUCCESS; Rust Clippy in progress. Route snapshot still calls side-effectful `RouterStoreData::default()` | Replace projection tail with `RouterStoreData::empty_base()`, add no-seed regression, then exact-head CI |
+| #91 AdGuard/Smart Detect | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Previous HEAD `d8b39d2` passed 4/4; current `empty_base()` correction is in run `47380505668` (Frontend/ShellCheck SUCCESS; Rust setup in progress) | Add no-seed regression and rerun exact-head; then reconcile on current cleanup stack |
 | #93 UBUS CLI modules | `9283f9a19860dbc0642f0d511814c88f07eb48b2` | Frontend/ShellCheck PASS; Rust job in progress | Проверить Full/Light, CLI output parity и imports |
 | #96 Telegram/AI Doctor snapshots | `a64f2fcb034f0a68f93c8d4c642b97455a2` | Frontend/ShellCheck PASS; Rust job in progress | Дождаться Full/Light и package gates |
-| #87 WDTT/CSQTT | `b96cf3b3e44d007c86165b565decec04cefb0553` | Check runs отсутствуют; not mergeable из-за устаревшей базы | Согласовать с текущим #48, затем запустить CI |
-| #92 incremental HTTP scan | `dbb48c7f25dc290c02b697f5f6ba6328df010a99` | Check runs отсутствуют; not mergeable из-за устаревшей базы | Перебазировать на текущий #48, запустить CI |
+| #87 WDTT/CSQTT | branch HEAD `b96cf3b3e44d007c86165b565decec04cefb0553` (generated locale child) | Code SHA `f7126d4e477d8b9b3a4144d2d621ebf139cbdede`; run `47377349206`: Rust/Frontend/ShellCheck pass, ARM64 package in progress. Base still stale/not mergeable | Finish package, reconcile on current #48, rerun combined CI |
+| #92 incremental HTTP scan | branch HEAD `dbb48c7f25dc290c02b697f5f6ba6328df010a99` (generated locale child) | Code SHA `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7`; run `47376015091` passed 4/4 including qualified ARM64 package; base still stale | Reconcile on current #48 and rerun combined CI |
 | #95 URI dispatcher | `d2debc8c86b5c4fc8fb516b4cab2e22397989a03` | Check runs отсутствуют; parent #87 не квалифицирован | Не продвигать до #87 |
 | #94 geo duplicate | `57e0c0a52968476b40d9986d0d59144378c87a49` | Дублирует #39/#89 | Закрыть/снять с продвижения после сверки стека |
 | #42 docs | live head смотреть в PR | Open, не merged; документационные изменения | Обновлять только эту docs-ветку |
@@ -44,7 +44,7 @@ Last updated: 2026-12-04
 
 ## P1 — архитектура и производительность
 
-1. **Сокращение копирований и блокировок.** #90 уменьшает JSON clones, redaction allocations и read-lock lifetime; #91/#96 сужают worker/telemetry snapshots. Это structural improvements, а не измеренный speedup. После стабилизации веток выполнить одинаковый workload benchmark на одном устройстве: p50/p95 latency, CPU, peak RSS, одинаковые Core binary/config/edition/warm-up/window.
+1. **Сокращение копирований и блокировок.** #90 уменьшает JSON clones, redaction allocations и read-lock lifetime; #91/#96 сужают worker/telemetry snapshots. Это structural improvements, а не измеренный speedup. Запрещено использовать `RouterStoreData::default()` для проекций: он импортирует legacy-файлы, может seed-ить defaults и запускает миграции. #91 исправлен через `empty_base()` в `d38745b`; #90 ещё должен заменить конструктор и добавить тест, что пустой вход не порождает seeded sections. После стабилизации веток выполнить одинаковый workload benchmark на одном устройстве: p50/p95 latency, CPU, peak RSS, одинаковые Core binary/config/edition/warm-up/window.
 2. **UBUS CLI.** #93 выносит около 3.6k строк из `ubus_bridge.rs` в четыре private submodules. Каждый модуль пока использует `use super::*`; это скрытая зависимость от родителя. Заменить wildcard на минимальные явные imports, сохранить command dispatch/result parity и Full/Light builds. Не считать файловое разделение runtime-оптимизацией.
    - **AI Doctor follow-up (#96).** Помимо нового узкого v4 snapshot, в execute_readonly_tool остаются два полных LiveTelemetry clone: fallback get_core_health читает 4 поля, get_config_diff — 3. После текущего exact-head CI решить, включать ли это в #96 или вынести в небольшой follow-up; source review comment #96 ID 7418113287. Не менять JSON contract.
 3. **URI compiler.** #95 выносит около 1,028 строк dispatcher в `config_gen/proxy_uri.rs`, но `config_gen.rs` остаётся крупным монолитом (~1.37 MB / 36,139 lines на просмотренной ветке). Dispatcher использует `use super::*`, а protocol decoders остаются в parent. Сначала явные imports; затем переносить отдельные protocol families небольшими PR с golden tests и сохранением совместимого `parse_proxy_uri` entry point.
