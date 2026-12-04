@@ -4601,7 +4601,7 @@ fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
         fakeip_inet4_range: store.settings.fakeip_inet4_range.clone(),
         fakeip_inet6_range: store.settings.fakeip_inet6_range.clone(),
         emergency_direct_bypass: store.settings.emergency_direct_bypass,
-        ..Default::default()
+        ..crate::store::GlobalSettings::empty_base()
     };
 
     let sections = store
