@@ -102,7 +102,7 @@ No additional file deletion is justified by this pass. No Tachyon Core, router, 
 
 - PR #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: all four jobs completed SUCCESS, including the independent ARM64 package job. This qualifies that exact branch head only; it does not resolve the stale/diverged PR base or qualify a combined stack.
 - PR #138 head `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit and MIPS32 passed. Musl cross-compilation is in progress; ARMv6/ARMv7 and package provenance remain pending.
-- PR #42 documentation branch has advanced to `982861adde7a2c75fc98400b29604456a99f17e0`; it remains the canonical documentation path. PR #138 still carries duplicate documentation files in its diff.
+- PR #42's self-updating documentation branch remains the canonical documentation path; use the live PR metadata for its current head SHA. PR #138 still carries duplicate documentation files in its diff.
 - No merge, rebase, file deletion, package promotion, install, router change or deployment was performed.
 
 ## 2026-12-04 21:38 UTC — parent #99 exact-head qualification completed
