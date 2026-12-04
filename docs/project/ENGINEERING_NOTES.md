@@ -2135,3 +2135,11 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 ### Cleanup
 - Complete recursive Git tree scan at the current branch family: 632 tracked blobs, no obvious temporary/backup/swap/build-output candidates. Existing cleanup stack contains the only two verified file removals; no new file deletion is justified.
 - No merge, release, package promotion, install, router/Tachyon Core/service change or deployment. No numeric speedup claim without matched-device benchmarks.
+
+## 2026-12-04 — rustfmt correction and renewed exact-head CI
+
+- Source head is now `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`.
+- Run `47414241455` on prior head `6e42d8a` failed at `cargo fmt --check` only. The log identified formatting differences in the newly added projection/count helpers; no Rust compile/test failure was reached in that run.
+- Commits `41507eb` and `33e61a5` applied the rustfmt changes shown by the CI diff, including the remaining second borrowed-count `if let` and test-module spacing.
+- New exact-head run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale running at last inspection; Rust, cross-target and package gates pending. Do not treat the previous cancelled/format-failed runs as qualification.
+- Parent-stack comparisons at this head: #91 → #99 = 51/103; #96 → #99 = 56/120; #90 → #99 = 56/80. Reconcile parent-first; no merge or promotion.
