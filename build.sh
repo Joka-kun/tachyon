@@ -31,6 +31,17 @@ fi
 mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
 
+# A release directory must belong to one build. Never checksum or overwrite
+# artifacts left by a previous (possibly failed) build.
+for existing in "$OUTPUT_DIR"/tachyon-*.ipk "$OUTPUT_DIR"/tachyon-*.apk \
+  "$OUTPUT_DIR"/tachyon-entware-*.tar.gz "$OUTPUT_DIR"/install.sh \
+  "$OUTPUT_DIR"/uninstall.sh "$OUTPUT_DIR"/SHA256SUMS; do
+  if [[ -e "$existing" || -L "$existing" ]]; then
+    echo "Release output already contains $existing; choose a fresh output directory" >&2
+    exit 1
+  fi
+done
+
   if [[ "${SKIP_FE_BUILD:-0}" != "1" ]]; then
     if ! command -v npm >/dev/null 2>&1; then
       echo "npm is required to build fe-app-tachyon (set SKIP_FE_BUILD=1 to use prebuilt assets)" >&2
