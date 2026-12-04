@@ -1214,3 +1214,12 @@ All package holds are about provenance, not necessarily source-code test failure
 
 ### Release safety
 No artifact installation, release, promotion, merge, router write, service restart, firmware operation or Tachyon Core modification was performed.
+
+
+## 2026-12-04 — reusable native URL probe boundary PR #65
+
+- New Draft [PR #65](https://github.com/Joka-kun/tachyon/pull/65), code `b25ad7fe84f18bc991140ff79468367f8630ddf3`, base `3820165767c77011d4fcd39957b8ed8322f09f80`. GitHub compare exactly core_mgr.rs +62/-0, ubus_bridge.rs +3/-50. No new dependency.
+- Extracted existing handle_probe_outbound_url_batch transport block into CoreManager::probe_outbound_url_delays(self: &Arc<Self>, targets, target_url, timeout_ms). UBUS still owns target collection, display metadata, sorting and response schema. Preserved 24-target chunks, timeout clamp 1000..10000, native POST /tachyon/delay-batch, individual GET /proxies/{tag}/delay fallback only if batch response unavailable, missing/zero result handling. No direct TCP fallback or telemetry mutation. Do not equate positive delay with Google service/account eligibility. This is a preparatory boundary, not a feature implementation or proven improvement in throughput.
+- [CI 47359231337](https://github.com/Joka-kun/tachyon/actions/runs/47359231337) in_progress at observation, no local Rust execution. #62 baseline run 47358532223 still in_progress; ShellCheck & Packager and Frontend jobs success, Rust running when checked. No test PASS claim beyond completed jobs.
+
+See ROADMAP.md. No deployment.
