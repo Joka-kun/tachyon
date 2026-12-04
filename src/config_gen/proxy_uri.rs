@@ -3,7 +3,14 @@
 //! Protocol-specific decoders remain shared in the parent module until their
 //! dependency boundaries are independently qualified.
 
-use super::*;
+use super::{
+    Map, ParsedProxyNode, Value, build_tls_object, build_tls_object_with_default,
+    build_transport_object, decode_b64_flex, decode_ss_userinfo, detect_country_code, json,
+    normalize_awg_tag_chain, normalize_masque_key_b64, normalize_masque_vhttp,
+    normalize_utls_fingerprint, parse_awg_bool, parse_awg_h_value, parse_awg_int_or_range,
+    parse_fptn_token_nodes, parse_mieru_uri, parse_phobos_uri, parse_query_params,
+    parse_vmess_uri, parse_vpn_uri, parse_wdtt_uri, split_host_port, url_decode_percent,
+};
 
 pub fn parse_proxy_uri(uri: &str, idx: usize) -> Option<ParsedProxyNode> {
     let uri = uri.trim();
