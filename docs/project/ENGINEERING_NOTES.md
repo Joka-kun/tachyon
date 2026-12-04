@@ -753,3 +753,12 @@ The next existing extraction is `ubus_bridge/exit_country.rs` from PR #41. Reapp
 - Latest run `47348826446`: ShellCheck/Packager and Frontend/Locale SUCCESS. Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32 guard and musl checks passed; ARMv6/ARMv7 package build is in progress. Qualified ARM64 package is gated on Rust job completion.
 - Two earlier failures were corrected: formatting in the early branch; then two stale UBUS Bridge call sites in `ubus_bridge.rs` were updated in `a7dd56f` to use `updater::effective_rulesets_dir` and `dns_packet::build_dns_query_packet`.
 - Do not mark PR #44 Ready or close Beads `hl4252bdf-gxe` until the full run and artifact qualification pass on the final code head.
+
+
+### Follow-up checkpoint — 2026-12-04 14:07 UTC
+
+- PR #44 latest CI run `47348826446`: formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit and MIPS32 checks have passed; ShellCheck/Packager and Frontend/Locale passed. ARMv6/ARMv7 package build is still in progress. ARM64 qualification/artifact for PR #44 is not yet confirmed. Keep Draft.
+- New Beads task `hl4252bdf-hot` tracks reapplication of exit-country extraction from PR #41 onto the current stack. It depends on `hl4252bdf-gxe` / PR #44.
+- Dependency chain is now `hl4252bdf-yfv` (consolidated PR #39) → `hl4252bdf-gxe` (CoreManager/Diagnostics boundary, PR #44) → `hl4252bdf-hot` (exit-country extraction reapplication) → `hl4252bdf-mee` (UBUS UI/static assets extraction).
+- PR #41's old branch is based on closed #38; its earlier CI success is not a qualification of the reapplication. Reapply only the source module extraction and timestamp-only locale CI fix after PR #44 CI is green. Do not copy root ROADMAP.md or docs/ubus-bridge-architecture.md into the PR; keep engineering documentation under docs/project/.
+- No merges, release promotion, deployment, router or Tachyon Core runtime/config/network changes.
