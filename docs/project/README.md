@@ -1,6 +1,6 @@
 # Инженерная документация Tachyon Fork
 
-Этот каталог — канонический источник инженерной документации форка `Joka-kun/tachyon`.
+Этот каталог — целевой канонический источник инженерной документации форка `Joka-kun/tachyon`. Миграция проходит в [PR #42](https://github.com/Joka-kun/tachyon/pull/42); после его принятия эти файлы заменят Library-копии как рабочий источник.
 
 ## Документы
 
@@ -20,4 +20,15 @@
 
 ## Источник истины
 
-После принятия документационного PR именно эти файлы в GitHub являются рабочей версией. Существующие копии в ChatGPT Library `/VPN/Tachyon/` сохранены как архивный снимок миграции и не должны обновляться параллельно.
+После принятия PR #42 именно эти файлы в GitHub являются рабочей версией. До слияния рабочая версия находится в ветке `docs/project-source-of-truth-20261204`; Library-копии сохранены без дальнейших обновлений. Существующие копии в ChatGPT Library `/VPN/Tachyon/` сохранены как архивный снимок миграции и не должны обновляться параллельно.
+
+
+## Documentation migration PR #42 — 2026-12-04
+
+- PR: https://github.com/Joka-kun/tachyon/pull/42
+- Branch: `docs/project-source-of-truth-20261204`
+- Head at checkpoint: `54bb9fcb5bbc23832b2681cab6b700c88e7bbf73`
+- Base: `qualification/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`.
+- Diff: 5 files, +1,388 / 0 deletions: 4 new files under `docs/project/` and root `README.md` links.
+- GitHub reports PR open, not merged, not Draft, mergeable=true. No runtime or router files changed.
+- Do not merge automatically; merge remains a separate approval gate.
