@@ -21,14 +21,14 @@ Keep the Tachyon 2.0 fork small, reliable, easy to update and inexpensive to mai
 
 - Repository: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
 - Active architecture parent: PR #119, branch `qualification/product-upstream-architecture-stack-20261204`.
-- Parent head at this update: `a510d77fba5be274433b974b8501e58dc6206dcc`.
-- Parent exact-head CI: runs `47444529269` and `47444516334`, both in progress at the time of this update; earlier superseded-head runs were cancelled.
-- Parent exact-head CI: run `47442660931`, in_progress. Superseded-head runs do not qualify the current parent.
+- Parent head at this update: `377f8a4788bb55539ed3a11f8f6db636f67d828c`.
+- Parent exact-head CI: run `47447294930` on `377f8a4788bb55539ed3a11f8f6db636f67d828c` is `in_progress`. Frontend/Locale and ShellCheck/Packager have passed on the current run; Rust/Clippy, tests, portability and package qualification must complete on this exact SHA. Superseded runs do not qualify the current parent.
 - Rust 2024 single-binary application; default Full feature set and a Light feature set.
 - Nine direct Cargo dependencies: anyhow, base64, num-bigint, rand, serde, serde_json, sha2, tokio, x25519-dalek.
 - `AppState` separates persistent `RouterStoreData` and volatile `LiveTelemetry` behind async read/write locks.
-- Source-size baseline on this parent head: `src/ubus_bridge.rs` 24,018 lines; `src/store.rs` 16,667 lines; `src/snapshots.rs` 2,771 lines.
-- The parent branch did not contain a root `ROADMAP.md` or `docs/development/architecture.md`; these are the single canonical engineering documentation locations.
+- Source-size baseline on this parent head: `src/ubus_bridge.rs` 24,020 lines; `src/store.rs` 16,671 lines; `src/snapshots.rs` 2,771 lines.
+- The parent branch does not contain the root `ROADMAP.md` or `docs/development/architecture.md`; these remain the single canonical engineering documentation locations.
+
 
 ## Current optimization stack
 
@@ -37,18 +37,49 @@ Keep the Tachyon 2.0 fork small, reliable, easy to update and inexpensive to mai
 - Integrated architecture qualification for geo and portable synchronization boundaries, with subsequent snapshot and Telegram projection work.
 - Current exact head and CI status are listed above. Parent CI must pass before downstream changes can be considered merge-ready.
 
-### CLI store snapshot candidate: PR #147
+### CLI store snapshot candidate: PR #159
 
-- PR: [#147 — Skip unused Store clones in component CLI dispatch](https://github.com/Joka-kun/tachyon/pull/147).
-- Branch: `qualification/product-upstream-cli-lazy-store-snapshot-r2-20261205`.
-- Candidate head: `56e91802505e601e1faf23abfe2cc38593f368e8`; PR base SHA: `8f8d1676f35208df5e81c161bcb5661d16710d99`. It must be rebased onto the current PR #119 head before final qualification.
-- The candidate dispatches independent component commands before cloning `RouterStoreData`.
-- The detached snapshot remains for `subscription_update`, `subscription_update_async`, `subscription_update_if_due`, and `service_health_check`.
-- `component_action` uses `AppState` directly; it does not need the dispatcher's snapshot.
-- The candidate includes a broad classification test covering synchronous/async aliases, status, service controls, and leak-check commands.
-- Candidate exact-head CI: run `47441063518`, in_progress; rerun after rebase.
-- Earlier duplicate PR #144 was closed without merge. Do not recreate or merge a second implementation; use #147 as the canonical candidate.
-- No numerical runtime improvement is claimed until benchmarked on the same supported router/device.
+- PR: [#159 — perf: skip unused Store clones in component CLI dispatch](https://github.com/Joka-kun/tachyon/pull/159).
+- Branch: `qualification/product-upstream-cli-lazy-store-snapshot-r3-20261205`; candidate head: `d5adc0bac539fa315b88fcd0e6c4308d93b294ca`; recorded base SHA: `a510d77fba5be274433b974b8501e58dc6206dcc`.
+- Status: open / Draft; its base is behind the current parent and must be reconciled onto `377f8a4788bb55539ed3a11f8f6db636f67d828c` after PR #119 qualifies.
+- Independent component commands are dispatched before cloning `RouterStoreData`; detached snapshots remain only for the four store-dependent methods `subscription_update`, `subscription_update_async`, `subscription_update_if_due` and `service_health_check`.
+- `component_action` uses `AppState` directly and does not need the dispatcher's snapshot.
+- Includes a classification test for synchronous/async aliases, status, service controls and leak-check commands.
+- PR #147 was closed without merge; #159 is the parent-first replay. Do not revive #147 or create another duplicate.
+- Previous exact-head CI run: 47444542034 failed on the recorded candidate; rerun after rebasing.
+
+
+### PR #148 — fw4 flow-offload projection
+
+- PR: [#148 — perf: avoid full-store clone for fw4 flow-offload quick fix](https://github.com/Joka-kun/tachyon/pull/148).
+- Branch: `qualification/product-upstream-flow-offload-projection-20261205`; candidate head: `e2ffa0d5b740ea57551014c2b9047580a64ff04e`; recorded base SHA: `8f6c6e22f408745c3ffd23ccc5820f031f6d0590`.
+- Status: open / Draft; its base is behind the current parent and must be reconciled onto `377f8a4788bb55539ed3a11f8f6db636f67d828c` after PR #119 qualifies.
+- Adds `FlowOffloadGuardSnapshot`, a purpose-built eight-field projection for the diagnostic quick fix.
+- Keeps compatibility wrappers for existing store-based entry points and releases the Store read guard before WAN probing, filesystem writes and nftables commands.
+- Includes projection-field, IPv6-resolution and generated-output parity tests.
+- Previous candidate CI run: 47444299713 failed; requalify after rebasing.
+
+
+### PR #160 — snapshot metadata fast path
+
+- PR: [#160 — perf(snapshots): read listing metadata without loading profile payloads](https://github.com/Joka-kun/tachyon/pull/160).
+- Branch: `qualification/product-upstream-snapshot-metadata-fast-path-20261205`; candidate head: `5c348644e4da8faa54e343161e87d5179e6c56fa`; recorded base SHA: `634fa3c7758cd669d48a0c907678a667df9d4013`.
+- Status: open / Draft; its base is behind the current parent and must be reconciled onto `377f8a4788bb55539ed3a11f8f6db636f67d828c` after PR #119 qualifies.
+- Uses a metadata-only Serde header with `IgnoredAny` to skip large `store_data` and `config_sections` payloads during snapshot listing and pruning.
+- Retains the full compatibility parser for wrapped, legacy and incomplete profiles; snapshot format and API response shape remain unchanged.
+- Previous candidate CI run: 47444716582 failed; requalify after rebasing.
+
+
+### PR #161 — scoped panel-auth compare-and-save
+
+- PR: [#161 — fix(api): guard panel-auth edits with a scoped snapshot](https://github.com/Joka-kun/tachyon/pull/161).
+- Branch: `qualification/product-upstream-panel-auth-cas-parent119-20261205`; candidate head: `65f9f707e1f0b1b783f583b6271fc984bf049c0e`; recorded base SHA: `c967830b2b6be84a7757d49d02b0a58768f1abaf`.
+- Status: open / Draft; its base is behind the current parent and must be reconciled onto `377f8a4788bb55539ed3a11f8f6db636f67d828c` after PR #119 qualifies.
+- Captures the five auth fields once for password verification and compare-and-apply; rejects concurrent auth edits with HTTP 409.
+- Persists under the Store write guard and rolls back only auth fields if persistence fails; no-op updates avoid a write.
+- Previous candidate CI run: 47444680015 failed; requalify after rebasing.
+
+
 
 ## Work completed
 
@@ -61,22 +92,21 @@ Keep the Tachyon 2.0 fork small, reliable, easy to update and inexpensive to mai
 
 ### P0 — Stabilize the integration parent
 
-- [ ] Wait for PR #119 exact-head CI on the SHA recorded above.
+- [ ] Complete exact-head CI for PR #119 on `377f8a4788bb55539ed3a11f8f6db636f67d828c` (current run: #47447294930 — in_progress).
 - [ ] Fix any failure on the current exact parent head; do not rely on runs for superseded commits.
-- [ ] Rebase PRs #147 and #148 onto the latest passing PR #119 head before treating their checks as qualification.
-- [ ] Keep downstream PRs Draft until rebased onto a passing parent.
+- [ ] After the parent passes, rebase PRs #159, #148, #160 and #161 onto that same qualified head; keep each Draft until its own exact-head checks pass.
+- [ ] Reconcile documentation PR #150 with the current parent before merge.
 
 ### P1 — Qualify the CLI snapshot optimization
 
-- [ ] Rebase PR #147 onto the latest passing PR #119 head.
-- [ ] Rebase PR #148 onto the same passing parent and verify its projection parity test.
+- [ ] Rebase PR #159 onto the latest passing PR #119 head.
 - [ ] Confirm the no-snapshot path returns before any full `RouterStoreData` clone.
-- [ ] Run Full and Light formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32 atomic boundary, musl cross-compilation, ARMv6/ARMv7 package qualification, and artifact provenance.
-- [ ] Review the final diff for unrelated changes and verify all current component method aliases are covered by the classification test.
+- [ ] Verify all current component method aliases are covered by the classification test.
+- [ ] Run Full and Light formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32 atomic boundary, musl cross-compilation, ARMv6/ARMv7 package qualification and artifact provenance.
 
 ### P1 — Measure the remaining snapshot cost
 
-- [ ] Benchmark CLI command latency, CPU, RSS, and state-lock wait/hold time on the same target hardware and state size.
+- [ ] Benchmark CLI command latency, CPU, RSS and state-lock wait/hold time on the same target hardware and state size.
 - [ ] For the four remaining store-dependent commands, evaluate a small projection instead of a full store clone. Subscription target resolution uses sections, outbound sources, outbound groups and balancers; service health checks use sections, outbound sources, conditions and proxy mode.
 - [ ] Do not introduce a generic projection framework unless several independent consumers genuinely share the same data contract.
 - [ ] Audit the later full `LiveTelemetry` clone in route/state commands after the store path is measured.
@@ -89,11 +119,13 @@ Keep the Tachyon 2.0 fork small, reliable, easy to update and inexpensive to mai
 - [ ] Preserve translations, generated frontend/LuCI assets, screenshots, package inputs, tests, fixtures and platform adapters unless the complete reference/build audit proves them obsolete.
 - [ ] Split `ubus_bridge.rs`, `store.rs` or `snapshots.rs` only along real ownership and update boundaries, not merely to reduce line count.
 
+
 ## Session log
 
 | Date | Work | Status |
 |---|---|---|
 | 2026-12-05 | Audited the active Tachyon architecture stack; identified unnecessary full-store copying in component CLI dispatch; reviewed duplicate candidate PRs and selected #147 as canonical; created the persistent roadmap and architecture map. | Documentation PR only; parent and code candidate remain Draft; no merge or deployment. |
+| 2026-12-05 | Refreshed the source-derived baseline to PR #119 head `377f8a4`; corrected the CLI candidate to PR #159 (PR #147 closed) and recorded current #148/#160/#161 branches and stale base SHAs. | Documentation-only update; parent exact-head CI #47447294930 is in_progress; no merge or deployment. |
 | 2026-12-05 | Added PR #148's focused fw4 flow-offload settings projection to the roadmap; audited proposed cleanup paths against the current parent tree. | PR #148 remains Draft pending exact-head CI and rebase; no additional files deleted. |
 
 ## Definition of done
