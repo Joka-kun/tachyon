@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:34 UTC
+Last updated: 2026-12-04 19:36 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -166,3 +166,26 @@ Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `4740
 - No completed qualified package is available yet. Keep PR #99 Draft; no PR-event run was returned for this SHA at last inspection.
 - PR #99 base ref points to the #91 qualification branch, but the PR base SHA is still `d38745b49600e9b88c718caaaae4d6425ba86c6a`; current #91 head is `a94878361b84fc7bdbdaf034598db48d64acafb6`. Current divergence: #91→#99 = 39/103; #96→#99 = 44/120; #90→#99 = 44/80 (ahead/behind). Parent-first reconciliation and combined-head CI remain mandatory.
 - No merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred.
+
+## 2026-12-04 19:36 UTC — PR #99 exact-head CI update
+
+Current head `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`:
+
+| Gate | State |
+|---|---|
+| Frontend/Locale | PASS |
+| ShellCheck/Packager | PASS |
+| rustfmt | PASS |
+| Clippy Full/Light | PASS |
+| Unit tests | PASS |
+| Service-probe prerequisites | PASS |
+| Pure-Rust dependency audit | PASS |
+| MIPS32 64-bit atomic compatibility | PASS |
+| musl cross-compilation | PASS |
+| Frontend artifact download | PASS |
+| ARMv6/ARMv7 release package | IN PROGRESS |
+| ARM64 package qualification | Not reported for this run |
+
+The run has not yet produced a qualified release package. PR #99 remains Draft and must still be reconciled with current #91/#96 before combined-head CI. Branch comparisons remain #91→#99 = 39/103, #96→#99 = 44/120, #90→#99 = 44/80 (ahead/behind).
+
+The PR description now reflects the five changed files and the current exact-head evidence. No PR merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred.
