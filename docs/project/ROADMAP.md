@@ -1,54 +1,74 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 16:47 UTC
+Last updated: 2026-12-04
 
-> Current action list. Historical checkpoints remain in Git history and PR discussions; do not duplicate them here.
+> Текущий план действий. История итераций и промежуточные результаты остаются в Git history и обсуждениях PR. Не создавать параллельные версии roadmap.
 
-## Goal and non-negotiable constraints
+## Базовая линия и неизменяемые ограничения
 
-- Repository: [Joka-kun/tachyon](https://github.com/Joka-kun/tachyon); upstream: [Dushnilin/tachyon](https://github.com/Dushnilin/tachyon).
-- Keep `2.0` as the clean upstream mirror (`0d3109340aad4ccbbce6602b6c9bac3f1a555e13`). Keep the Rust 2.0 work on the qualification/integration line, not legacy `main` or the diverged `product` branch.
-- Preserve one Rust control-plane daemon and the separate official `tachyon-core` process. Do not modify Core, router runtime, DNS, WireGuard, firewall, routing, firmware, or running services.
-- No merge, promotion, release, install, or deployment without separate authorization. No performance claim without reproducible same-device measurements.
-- Prefer mature existing solutions; add no dependency, daemon, database, framework, or abstraction without a demonstrated benefit.
-- Delete only files proven unused across source references, generators, tests, packaging and runtime consumers.
+- Форк: [Joka-kun/tachyon](https://github.com/Joka-kun/tachyon); upstream: [Dushnilin/tachyon](https://github.com/Dushnilin/tachyon).
+- Чистое зеркало upstream 2.0: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Интеграционная база: `integration/product-upstream-20261204`, `3820165767c77011d4fcd39957b8ed8322f09f80` — 90 commits ahead / 0 behind; 12 изменённых путей, без Rust source changes в исходном fork delta.
+- `main` — историческая ucode-линия; `product` отдельно разошлась. Не использовать их как базу Rust 2.0.
+- Сохранять отдельный процесс Tachyon Core, один control-plane daemon, OpenWrt procd и отдельные Entware hooks.
+- Не менять Core, рабочий роутер, конфигурацию, сервисы, не выполнять merge/release/deploy без отдельного разрешения.
+- GitHub PR #42 — единственная рабочая ветка инженерной документации до её merge. Library snapshots — архив, не параллельный источник.
 
-## P0 — stabilize the existing change graph
+## P0 — стабилизировать текущий граф веток
 
-1. **Repair and qualify PR #90.** Previous head `c6e62401d11bcd21141a6134f72454a55ad21b7b` failed Rust Clippy because `explain_route_from_state` was dead-code in the unit-test build. The narrow test-only lint annotation is now committed as `32f02512a21747563db645be098367ffec24384e`. The old failure does not qualify the new head; no workflow run is yet visible for the new commit. Obtain a fresh exact-head CI run and require all four jobs.
-2. **Preserve PR #91 as the qualified snapshot candidate.** Head `d8b39d2630b904fd040c40009e5ac28857b07588`; run `47375390184` completed 4/4 SUCCESS, including the ARM64 package job. Keep Draft; do not merge until the sibling performance changes and cleanup base are reconciled. Structural reduction only; no runtime benchmark.
-3. **Finish PR #96.** Head `a64f2fcb034f0a68f93c8d4c642b97455a2a4609`; run `47378947452`: Frontend/Locale and ShellCheck/Packager SUCCESS; Rust job still in progress at last check. After this run completes, review the remaining full `RouterStoreData` clone in `tg_bot.rs::observe_and_notify_events`; first map helper consumers, then introduce a narrow snapshot with output-parity tests. Do not edit the branch while its CI is active.
-4. **Finish PR #88 and #93.** #88 head `be0806f76c434576d679410b9c79049443d9c3a1`, run `47379344906` active (ShellCheck passed; Frontend and Rust active). #93 head `9283f9a19860dbc0642f0d511814c88f07eb48b2`, run `47378354695` active (Frontend/ShellCheck passed; Rust active). #93 is a structural move of CLI handlers, not a runtime optimization; review `use super::*` imports and command behavior before promotion.
-5. **Resolve parser/geo branches without duplication.** #87 head `b96cf3b3e44d007c86165b565decec04cefb0553` and #95 head `d2debc8c86b5c4fc8fb516b4cab2e22397989a03` have no current-head workflow run visible. #94 duplicates the geo boundary already carried by #39; do not merge it separately. Keep the optimized geo allocation work on the single #39 → #48 → #89 line. #92 is based on #48 and must be reconciled with #90 because both touch `api.rs`.
-6. **Reconcile the cleanup stack.** #80 head `0779925a6abcdf5900e64699ad1b2927b3097468` has run `47375805717` SUCCESS. #82 head `6fc20c3019956927bb369460edb88ce31cc999f1` had earlier run `47365236027` SUCCESS, while later reruns were cancelled. #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06` had run `47373433526` SUCCESS; a later rerun was cancelled. Reconcile #80 → #82 → #84 before treating the combined stack as qualified.
-7. **Freeze new branches and avoid duplicate work.** There are many open, stacked Draft PRs. Do not create another branch for a small optimization. Reuse an existing stack only after confirming its base, current head, changed files and active CI.
-8. **Continue state/transaction correctness only after reconciliation.** Preserve the #57 → #60 → #66 → #73 → #79 dependency chain. Keep explicit partial-edit compare-and-swap, full-replacement semantics, UCI staging/reconciliation, and truthful persisted/applied/verified/rollback receipts. Add failure-injection and restart-recovery tests; do not mechanically replace ignored results.
+### 1. Сначала согласовать существующие стеки, новые ветки не создавать
 
-## P1 — measured architecture and performance
+- **Cleanup stack #80 → #82.** #80 head: `0779925a6abcdf5900e64699ad1b2927b3097468`. #82 head: `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`, base точно совпадает с #80 head. На #82 ShellCheck PASS, Frontend ещё выполняется; полного exact-head Rust/ARM64 результата пока нет.
+- **Performance stack #90 / #91 / #96.** Все три PR основаны на прежнем cleanup head `6fc20c3019956927bb369460edb88ce31cc999f1`, тогда как #82 уже продвинут до `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`. Сначала согласовать base, затем выполнить combined exact-head CI.
+- **CLI stack #93.** PR #93 основан на #84 (`4bd6a88800eab6c7be5c60465a629decd08e1d06`). Не объединять его с #90 механически: оба направления меняют UBUS/API границы, нужен проверенный combined head.
+- **URI stack #48 → #87 → #95; HTTP #92.** Текущий #48 head — `2f6194e9fb687caed05e97c09a578e4256c9219a`, но #87 и #92 всё ещё основаны на старом #48 head `474badac6ce8da9f2d997a36170398a32a27931a`. GitHub отмечает #87 и #92 как not mergeable; обновить базу/разрешить расхождение до дальнейшего продвижения. #95 построен поверх #87 и ждёт согласования родителя.
+- **#94 не продвигать:** его geo extraction дублирует #39/#89; использовать одну оптимизированную реализацию из существующего стека.
+- **Транзакции:** сначала согласовать #57 → #60 → #66 → #73 и #79. Не создавать конкурирующий store/transaction engine и не заменять ignored results массово без классификации side effects.
 
-- Complete the safe request-path work in #90: borrowed MCP params, in-place redaction of owned JSON, shorter read-lock duration, and route-only snapshots. Require route-result parity and Full/Light/target CI.
-- Complete background snapshot work in #91 and #96. Replace whole-store copies only where a consumer-specific field map proves parity; retain transactional candidate copies.
-- Keep HTTP header scanning (#92), URI/CSQTT parsing (#87), geo allocation reduction (#89), and CLI module extraction (#93) separate until the branch DAG is reconciled and exact combined-head CI passes.
-- Prototype native OpenWrt package tools (`ipkg-build`, `apk mkpkg`) against exact payload and upgrade tests; keep custom staging, lifecycle scripts, metadata, ABI checks and Entware packaging unless equivalence is proven.
-- Evaluate official Rust `rmcp` and OpenWrt `uhttpd-mod-ubus` as adapters, not drop-in replacements. Do not add them until feature graph, API compatibility, cross-target builds, binary size and runtime memory are measured.
-- Keep the custom Tokio HTTP server and Thompson-NFA matcher until fuzzing, compatibility tests and target benchmarks establish a net benefit from alternatives.
+### 2. Точные CI-гейты и текущие блокеры
 
-## P2 — cleanup and maintainability
+| PR | Текущий HEAD | Состояние проверок | Следующее действие |
+|---|---|---|---|
+| #82 cleanup | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | ShellCheck PASS; Frontend in progress; Rust/ARM64 ещё не подтверждены | Дождаться exact-head CI |
+| #90 JSON/MCP/route snapshots | `8edf5508b9fdbc49364f9af132399bbf3d6b252b` | ShellCheck PASS; Frontend in progress; предыдущая попытка отменена после смены HEAD | Зафиксировать HEAD и повторить Rust/Full/Light/ARM64 |
+| #91 AdGuard/Smart Detect | `d8b39d2630b904fd040c40009e5ac28857b07588` | 4/4 PASS, включая qualified ARM64 package | Перебазировать на актуальный cleanup stack и повторить combined CI |
+| #93 UBUS CLI modules | `9283f9a19860dbc0642f0d511814c88f07eb48b2` | Frontend/ShellCheck PASS; Rust job in progress | Проверить Full/Light, CLI output parity и imports |
+| #96 Telegram/AI Doctor snapshots | `a64f2fcb034f0a68f93c8d4c642b97455a2` | Frontend/ShellCheck PASS; Rust job in progress | Дождаться Full/Light и package gates |
+| #87 WDTT/CSQTT | `b96cf3b3e44d007c86165b565decec04cefb0553` | Check runs отсутствуют; not mergeable из-за устаревшей базы | Согласовать с текущим #48, затем запустить CI |
+| #92 incremental HTTP scan | `dbb48c7f25dc290c02b697f5f6ba6328df010a99` | Check runs отсутствуют; not mergeable из-за устаревшей базы | Перебазировать на текущий #48, запустить CI |
+| #95 URI dispatcher | `d2debc8c86b5c4fc8fb516b4cab2e22397989a03` | Check runs отсутствуют; parent #87 не квалифицирован | Не продвигать до #87 |
+| #94 geo duplicate | `57e0c0a52968476b40d9986d0d59144378c87a49` | Дублирует #39/#89 | Закрыть/снять с продвижения после сверки стека |
+| #42 docs | live head смотреть в PR | Open, не merged; документационные изменения | Обновлять только эту docs-ветку |
 
-- Existing proven cleanup: #80 removes the obsolete compiled LuCI `.lmo` artifact and ignores generated `*.lmo`; #82 removes the unreferenced README divider SVG and stale SFTP `.env.example`.
-- Keep PO/POT mirrors, generated Full/Light assets, referenced documentation images and `platform_keenetic.rs`; each has a confirmed consumer or packaging role.
-- The latest recursive-tree audit found no further proven orphan files. Do not delete based on age, filename, duplicate-looking content, or file size alone.
-- Keep `ROADMAP.md` as the current action list, `PROJECT_STATUS.md` as verified repository/CI state, and `ENGINEERING_NOTES.md` as source-backed technical evidence.
+**Правило:** PASS родителя или соседнего PR не квалифицирует combined head. Автоматические locale/format commits могут менять HEAD и отменять предыдущие workflow runs. Перед каждым продвижением фиксировать exact code SHA, exact branch HEAD и соответствующий CI run.
 
-## Acceptance gates
+## P1 — архитектура и производительность
 
-- Exact-head Full and Light Rust tests, `cargo fmt`, Clippy, pure-Rust dependency audit and required musl/architecture checks.
-- Frontend/locale, ShellCheck, package-builder and service-hook tests.
-- Exact-head ARMv6/ARMv7 and ARM64 package qualification; independent archive payload, file mode, metadata and SHA-256 verification.
-- Regression tests for URI/config output, REST/UBUS/MCP behavior, state transactions, backup/rollback and service recovery.
-- Same-device before/after benchmark for any performance claim: same Core binary, config, edition, workload, warm-up and measurement window; record p50/p95 latency, peak RSS and CPU.
-- Read-only device provenance, RAM and flash checks before any deployment decision.
+1. **Сокращение копирований и блокировок.** #90 уменьшает JSON clones, redaction allocations и read-lock lifetime; #91/#96 сужают worker/telemetry snapshots. Это structural improvements, а не измеренный speedup. После стабилизации веток выполнить одинаковый workload benchmark на одном устройстве: p50/p95 latency, CPU, peak RSS, одинаковые Core binary/config/edition/warm-up/window.
+2. **UBUS CLI.** #93 выносит около 3.6k строк из `ubus_bridge.rs` в четыре private submodules. Каждый модуль пока использует `use super::*`; это скрытая зависимость от родителя. Заменить wildcard на минимальные явные imports, сохранить command dispatch/result parity и Full/Light builds. Не считать файловое разделение runtime-оптимизацией.
+3. **URI compiler.** #95 выносит около 1,028 строк dispatcher в `config_gen/proxy_uri.rs`, но `config_gen.rs` остаётся крупным монолитом (~1.37 MB / 36,139 lines на просмотренной ветке). Dispatcher использует `use super::*`, а protocol decoders остаются в parent. Сначала явные imports; затем переносить отдельные protocol families небольшими PR с golden tests и сохранением совместимого `parse_proxy_uri` entry point.
+4. **WDTT/CSQTT.** #87 уже показывает более узкую модель модуля с явными imports и тестами сканера CSQTT. Сначала устранить drift базы и получить exact-head CI.
+5. **Альтернативы.** Проверять готовые решения как PoC, а не внедрять по популярности:
+   - OpenWrt `ipkg-build` / `apk mkpkg` — только для archive assembly; сохранить staging, scripts, metadata, ABI и payload verification до доказанной эквивалентности.
+   - Rust MCP SDK `rmcp` 3.12.1 — проверить feature graph, adapter к существующему Tokio HTTP host, conformance, cross-target, binary size и RAM; не считать Tower service drop-in replacement.
+   - `uhttpd-mod-ubus` — только OpenWrt adapter; не заменяет REST/MCP и Entware targets.
+   - Hyper/Axum и `regex-lite` — только после fuzzing, compatibility и resource benchmarks.
 
-## Next action
+## P2 — очистка
 
-Get a fresh exact-head CI run for #90's lint fix, allow the active #96/#88/#93 runs to finish, then reconcile the performance and cleanup branch DAG before any further source refactor or promotion.
+- Подтверждённые удаления: #80 — сгенерированный устаревший LMO; #82 — неиспользуемый README divider SVG и старый SFTP `.env.example`.
+- В текущем cleanup audit дополнительных безопасных orphan-файлов не найдено. Не удалять PO/POT mirrors, документационные screenshots, Full/Light assets, тесты, fixtures, package hooks, manifests, Cargo.lock и platform files.
+- Каждое удаление должно иметь exact-tree audit: references, generators, tests, build/package inputs, install/uninstall scripts и runtime consumers. Никаких bulk deletes.
+
+## Критерии завершения
+
+- Full/Light Rust tests, rustfmt, Clippy, pure-Rust audit, musl/cross-target checks.
+- Frontend tests/build, locale sync, ShellCheck, package-builder and service-hook tests.
+- Exact-head ARMv6/ARMv7 и ARM64 package qualification; независимая проверка APK/IPK payload SHA-256, modes и metadata.
+- Regression tests для REST/UBUS/MCP, generated Core JSON, URI parsing, checked transactions, backup/rollback и recovery.
+- Read-only router provenance/RAM/flash checks до любого deployment decision.
+- Численный performance claim — только по воспроизводимому same-device benchmark.
+
+## Safety boundary
+
+Не выполнять merge, release, install, production deployment, router configuration changes, service interruption или Tachyon Core changes без отдельного разрешения. Не удалять файлы без доказательств. Не создавать новые параллельные ветки до согласования перечисленных стеков.
