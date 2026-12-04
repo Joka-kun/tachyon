@@ -2561,3 +2561,31 @@ At PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a`, source inventory is 
 - CI workflow `.github/workflows/ci.yml` runs on pushes to `qualification/product-upstream-*`; `pull_request` events only target `main`, `master`, `2.0` and `product`. The original PR #122 branch prefix `cleanup/*` therefore did not trigger the qualification workflow.
 - Recreated the same one-file deletion on `qualification/product-upstream-remove-orphan-copy-helper-20261204` and opened PR #124. No additional code changes.
 - Exact-head run `47419623916`: ShellCheck PASS, Frontend/Locale in progress. Parent #99 advanced to `14ed4b2` during the retry, so rebase PR #124 before merge and rerun full CI on the final base.
+
+
+## 2026-12-04 20:32 UTC — PR #110 artifact verification
+
+PR #110 head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b` completed run `47415741780` with 4/4 jobs passing. The exact head is the combined #99+#110 stack, so it supersedes the cancelled #99 package run.
+
+Artifact `15886160011` was downloaded and inspected:
+
+- `build-info.txt`: `status=QUALIFIED_FOR_OWNER_DEPLOYMENT`, `edition=full`, `architecture=aarch64-musl`, and `source_commit=tested_source_commit=0235f4d80acebfbbc0da23b1fba63b70fc44c35b`.
+- All six entries in `SHA256SUMS` verify.
+- APK and IPK each contain `usr/bin/tachyon` of 5,167,784 bytes, SHA-256 `4fa1653a2519be36fa861c0456bf0af99913483f23001bec512b9ee94e6ebd8d`; the extracted binaries are byte-identical.
+- ELF report: ELF64, little-endian, AArch64.
+- Artifact inspection did not install, execute or deploy the package.
+
+## 2026-12-04 20:32 UTC — PR #120: remove remaining full LiveTelemetry clones from read views
+
+PR #120 head `437ea2d3c61aeaeb31b30088954af0cbb75c1945` is rebased onto PR #117 head `94303009e65683bd4bf0a8df7fe51c367f1ba881`.
+
+- `render_section_view_no_core` snapshots only `node_latencies_ms`.
+- `render_section_view` snapshots `core_running` plus `node_latencies_ms`; Core request timing and the existing request path are unchanged.
+- `render_source_view` snapshots only the latency values corresponding to the visible node page.
+- A shared helper preserves tag order and missing-latency behavior; a unit test covers ordered `Some/None` results.
+- The menu module no longer imports `LiveTelemetry`; source inventory at #120 head has zero full `state.live.read().await.clone()` sites in `menus.rs`.
+
+CI:
+- #114 run `47417716239`: all checks through musl cross-compilation passed; real ARMv6/ARMv7 package build is running.
+- #117 run `47418773116`: ShellCheck and Frontend passed; Rust job is in musl cross-compilation checks.
+- #120 run `47419354539`: ShellCheck passed; Frontend running; Rust pending.
