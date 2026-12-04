@@ -2926,8 +2926,12 @@ async fn dispatch_api(
                 let (expected, mut candidate) = match capture_partial_edit(state).await {
                     Ok(edit) => edit,
                     Err(e) => {
-                        return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
-                            .await;
+                        return send_json(
+                            stream,
+                            400,
+                            &json!({"ok": false, "error": e.to_string()}),
+                        )
+                        .await;
                     }
                 };
                 if let Some(p) = candidate.profiles.iter_mut().find(|x| x.id == id) {
@@ -5150,7 +5154,10 @@ mod tests {
             std::fs::read(&state.path).expect("store must remain readable"),
             before
         );
-        assert!(!state.lkg_path.exists(), "rejected edit must not create LKG");
+        assert!(
+            !state.lkg_path.exists(),
+            "rejected edit must not create LKG"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
