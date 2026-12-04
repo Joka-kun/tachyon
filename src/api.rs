@@ -4869,13 +4869,7 @@ fn validate_source_proxy_links(proxy_links: &[String]) -> Result<(), String> {
 
 #[inline(never)]
 fn sync_uci_snapshot_after_rollback(committed: &RouterStoreData) {
-    let prev_sections = Value::Object(ubus_bridge::get_json_sections_snapshot());
-    if let Value::Object(map) =
-        crate::store::sync_store_to_json_sections(committed, Some(&prev_sections))
-    {
-        ubus_bridge::set_json_sections_snapshot(map);
-    }
-    ubus_bridge::sync_section_cache(committed);
+    ubus_bridge::sync_from_store_to_json_and_cache(committed);
 }
 
 #[inline(never)]
