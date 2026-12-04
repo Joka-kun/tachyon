@@ -13,7 +13,7 @@
 
 | PR | Head / relevant SHA | Current evidence |
 |---|---|---|
-| #89 — geo allocation reduction | `2d0c58efc1852191d5f040cb3c950573f88ffc46` | run 47371848455: ShellCheck SUCCESS; Rust and Frontend in progress |
+| #89 — geo allocation reduction | code SHA `2d0c58efc1852191d5f040cb3c950573f88ffc46`; current HEAD `1e658d7a1ae3171b4cc34ce756123a222487bd4b` (four generated PO/POT timestamp files only) | run 47371848455 on code SHA: ShellCheck and Frontend SUCCESS; Rust cross-target checks in progress |
 | #88 — manual rollback receipt | `2ce53732463564c163570483ec02c67694a2f383` | run 47370522160: ShellCheck and Frontend SUCCESS; Rust/package step in progress |
 | #87 — WDTT/CSQTT extraction | current `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`; code-bearing `021969f5cb3c34bfd0da33eb6d300b2fbd2cd661` | run 47369259449 CANCELLED; not qualified |
 | #84 — DNS selftest CLI dedup | `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b` | run 47366985635: 4/4 SUCCESS |
