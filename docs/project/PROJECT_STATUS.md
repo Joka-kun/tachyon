@@ -290,3 +290,15 @@ No merge, release, package promotion, install, router/Core/service change or dep
 | #99 | 159f44534efe891b7d30147858d7a16eaf77f060 | 47394631891 | ShellCheck PASS; frontend running |
 
 No new source deletion. No merge, release, package promotion, installation, router/Core/service change or deployment. All performance gains remain unquantified pending matched-device A/B.
+
+
+## 2026-12-04 18:11 UTC — latest branch refresh
+
+| PR | Head | Run | State |
+|---|---|---|---|
+| #90 | `2232c180298492a1f652a7be4ea8a0c12a485354` | `47394676099` | ShellCheck/Frontend PASS; Rust Clippy running |
+| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | ShellCheck PASS; Frontend/Locale running; Rust pending |
+
+#93 feature-gate clarification: `requires_full_json` is a parent fallback helper. Its imports are compiled only where fallback call sites exist: non-fuzzer DNS fallback, and either missing AdGuard Hosts or missing Telegram support in route fallback. It is not MCP-only. The current head includes the final newline in `cli_routes.rs` and the corrected import predicates.
+
+#90's prior exact-head failure on `255dd44` was rustfmt-only (`version_ok` line wrapping). Current head `2232c18` applies rustfmt's output and has a fresh exact-head run.
