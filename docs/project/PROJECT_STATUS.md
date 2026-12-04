@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:32 UTC
+Last updated: 2026-12-04 19:33 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -34,7 +34,7 @@ Last updated: 2026-12-04 19:32 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry snapshot | `32f1d759fb2146004c9e9447049aac54cb45f1a4` | `47408638981` | Push-only run: ShellCheck/Packager PASS; Frontend/Locale in progress. Full PR Rust Full/Light, tests, cross-target and ARM64 package qualification pending; keep Draft. |
+| #99 | Pure-Rust telemetry snapshot | `32f1d759fb2146004c9e9447049aac54cb45f1a4` | `47408638981` | Push run: ShellCheck/Packager PASS; Frontend/Locale PASS; rustfmt PASS; Clippy PASS; unit tests running. Service-probe, musl/MIPS, cross-target and ARM package pending; no PR-event run yet. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
 | #103 | Latency failure reasons | 78dd19baf37f24f6ba7e03fc9c9817c25d0dda90 | 47398290924 | 4/4 on recorded exact head |
 
@@ -125,7 +125,7 @@ No PR merged, no package promoted, no release/install, and no router/Tachyon Cor
 
 ## 2026-12-04 19:28 UTC — current #99 feature-gate checkpoint
 
-PR #99 current head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit in progress; ARM64 package job not yet reported.
+PR #99 current head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Push run `47408638981`: ShellCheck/Packager, Frontend/Locale, rustfmt and Clippy passed; unit tests are running. Service-probe, Pure-Rust/musl, MIPS atomics, cross-compilation and ARM package steps remain pending. No PR-event run was returned.
 
 Run `47407906612` passed formatting but failed Clippy because `telemetry_tag_display_snapshot` was unused in Light, where `tg_bot` is excluded. Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` correctly gates that helper with `#[cfg(feature = "tg-bot")]`, matching the module declaration in `src/main.rs`; no dead-code suppression was added. The new exact-head run must pass all required jobs.
 
