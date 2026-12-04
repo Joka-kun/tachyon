@@ -1,8 +1,65 @@
 # ROADMAP --- Tachyon / Tachyon Core
 
-**Обновлено:** 2026-12-04 — перенос в GitHub и актуализация checkpoint
+**Обновлено:** 2026-12-04 — живой checkpoint PR #39/#44/#41/#43
 **Правило:** обновлять этот файл при каждом запросе по проекту;
 сохранять историю, exact SHA, CI, блокеры и следующий шаг.
+
+## Живой checkpoint — 2026-12-04
+
+Это актуальная очередь работ. Исторические записи ниже сохранены для трассируемости; их старые статусы не считать текущими.
+
+### P0 — PR #39: geo + sync primitives
+
+- PR: https://github.com/Joka-kun/tachyon/pull/39
+- Статус: **Ready for review**, open, not merged, mergeable.
+- Base: `qualification/product-upstream-20261204` (`3820165767c77011d4fcd39957b8ed8322f09f80`).
+- Head: `qualification/product-upstream-portable-atomic-20261204` (`0c3c692ccdfecd57941c09895a49e2955e0d82de`).
+- CI run `47344422726`: **SUCCESS** для ShellCheck/Packager, Frontend/Locale, Rust fmt/Clippy/tests, service prerequisites, Pure-Rust audit, MIPS32, musl, ARMv6/ARMv7 и Qualified product ARM64 package.
+- Run проверял кодовый commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; текущий HEAD отличается только timestamp headers четырёх сгенерированных PO/POT-файлов ([skip ci]), функциональный код не менялся.
+- Review threads отсутствуют. Merge и promotion не выполнялись.
+
+### P1 — PR #44: убрать лишнюю зависимость от diagnostics
+
+- PR: https://github.com/Joka-kun/tachyon/pull/44
+- Статус: **Draft**, open, mergeable; намеренно stacked непосредственно на PR #39.
+- Branch: `qualification/product-upstream-diagnostics-boundary-20261204`.
+- Последний наблюдавшийся code HEAD: `a7dd56fd2fcec7706262a60d407f662321284043`; base — PR #39 HEAD `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- Добавлен `src/dns_packet.rs`; `effective_rulesets_dir` перенесён в `updater.rs`; CoreManager вызывает list-update scheduler напрямую; дополнительные callers в `ubus_bridge.rs` переключены на новые владельцы.
+- Предыдущий CI run `47347961706` завершился formatting failure; run `47348428419` также завершился formatting failure внутри Rust job. Текущий run `47348826446` выполняется на HEAD `a7dd56f`: ShellCheck/Packager PASS; Rust job находится на Clippy; Frontend/Locale ещё выполняется. Полный PASS пока не подтверждён.
+- Не переводить в Ready и не сливать до полного CI PASS на точном code HEAD и проверки diff.
+
+### P1 — PR #41: exit-country extraction
+
+- PR: https://github.com/Joka-kun/tachyon/pull/41
+- Статус: Draft, open, not merged.
+- CI run `47342819973` — SUCCESS на HEAD `2f3d7043a74b5cac2edb0d0190250ee1ac28c021`.
+- Base `qualification/product-upstream-20261204-architecture-v1` (`a3bda6651f04f67ee0c92c2d8502b864543e34ad`) — устаревшая ветка PR #38, закрытого как duplicate.
+- Не менять base простым retarget: история ветки не основана на PR #39. После интеграции #39 перенести только exit-country diff на актуальную qualification-базу и повторить CI.
+
+### P2 — PR #43: локальные UI-расширения
+
+- PR: https://github.com/Joka-kun/tachyon/pull/43
+- Статус: Draft, open; HEAD `8902bb3e51350f11107d47da24e9086e2fe02248`; 21 file.
+- Импорт содержит снимки с конкретного OpenWrt `netcraze,nc-1012`, а также router-specific reference assets.
+- Считать только материалом для аудита; не включать в APK/IPK, installer или runtime. Перед универсализацией отделить общие UI-компоненты от board-/router-specific backend и адресов.
+
+### Документация и ветки
+
+- Рабочая документация: `docs/project/ROADMAP.md`, `PROJECT_STATUS.md`, `ENGINEERING_NOTES.md` в PR #42. Library-копии — архивный снимок, не обновлять параллельно.
+- Upstream `Dushnilin/tachyon:main` и fork mirror `Joka-kun/tachyon:2.0` совпадают на `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Qualification `qualification/product-upstream-20261204` основана на актуальной `2.0` (90 ahead / 0 behind на последней проверке).
+- Fork `main` имеет отдельную историю; `product` — divergent/stale. Для этой линии использовать qualification, не продвигать в `product` автоматически.
+- Home Lab local source checkout остаётся `CANDIDATE_ROOT_REVIEW_REQUIRED`; source index freshness — `HOLD_INVALID_INDEX_RECEIPT`. Локальные source writes/index refresh не выполнялись. GitHub PR branches остаются рабочей поверхностью этой серии изменений.
+
+### Следующий порядок
+
+1. Довести CI PR #44 на точном HEAD; исправить formatting/Clippy при необходимости.
+2. Получить отдельное согласование на интеграцию PR #39; до этого ничего не сливать.
+3. После интеграции #39 перебазировать #44 и перенести exit-country diff #41 на актуальную qualification-базу; повторить полный CI.
+4. Держать #43 reference-only до доказательства универсальности и тестов на разных OpenWrt targets.
+5. Продолжить source-backed dependency audit; не переписывать крупные модули без call graph, контрактов и regression tests.
+
+**Неизменяемые границы:** Tachyon Core, router runtime, DNS policy, WireGuard, firewall, routing, production config и сервисы не меняются; нет package promotion, release или deployment.
 
 ## Цель
 
