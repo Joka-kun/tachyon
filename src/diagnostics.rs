@@ -14405,3 +14405,4 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert!(snapshot.device_registry.is_empty());
     }
 }
+
