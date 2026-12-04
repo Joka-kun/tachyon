@@ -1419,3 +1419,13 @@ See ROADMAP.md for probe capability gate. No deployment.
 - build-info binary SHA256 77e59f7dacffe025262745929b7036c52e0e316d87e4e18450cdddce9aac5c62 equals independently extracted APK and IPK usr/bin/tachyon; APK/IPK payloads byte-identical. SHA256SUMS pass; no PT_INTERP.
 - Artifact ZIP SHA256 5d29a6bea8e0217166b07813e7f1dd80419318517055bdfe21cf87de73522c35. PR #47 remains Draft pending integration with other CI changes; no install/deploy.
 - PR #50 has a separately verified artifact for its own run/source only; it does not qualify the current combined branch. Old #39/#43/#44/#45 artifacts remain quarantined.
+
+
+## 2026-12-04 — stable Core source and shared HTTPS probe boundary PR #74
+
+- Original Core GitHub stable release v0.7.0 published 2026-12-03T20:52:20Z; annotated tag 75b834f60d053ab1682e588a5394661a2d03b155 resolves to `2bb66892840edcc0c54e92618085997b041f4414`, same as prior inspected main. The source tree has no separate connection-test handler path found; advertised endpoint capability still not established from inspected source. Manual delay_test accepts status token without requiring 2xx. Do not equate release source to installed binary. Router status reports orchestrator 2.0.0-rc.5, Core running, not Core version/hash.
+- Draft [PR #74](https://github.com/Joka-kun/tachyon/pull/74), exact source `b7bdd8b6b2e04fb3e682745d21075983cd103fea`, base `3820165767c77011d4fcd39957b8ed8322f09f80`. GitHub compare src/main.rs +1; src/service_probe.rs +565; src/ubus_bridge.rs +1/-556. Extracted existing sanitize_probe_host, service_http_outcome, service_probe_curl_args, probe_service_target and both test modules. Verified original contiguous probe block identical after removing pub(crate) on entry point; no behavior/dependency changes intended. Two exported functions, original UI JSON retained. Existing curl-based approach is IPv4, not pure-Rust TLS, and has no proof of exact leaf identity behind supplied proxy. No claim of actual service admission or performance gain.
+- CI [47362704750](https://github.com/Joka-kun/tachyon/actions/runs/47362704750) in_progress. #62 47361027116 and #65 47360270294 still in_progress at observation. No local Rust execution, no full PASS.
+- Home Lab fixed google native-preflight executed; final evidence HOLD, exit 1, NATIVE_RECOVERY_PREFLIGHT_HOLD NATIVE_SOURCE_MISSING; live_verified=false. Do not bypass source admission, replace running Core, or treat historical receipt as current service qualification. Existing router left running.
+
+See ROADMAP.md. No deployment.
