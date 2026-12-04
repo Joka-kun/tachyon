@@ -3043,3 +3043,13 @@ Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
 - PR #137 head `7914893e994a650a86d9fbc041d4fcf270469a5a`; run `47426566459`: ShellCheck/Packager PASS, Frontend/Locale running, Rust/package gates pending. It is still based on old #99 head `30b46bf` and not mergeable against current #99.
 - Device projection r6 head `7b747afc5c1aefab39799a002f61fb7817da79e3` is a one-commit read-model consolidation candidate based on `5230957`; run `47426368614` was cancelled. No qualification is claimed.
 - No file deletion, merge, release, package promotion, install or deployment.
+
+
+## 2026-12-04 — section screens use core config projection
+
+- `render_section_view_no_core`, `render_section_view` and `render_section_nodes` now consume `RouterStoreData::core_config_projection()` rather than cloning the full store.
+- The projection retains settings, sections, conditions, outbound sources, balancers, outbound groups, servers, profiles, schedules and Telegram config needed by `compile_core_config`; it omits guest mode, LAN device registry and applied-migration markers.
+- Parity test compares `compile_core_config(&full_store)` with `compile_core_config(&projection)`. The production config generator reads only `telegram.bot_proxy_section`; the current projection still copies all of `TgBotConfig`, so a safe follow-up is to copy only this one field under `cfg(feature = "tg-bot")` and assert bot token/webhook secret are not copied.
+- Current menu direct clone inventory: 23 = 21 ordinary checked mutation candidates + 2 device routing transaction snapshots; no read-only full-store clones. No full LiveTelemetry clones remain in menus.
+- Exact-head run `47426558104`: ShellCheck, Frontend and rustfmt passed; Clippy is running.
+- Next high-value read-only snapshot candidates outside the current PR: `run_ai_doctor_with_core` (provider/model/proxy mode + enabled section labels/types + live status/traffic scalars), then `run_fakeip_probe` (FakeIP ranges, DNS probe address, Core config path, IPv6 state and selective-tproxy flag). Keep async Core/filesystem awaits outside store guards.
