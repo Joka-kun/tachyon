@@ -1176,3 +1176,13 @@ Current #99 head is `74a88945669fd5434b55782158455ef6934d781a`; exact-head run `
 - #98 8e71835dc22eb2db7c793b5a215704ef00f2db05 / 47393635533: ShellCheck/frontend PASS; musl cross-target checks running.
 - #99 159f44534efe891b7d30147858d7a16eaf77f060 / 47394631891: ShellCheck PASS; frontend/locale running.
 - Do not infer completion from an earlier head or parent branch. Reconcile stacked DAGs only after these exact-head runs finish; no merge or deployment.
+
+
+## 25. CLI fallback import predicates and current exact-head CI — 2026-12-04 18:11 UTC
+
+- `requires_full_json` is defined in the UBUS parent module as a fallback response helper; it is not MCP-only.
+- `cli_dns_fuzzer.rs` calls it only in the `not(feature = "fuzzer")` arms, so the child import uses the same predicate.
+- `cli_routes.rs` calls it in the Hosts fallback when `adguard-hosts` is absent and in Telegram fallback when `tg-bot` is absent; the import predicate is `any(not(feature = "adguard-hosts"), not(feature = "tg-bot"))`.
+- This explicit import gating is required for the reduced-feature build matrix: unconditional imports can be unresolved when the parent helper is feature-gated, while overly broad imports trigger unused-import Clippy failures. Keep call-site and import predicates in sync.
+- #93 current head `39250a24` / run `47395048572`: ShellCheck PASS; Frontend/Locale in progress; Rust pending. The routes module final newline was restored in `17465da9`.
+- #90 current head `2232c180` / run `47394676099`: ShellCheck/Frontend PASS; Rust Clippy in progress. The previous head failed only formatting of the `version_ok` assignment; current head contains the formatter output.
