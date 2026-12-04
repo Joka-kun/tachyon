@@ -29,6 +29,13 @@ Last updated: 2026-12-05
 - The previous PR #160 CI attempt stopped at rustfmt before Clippy/tests; this follow-up includes the formatting correction. Exact-head CI is pending.
 - No CPU/RSS improvement is claimed: the JSON stream is still read and validated; the intended reduction is payload materialization and heap allocation.
 
+## Snapshot metadata streaming follow-up
+
+- Dedicated follow-up branch: `qualification/product-upstream-snapshot-streaming-envelope-20261205`, stacked on PR #160.
+- Replaced the untagged envelope with a streaming `MapAccess` visitor after confirming Serde 1.0.229's untagged derive buffers the full value through `ContentVisitor`.
+- Direct and wrapped profile metadata remain supported; large payload fields are skipped during the header probe, and wrapped profiles use a normal struct deserializer.
+- Added a wrapper regression fixture with unrelated outer metadata/payload. Exact-head CI is pending; performance gains are not yet quantified.
+
 ## Qualification state
 
 - No local build or benchmark result is claimed by this pass.
