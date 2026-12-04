@@ -2832,7 +2832,7 @@ async fn prompt_section_input(
             tr(
                 ru,
                 "Отправьте IP/CIDR: частный IP (<code>192.168.1.50</code> или <code>lan:192.168.1.50</code>) для маршрутизации клиента, либо внешний IP/CIDR (<code>1.2.3.0/24</code> или <code>dst:8.8.8.8</code>) для адреса назначения.\nОтмена: /cancel",
-                "Send IP/CIDR: private IP (<code>192.168.1.50</code> or <code>lan:192.168.1.50</code>) to route a client, or external IP/CIDR (<code>1.2.3.0/24</code> or <code>dst:8.8.8.8</code>) for a destination.\nCancel: /cancel",
+                "Send IP/CIDR: private IP (<code>192.168.1.50</code> or <code>lan:192.168.1.50</code>) for client routing, or destination IP/CIDR (<code>1.2.3.0/24</code> or <code>dst:8.8.8.8</code>).\nCancel: /cancel",
             ),
         ),
         SectionPromptMode::UpdateFptn => (
@@ -2857,6 +2857,35 @@ async fn prompt_section_input(
         kb,
     )
 }
+
+fn normalize_domain_token(raw: &str) -> Option<String> {
+    let mut s = raw.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return None;
+    }
+    if let Some(rest) = s.strip_prefix("https://") {
+        s = rest.to_string();
+    } else if let Some(rest) = s.strip_prefix("http://") {
+        s = rest.to_string();
+    }
+    if let Some((host, _)) = s.split_once('/') {
+        s = host.to_string();
+    }
+    if let Some((host, _)) = s.split_once(':') {
+        s = host.to_string();
+    }
+    let clean = s.trim_matches('.').trim().to_string();
+    if clean.is_empty()
+        || !clean.contains('.')
+        || !clean
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+    {
+        return None;
+    }
+    Some(clean)
+}
+
 
 async fn handle_add_domain_prompt(
     sec_id: &str,
@@ -3202,7 +3231,6 @@ async fn prompt_source_fptn_input(chat_id: i64, state: &Arc<AppState>, src_id: &
     )
 }
 
-}
 
 async fn handle_update_source_fptn_prompt(
     src_id: &str,
