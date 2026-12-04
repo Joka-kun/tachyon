@@ -3761,3 +3761,17 @@ A `VersionedStoreLock` wrapper around Tokio's `RwLock` may centralize revision t
 ### Core config projection scope
 
 `core_config_projection()` now also serves UBUS `handle_config_validate` in Light and Full. It removes the full `RouterStoreData` clone from that read path, and `analyze_config_plan_with_compiled()` avoids compiling the same projected snapshot twice. It still clones `GlobalSettings` wholesale: 229 fields exist, 58 are directly referenced in the compiler body, with additional helper-mediated inputs. No minimal settings DTO or numeric speedup is claimed.
+
+
+## 2026-12-05 22:48 UTC — UBUS validation projection and device snapshot lock scope
+
+- PR #119 head 8f8d1676f35208df5e81c161bcb5661d16710d99; exact-head run 47440879853: ShellCheck/Packager and Frontend/Locale passed; Rust formatting/check/test/portability qualification is running.
+- handle_config_validate now captures core_config_projection() and the three response counts while holding the store read guard, then releases the guard before spawn_blocking. It no longer clones the full RouterStoreData.
+- validate_and_compile_store_sync reuses the compiled Core JSON returned by analyze_config_plan_with_compiled; the previous path compiled the same config a second time.
+- The projection helper is no longer Telegram-feature-only. The Telegram bot-proxy section is copied only when the feature is enabled; UI/device/migration state remains excluded.
+- Full-store/projection parity tests compare validation validity, errors, warnings and summary, including malformed time-window handling. The existing Core JSON parity fixture remains populated across sources, balancers, groups, servers, profiles, schedules and Telegram routing values.
+- The observer test compares delivery settings against TgBotConfig::default(), with source notification state deliberately inverted; actual policy remains captured separately in BotNotificationPolicy.
+- PR #143 head d5b19de52fef702fb8af75871d423a52c85d6aa6, based on #119 head 8f8d1676; exact-head run 47440947139 has ShellCheck/Packager and Frontend/Locale PASS, Rust setup/checks in progress.
+- #143 contains only src/tg_bot/menus.rs. It retains compact DeviceViewEntry rows, builds detail indexes only on detail screens, releases the store guard before reading live LAN devices, then performs fallback discovery, registry reconciliation and sorting after locks are released. Registry-only rows are preallocated.
+- #138 remains the source branch for the device projection; close it only after #119/#143 exact-head CI passes. #140/#139 remain closed as superseded.
+- No same-device benchmarks have been run; structural copy/lock reductions are not numerical runtime speedup claims. No files or dependencies were added/deleted in this checkpoint.

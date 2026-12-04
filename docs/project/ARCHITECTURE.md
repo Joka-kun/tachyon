@@ -389,3 +389,13 @@ The global transaction mutex serializes publication, but callers clone and mutat
 Preserve checked whole-store candidates until a dedicated monotonic in-memory revision is advanced by every mutable store write under the same write lock. Capture the revision atomically with the read-locked candidate clone; compare it under the write lock immediately before publication; return a conflict on mismatch without changing disk, Core config or LKG. Add a deterministic two-candidate lost-update test and explicitly classify import/restore/reset/rollback as conditional mutations or intentional overwrites. Do not introduce delta transactions before this contract is complete.
 
 The `GlobalSettings` portion of `core_config_projection()` is still cloned wholesale. It contains 229 fields; the main compiler body directly references 58 plus helper-mediated dependencies. The projection is narrower at the `RouterStoreData` level, not a minimal settings DTO, and no numeric speedup is claimed.
+
+
+## 2026-12-05 — integrated validation and lock-scope update
+
+- PR #119 current head 8f8d1676f35208df5e81c161bcb5661d16710d99, exact-head run 47440879853: ShellCheck/Packager and Frontend/Locale pass; Rust qualification is in progress.
+- RouterStoreData::core_config_projection() is now available to UBUS in Light as well as Full builds. handle_config_validate captures the projection and response counts under the store read guard, then releases the guard before spawn_blocking.
+- validate_and_compile_store_sync reuses the compiled Core JSON returned by analyze_config_plan_with_compiled, avoiding a second compile_core_config call.
+- Tests compare full-store and projected validation validity/errors/warnings/summary and preserve malformed time-window errors.
+- PR #143 head d5b19de52fef702fb8af75871d423a52c85d6aa6 is a one-file child of #119. It keeps compact device rows and detail-only indexes, releases the store guard before reading live LAN telemetry, and performs fallback/merge/sort after lock release. Exact-head run 47440947139 is in progress.
+- No runtime speedup is claimed without same-device benchmarks; no new dependencies or files were deleted.

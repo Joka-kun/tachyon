@@ -230,3 +230,11 @@ These are mirrored localization catalogs in two separate frontend/package trees.
 - Exact recursive tree at #143 head `d5b19de52fef702fb8af75871d423a52c85d6aa6`: 634 tracked blobs, 29,507,798 bytes, 13 root-level files, not truncated. The PR changes one existing Rust source file; no path was added or removed.
 - The only duplicate blob groups remain the active PO/POT locale mirrors: `fe-app-tachyon/locales/tachyon.pot` with `luci-app-tachyon/po/templates/tachyon.pot`, and `fe-app-tachyon/locales/tachyon.ru.po` with `luci-app-tachyon/po/ru/tachyon.po`.
 - No new duplicate group or safe orphan deletion was established. No files were deleted in this continuation.
+
+
+## 2026-12-05 — integrated projection update
+
+- PR #119 head 8f8d1676f35208df5e81c161bcb5661d16710d99 and child PR #143 head d5b19de52fef702fb8af75871d423a52c85d6aa6 modify existing Rust source only; both exact-head CI runs are in progress.
+- UBUS validation now consumes a Core-only store projection rather than cloning the full persistent store. This is not a file cleanup and adds no dependencies.
+- PR #143 changes only src/tg_bot/menus.rs; it narrows Telegram device view rows and shortens the store/live read-lock overlap. No source, generated asset, locale catalog, test fixture or package input was deleted.
+- No additional cleanup deletion is justified. Retain the already-audited candidates #80/#82 until the integrated parent qualifies and consumer references are rechecked.

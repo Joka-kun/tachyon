@@ -79,3 +79,11 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - UBUS config validation now reuses core_config_projection() and the planner's compiled output; no further duplicate projection implementation is needed.
 - No additional safe cleanup candidate is established; no files were deleted. Local Home Lab source root remains under candidate-root review with an invalid/stale index receipt; no bulk cleanup or Git reset/clean.
 - Beads tracking: hl4252bdf-0fvm (transaction safety), hl4252bdf-hnpb (observer), hl4252bdf-35vg (device projections).
+
+## 2026-12-05 — performance and cleanup checkpoint
+
+- Current #119/#143 source changes are projection/lock-scope refactors only. No new dependencies, runtime processes, API/schema changes or Core modifications.
+- handle_config_validate no longer clones the full store or compiles Core configuration twice.
+- Telegram device read paths use compact view rows, detail-only indexes, borrowed IP membership and short read-lock scopes. Mutation candidate-store semantics remain unchanged.
+- No same-device benchmark has been run; do not claim a numerical CPU, memory or latency improvement.
+- No additional tracked files were deleted. Existing cleanup candidates #80/#82 remain pending parent-first qualification.

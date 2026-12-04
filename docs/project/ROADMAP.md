@@ -19,7 +19,7 @@ Last updated: 2026-12-05
 1. **Architecture parent #119.** Current head `8f8d1676f35208df5e81c161bcb5661d16710d99`, based on #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0`. Run `47440879853`: ShellCheck/Packager PASS; Frontend/Locale is running; Rust gates have not started. This head includes geo/synchronization boundaries, portable atomics, telemetry/Telegram projections, observer snapshot, delivery policy, diagnostics, UBUS snapshots and projected config validation. Keep Draft until all exact-head target/package gates pass.
 2. **Device-detail projection child #143.** Current head `d5b19de52fef702fb8af75871d423a52c85d6aa6`, based on #119 head `8f8d167`; diff is one file, `src/tg_bot/menus.rs`. Run `47440947139`: ShellCheck/Packager PASS; Frontend/Locale is running; Rust gates have not started. Keep Draft.
 3. **What #143 adds.** Keep `DeviceCollectionSnapshot` for registry/routing metadata; add `DeviceDetailSnapshot` only for detail screens; use small `DeviceViewEntry` rows so list views do not clone detail-only `LanDevice` fields. Snapshot store-derived data, release the store guard, then read the live LAN-device vector in a separate short read section. Do discovery fallback, registry reconciliation, sorting and rendering after guards are released. Preserve empty-list fallback, registry overlays, first-match route precedence, sorting, callbacks and WoL.
-4. **Source PR #138.** Current head `55b1918339911d51154879290ffa10213402faa5`, run `47438524513`: ShellCheck/Packager and Frontend/Locale PASS; ARMv6/ARMv7 package build is running. Its latest menu code is ported into #143. Close #138 as superseded only after #143 exact-head CI succeeds; retain its branch for audit.
+4. **Source PR #138.** Current head `55b1918339911d51154879290ffa10213402faa5`, run [47438524513](https://github.com/Joka-kun/tachyon/actions/runs/47438524513): ShellCheck/Packager and Frontend/Locale PASS; Rust/package gates are still running. Its latest menu code is ported into #143. Close #138 as superseded only after #119/#143 exact-head CI succeeds; retain its branch for audit.
 5. **Source PR #99.** Head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: all four jobs PASS, including ARM64 package provenance. Its config, store, observer, menu and tests work is already incorporated into #119. The old PR remains dirty against its stale base; close it as superseded only after #119 exact-head CI succeeds.
 6. **Closed duplicate candidates.** PRs #137, #139, #140, #141 and #142 are closed without merge; their branches are retained for audit. #140/#142 were earlier, less complete parent-first projection ports and are superseded by the current #119/#143 line. No file or branch was deleted.
 
@@ -53,3 +53,15 @@ Last updated: 2026-12-05
 ## Safety boundary
 
 No upstream Core changes, production router writes, service restarts, package installation, release, promotion, deployment, force-push or destructive history rewrite without explicit authorization. Never bypass a service-running or workspace-integrity hold to make a test pass.
+
+
+## 2026-12-05 — integrated config validation and device lock-scope qualification
+
+- PR #119 current head 8f8d1676f35208df5e81c161bcb5661d16710d99; exact-head run 47440879853: ShellCheck/Packager and Frontend/Locale PASS; Rust formatting, tests and portability gates are running.
+- UBUS handle_config_validate now snapshots core_config_projection() and response counts under the store read guard, releases it before spawn_blocking, and reuses analyze_config_plan_with_compiled output rather than compiling Core configuration twice.
+- Validation parity tests compare full-store and projected plan validity, errors, warnings and summary; a malformed time-window fixture confirms error parity. Existing Core JSON parity tests remain.
+- The projection helper is available in Light builds; only the Telegram routing-section reference is copied when that feature is enabled. Device registry, guest-mode and migration markers remain omitted.
+- PR #143 current head d5b19de52fef702fb8af75871d423a52c85d6aa6, based on current #119 head 8f8d1676; exact-head run 47440947139 has ShellCheck/Packager and Frontend/Locale PASS, with Rust setup/checks running.
+- #143 keeps compact DeviceViewEntry rows, detail-only indexes and borrowed IP membership. It releases the store guard before the separate live-device read, then performs fallback discovery, registry merge and sorting after guards are released. Registry-only rows are preallocated.
+- PR #138 remains the source branch for this device projection; close it as superseded only after #119/#143 exact-head qualification. PR #140 and #139 remain closed without merge.
+- No runtime files were deleted, no dependencies were added, and no numerical performance improvement is claimed without matched-device benchmarks.
