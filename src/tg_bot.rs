@@ -2415,21 +2415,29 @@ pub(crate) fn collect_observed_event_notifications(
 /// consumed only to derive small counters/maps below.
 struct BotEventObserverStoreSnapshot {
     data: RouterStoreData,
+    ru: bool,
     subscription_state: HashMap<String, (i64, String)>,
     subscription_node_counts: HashMap<String, usize>,
     parental_blocked: HashMap<String, bool>,
     smart_detect_domain_count: usize,
 }
 
-impl BotEventObserverStoreSnapshot {
-    fn from_store(store: &RouterStoreData, now: i64) -> Self {
-        // The projection-safe base avoids legacy imports and does not generate credentials.
+/// Minimal clone-only inputs captured under the store read guard. Hash maps, derived
+/// counters and custom-source JSON parsing are deliberately deferred until after unlock.
+struct BotEventObserverStoreInput {
+    data: RouterStoreData,
+    ru: bool,
+    subscriptions: Vec<(String, i64, String, usize)>,
+    parental_profiles: Vec<(String, bool, i64, u32, u32)>,
+    smart_detect_conditions: Vec<(String, String, usize)>,
+}
+
+impl BotEventObserverStoreInput {
+    fn from_store(store: &RouterStoreData) -> Self {
         let mut data = RouterStoreData::empty_base();
         data.settings.wan_failover_enabled = store.settings.wan_failover_enabled;
-        // Delivery settings are captured once by BotNotificationPolicy; only language
-        // belongs in this domain projection.
-        data.telegram.language = store.telegram.language.clone();
-        let sections = store
+
+        data.sections = store
             .sections
             .iter()
             .map(|section| crate::store::RoutingSection {
@@ -2442,7 +2450,7 @@ impl BotEventObserverStoreSnapshot {
                 ..Default::default()
             })
             .collect();
-        let balancers = store
+        data.balancers = store
             .balancers
             .iter()
             .map(|balancer| crate::store::BalancerConfig {
@@ -2452,94 +2460,140 @@ impl BotEventObserverStoreSnapshot {
                 ..Default::default()
             })
             .collect();
-        let outbound_sources = store
+        data.outbound_sources = store
             .outbound_sources
             .iter()
-            .map(|source| {
-                // The display-name index needs only a custom source's tag, not its
-                // potentially credential-bearing full JSON configuration.
-                let custom_json = if source.source_type == "custom_json" {
-                    serde_json::from_str::<Value>(&source.custom_json)
-                        .ok()
-                        .and_then(|value| {
-                            value
-                                .get("tag")
-                                .and_then(Value::as_str)
-                                .map(|tag| json!({ "tag": tag }).to_string())
-                        })
-                        .unwrap_or_default()
+            .map(|source| crate::store::OutboundSource {
+                id: source.id.clone(),
+                name: source.name.clone(),
+                source_type: source.source_type.clone(),
+                // This raw field is private to the short-lived input. It is reduced to a
+                // tag-only JSON projection after the store guard is released.
+                custom_json: if source.source_type == "custom_json" {
+                    source.custom_json.clone()
                 } else {
                     String::new()
-                };
-                crate::store::OutboundSource {
-                    id: source.id.clone(),
-                    name: source.name.clone(),
-                    source_type: source.source_type.clone(),
-                    custom_json,
-                    ..Default::default()
-                }
+                },
+                ..Default::default()
             })
             .collect();
 
         #[cfg(feature = "server-inbounds")]
-        let servers = store
-            .servers
+        {
+            data.servers = store
+                .servers
+                .iter()
+                .map(|server| crate::store::InboundServer {
+                    id: server.id.clone(),
+                    enabled: server.enabled,
+                    label: server.label.clone(),
+                    security: server.security.clone(),
+                    tls_certificate_path: server.tls_certificate_path.clone(),
+                    ..Default::default()
+                })
+                .collect();
+        }
+
+        let subscriptions = store
+            .outbound_sources
             .iter()
-            .map(|server| crate::store::InboundServer {
-                id: server.id.clone(),
-                enabled: server.enabled,
-                label: server.label.clone(),
-                security: server.security.clone(),
-                tls_certificate_path: server.tls_certificate_path.clone(),
-                ..Default::default()
+            .filter(|source| source.source_type == "subscription")
+            .map(|source| {
+                (
+                    source.id.clone(),
+                    source.last_updated_unix,
+                    source.sub_last_error.clone(),
+                    source.cached_nodes.len(),
+                )
             })
             .collect();
-        #[cfg(not(feature = "server-inbounds"))]
-        let servers = Vec::new();
-
-        let mut subscription_state = HashMap::new();
-        let mut subscription_node_counts = HashMap::new();
-        for source in &store.outbound_sources {
-            if source.source_type == "subscription" {
-                subscription_state.insert(
-                    source.id.clone(),
-                    (source.last_updated_unix, source.sub_last_error.clone()),
-                );
-                subscription_node_counts.insert(source.id.clone(), source.cached_nodes.len());
-            }
-        }
-
-        let mut parental_blocked = HashMap::new();
-        for profile in &store.profiles {
-            let blocked = profile.enabled
-                && (profile.paused_until_unix > now
-                    || (profile.daily_quota_minutes > 0
-                        && profile.used_minutes_today >= profile.daily_quota_minutes));
-            parental_blocked.insert(profile.id.clone(), blocked);
-        }
-
-        let smart_detect_domain_count = store
+        let parental_profiles = store
+            .profiles
+            .iter()
+            .map(|profile| {
+                (
+                    profile.id.clone(),
+                    profile.enabled,
+                    profile.paused_until_unix,
+                    profile.daily_quota_minutes,
+                    profile.used_minutes_today,
+                )
+            })
+            .collect();
+        let smart_detect_conditions = store
             .conditions
             .iter()
-            .filter(|condition| {
-                condition.id.contains("smart")
-                    || condition.name.to_ascii_lowercase().contains("smart")
+            .map(|condition| {
+                (
+                    condition.id.clone(),
+                    condition.name.clone(),
+                    condition.user_domains.len(),
+                )
             })
-            .map(|condition| condition.user_domains.len())
-            .sum();
-
-        data.sections = sections;
-        data.balancers = balancers;
-        data.outbound_sources = outbound_sources;
-        data.servers = servers;
+            .collect();
 
         Self {
             data,
+            ru: is_ru(store),
+            subscriptions,
+            parental_profiles,
+            smart_detect_conditions,
+        }
+    }
+
+    fn finish(mut self, now: i64) -> BotEventObserverStoreSnapshot {
+        for source in &mut self.data.outbound_sources {
+            if source.source_type == "custom_json" {
+                source.custom_json = serde_json::from_str::<Value>(&source.custom_json)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("tag")
+                            .and_then(Value::as_str)
+                            .map(|tag| json!({ "tag": tag }).to_string())
+                    })
+                    .unwrap_or_default();
+            }
+        }
+
+        let mut subscription_state = HashMap::with_capacity(self.subscriptions.len());
+        let mut subscription_node_counts = HashMap::with_capacity(self.subscriptions.len());
+        for (id, last_updated, last_error, node_count) in self.subscriptions {
+            subscription_state.insert(id.clone(), (last_updated, last_error));
+            subscription_node_counts.insert(id, node_count);
+        }
+
+        let mut parental_blocked = HashMap::with_capacity(self.parental_profiles.len());
+        for (id, enabled, paused_until, daily_quota, used_today) in self.parental_profiles {
+            let blocked = enabled
+                && (paused_until > now || (daily_quota > 0 && used_today >= daily_quota));
+            parental_blocked.insert(id, blocked);
+        }
+
+        let smart_detect_domain_count = self
+            .smart_detect_conditions
+            .into_iter()
+            .filter(|(id, name, _)| {
+                id.contains("smart") || name.to_ascii_lowercase().contains("smart")
+            })
+            .map(|(_, _, domain_count)| domain_count)
+            .sum();
+
+        BotEventObserverStoreSnapshot {
+            data: self.data,
+            ru: self.ru,
             subscription_state,
             subscription_node_counts,
             parental_blocked,
             smart_detect_domain_count,
         }
+    }
+}
+
+impl BotEventObserverStoreSnapshot {
+    #[cfg(test)]
+    fn from_store(store: &RouterStoreData, now: i64) -> Self {
+        BotEventObserverStoreInput::from_store(store).finish(now)
     }
 }
 
@@ -2549,32 +2603,33 @@ async fn observe_and_notify_events(
     core: &Arc<CoreManager>,
 ) {
     let now = unix_now_secs();
-    let (snapshot, notification_policy) = {
+    let (store_input, notification_policy, live_snapshot) = {
         let store = state.data.read().await;
+        let live = state.live.read().await;
         (
-            BotEventObserverStoreSnapshot::from_store(&store, now),
+            BotEventObserverStoreInput::from_store(&store),
             BotNotificationPolicy::from_config(&store.telegram),
+            (
+                live.core_pid,
+                live.core_running,
+                live.wan_healthy,
+                live.dns_healthy,
+                live.events.clone(),
+                live.honeypot_hits.clone(),
+            ),
         )
     };
+
+    // Finish maps, counters and JSON projections only after both read guards are released.
+    let snapshot = store_input.finish(now);
+    let ru = snapshot.ru;
     let d = snapshot.data;
     let cur_sub_state = snapshot.subscription_state;
     let cur_sub_node_counts = snapshot.subscription_node_counts;
     let cur_parental = snapshot.parental_blocked;
     let cur_smart_count = snapshot.smart_detect_domain_count;
-
-    // Copy only the live fields consumed by this observer after releasing the store guard.
-    let (core_pid, core_running, wan_healthy, dns_healthy, events, honeypot_hits) = {
-        let live = state.live.read().await;
-        (
-            live.core_pid,
-            live.core_running,
-            live.wan_healthy,
-            live.dns_healthy,
-            live.events.clone(),
-            live.honeypot_hits.clone(),
-        )
-    };
-    let ru = is_ru(&d);
+    let (core_pid, core_running, wan_healthy, dns_healthy, events, honeypot_hits) =
+        live_snapshot;
 
     if !obs.initialized {
         obs.last_seen_event_seq = events.iter().map(|ev| ev.seq).max().unwrap_or(0);
