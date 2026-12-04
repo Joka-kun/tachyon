@@ -497,9 +497,32 @@ fn redact_string_in_place(out: &mut String) {
 
 /// Deep-clone and scrub a JSON value so LLMs, support bundles, and public logs never see secrets.
 pub fn redact_json_value(val: &Value) -> Value {
-    let mut redacted = val.clone();
-    redact_json_value_in_place(&mut redacted);
-    redacted
+    match val {
+        Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                if is_sensitive_key(k) {
+                    let redact_elem = |item: &Value| match item {
+                        Value::Null => Value::Null,
+                        Value::String(s) if s.is_empty() => Value::String(String::new()),
+                        Value::String(s) if s.contains("[REDACTED]") => Value::String(s.clone()),
+                        _ => Value::String("[REDACTED]".to_string()),
+                    };
+                    let redacted_val = match v {
+                        Value::Array(arr) => Value::Array(arr.iter().map(redact_elem).collect()),
+                        other => redact_elem(other),
+                    };
+                    out.insert(k.clone(), redacted_val);
+                } else {
+                    out.insert(k.clone(), redact_json_value(v));
+                }
+            }
+            Value::Object(out)
+        }
+        Value::Array(arr) => Value::Array(arr.iter().map(redact_json_value).collect()),
+        Value::String(s) => Value::String(redact_string(s)),
+        other => other.clone(),
+    }
 }
 
 /// Redact an owned JSON value in place without recursively walking its object/array tree.
