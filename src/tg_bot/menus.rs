@@ -1299,13 +1299,13 @@ fn render_section_view_inner(
     ));
     if !active_tag.is_empty() {
         let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(d);
-        let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
-        let active_display =
-            crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
-                &active_tag,
-                &tag_map,
-                &tag_snapshot,
-            );
+        let tag_map =
+            crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
+        let active_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+            &active_tag,
+            &tag_map,
+            &tag_snapshot,
+        );
         let rtt = live
             .node_latencies_ms
             .get(&active_tag)
@@ -1810,8 +1810,11 @@ async fn render_section_nodes(
         escape_html(section_display_name(sec))
     ));
     if !active.is_empty() {
-        let active_display =
-            crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(&active, &tag_map, &tag_snapshot);
+        let active_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+            &active,
+            &tag_map,
+            &tag_snapshot,
+        );
         lines.push(format!(
             "{}: <code>{}</code>",
             tr(ru, "Выбран", "Selected"),
@@ -1832,8 +1835,11 @@ async fn render_section_nodes(
     } else {
         for tag in &nodes[start..end] {
             let is_cur = active == *tag;
-            let node_display =
-                crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(tag, &tag_map, &tag_snapshot);
+            let node_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                tag,
+                &tag_map,
+                &tag_snapshot,
+            );
             let lat = live
                 .node_latencies_ms
                 .get(tag)
@@ -1919,8 +1925,9 @@ async fn handle_sec_pick(
             let node_display = {
                 let d_snap = state.data.read().await.clone();
                 let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&d_snap);
-                let tag_map =
-                    crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
+                let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(
+                    &tag_snapshot,
+                );
                 crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
                     tag,
                     &tag_map,
