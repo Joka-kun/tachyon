@@ -4087,6 +4087,7 @@ impl RouterStoreData {
     /// The config generator does not read guest-mode state, the LAN device registry,
     /// or applied migration markers. Keeping those UI/runtime-only collections out
     /// avoids copying them for read-only section screens.
+    #[cfg(any(feature = "tg-bot", test))]
     pub(crate) fn core_config_projection(&self) -> Self {
         let mut projection = Self::empty_base();
         projection.settings.clone_from(&self.settings);
