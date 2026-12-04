@@ -2535,3 +2535,11 @@ At PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a`, source inventory is 
 - `5aac094` implements `BotNotificationPolicy`, accumulates pending notifications under read guards and writes to the outbox only after guards are dropped. It also reuses one policy snapshot for the post-Clash and certificate notifications, preserving per-poll consistency. `05e2a62` adds parity tests comparing the snapshot policy with `should_emit_notification_at`.
 - Our PR #121 was closed without merge as a duplicate; parent implementation is the source of truth.
 - PR #110 remains useful but stale-base: exact-head run `47415741780` passed all 4 jobs on head `0235f4d`, including ARM package. Its base was `33e61a5`; current parent #99 is `05e2a62`. Rebase and rerun combined-head CI before integration.
+
+ 
+## 2026-12-04 20:32 UTC — clipboard helper deletion evidence
+
+- `fe-app-tachyon/src/helpers/copyToClipboard.ts` contained a single exported function using a temporary textarea and `document.execCommand('copy')`, with `showToast` feedback. It was not re-exported by `src/helpers/index.ts`.
+- Repository-wide GitHub code search for `copyToClipboard`, `copyToClipboard.ts` and `copy-to-clipboard` returned no results. The helper is therefore treated as an orphan, not a feature requiring replacement.
+- Draft PR #122 deletes the 16-line helper only. It must pass frontend lint, tests and build on the final parent head before promotion.
+- Parent PR #99 has advanced to `05e2a62ca586731a0f6aaffe2d03c32cb8190e5e`; #122 was branched from `5aac094`, so its base is behind. Rebase before merge; do not treat the initial push as final qualification.
