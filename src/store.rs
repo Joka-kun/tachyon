@@ -1557,7 +1557,11 @@ impl GlobalSettings {
             listen_addr: "0.0.0.0".to_string(),
             listen_port: 1680,
             web_base_path: "/".to_string(),
-            admin_user: "admin".to_string(),
+            admin_user: if generate_runtime_secrets {
+                "admin".to_string()
+            } else {
+                String::new()
+            },
             admin_pass_hash: pass_hash,
             admin_pass_salt: salt,
             session_secret: if generate_runtime_secrets {
@@ -4059,6 +4063,11 @@ pub struct RouterStoreData {
 }
 
 impl RouterStoreData {
+    /// Creates an inert base for read-only snapshots without runtime credentials or platform probes.
+    pub fn empty_base() -> Self {
+        Self::base_with_settings(GlobalSettings::build_default(false, false))
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
@@ -12278,12 +12287,16 @@ mod tests {
     #[test]
     fn empty_base_omits_runtime_credentials_and_platform_paths() {
         let store = RouterStoreData::empty_base();
+        assert!(store.settings.admin_user.is_empty());
         assert!(store.settings.admin_pass_hash.is_empty());
         assert!(store.settings.admin_pass_salt.is_empty());
         assert!(store.settings.session_secret.is_empty());
         assert!(store.settings.clash_api_secret.is_empty());
         assert!(store.settings.agent_api_token.is_empty());
         assert!(store.settings.server_subscription_token.is_empty());
+        assert!(store.settings.yacd_secret_key.is_empty());
+        assert!(store.settings.github_token.is_empty());
+        assert!(store.settings.source_network_interfaces.is_empty());
         assert!(store.settings.core_bin_path.is_empty());
         assert!(store.settings.core_config_path.is_empty());
         assert!(store.settings.rulesets_dir.is_empty());
@@ -12292,6 +12305,8 @@ mod tests {
     #[test]
     fn global_settings_default_still_generates_runtime_credentials() {
         let settings = GlobalSettings::default();
+        assert_eq!(settings.admin_user, "admin");
+        assert!(!settings.source_network_interfaces.is_empty());
         assert!(!settings.admin_pass_hash.is_empty());
         assert!(!settings.admin_pass_salt.is_empty());
         assert!(!settings.session_secret.is_empty());
