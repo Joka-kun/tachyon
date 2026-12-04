@@ -74,3 +74,17 @@ No upstream Core changes, production router writes, service restarts, package in
 
 - Current #119 head advanced to `8f8d1676f35208df5e81c161bcb5661d16710d99`; exact-head run `47440879853` is active. ShellCheck/Packager and Frontend/Locale PASS; Rust qualification is running.
 - Current #143 head `d5b19de52fef702fb8af75871d423a52c85d6aa6` is based on #119 `8f8d1676`; exact-head run `47440947139` is active. ShellCheck/Packager and Frontend/Locale PASS; Rust qualification is running.
+
+
+## 2026-12-05 — continuation checkpoint: transaction safety and Telegram device correctness
+
+- PR #119 current head: `67756bd46f06fc3c4aa6ab26032ee6f074098a6f`; exact-head workflow runs: `[]`. Keep Draft until Full/Light Rust, tests, service-probe, Pure-Rust/musl, MIPS32 and package qualification complete.
+- PR #143 current head: `d5b19de52fef702fb8af75871d423a52c85d6aa6`, based on #119 `8f8d1676f35208df5e81c161bcb5661d16710d99`; exact-head workflow runs: `[{"id":47440947139,"status":"in_progress","conclusion":null}]`. Keep Draft; do not treat earlier runs on superseded SHAs as qualification.
+- PR #140 is closed as superseded; its useful source work is represented in the #119 integration line. Do not maintain a parallel implementation.
+- The observer-policy test was corrected on the newer #119 head to compare the projected field with TgBotConfig::default() and prove it differs from the source value. Earlier failures on superseded heads do not apply to the newer SHA; current exact-head CI remains authoritative.
+- UBUS handle_config_validate now uses core_config_projection(), releases the store guard before spawn_blocking validation, and reuses the planner's compiled config. Full/projection parity tests cover validation results; do not duplicate this optimization.
+- P0 transaction gate remains unresolved in #119: current transaction.rs still has six legacy boxed commit sites and no ExpectedStore/commit_transaction_checked; api.rs has 31 legacy commit_and_sync calls. PR #60/#66 provide qualified partial checked-publication work, not global coverage. Do not promote until all partial edits use checked publication or remaining writers are explicitly gated; keep full replacement/import/restore semantics separate.
+- PR #143 review gates: (1) capture minimal owned store and live inputs in one short data → live read scope, then build maps/sets/view entries, discovery, merge and sort after both guards drop; (2) replace sorted-list callback indexes with stable identity—IP for route/block, MAC for WoL with IP fallback, and a short server-side token for device+section where needed. Re-resolve and fail closed; add the insert-earlier-IP regression test. Keep full mutation candidates until the checked transaction contract is integrated.
+- Cleanup audit: no additional safe orphan is established. Keep generated assets, locale mirrors, screenshots, fixtures, package inputs and platform adapters. No files were deleted in this continuation.
+- Local Home Lab source root remains CANDIDATE_ROOT_REVIEW_REQUIRED with dirty tracked/untracked state and HOLD_INVALID_INDEX_RECEIPT. No git clean/reset, bulk deletion, blanket staging, merge, package promotion or deployment.
+- Tracking: Beads hl4252bdf-0fvm (P0 transaction safety), hl4252bdf-hnpb (Telegram observer), hl4252bdf-35vg (device projections and callback identity).
