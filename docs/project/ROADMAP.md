@@ -91,3 +91,18 @@ No upstream Core changes, production router writes, service restarts, package in
 - PR #143 still targets an earlier #119 parent head (`8f8d167`); refresh it only after the parent exact-head qualification is stable.
 
 This is structural allocation/CPU-work reduction and transaction correctness work. No benchmark-backed runtime speedup is claimed, and no release, install or deployment is authorized.
+
+
+## 2026-12-05 — latest integration and performance checkpoint
+
+- PR #119 current head: `a510d77fba5be274433b974b8501e58dc6206dcc`; exact-head runs: `[{"id":47444529269,"status":"in_progress","conclusion":null},{"id":47444516334,"status":"in_progress","conclusion":null}]`; latest job summary: `[{"name":"Frontend CI & Locale Sync","status":"completed","conclusion":"cancelled"},{"name":"ShellCheck & Packager Check","status":"completed","conclusion":"success"},{"name":"Qualified product ARM64 package","status":"completed","conclusion":"cancelled"},{"name":"Rust Check, Test & Pure-Rust Audit","status":"completed","conclusion":"cancelled"}]`. Keep Draft until the complete Rust Full/Light, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32 and package matrix passes on this exact SHA.
+- PR #143 remains based on old #119 parent `8f8d1676f35208df5e81c161bcb5661d16710d99` and is superseded by the device work now in #119. Do not merge or rebase it; close as superseded after #119 qualifies.
+- Transaction safety now has a strict base_revision contract: ordinary commits reject revision 0; explicit replacement commits require an expected revision captured before parsing/loading. Regression tests cover unstamped JSON/LKG candidates, two candidates from one revision and direct-write conflicts.
+- PUT /api/store and POST /api/wizard/apply now capture the revision before parsing and use the explicit replacement path. POST /api/restore publishes config_sections only after successful commit. Restore/history/LKG/import/Core/diagnostics rollback paths carry captured revisions.
+- JSON/UCI mirror publication is now serialized by holding the StoreDataLock read guard through sync. This prevents out-of-order mirror rollback and avoids a full RouterStoreData clone, but blocks writers for the duration of serialization/file/cache work. Measure read-lock hold time; if material, replace with a per-AppState monotonic mirror revision and serialized publisher.
+- UBUS config validation uses core_config_projection() and reuses the planner's compiled config; full/projection parity tests exist. Do not duplicate this work.
+- Telegram device views now capture minimal registry/section inputs under data -> live, then build indexes and project/sort after releasing guards. The live side still clones Vec<LanDevice>; profile before adding a narrower LanDeviceProjectionInput.
+- Device callbacks now use IP and have a reorder regression test. Remaining callback gates: fail closed on duplicate/ambiguous IPs; replace raw section.id in dev_sec with a short deterministic collision-checked token and test the IPv6 + UUID maximum against Telegram's 64-byte limit.
+- Telegram Observer still captures store and live snapshots in separate lock scopes; review #7425955343 remains open. Capture minimal inputs under data -> live, then perform notification set construction and Core/cert/filesystem/outbox work after guards drop.
+- Cleanup audit: no additional safe orphan is established; do not delete generated assets, locale mirrors, fixtures, package inputs, screenshots or platform adapters. No files were deleted in this checkpoint.
+- Local Home Lab source root remains CANDIDATE_ROOT_REVIEW_REQUIRED with dirty tracked/untracked state and HOLD_INVALID_INDEX_RECEIPT. No clean/reset/bulk deletion or blanket commit.
