@@ -14,8 +14,8 @@
 | PR | Head / relevant SHA | Current evidence |
 |---|---|---|
 | #89 — geo allocation reduction | code SHA `2d0c58efc1852191d5f040cb3c950573f88ffc46`; current HEAD `1e658d7a1ae3171b4cc34ce756123a222487bd4b` (four generated PO/POT timestamp files only) | run 47371848455 on code SHA: ShellCheck and Frontend SUCCESS; Rust cross-target checks in progress |
-| #88 — manual rollback receipt | `2ce53732463564c163570483ec02c67694a2f383` | run 47370522160: ShellCheck and Frontend SUCCESS; Rust/package step in progress |
-| #87 — WDTT/CSQTT extraction | current `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`; code-bearing `021969f5cb3c34bfd0da33eb6d300b2fbd2cd661` | run 47369259449 CANCELLED; not qualified |
+| #88 — manual rollback receipt | current HEAD `3a91425e63cd668416a1cebd5c07ca2ca7be5a4e`; code-bearing `2ce53732463564c163570483ec02c67694a2f383` | run 47370522160 on code SHA: formatting, Clippy, tests, service-probe, Pure-Rust, MIPS32 and musl SUCCESS; ARMv6/ARMv7 package in progress. ShellCheck and Frontend SUCCESS. Current HEAD differs only by generated PO/POT timestamps. |
+| #87 — WDTT/CSQTT extraction | current `0d256bbcff7eddfca4b342121300e857657b4b9a`; code-bearing `cc2ebada8baac39aebafeb60269920bb4d3c6b9b` | run 47371924064 active on code SHA: formatting, Clippy, tests, service-probe, Pure-Rust and MIPS32 SUCCESS; musl cross-compilation in progress; ARM package pending. ShellCheck and Frontend SUCCESS. Current HEAD differs only by generated PO/POT timestamps. |
 | #84 — DNS selftest CLI dedup | `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b` | run 47366985635: 4/4 SUCCESS |
 | #82 — cleanup | `6fc20c3019956927bb369460edb88ce31cc999f1` | run 47365236027: 4/4 SUCCESS |
 | #80 — legacy LMO cleanup | `be12d3d35f85fd338c4290ebe863b7aaf97e49df` | run 47363633622: 4/4 SUCCESS |
