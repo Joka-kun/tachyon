@@ -2534,9 +2534,13 @@ async fn observe_and_notify_events(
             if cur_smart_count > obs.smart_detect_domain_count {
                 let added = cur_smart_count - obs.smart_detect_domain_count;
                 let txt = if ru {
-                    format!("<b>Smart Detect:</b> добавлено доменов: {added} (всего {cur_smart_count})")
+                    format!(
+                        "<b>Smart Detect:</b> добавлено доменов: {added} (всего {cur_smart_count})"
+                    )
                 } else {
-                    format!("<b>Smart Detect:</b> added {added} domain(s) (total {cur_smart_count})")
+                    format!(
+                        "<b>Smart Detect:</b> added {added} domain(s) (total {cur_smart_count})"
+                    )
                 };
                 notify_if_enabled(&d, "smart_detect", &txt);
             }
