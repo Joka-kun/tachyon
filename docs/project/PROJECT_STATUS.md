@@ -46,9 +46,9 @@ Source scan of the integration baseline `qualification/product-upstream-20261204
 | Work | Current evidence |
 |---|---|
 | #78 build consolidation | Run 47363207451 — 4/4 PASS |
-| #80 legacy LMO cleanup | Run 47363633622 — 4/4 PASS |
+| #80 legacy LMO cleanup | Head `0779925a6abcdf5900e64699ad1b2927b3097468`; run 47375805717: Frontend/ShellCheck, rustfmt, Clippy, tests, service-probe, Pure-Rust and MIPS32 PASS; musl cross-compilation running, package gate pending |
 | #82 cleanup stacked on #80 | Run 47365236027 — 4/4 PASS |
-| #84 DNS self-test dedup, now stacked on #82 | Head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; run 47373433526: Frontend and ShellCheck SUCCESS; Rust checks still in progress at musl cross-compilation; package gate not yet reported |
+| #84 DNS self-test dedup, now stacked on #82 | Head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; run 47373433526: Frontend/ShellCheck, all Rust checks/tests and musl cross-compilation SUCCESS; separate ARM64 package gate in progress |
 | #87 WDTT/CSQTT extraction | Current code-bearing HEAD `5a0d85ea7c4b07bfb71f32e739695ee6ea9c2662`; run 47375948974 active on exact head; ShellCheck and rustfmt SUCCESS, Clippy/Full-Light tests and remaining gates in progress. Shared URI decoder fast path, five helper tests and crate-level visibility correction included |
 | #88 manual rollback receipts | Code-bearing SHA `2ce53732463564c163570483ec02c67694a2f383`; run 47370522160 — all 4 jobs SUCCESS. ARM64 artifact `product-openwrt-aarch64-2.0.0-ci-2ce53732463564c163570483ec02c67694a2f383.zip` (artifact ID `15859443278`) includes exact source SHA, static AArch64 ELF, package SHA and toolchain evidence. Not installed or deployed |
 | #89 geo allocation reduction | Current code-bearing HEAD `ca21a24c09196ede72d53d7764a8164112cf3372`; run 47376023912 active on exact head; ShellCheck SUCCESS, Rust formatting/Clippy and Frontend in progress. Regression-test import formatting fixed; no qualification or runtime benchmark yet |
