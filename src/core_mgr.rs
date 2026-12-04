@@ -7057,65 +7057,66 @@ impl CoreManager {
         })
     }
 
-fn lkg_rollback_response(
-    component: &str,
-    commit_result: anyhow::Result<()>,
-    apply_result: Option<anyhow::Result<()>>,
-) -> Value {
-    match commit_result {
-        Err(err) => {
-            let message = format!("Не удалось сохранить конфигурацию Last Known Good: {err:#}");
-            json!({
-                "ok": false,
-                "component": component,
-                "action": "rollback",
-                "changed": false,
-                "stage": "commit",
-                "message": message,
-                "error": message
-            })
+    fn lkg_rollback_response(
+        component: &str,
+        commit_result: anyhow::Result<()>,
+        apply_result: Option<anyhow::Result<()>>,
+    ) -> Value {
+        match commit_result {
+            Err(err) => {
+                let message = format!("Не удалось сохранить конфигурацию Last Known Good: {err:#}");
+                json!({
+                    "ok": false,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": false,
+                    "stage": "commit",
+                    "message": message,
+                    "error": message
+                })
+            }
+            Ok(()) => match apply_result {
+                Some(Ok(())) => json!({
+                    "ok": true,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": true,
+                    "commit_succeeded": true,
+                    "applied": true,
+                    "message": "Выполнен откат к проверенной конфигурации (Last Known Good)"
+                }),
+                Some(Err(err)) => {
+                    let message = format!(
+                        "Конфигурация Last Known Good записана, но её применение не подтверждено: {err:#}"
+                    );
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": "rollback",
+                        "commit_succeeded": true,
+                        "applied": false,
+                        "stage": "apply",
+                        "message": message,
+                        "error": message
+                    })
+                }
+                None => {
+                    let message =
+                        "Конфигурация Last Known Good записана, но применение не запускалось";
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": "rollback",
+                        "commit_succeeded": true,
+                        "applied": false,
+                        "stage": "apply",
+                        "message": message,
+                        "error": message
+                    })
+                }
+            },
         }
-        Ok(()) => match apply_result {
-            Some(Ok(())) => json!({
-                "ok": true,
-                "component": component,
-                "action": "rollback",
-                "changed": true,
-                "commit_succeeded": true,
-                "applied": true,
-                "message": "Выполнен откат к проверенной конфигурации (Last Known Good)"
-            }),
-            Some(Err(err)) => {
-                let message = format!(
-                    "Конфигурация Last Known Good записана, но её применение не подтверждено: {err:#}"
-                );
-                json!({
-                    "ok": false,
-                    "component": component,
-                    "action": "rollback",
-                    "commit_succeeded": true,
-                    "applied": false,
-                    "stage": "apply",
-                    "message": message,
-                    "error": message
-                })
-            }
-            None => {
-                let message = "Конфигурация Last Known Good записана, но применение не запускалось";
-                json!({
-                    "ok": false,
-                    "component": component,
-                    "action": "rollback",
-                    "commit_succeeded": true,
-                    "applied": false,
-                    "stage": "apply",
-                    "message": message,
-                    "error": message
-                })
-            }
-        },
     }
-}
 
     /// Run a background component/lists update or lifecycle action and record progress in `LiveTelemetry.jobs`.
     pub async fn run_update_job(&self, target: &str) -> Value {
