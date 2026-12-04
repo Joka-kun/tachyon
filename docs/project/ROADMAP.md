@@ -1093,3 +1093,13 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Next: profile projection allocations and determine whether a generation-keyed projection/config cache is justified. Centralize invalidation across every successful configuration mutation before adding any cache.
 - No release, installation, router configuration change, service restart or deployment.
 
+
+
+## 2026-12-04 21:08 UTC — rustfmt-only CI correction
+
+- Parent PR #99 head advanced to `85c2ff7e8d31b77e5e4c90fa651405c0fb6b70f0`.
+- Previous exact-head run `47425049361` passed ShellCheck/Packager and Frontend/Locale, then failed at `cargo fmt --all --check` only. Diagnostics were: one extra blank line before the parity test module, one formatter line-wrap in the projected-config assertion, and one line-wrap in `core_config_projection`.
+- Formatting-only corrections were committed in `f141b52` and `85c2ff7`; no behavior changed.
+- New exact-head run `47425662762`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and ARM package gates pending.
+- Static full-store clone inventory remains 23 in `menus.rs`; all are mutation/transaction candidate paths. Full `LiveTelemetry` clone sites remain zero.
+- Await exact-head formatting, Clippy, tests, cross-target and package results before promotion. No merge or deployment.
