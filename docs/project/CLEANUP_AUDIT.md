@@ -87,3 +87,10 @@ A file is removable only after checking tracked references, generators, tests, b
 - `fe-app-tachyon/src/helpers/copyToClipboard.ts` has live consumers in `fe-app-tachyon/src/partials/modal/renderModal.ts` and `fe-app-tachyon/src/tachyon/tabs/dashboard/initController.ts`.
 - A repository code-search query returned no matches, but that result was incomplete; exact frontend imports and a missing-module CI failure on the duplicate deletion attempt are stronger evidence.
 - Keep the helper. Any future removal must first migrate both consumers to a verified replacement and pass the frontend build. PR #129 was closed without merge; no deletion was merged.
+
+
+## 2026-12-04 21:01 UTC — post-optimization deletion check
+
+- Reconfirmed the qualification tree at PR #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef` still has no newly established orphan file. The previously removed `.lmo`, README divider SVG and stale SFTP template remain absent from the current stack; `tmp_msg.txt` remains absent.
+- No new deletion is justified by the ordered-HashSet changes: these are source-level algorithm changes and introduce no generated artifacts or dependencies.
+- Keep mirrored locale catalogs, generated LuCI/frontend files, docs screenshots, fixtures and package inputs. No file was deleted, moved or archived in this pass.
