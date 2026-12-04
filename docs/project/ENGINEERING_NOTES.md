@@ -2219,3 +2219,15 @@ This removes the production `store -> config_gen` and `platform -> store` edges.
 - ShellCheck/Packager and Frontend/Locale completed successfully.
 - Rust formatting passed; Clippy is running. Unit tests, service-probe, Pure-Rust/musl, MIPS and package steps remain pending.
 - No performance claim or package qualification is made before the full run completes.
+
+## 2026-12-04 20:10 UTC — cleanup and architecture audit
+
+- Exact source tree scan at #99 head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`: 632 blobs, not truncated, zero empty files, no tracked `target/`, `node_modules/`, `dist/`, `build/`, `coverage/`, cache, backup, temp, editor swap or log artifacts. No safe deletion candidate was found.
+- The only duplicate blob groups are the expected locale mirrors: `fe-app-tachyon/locales/tachyon.pot` and `luci-app-tachyon/po/templates/tachyon.pot`; `fe-app-tachyon/locales/tachyon.ru.po` and `luci-app-tachyon/po/ru/tachyon.po`. The distribution script and Node locale test enforce them; retain both copies.
+- The Keenetic Entware Docker script is an intentional manual integration-test entry point. Generated LuCI JS/i18n bundles are package inputs and are not cleanup candidates.
+- LuCI `main.js` is 2,188,676 bytes. `build-views.js` sets `minifyWhitespace: true`, `minifySyntax: false`, `minifyIdentifiers: false`. Evaluate syntax minification as a separate experiment using bundle size and LuCI runtime/load tests. Do not enable identifier minification without revising the `_tr` check and testing loader behavior.
+- Largest source modules: `src/config_gen.rs` 1,473,417 bytes; `src/ubus_bridge.rs` 920,110; `src/store.rs` 655,146; `fe-app-tachyon/src/views/section.ts` 684,974. Avoid broad mechanical splitting. After #99 is integrated, move the pure telemetry-tag display projection helpers out of the UBUS adapter into an appropriate store/domain boundary to remove the Telegram-to-UBUS dependency.
+- Current Telegram menu inventory at #99 head: 41 full `RouterStoreData` clones and 10 full `LiveTelemetry` clones. The remaining 21 mutation candidate clones stay until transaction/persistence invariants are traced; do not replace them with partial writes. The next safe targets are read-only source/server/device views and lightweight prompts.
+- PR #105 combines #91+#96 on #90 at head `253032fbdacc70ab12dbe6ed0c033445e6a90250`; exact run `47411287623` passed 4/4 including native ARM64 package qualification. Draft/unmerged.
+- PR #99 head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager and Frontend/Locale passed; Rust job is in progress at Clippy. Exact-head tests, cross-target and package gates must finish before rebase. PR #99 is 51 ahead / 144 behind #105 from common base `d38745b49600e9b88c718caaaae4d6425ba86c6a`.
+- No benchmark was run; reduced clone count is structural evidence, not a measured runtime speedup. No file deletion, merge, release, package promotion, install, router/Core/service change or deployment.
