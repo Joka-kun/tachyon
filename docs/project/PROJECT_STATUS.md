@@ -729,3 +729,12 @@ PR #43 remains Draft. After PR #47 is integrated, rerun the ARM64 qualification 
 ## 2026-12-04 — immutable-source audit
 
 #45 run 47348663102 completed SUCCESS (all four jobs); #44 pending at observation. #47 now uses frontend exact SHA job output and pinned checkout, canonical head 4c5e377e3ad0997e3a6b0aa1baccc57d21a8831f at observation. #49 (19df79026ee1deea03cfc5a877be0ce8fa0db5ae) closed unmerged as overlapping; independent Git fixture 5/5 PASS. #48 separate MASQUE draft. Require #47 full CI and independent package payload binding before promotion; no deployment. See ROADMAP.md.
+
+
+### 2026-12-04 14:19 UTC — Full/Light build contract
+
+- PR #44 CI 47348826446 on a7dd56fd2fcec7706262a60d407f662321284043 and PR #45 CI 47348663102 on 0cdb2421a4accf828c6aadf9db2a1a063c2125b4: completed SUCCESS, all four jobs. This does not resolve the earlier package provenance issue; requalify exact artifacts after #47.
+- PR #47 latest observed run 47352267611 on 4c5e377e3ad0997e3a6b0aa1baccc57d21a8831f in progress; parent branch subsequently advanced. Earlier 47351639659 cancelled. Keep old #43 artifact HOLD.
+- Beads hl4252bdf-2is8: new Draft PR #50 https://github.com/Joka-kun/tachyon/pull/50, source 8ed7b5125b6d9d99b53a10e27a6019f1489341f5, stacked on #47. Changes only build.sh, .github/workflows/ci.yml, tools/test_openwrt_pkg.py. build.sh now validates selected edition assets before Cargo, rejects missing Light or server.js/parental.js in Light, removes fallback to Full, requires --locked. CI Rust job consumes frontend artifact generated once by existing frontend job; scheduling now serializes Rust behind frontend, trade-off to revisit if CI latency matters. No new dependencies/services.
+- Regression tests use fake Cargo: missing Light and stale Full-only files fail before compilation; valid Full/Light pass correct feature arguments and --locked. CI 47352386818 ShellCheck & Packager Check SUCCESS, including Python package tests; frontend in progress at last observation. Current branch observed 01a06a20c365b4eb67b0694b80b596a3436e6024. Additional duplicate --locked guard attempted but GitHub returned GraphQL error; inspect branch before retrying. Actual package Full/Light parity, merged-stack CI, metadata and resource benchmarks remain pending. #47 parent advanced, reconcile before integration; no PR merge or deployment.
+- Existing architecture work remains #39 then #44/#45, UI extraction hl4252bdf-mee after prerequisites. No Core, router, DNS, firewall or production changes. Update this checkpoint in next request.
