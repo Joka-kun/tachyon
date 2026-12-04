@@ -7083,7 +7083,11 @@ impl CoreManager {
         };
         // The background install dispatcher acquires the same owner only for
         // real install actions. Its fallback enters here without holding it.
-        let _binary_guard = if matches!(canon, "tachyon" | "sing_box") && action != "check" {
+        // Legacy update/install/reinstall are rejected by the dispatcher below.
+        // They must not acquire an operation lock or overwrite a useful backup.
+        let _binary_guard = if matches!(canon, "tachyon" | "sing_box")
+            && !matches!(action, "check" | "update" | "install" | "reinstall")
+        {
             match crate::updater::try_binary_operation() {
                 Ok(guard) => Some(guard),
                 Err(error) => {
@@ -7108,13 +7112,7 @@ impl CoreManager {
         );
 
         let data_dir = crate::snapshots::data_dir_for_state(&self.state);
-        let (backup_enabled, core_bin_cfg) = {
-            let d = self.state.data.read().await;
-            (
-                d.settings.component_backup_enabled,
-                d.settings.core_bin_path.clone(),
-            )
-        };
+        let core_bin_cfg = self.state.data.read().await.settings.core_bin_path.clone();
         let platform_core_bin = crate::platform::paths().bin_dir.join("tachyon-core");
         let core_bin_path =
             if !core_bin_cfg.trim().is_empty() && Path::new(core_bin_cfg.trim()).is_file() {
@@ -7132,32 +7130,6 @@ impl CoreManager {
                 live.core_version.clone()
             }
         };
-
-        if matches!(action, "update" | "install" | "reinstall") && backup_enabled {
-            if component == "tachyon" {
-                let src = crate::snapshots::resolve_tachyon_daemon_bin_path();
-                let dd = data_dir.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::snapshots::backup_binary(
-                        &dd,
-                        "tachyon",
-                        &src,
-                        crate::store::TACHYON_VERSION,
-                    )
-                })
-                .await;
-            } else if crate::snapshots::normalize_backup_component(component)
-                == Some("tachyon-core")
-            {
-                let src = core_bin_path.clone();
-                let dd = data_dir.clone();
-                let cv = core_ver.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::snapshots::backup_binary(&dd, "tachyon-core", &src, &cv)
-                })
-                .await;
-            }
-        }
 
         let res = match (component, action) {
             ("subscriptions", _) => {
@@ -8936,6 +8908,57 @@ mod core_mgr_tests {
         assert!(subscription_info_for_source(&listing, "missing").is_none());
         assert!(subscription_info_for_source(&listing, "no_info").is_none());
         assert!(subscription_info_for_source(&json!({"providers": []}), "0").is_none());
+    }
+
+    #[tokio::test]
+    async fn rejected_legacy_binary_actions_preserve_existing_backups() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-rejected-binary-action-{}",
+            crate::crypto_gen::generate_hex(8)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let binary = dir.join("core");
+        std::fs::write(&binary, b"previous").unwrap();
+        for component in ["tachyon", "tachyon-core"] {
+            crate::snapshots::backup_binary(&dir, component, &binary, "1.0.0").unwrap();
+        }
+        let backups = crate::snapshots::backups_dir(&dir);
+        let before: Vec<_> = ["tachyon", "tachyon-core"]
+            .into_iter()
+            .map(|component| {
+                let folder = backups.join(component);
+                (
+                    folder.clone(),
+                    std::fs::read(folder.join("binary")).unwrap(),
+                    std::fs::read(folder.join("meta.json")).unwrap(),
+                )
+            })
+            .collect();
+
+        std::fs::write(&binary, b"installed").unwrap();
+        {
+            let mut data = state.data.write().await;
+            data.settings.core_bin_path = binary.to_string_lossy().into_owned();
+            data.settings.component_backup_enabled = true;
+        }
+        let core = CoreManager::new(Arc::clone(&state));
+        for component in ["tachyon", "tachyon-core", "sing_box", "sing-box"] {
+            for action in ["update", "install", "reinstall"] {
+                let result = boxed_fut(|| core.component_action(component, action, None)).await;
+                assert_eq!(result["ok"], false);
+                assert!(
+                    result["result"]["message"]
+                        .as_str()
+                        .is_some_and(|msg| msg.contains("updater"))
+                );
+            }
+        }
+        for (folder, binary_bytes, meta_bytes) in before {
+            assert_eq!(std::fs::read(folder.join("binary")).unwrap(), binary_bytes);
+            assert_eq!(std::fs::read(folder.join("meta.json")).unwrap(), meta_bytes);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]
