@@ -25,7 +25,7 @@
 | #84 — DNS CLI dedup | `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b` | run `47366985635`, 4/4 jobs SUCCESS | Draft, open, не объединён |
 | #85 — unused SVG | `5634e37f837308be366bef167f8c36ca30543b1c` | run `47364931873`, 4/4 jobs SUCCESS | Closed, not merged; только квалификационное доказательство |
 | #87 — WDTT/CSQTT module | `d2e719273fcca6a105f17e17a30f6b3ec9fe7164` | GitHub не вернул workflow run или commit status для этого exact HEAD | Draft, open; CI-квалификация отсутствует |
-| #88 — manual rollback receipts | `2ce53732463564c163570483ec02c67694a2f383` | run `47370522160` IN_PROGRESS; ShellCheck/Packager и Frontend/Locale SUCCESS, Rust job ещё выполняется | Draft, open |
+| #88 — manual rollback receipts | `3a91425e63cd668416a1cebd5c07ca2ca7be5a4e` | run `47370522160` IN PROGRESS on code-bearing parent `2ce5373`; current head is locale-only `[skip ci]` child | Draft, open |
 
 #78 и #84 имеют успешные четыре job каждый, включая Rust, Full/Light, ShellCheck/Packager и qualified ARM64 package job. Это не означает merge, promotion, release или install. #85 закрыт без merge.
 
