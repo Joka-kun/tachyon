@@ -2554,3 +2554,10 @@ At PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a`, source inventory is 
 - Semantic review point: Clash/certificate notifications now reuse the locale and notification-policy snapshot captured before their awaits. The previous implementation re-read the current store after those awaits. Prefer recapturing policy + locale under a short read guard after each await, then dropping the guard before enqueueing, unless poll-start snapshot semantics are intentional and explicitly tested.
 - Current exact-head run `47419277697`: ShellCheck/Packager passed; Frontend/Locale was running; Rust and target/package gates pending.
 - Telegram menu full-store clone inventory remains 39 (16 read-only, 21 checked mutation candidates, 2 device snapshots).
+
+ 
+## 2026-12-04 20:34 UTC — cleanup branch CI trigger correction
+
+- CI workflow `.github/workflows/ci.yml` runs on pushes to `qualification/product-upstream-*`; `pull_request` events only target `main`, `master`, `2.0` and `product`. The original PR #122 branch prefix `cleanup/*` therefore did not trigger the qualification workflow.
+- Recreated the same one-file deletion on `qualification/product-upstream-remove-orphan-copy-helper-20261204` and opened PR #124. No additional code changes.
+- Exact-head run `47419623916`: ShellCheck PASS, Frontend/Locale in progress. Parent #99 advanced to `14ed4b2` during the retry, so rebase PR #124 before merge and rerun full CI on the final base.
