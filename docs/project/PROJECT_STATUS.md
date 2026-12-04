@@ -916,3 +916,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Static inventory: 26 full-store clone sites in `src/tg_bot/menus.rs`, zero full-`LiveTelemetry` clone sites. 23 store clones are retained mutation/transaction candidates; 3 are complex section views.
 - Section lists/domains and outbound/balancer tag resolution now use ordered HashSet membership. The result Vec preserves first-seen or sorted proxy-group order. Device registry reconciliation uses an IP membership set instead of repeated linear scans.
 - No merge, installation, service restart, router modification or deployment.
+
+ 
+## 2026-12-04 21:02 UTC — current canonical branches
+
+- Parent PR #99 head `30b46bf`; runs `47424354331` and `47424264602` in progress.
+- PR #137 geo/synchronization boundary extraction head `de404fa`, base parent `30b46bf`; run `47424449899` pending.
+- PR #107 closed without merge; PR #137 is the rebased replacement.
+- Duplicate Telegram projection PRs #110/#114/#116/#117/#133/#136 closed; parent #99 contains the accepted code.
+- No cleanup deletion retained: `copyToClipboard.ts` remains because it has direct imports.
