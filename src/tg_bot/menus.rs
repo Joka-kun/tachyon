@@ -16,8 +16,8 @@ use crate::config_gen::{
 use crate::core_mgr::CoreManager;
 use crate::crypto_gen::auto_configure_server;
 use crate::store::{
-    AppState, InboundServer, LiveTelemetry, OutboundSource, ParsedProxyNode, RouterStoreData,
-    RoutingSection, unix_now_secs,
+    AppState, InboundServer, LiveTelemetry, OutboundSource, ParentalProfile, ParsedProxyNode,
+    RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
 };
 use crate::sys_info::{
     LanDevice, collect_dnsmasq_status, collect_host_info, count_open_fds, daemon_uptime_secs,
@@ -31,6 +31,202 @@ use super::{
 
 const PER_PAGE: usize = 6;
 const LISTS_PER_PAGE: usize = 8;
+
+struct InboundServerListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    protocol: String,
+    listen_port: u16,
+    client_count: usize,
+}
+
+impl From<&InboundServer> for InboundServerListEntry {
+    fn from(server: &InboundServer) -> Self {
+        Self {
+            id: server.id.clone(),
+            enabled: server.enabled,
+            label: server.label.trim().to_owned(),
+            protocol: server.protocol.clone(),
+            listen_port: server.listen_port,
+            client_count: server.clients.len(),
+        }
+    }
+}
+
+impl InboundServerListEntry {
+    fn display_name(&self) -> &str {
+        if self.label.is_empty() {
+            &self.id
+        } else {
+            &self.label
+        }
+    }
+}
+
+struct OutboundSourceListEntry {
+    id: String,
+    enabled: bool,
+    name: String,
+    source_type: String,
+    node_count: usize,
+    used_bytes: u64,
+    total_bytes: u64,
+}
+
+impl From<&OutboundSource> for OutboundSourceListEntry {
+    fn from(source: &OutboundSource) -> Self {
+        Self {
+            id: source.id.clone(),
+            enabled: source.enabled,
+            name: source.name.trim().to_owned(),
+            source_type: source.source_type.clone(),
+            node_count: if !source.cached_nodes.is_empty() {
+                source.cached_nodes.len()
+            } else {
+                source.proxy_links.len()
+            },
+            used_bytes: source
+                .sub_upload_bytes
+                .saturating_add(source.sub_download_bytes),
+            total_bytes: source.sub_total_bytes,
+        }
+    }
+}
+
+impl OutboundSourceListEntry {
+    fn display_name(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+
+    fn quota_label(&self) -> String {
+        if self.total_bytes > 0 {
+            format!(
+                " | {}/{}",
+                fmt_bytes(self.used_bytes),
+                fmt_bytes(self.total_bytes)
+            )
+        } else {
+            String::new()
+        }
+    }
+}
+
+struct RoutingSectionListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    connection_type: String,
+    active_selected_tag: String,
+    desync_preset: String,
+    list_count: usize,
+    domain_count: usize,
+}
+
+struct ParentalProfileListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    device_ip_count: usize,
+    safe_search: bool,
+    block_doh: bool,
+    daily_quota_minutes: u32,
+    used_minutes_today: u32,
+}
+
+impl From<&ParentalProfile> for ParentalProfileListEntry {
+    fn from(profile: &ParentalProfile) -> Self {
+        Self {
+            id: profile.id.clone(),
+            enabled: profile.enabled,
+            label: profile.label.trim().to_owned(),
+            device_ip_count: profile.device_ips.len(),
+            safe_search: profile.safe_search,
+            block_doh: profile.block_doh,
+            daily_quota_minutes: profile.daily_quota_minutes,
+            used_minutes_today: profile.used_minutes_today,
+        }
+    }
+}
+
+impl ParentalProfileListEntry {
+    fn display_name(&self) -> &str {
+        if self.label.is_empty() {
+            &self.id
+        } else {
+            &self.label
+        }
+    }
+
+    fn quota_label(&self) -> String {
+        if self.daily_quota_minutes > 0 {
+            format!("{}/{}m", self.used_minutes_today, self.daily_quota_minutes)
+        } else {
+            "-".to_owned()
+        }
+    }
+}
+struct ScheduleListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    action: String,
+    start_time: String,
+    end_time: String,
+    days: String,
+}
+
+impl From<&ScheduleRule> for ScheduleListEntry {
+    fn from(schedule: &ScheduleRule) -> Self {
+        Self {
+            id: schedule.id.clone(),
+            enabled: schedule.enabled,
+            label: schedule.label.trim().to_owned(),
+            action: schedule.action.clone(),
+            start_time: schedule.start_time.clone(),
+            end_time: schedule.end_time.clone(),
+            days: schedule.days.join(","),
+        }
+    }
+}
+
+impl ScheduleListEntry {
+    fn display_name(&self) -> &str {
+        if self.label.is_empty() {
+            &self.id
+        } else {
+            &self.label
+        }
+    }
+
+    fn action_label(&self) -> &str {
+        if self.action.is_empty() {
+            "block"
+        } else {
+            &self.action
+        }
+    }
+
+    fn window_label(&self) -> String {
+        format!(
+            "{}-{}",
+            if self.start_time.is_empty() {
+                "00:00"
+            } else {
+                &self.start_time
+            },
+            if self.end_time.is_empty() {
+                "23:59"
+            } else {
+                &self.end_time
+            }
+        )
+    }
+}
 
 const COMMUNITY_LIST_CATALOG: &[&str] = &[
     "youtube",
@@ -785,19 +981,39 @@ fn count_conntrack_entries() -> usize {
 
 async fn render_main_menu(state: &Arc<AppState>) -> BotReply {
     state.touch_telemetry_access();
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, sec_on, sec_total, src_on, src_total, srv_on, srv_total) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.sections
+                .iter()
+                .filter(|section| section.enabled)
+                .count(),
+            data.sections.len(),
+            data.outbound_sources
+                .iter()
+                .filter(|source| source.enabled)
+                .count(),
+            data.outbound_sources.len(),
+            data.servers.iter().filter(|server| server.enabled).count(),
+            data.servers.len(),
+        )
+    };
+    let (core_running, core_version, core_uptime_secs, active_connections) = {
+        let live = state.live.read().await;
+        (
+            live.core_running,
+            live.core_version.clone(),
+            live.core_uptime_secs,
+            live.active_connections,
+        )
+    };
     let sys = collect_host_info();
     let cpu = sample_cpu_load_percent();
-
-    let sec_on = d.sections.iter().filter(|s| s.enabled).count();
-    let src_on = d.outbound_sources.iter().filter(|s| s.enabled).count();
-    let srv_on = d.servers.iter().filter(|s| s.enabled).count();
-    let core_ver = if live.core_version.is_empty() {
+    let core_ver = if core_version.is_empty() {
         "-"
     } else {
-        live.core_version.as_str()
+        core_version.as_str()
     };
 
     let text = format!(
@@ -812,11 +1028,11 @@ async fn render_main_menu(state: &Arc<AppState>) -> BotReply {
             "Tachyon Router — Control Panel"
         ),
         tr(ru, "Ядро", "Core"),
-        status_badge(live.core_running),
+        status_badge(core_running),
         escape_html(core_ver),
         tr(ru, "Аптайм", "Uptime"),
-        fmt_duration(if live.core_running {
-            live.core_uptime_secs
+        fmt_duration(if core_running {
+            core_uptime_secs
         } else {
             sys.host_uptime_secs
         }),
@@ -824,16 +1040,16 @@ async fn render_main_menu(state: &Arc<AppState>) -> BotReply {
         sys.memory_used_mb,
         sys.memory_total_mb,
         tr(ru, "Сессии", "Sessions"),
-        live.active_connections,
+        active_connections,
         tr(ru, "Секции", "Sections"),
         sec_on,
-        d.sections.len(),
+        sec_total,
         tr(ru, "Источники", "Sources"),
         src_on,
-        d.outbound_sources.len(),
+        src_total,
         tr(ru, "Серверы", "Servers"),
         srv_on,
-        d.servers.len(),
+        srv_total,
     );
 
     let kb = inline_kb(vec![
@@ -931,9 +1147,41 @@ async fn handle_sys_toggle(
 
 async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> BotReply {
     state.touch_telemetry_access();
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, enable_watchdog, smart_queue, fakeip_enabled) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.settings.enable_watchdog,
+            data.settings.smart_queue,
+            data.settings.fakeip_enabled,
+        )
+    };
+    let (
+        core_running,
+        core_pid,
+        core_rss_bytes,
+        core_version,
+        core_uptime_secs,
+        active_connections,
+        total_up_bytes,
+        total_up_bps,
+        total_down_bytes,
+        total_down_bps,
+    ) = {
+        let live = state.live.read().await;
+        (
+            live.core_running,
+            live.core_pid,
+            live.core_rss_bytes,
+            live.core_version.clone(),
+            live.core_uptime_secs,
+            live.active_connections,
+            live.total_up_bytes,
+            live.total_up_bps,
+            live.total_down_bytes,
+            live.total_down_bps,
+        )
+    };
 
     let sys = collect_host_info();
     let dnsmasq = collect_dnsmasq_status();
@@ -950,22 +1198,22 @@ async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> 
     let self_fds = count_open_fds(None);
     let self_up = daemon_uptime_secs();
 
-    let core_pid = live.core_pid.unwrap_or(0);
+    let core_pid = core_pid.unwrap_or(0);
     let core_rss = if core_pid > 0 {
         let r = process_rss_bytes(core_pid);
-        if r > 0 { r } else { live.core_rss_bytes }
+        if r > 0 { r } else { core_rss_bytes }
     } else {
-        live.core_rss_bytes
+        core_rss_bytes
     };
     let core_fds = if core_pid > 0 {
         count_open_fds(Some(core_pid))
     } else {
         0
     };
-    let core_ver = if live.core_version.is_empty() {
+    let core_ver = if core_version.is_empty() {
         "-"
     } else {
-        live.core_version.as_str()
+        core_version.as_str()
     };
 
     let zram_used_mb = sys.zram_used_bytes / (1024 * 1024);
@@ -993,12 +1241,12 @@ async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> 
         fmt_bytes(self_rss),
         self_fds,
         fmt_duration(self_up),
-        status_badge(live.core_running),
+        status_badge(core_running),
         core_pid,
         escape_html(core_ver),
         fmt_bytes(core_rss),
         core_fds,
-        fmt_duration(live.core_uptime_secs),
+        fmt_duration(core_uptime_secs),
         status_badge(dnsmasq.running),
         dnsmasq.pid,
         dnsmasq.memory_rss_mb,
@@ -1019,12 +1267,12 @@ async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> 
         escape_html(&lan_ip),
         escape_html(&wan_ip),
         tr(ru, "Сессии", "Sessions"),
-        live.active_connections,
+        active_connections,
         conntrack_cnt,
-        fmt_bytes(live.total_up_bytes),
-        fmt_bps(live.total_up_bps),
-        fmt_bytes(live.total_down_bytes),
-        fmt_bps(live.total_down_bps),
+        fmt_bytes(total_up_bytes),
+        fmt_bps(total_up_bps),
+        fmt_bytes(total_down_bytes),
+        fmt_bps(total_down_bps),
     ));
 
     let kb = inline_kb(vec![
@@ -1039,17 +1287,17 @@ async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> 
         ],
         vec![
             cb_btn(
-                &format!("Watchdog {}", status_badge(d.settings.enable_watchdog)),
+                &format!("Watchdog {}", status_badge(enable_watchdog)),
                 "sys_toggle_wd",
             ),
             cb_btn(
-                &format!("SQM {}", status_badge(d.settings.smart_queue)),
+                &format!("SQM {}", status_badge(smart_queue)),
                 "sys_toggle_sqm",
             ),
         ],
         vec![
             cb_btn(
-                &format!("FakeIP {}", status_badge(d.settings.fakeip_enabled)),
+                &format!("FakeIP {}", status_badge(fakeip_enabled)),
                 "sys_toggle_fakeip",
             ),
             cb_btn(tr(ru, "Обновить", "Refresh"), "/core"),
@@ -1093,6 +1341,60 @@ fn collect_section_lists(d: &RouterStoreData, sec: &RoutingSection) -> Vec<Strin
     lists
 }
 
+fn count_section_lists(d: &RouterStoreData, sec: &RoutingSection) -> usize {
+    let mut unique = HashSet::new();
+    for item in &sec.community_lists {
+        let clean = item.trim();
+        if !clean.is_empty() {
+            unique.insert(clean);
+        }
+    }
+    for condition_ref in &sec.condition_refs {
+        if let Some(condition) = d
+            .conditions
+            .iter()
+            .find(|condition| &condition.id == condition_ref)
+        {
+            for item in &condition.community_lists {
+                let clean = item.trim();
+                if !clean.is_empty() {
+                    unique.insert(clean);
+                }
+            }
+        }
+    }
+    unique.len()
+}
+
+fn count_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> usize {
+    let mut unique = HashSet::new();
+    for item in sec.domains.iter().chain(sec.user_domains.iter()) {
+        let clean = item.trim();
+        if !clean.is_empty() {
+            unique.insert(clean);
+        }
+    }
+    for condition_ref in &sec.condition_refs {
+        if let Some(condition) = d
+            .conditions
+            .iter()
+            .find(|condition| &condition.id == condition_ref)
+        {
+            for item in condition
+                .domains
+                .iter()
+                .chain(condition.user_domains.iter())
+            {
+                let clean = item.trim();
+                if !clean.is_empty() {
+                    unique.insert(clean);
+                }
+            }
+        }
+    }
+    unique.len()
+}
+
 fn collect_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> Vec<String> {
     let mut doms = Vec::new();
     for item in sec.domains.iter().chain(sec.user_domains.iter()) {
@@ -1119,10 +1421,38 @@ async fn render_sections_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-
-    let (safe_page, total_pages, start, end) = paginate(d.sections.len(), page, PER_PAGE);
+    let (ru, safe_page, total_pages, start, enabled_count, total_count, entries, tag_snapshot) = {
+        let data = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(data.sections.len(), page, PER_PAGE);
+        let entries = data.sections[start..end]
+            .iter()
+            .map(|section| RoutingSectionListEntry {
+                id: section.id.clone(),
+                enabled: section.enabled,
+                label: section_display_name(section).to_string(),
+                connection_type: section.connection_type.clone(),
+                active_selected_tag: section.active_selected_tag.clone(),
+                desync_preset: section.desync_preset.clone(),
+                list_count: count_section_lists(&data, section),
+                domain_count: count_section_domains(&data, section),
+            })
+            .collect::<Vec<_>>();
+        let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&data);
+        (
+            is_ru(&data),
+            safe_page,
+            total_pages,
+            start,
+            data.sections
+                .iter()
+                .filter(|section| section.enabled)
+                .count(),
+            data.sections.len(),
+            entries,
+            tag_snapshot,
+        )
+    };
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -1131,50 +1461,47 @@ async fn render_sections_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Секции маршрутизации", "Routing Sections"),
-        d.sections.iter().filter(|s| s.enabled).count(),
-        d.sections.len()
+        enabled_count,
+        total_count
     ));
 
-    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(&d);
     let mut rows = Vec::new();
-    if d.sections.is_empty() {
+    if total_count == 0 {
         lines.push(tr(ru, "Секций пока нет.", "No routing sections configured.").to_string());
     } else {
-        for (offset, sec) in d.sections[start..end].iter().enumerate() {
+        for (offset, section) in entries.iter().enumerate() {
             let idx = start + offset + 1;
-            let dom_cnt = collect_section_domains(&d, sec).len();
-            let list_cnt = collect_section_lists(&d, sec).len();
-            let active = if !sec.active_selected_tag.is_empty() {
-                crate::ubus_bridge::resolve_telemetry_tag_display_name(
-                    &sec.active_selected_tag,
+            let active = if !section.active_selected_tag.is_empty() {
+                crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                    &section.active_selected_tag,
                     &tag_map,
-                    &d,
+                    &tag_snapshot,
                 )
-            } else if sec.connection_type == "desync" && !sec.desync_preset.is_empty() {
-                sec.desync_preset.clone()
+            } else if section.connection_type == "desync" && !section.desync_preset.is_empty() {
+                section.desync_preset.clone()
             } else {
                 "-".to_string()
             };
             lines.push(format!(
                 "#{idx} {} <b>{}</b> | <code>{}</code> | {} | L:{} D:{}",
-                status_badge(sec.enabled),
-                escape_html(section_display_name(sec)),
-                escape_html(&sec.connection_type),
+                status_badge(section.enabled),
+                escape_html(&section.label),
+                escape_html(&section.connection_type),
                 escape_html(&active),
-                list_cnt,
-                dom_cnt
+                section.list_count,
+                section.domain_count
             ));
             let btn_lbl = format!(
                 "#{} {} {}",
                 idx,
-                status_badge(sec.enabled),
-                truncate_label(section_display_name(sec), 20)
+                status_badge(section.enabled),
+                truncate_label(&section.label, 20)
             );
             rows.push(vec![
-                cb_btn(&btn_lbl, &format!("sec_view {}", sec.id)),
+                cb_btn(&btn_lbl, &format!("sec_view {}", section.id)),
                 cb_btn(
-                    if sec.enabled { "OFF" } else { "ON" },
-                    &format!("sec_tog {}", sec.id),
+                    if section.enabled { "OFF" } else { "ON" },
+                    &format!("sec_tog {}", section.id),
                 ),
             ]);
         }
@@ -1297,9 +1624,14 @@ fn render_section_view_inner(
         escape_html(&sec.connection_type)
     ));
     if !active_tag.is_empty() {
-        let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(d);
-        let active_display =
-            crate::ubus_bridge::resolve_telemetry_tag_display_name(&active_tag, &tag_map, d);
+        let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(d);
+        let tag_map =
+            crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
+        let active_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+            &active_tag,
+            &tag_map,
+            &tag_snapshot,
+        );
         let rtt = live
             .node_latencies_ms
             .get(&active_tag)
@@ -1525,9 +1857,21 @@ async fn handle_sec_move(
 }
 
 async fn render_section_modes(state: &Arc<AppState>, sec_id: &str) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                (
+                    is_ru(&data),
+                    section.id.clone(),
+                    section.connection_type.clone(),
+                    section_display_name(section).to_string(),
+                )
+            })
+    };
+    let Some((ru, section_id, connection_type, section_label)) = snapshot else {
         return render_sections_list(state, 0, None).await;
     };
 
@@ -1536,14 +1880,10 @@ async fn render_section_modes(state: &Arc<AppState>, sec_id: &str) -> BotReply {
         let row = chunk
             .iter()
             .map(|&mode| {
-                let mark = if sec.connection_type == mode {
-                    "* "
-                } else {
-                    ""
-                };
+                let mark = if connection_type == mode { "* " } else { "" };
                 cb_btn(
                     &format!("{mark}{mode}"),
-                    &format!("sec_mode {} {mode}", sec.id),
+                    &format!("sec_mode {} {mode}", section_id),
                 )
             })
             .collect();
@@ -1551,14 +1891,14 @@ async fn render_section_modes(state: &Arc<AppState>, sec_id: &str) -> BotReply {
     }
     rows.push(vec![cb_btn(
         tr(ru, "<- Назад", "<- Back"),
-        &format!("sec_view {}", sec.id),
+        &format!("sec_view {}", section_id),
     )]);
 
     BotReply::with_kb(
         format!(
             "<b>{}</b>: {}",
             tr(ru, "Режим секции", "Section Mode"),
-            escape_html(section_display_name(sec))
+            escape_html(section_label.as_str())
         ),
         inline_kb(rows),
     )
@@ -1790,7 +2130,9 @@ async fn render_section_nodes(
         }
     }
 
-    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(&d);
+    let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&d);
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
+
     let (safe_page, total_pages, start, end) = paginate(nodes.len(), page, PER_PAGE);
     let mut lines = Vec::new();
     if let Some(n) = notice {
@@ -1803,8 +2145,11 @@ async fn render_section_nodes(
         escape_html(section_display_name(sec))
     ));
     if !active.is_empty() {
-        let active_display =
-            crate::ubus_bridge::resolve_telemetry_tag_display_name(&active, &tag_map, &d);
+        let active_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+            &active,
+            &tag_map,
+            &tag_snapshot,
+        );
         lines.push(format!(
             "{}: <code>{}</code>",
             tr(ru, "Выбран", "Selected"),
@@ -1825,8 +2170,11 @@ async fn render_section_nodes(
     } else {
         for tag in &nodes[start..end] {
             let is_cur = active == *tag;
-            let node_display =
-                crate::ubus_bridge::resolve_telemetry_tag_display_name(tag, &tag_map, &d);
+            let node_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                tag,
+                &tag_map,
+                &tag_snapshot,
+            );
             let lat = live
                 .node_latencies_ms
                 .get(tag)
@@ -1910,9 +2258,18 @@ async fn handle_sec_pick(
                 let _ = switched_via_group;
             }
             let node_display = {
-                let d_snap = state.data.read().await.clone();
-                let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(&d_snap);
-                crate::ubus_bridge::resolve_telemetry_tag_display_name(tag, &tag_map, &d_snap)
+                let tag_snapshot = {
+                    let store = state.data.read().await;
+                    crate::ubus_bridge::telemetry_tag_display_snapshot(&store)
+                };
+                let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(
+                    &tag_snapshot,
+                );
+                crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                    tag,
+                    &tag_map,
+                    &tag_snapshot,
+                )
             };
             format!(
                 "[OK] {} -> <code>{}</code>",
@@ -1926,32 +2283,44 @@ async fn handle_sec_pick(
 }
 
 async fn render_section_desyncs(state: &Arc<AppState>, sec_id: &str) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                (
+                    is_ru(&data),
+                    section.id.clone(),
+                    section.desync_preset.clone(),
+                    section_display_name(section).to_string(),
+                )
+            })
+    };
+    let Some((ru, section_id, desync_preset, section_label)) = snapshot else {
         return render_sections_list(state, 0, None).await;
     };
 
     let mut rows = Vec::new();
     for &(key, label_ru, label_en) in DESYNC_PRESETS {
-        let cur = sec.desync_preset == key
-            || (key == "adaptive" && (sec.desync_preset.is_empty() || sec.desync_preset == "auto"));
+        let cur = desync_preset == key
+            || (key == "adaptive" && (desync_preset.is_empty() || desync_preset == "auto"));
         let mark = if cur { "[*] " } else { "" };
         rows.push(vec![cb_btn(
             &format!("{mark}{} ({key})", tr(ru, label_ru, label_en)),
-            &format!("sec_desync {} {key}", sec.id),
+            &format!("sec_desync {} {key}", section_id),
         )]);
     }
     rows.push(vec![cb_btn(
         tr(ru, "<- Назад", "<- Back"),
-        &format!("sec_view {}", sec.id),
+        &format!("sec_view {}", section_id),
     )]);
 
     BotReply::with_kb(
         format!(
             "<b>{}</b> — {}",
             tr(ru, "Пресет Desync", "Desync Preset"),
-            escape_html(section_display_name(sec))
+            escape_html(section_label.as_str())
         ),
         inline_kb(rows),
     )
@@ -1990,16 +2359,47 @@ async fn render_section_conditions(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                let linked = section
+                    .condition_refs
+                    .iter()
+                    .filter_map(|condition_id| {
+                        data.conditions
+                            .iter()
+                            .find(|condition| &condition.id == condition_id)
+                    })
+                    .map(|condition| {
+                        (
+                            condition.id.clone(),
+                            condition.enabled,
+                            if condition.name.trim().is_empty() {
+                                condition.id.clone()
+                            } else {
+                                condition.name.trim().to_string()
+                            },
+                            condition.condition_type.clone(),
+                            condition.community_lists.len(),
+                            condition.domains.len() + condition.user_domains.len(),
+                            condition.user_subnets.len(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                (
+                    is_ru(&data),
+                    section.id.clone(),
+                    section_display_name(section).to_string(),
+                    linked,
+                )
+            })
+    };
+    let Some((ru, section_id, section_label, linked)) = snapshot else {
         return render_sections_list(state, 0, None).await;
     };
-    let linked: Vec<_> = sec
-        .condition_refs
-        .iter()
-        .filter_map(|cid| d.conditions.iter().find(|c| &c.id == cid))
-        .collect();
 
     let (safe_page, total_pages, start, end) = paginate(linked.len(), page, PER_PAGE);
     let mut lines = Vec::new();
@@ -2010,7 +2410,7 @@ async fn render_section_conditions(
     lines.push(format!(
         "<b>{}</b> — {}",
         tr(ru, "Условия секции", "Section Conditions"),
-        escape_html(section_display_name(sec))
+        escape_html(section_label.as_str())
     ));
 
     let mut rows = Vec::new();
@@ -2024,46 +2424,39 @@ async fn render_section_conditions(
             .to_string(),
         );
     } else {
-        for cond in &linked[start..end] {
-            let cname = if cond.name.trim().is_empty() {
-                cond.id.as_str()
-            } else {
-                cond.name.trim()
-            };
+        for (condition_id, enabled, name, condition_type, list_count, domain_count, subnet_count) in
+            &linked[start..end]
+        {
             lines.push(format!(
                 "{} <b>{}</b> (<code>{}</code>) | L:{} D:{} IP:{}",
-                status_badge(cond.enabled),
-                escape_html(cname),
-                escape_html(&cond.condition_type),
-                cond.community_lists.len(),
-                cond.domains.len() + cond.user_domains.len(),
-                cond.user_subnets.len()
+                status_badge(*enabled),
+                escape_html(name),
+                escape_html(condition_type),
+                list_count,
+                domain_count,
+                subnet_count
             ));
             rows.push(vec![cb_btn(
-                &format!(
-                    "{} {}",
-                    status_badge(cond.enabled),
-                    truncate_label(cname, 24)
-                ),
-                &format!("sec_cond_tog {} {}", sec.id, cond.id),
+                &format!("{} {}", status_badge(*enabled), truncate_label(name, 24)),
+                &format!("sec_cond_tog {} {}", section_id, condition_id),
             )]);
         }
     }
 
     add_pagination_row(
         &mut rows,
-        &format!("sec_conds {}", sec.id),
+        &format!("sec_conds {}", section_id),
         safe_page,
         total_pages,
     );
     rows.push(vec![
         cb_btn(
             tr(ru, "Списки сервисов", "Service Lists"),
-            &format!("sec_lists {} 0", sec.id),
+            &format!("sec_lists {} 0", section_id),
         ),
         cb_btn(
             tr(ru, "<- Секция", "<- Section"),
-            &format!("sec_view {}", sec.id),
+            &format!("sec_view {}", section_id),
         ),
     ]);
 
@@ -2106,13 +2499,23 @@ async fn render_section_lists(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                (
+                    is_ru(&data),
+                    section.id.clone(),
+                    section_display_name(section).to_string(),
+                    collect_section_lists(&data, section),
+                )
+            })
+    };
+    let Some((ru, section_id, section_label, active_lists)) = snapshot else {
         return render_sections_list(state, 0, None).await;
     };
-
-    let active_lists = collect_section_lists(&d, sec);
     let mut catalog: Vec<String> = COMMUNITY_LIST_CATALOG
         .iter()
         .map(|s| (*s).to_string())
@@ -2132,7 +2535,7 @@ async fn render_section_lists(
     lines.push(format!(
         "<b>{}</b> — {}",
         tr(ru, "Списки сервисов", "Service Lists"),
-        escape_html(section_display_name(sec))
+        escape_html(section_label.as_str())
     ));
     lines.push(format!(
         "{}: {}",
@@ -2152,7 +2555,7 @@ async fn render_section_lists(
                 let on = active_lists.contains(item);
                 cb_btn(
                     &format!("{} {item}", status_badge(on)),
-                    &format!("sec_list_tog {} {item}", sec.id),
+                    &format!("sec_list_tog {} {item}", section_id),
                 )
             })
             .collect();
@@ -2161,13 +2564,13 @@ async fn render_section_lists(
 
     add_pagination_row(
         &mut rows,
-        &format!("sec_lists {}", sec.id),
+        &format!("sec_lists {}", section_id),
         safe_page,
         total_pages,
     );
     rows.push(vec![cb_btn(
         tr(ru, "<- Секция", "<- Section"),
-        &format!("sec_view {}", sec.id),
+        &format!("sec_view {}", section_id),
     )]);
 
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
@@ -2743,10 +3146,25 @@ async fn render_sources_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, source_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) =
+            paginate(d.outbound_sources.len(), page, PER_PAGE);
+        let source_entries = d.outbound_sources[start..end]
+            .iter()
+            .map(OutboundSourceListEntry::from)
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.outbound_sources.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.outbound_sources.iter().filter(|src| src.enabled).count(),
+            d.outbound_sources.len(),
+            source_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -2755,12 +3173,12 @@ async fn render_sources_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Источники и подписки", "Outbound Sources"),
-        d.outbound_sources.iter().filter(|s| s.enabled).count(),
-        d.outbound_sources.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.outbound_sources.is_empty() {
+    if total_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -2770,30 +3188,16 @@ async fn render_sources_list(
             .to_string(),
         );
     } else {
-        for src in &d.outbound_sources[start..end] {
-            let sname = if src.name.trim().is_empty() {
-                src.id.as_str()
-            } else {
-                src.name.trim()
-            };
-            let nodes_cnt = if !src.cached_nodes.is_empty() {
-                src.cached_nodes.len()
-            } else {
-                src.proxy_links.len()
-            };
-            let quota_str = if src.sub_total_bytes > 0 {
-                let used = src.sub_upload_bytes.saturating_add(src.sub_download_bytes);
-                format!(" | {}/{}", fmt_bytes(used), fmt_bytes(src.sub_total_bytes))
-            } else {
-                String::new()
-            };
+        for src in source_entries {
+            let sname = src.display_name();
+            let quota_str = src.quota_label();
             lines.push(format!(
                 "{} <b>{}</b> (<code>{}</code>) | {}: {}{}",
                 status_badge(src.enabled),
                 escape_html(sname),
                 escape_html(&src.source_type),
                 tr(ru, "узлов", "nodes"),
-                nodes_cnt,
+                src.node_count,
                 quota_str
             ));
             rows.push(vec![
@@ -3077,20 +3481,23 @@ async fn handle_src_toggle(
 }
 
 async fn render_source_delete_confirm(state: &Arc<AppState>, src_id: &str) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let label = d
-        .outbound_sources
-        .iter()
-        .find(|s| s.id == src_id)
-        .map(|s| {
-            if s.name.is_empty() {
-                s.id.as_str()
-            } else {
-                s.name.as_str()
-            }
-        })
-        .unwrap_or(src_id);
+    let (ru, label) = {
+        let data = state.data.read().await;
+        let label = data
+            .outbound_sources
+            .iter()
+            .find(|source| source.id == src_id)
+            .map(|source| {
+                if source.name.is_empty() {
+                    source.id.as_str()
+                } else {
+                    source.name.as_str()
+                }
+            })
+            .unwrap_or(src_id)
+            .to_string();
+        (is_ru(&data), label)
+    };
 
     let kb = inline_kb(vec![vec![
         cb_btn(
@@ -3105,7 +3512,7 @@ async fn render_source_delete_confirm(state: &Arc<AppState>, src_id: &str) -> Bo
             "<b>{}</b>\n\n{} <code>{}</code>?",
             tr(ru, "Удаление источника", "Delete Source"),
             tr(ru, "Удалить источник", "Delete source"),
-            escape_html(label)
+            escape_html(&label)
         ),
         kb,
     )
@@ -3190,8 +3597,7 @@ async fn handle_src_warp(state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotR
 
 async fn handle_ping_all(state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let results = Box::pin(core.probe_all_nodes_rtt()).await;
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let ru = current_is_ru(state).await;
 
     let mut entries: Vec<(String, u32)> = results.into_iter().collect();
     entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
@@ -3541,10 +3947,24 @@ async fn render_servers_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, server_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(d.servers.len(), page, PER_PAGE);
+        let server_entries = d.servers[start..end]
+            .iter()
+            .map(InboundServerListEntry::from)
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.servers.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.servers.iter().filter(|srv| srv.enabled).count(),
+            d.servers.len(),
+            server_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -3553,20 +3973,16 @@ async fn render_servers_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Входящие VPN-серверы", "Inbound VPN Servers"),
-        d.servers.iter().filter(|s| s.enabled).count(),
-        d.servers.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.servers.is_empty() {
+    if total_count == 0 {
         lines.push(tr(ru, "Серверов пока нет.", "No inbound servers configured.").to_string());
     } else {
-        for srv in &d.servers[start..end] {
-            let label = if srv.label.trim().is_empty() {
-                srv.id.as_str()
-            } else {
-                srv.label.trim()
-            };
+        for srv in server_entries {
+            let label = srv.display_name();
             lines.push(format!(
                 "{} <b>{}</b> | <code>{}</code> :{} | {}: {}",
                 status_badge(srv.enabled),
@@ -3574,7 +3990,7 @@ async fn render_servers_list(
                 escape_html(&srv.protocol),
                 srv.listen_port,
                 tr(ru, "клиенты", "clients"),
-                srv.clients.len()
+                srv.client_count
             ));
             rows.push(vec![
                 cb_btn(
@@ -4653,10 +5069,24 @@ async fn render_parental_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, profile_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(d.profiles.len(), page, PER_PAGE);
+        let profile_entries = d.profiles[start..end]
+            .iter()
+            .map(ParentalProfileListEntry::from)
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.profiles.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.profiles.iter().filter(|profile| profile.enabled).count(),
+            d.profiles.len(),
+            profile_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -4665,12 +5095,12 @@ async fn render_parental_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Родительский контроль", "Parental Control"),
-        d.profiles.iter().filter(|p| p.enabled).count(),
-        d.profiles.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.profiles.is_empty() {
+    if total_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -4680,24 +5110,15 @@ async fn render_parental_list(
             .to_string(),
         );
     } else {
-        for prof in &d.profiles[start..end] {
-            let pname = if prof.label.trim().is_empty() {
-                prof.id.as_str()
-            } else {
-                prof.label.trim()
-            };
-            let quota = if prof.daily_quota_minutes > 0 {
-                format!("{}/{}m", prof.used_minutes_today, prof.daily_quota_minutes)
-            } else {
-                "-".to_string()
-            };
+        for prof in profile_entries {
+            let pname = prof.display_name();
             lines.push(format!(
                 "{} <b>{}</b> | IP:{} | {}: {} | SafeSearch:{} DoH:{}",
                 status_badge(prof.enabled),
                 escape_html(pname),
-                prof.device_ips.len(),
+                prof.device_ip_count,
                 tr(ru, "Квота", "Quota"),
-                quota,
+                prof.quota_label(),
                 status_badge(prof.safe_search),
                 status_badge(prof.block_doh)
             ));
@@ -4848,10 +5269,27 @@ async fn render_schedules_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, schedule_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(d.schedules.len(), page, PER_PAGE);
+        let schedule_entries = d.schedules[start..end]
+            .iter()
+            .map(ScheduleListEntry::from)
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.schedules.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.schedules
+                .iter()
+                .filter(|schedule| schedule.enabled)
+                .count(),
+            d.schedules.len(),
+            schedule_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -4860,12 +5298,12 @@ async fn render_schedules_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Правила расписания", "Schedule Rules"),
-        d.schedules.iter().filter(|s| s.enabled).count(),
-        d.schedules.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.schedules.is_empty() {
+    if total_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -4875,37 +5313,16 @@ async fn render_schedules_list(
             .to_string(),
         );
     } else {
-        for sched in &d.schedules[start..end] {
-            let sname = if sched.label.trim().is_empty() {
-                sched.id.as_str()
-            } else {
-                sched.label.trim()
-            };
-            let window = format!(
-                "{}-{}",
-                if sched.start_time.is_empty() {
-                    "00:00"
-                } else {
-                    &sched.start_time
-                },
-                if sched.end_time.is_empty() {
-                    "23:59"
-                } else {
-                    &sched.end_time
-                }
-            );
-            let act = if sched.action.is_empty() {
-                "block"
-            } else {
-                sched.action.as_str()
-            };
+        for sched in schedule_entries {
+            let sname = sched.display_name();
+            let window = sched.window_label();
             lines.push(format!(
                 "{} <b>{}</b> | <code>{}</code> | {} | {}",
                 status_badge(sched.enabled),
                 escape_html(sname),
-                escape_html(act),
+                escape_html(sched.action_label()),
                 escape_html(&window),
-                escape_html(&sched.days.join(","))
+                escape_html(&sched.days)
             ));
             rows.push(vec![cb_btn(
                 &format!(
@@ -4993,5 +5410,176 @@ impl StrFallback for String {
         } else {
             self
         }
+    }
+}
+#[cfg(test)]
+mod list_projection_tests {
+    use super::*;
+
+    #[test]
+    fn inbound_server_projection_preserves_list_fields_and_label_fallback() {
+        let server = InboundServer {
+            id: "server-1".to_owned(),
+            enabled: false,
+            label: "  Edge node  ".to_owned(),
+            protocol: "vless".to_owned(),
+            listen_port: 443,
+            ..Default::default()
+        };
+
+        let entry = InboundServerListEntry::from(&server);
+        assert_eq!(entry.id, "server-1");
+        assert!(!entry.enabled);
+        assert_eq!(entry.display_name(), "Edge node");
+        assert_eq!(entry.protocol, "vless");
+        assert_eq!(entry.listen_port, 443);
+        assert_eq!(entry.client_count, 0);
+
+        let unnamed = InboundServerListEntry::from(&InboundServer {
+            id: "fallback-id".to_owned(),
+            label: "  ".to_owned(),
+            ..Default::default()
+        });
+        assert_eq!(unnamed.display_name(), "fallback-id");
+    }
+
+    #[test]
+    fn outbound_source_projection_preserves_node_and_quota_semantics() {
+        let source = OutboundSource {
+            id: "source-1".to_owned(),
+            enabled: true,
+            name: "  Main subscription  ".to_owned(),
+            source_type: "subscription".to_owned(),
+            proxy_links: vec!["vless://one".to_owned(), "vless://two".to_owned()],
+            sub_upload_bytes: u64::MAX,
+            sub_download_bytes: 1,
+            sub_total_bytes: 4096,
+            ..Default::default()
+        };
+
+        let entry = OutboundSourceListEntry::from(&source);
+        assert_eq!(entry.id, "source-1");
+        assert!(entry.enabled);
+        assert_eq!(entry.display_name(), "Main subscription");
+        assert_eq!(entry.source_type, "subscription");
+        assert_eq!(entry.node_count, 2);
+        assert_eq!(entry.used_bytes, u64::MAX);
+        assert_eq!(entry.total_bytes, 4096);
+        assert!(!entry.quota_label().is_empty());
+
+        let no_quota = OutboundSourceListEntry::from(&OutboundSource::default());
+        assert!(no_quota.quota_label().is_empty());
+    }
+
+    #[test]
+    fn schedule_projection_preserves_display_defaults() {
+        let schedule = ScheduleRule {
+            id: "schedule-1".to_owned(),
+            enabled: true,
+            label: "  School nights  ".to_owned(),
+            action: String::new(),
+            start_time: String::new(),
+            end_time: "07:30".to_owned(),
+            days: vec!["mon".to_owned(), "wed".to_owned()],
+            ..Default::default()
+        };
+
+        let entry = ScheduleListEntry::from(&schedule);
+        assert_eq!(entry.id, "schedule-1");
+        assert!(entry.enabled);
+        assert_eq!(entry.display_name(), "School nights");
+        assert_eq!(entry.action_label(), "block");
+        assert_eq!(entry.window_label(), "00:00-07:30");
+        assert_eq!(entry.days, "mon,wed");
+
+        let fallback = ScheduleListEntry::from(&ScheduleRule {
+            id: "fallback-id".to_owned(),
+            ..Default::default()
+        });
+        assert_eq!(fallback.display_name(), "fallback-id");
+        assert_eq!(fallback.action_label(), "block");
+        assert_eq!(fallback.window_label(), "00:00-23:59");
+    }
+
+    #[test]
+    fn parental_profile_projection_preserves_display_fields_and_fallbacks() {
+        let profile = ParentalProfile {
+            id: "family-1".to_owned(),
+            enabled: false,
+            label: "  Family  ".to_owned(),
+            device_ips: vec!["192.0.2.1".to_owned(), "192.0.2.2".to_owned()],
+            safe_search: true,
+            block_doh: true,
+            daily_quota_minutes: 120,
+            used_minutes_today: 45,
+            ..Default::default()
+        };
+
+        let entry = ParentalProfileListEntry::from(&profile);
+        assert_eq!(entry.id, "family-1");
+        assert!(!entry.enabled);
+        assert_eq!(entry.display_name(), "Family");
+        assert_eq!(entry.device_ip_count, 2);
+        assert!(entry.safe_search);
+        assert!(entry.block_doh);
+        assert_eq!(entry.quota_label(), "45/120m");
+
+        let no_quota = ParentalProfileListEntry::from(&ParentalProfile {
+            id: "fallback-id".to_owned(),
+            label: "  ".to_owned(),
+            ..Default::default()
+        });
+        assert_eq!(no_quota.display_name(), "fallback-id");
+        assert_eq!(no_quota.quota_label(), "-");
+    }
+}
+
+#[cfg(test)]
+mod section_count_projection_tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_section_counts_match_ordered_unique_collectors() {
+        let mut data = RouterStoreData::empty_base();
+        let mut section = RoutingSection {
+            id: "main".to_string(),
+            community_lists: vec![
+                " youtube ".to_string(),
+                "youtube".to_string(),
+                "GitHub".to_string(),
+                "github".to_string(),
+                " ".to_string(),
+            ],
+            domains: vec![
+                " example.com ".to_string(),
+                "example.com".to_string(),
+                "EXAMPLE.com".to_string(),
+            ],
+            user_domains: vec!["sub.example.com".to_string()],
+            condition_refs: vec!["cond-1".to_string()],
+            ..Default::default()
+        };
+        data.conditions.push(crate::store::TrafficCondition {
+            id: "cond-1".to_string(),
+            community_lists: vec!["youtube".to_string(), " discord ".to_string()],
+            domains: vec!["example.com".to_string(), "sub.example.com".to_string()],
+            user_domains: vec!["other.example.com".to_string()],
+            ..Default::default()
+        });
+
+        assert_eq!(
+            count_section_lists(&data, &section),
+            collect_section_lists(&data, &section).len()
+        );
+        assert_eq!(
+            count_section_domains(&data, &section),
+            collect_section_domains(&data, &section).len()
+        );
+
+        section.community_lists.push("Discord".to_string());
+        assert_eq!(
+            count_section_lists(&data, &section),
+            collect_section_lists(&data, &section).len()
+        );
     }
 }

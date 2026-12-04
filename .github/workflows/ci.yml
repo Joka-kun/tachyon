@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  # Qualification refs use push CI so synthetic multi-PR merge trees can be tested exactly.
   push:
     branches:
       - main
