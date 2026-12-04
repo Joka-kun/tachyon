@@ -3643,3 +3643,15 @@ A top-level PR comment `7425909154` records the compile/Clippy blockers and the 
 - Safe simplification: pass `notification_policy.notify_server_switch` explicitly into `collect_clash_node_switch_notifications_at` (the test wrapper can continue to pass `d.telegram.notify_server_switch`), then keep only language in the observer store projection. This removes duplicate bool/string copies while preserving the switch-notification gate. Review comment `7425970937` records the proposal; no code change has been made yet.
 - #140 remains at `54cf7a4`; exact-head run `47437403115` has ShellCheck/Frontend PASS and ARMv6/ARMv7 packaging in progress. Current #119 parent is `538053a`; #140 is 5 ahead / 3 behind with merge base `e851fc7`, so do not merge until parent-first reconciliation.
 - #138 head `368c620`; run `47437228740` has Frontend/ShellCheck PASS and ARMv6/ARMv7 packaging in progress.
+
+
+## 2026-12-05 — latest device projection lock-scope refinement
+
+PR #138 head `55b1918339911d51154879290ffa10213402faa5` changes the device collection read path:
+
+- `collect_device_snapshot` captures `DeviceCollectionSnapshot` and optional `DeviceDetailSnapshot` under the store read guard, then releases it.
+- `collect_device_entries` separately acquires the live guard and projects `live.lan_devices` into display entries. It does not clone all `LiveTelemetry` or the whole LAN-device vector before projection.
+- Live guard is released before fallback discovery, registry-only merging and sorting.
+- `registry_only` now reserves `self.registry.len().saturating_sub(devices.len())` capacity to avoid avoidable vector growth.
+- The previous simultaneous data->live read-lock scope is gone. Store and live views can represent adjacent moments; this eventual-consistency trade-off is acceptable for the device UI but must not be reused for mutation/transaction decisions.
+- Exact-head run `47438524513`: ShellCheck/Packager and Frontend/Locale PASS; Rust job queued at last poll.
