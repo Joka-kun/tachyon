@@ -483,3 +483,12 @@ PRs #106/#108/#109 are closed as superseded; parental-profile projection and foc
 - Prior PR #107 run `47414301496` failed only at rustfmt on the older parent; it did not reach Clippy or tests. The corrected parent is now included in the new branch.
 - PR #105 combined #91+#96 stack `253032f`, run `47411287623`: 4/4 SUCCESS including ARM64 package qualification. It remains Draft/unmerged.
 - No new deletion, merge, package promotion, install, release, router/Core/service change or deployment.
+
+ 
+## 2026-12-04 20:10 UTC — PR #110 continuation
+
+- Draft PR #110: https://github.com/Joka-kun/tachyon/pull/110, head 0235f4d80acebfbbc0da23b1fba63b70fc44c35b, stacked on PR #99 head 33e61a5d2216928c8a23617a5a1142f6dcdb5e55.
+- Removes 3 full-store clones from FPTN shortcut and section/source prompts; removes 1 full LiveTelemetry clone from render_section_nodes by copying only visible-page latency values.
+- Static clone inventory on #110 head: 38 full-store clones / 9 full-live clones in menus.rs (parent #99 head: 41/10). No numeric performance claim.
+- Run 47415741780: Frontend/Locale in progress; ShellCheck queued; Rust and package gates pending.
+- Parent #99 run 47414967746: Frontend/Locale PASS, ShellCheck/Packager PASS, Rust job in progress.
