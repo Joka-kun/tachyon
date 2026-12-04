@@ -6,6 +6,9 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL};
+
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
@@ -46,6 +49,26 @@ fn decode_component(value: &str, plus_as_space: bool) -> String {
         index += 1;
     }
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+pub(super) fn decode_b64_flex(s: &str) -> Option<Vec<u8>> {
+    let clean: String = s
+        .trim()
+        .trim_end_matches('/')
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    if clean.is_empty() {
+        return None;
+    }
+    let mut padded = clean.replace('-', "+").replace('_', "/");
+    while !padded.len().is_multiple_of(4) {
+        padded.push('=');
+    }
+    B64_STD
+        .decode(&padded)
+        .or_else(|_| B64_URL.decode(clean.trim_end_matches('=')))
+        .ok()
 }
 
 /// Percent-decode a URI component without applying form-style plus conversion.
