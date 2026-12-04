@@ -842,3 +842,19 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 
 - The current cleanup scope remains #80/#82. No new orphan file was proven. Preserve translation catalogs, generated assets, tests, fixtures and package/platform hooks.
 - Do not claim speedup from source inspection alone. Benchmark same-device p50/p95, CPU, peak RSS, lock hold/writer wait and allocation counts before/after with identical workload and Core/config/edition.
+
+
+## 2026-12-04 17:45 UTC — consolidated projection base and branch DAG
+
+### #82 owns the common inert projection constructor
+
+- PR #82 current head `11d53638ee9bb85cf8369fcb3d617b81768d210f` contains `GlobalSettings::projection_base()`, `RouterStoreData::base_with_settings()` and `RouterStoreData::empty_base()`. The projection base calls `build_default(false, false)`, so it avoids password hashing, session/API secret generation, platform-path lookup and LAN-interface probing. `Default` and `factory_defaults()` still use the full runtime-default path.
+- PR #101 was confirmed redundant: its only changed file `src/store.rs` has exactly the same blob as current #82 (`2a719cecb4a40022e36a250d44649e678e0aa147`). Added a superseded comment and closed #101 without merging.
+- PR #97 current head `2e0bf6766272fc1c3867da5644851eb06070b87c` has four calls to `GlobalSettings::projection_base()` in `diagnostics.rs`; there are no `GlobalSettings` snapshot settings initialized with `..Default::default()` in that file. Exact-head run `47390104463` queued.
+
+### Branch graph after concurrent updates
+
+- Current comparisons: #82→#90 49/5; #82→#91 19/4; #82→#96 33/9; #90→#97 20/25; #90→#98 17/24; #90→#100 2/25; #91→#99 14/19; #84→#93 38/3 (ahead/behind).
+- Current heads/runs: #82 `11d5363` / `47389660243`; #90 `8ef92bf` / `47390061834`; #91 `9cdef0e` / `47390076285`; #93 `6dfc66f` / `47389937763`; #96 `2b1b5e4` / `47390090561`; #97 `2e0bf67` / `47390104463`; #98 `b0f70d6` / `47390121578`; #99 `cc4194e` / `47390134536`; #100 `ed32099` / `47387932191`.
+- These branches are significantly diverged. Do not start new PRs or cherry-pick blindly. Reconcile one parent stack at a time, then rerun the combined exact HEAD.
+- No additional safe deletion candidate was identified. Preserve generated assets, translations, documentation images, packaging inputs and referenced modules.
