@@ -1447,9 +1447,10 @@ fn section_display_name(sec: &RoutingSection) -> &str {
 
 fn collect_section_lists(d: &RouterStoreData, sec: &RoutingSection) -> Vec<String> {
     let mut lists = Vec::new();
+    let mut seen = HashSet::new();
     for item in &sec.community_lists {
         let clean = item.trim().to_string();
-        if !clean.is_empty() && !lists.contains(&clean) {
+        if !clean.is_empty() && seen.insert(clean.clone()) {
             lists.push(clean);
         }
     }
@@ -1457,7 +1458,7 @@ fn collect_section_lists(d: &RouterStoreData, sec: &RoutingSection) -> Vec<Strin
         if let Some(cond) = d.conditions.iter().find(|c| &c.id == cref) {
             for item in &cond.community_lists {
                 let clean = item.trim().to_string();
-                if !clean.is_empty() && !lists.contains(&clean) {
+                if !clean.is_empty() && seen.insert(clean.clone()) {
                     lists.push(clean);
                 }
             }
@@ -1522,9 +1523,10 @@ fn count_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> usize {
 
 fn collect_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> Vec<String> {
     let mut doms = Vec::new();
+    let mut seen = HashSet::new();
     for item in sec.domains.iter().chain(sec.user_domains.iter()) {
         let clean = item.trim().to_string();
-        if !clean.is_empty() && !doms.contains(&clean) {
+        if !clean.is_empty() && seen.insert(clean.clone()) {
             doms.push(clean);
         }
     }
@@ -1532,7 +1534,7 @@ fn collect_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> Vec<Str
         if let Some(cond) = d.conditions.iter().find(|c| &c.id == cref) {
             for item in cond.domains.iter().chain(cond.user_domains.iter()) {
                 let clean = item.trim().to_string();
-                if !clean.is_empty() && !doms.contains(&clean) {
+                if !clean.is_empty() && seen.insert(clean.clone()) {
                     doms.push(clean);
                 }
             }
@@ -2126,9 +2128,10 @@ fn candidate_section_group_tags(
     clash_proxies: Option<&Value>,
 ) -> Vec<String> {
     let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
     for bal_id in &sec.balancer_refs {
         let tag = format!("bal-{}-{bal_id}", sec.id);
-        if !candidates.contains(&tag) {
+        if seen.insert(tag.clone()) {
             candidates.push(tag);
         }
     }
@@ -2139,12 +2142,12 @@ fn candidate_section_group_tags(
         let prefix = format!("bal-{}-", sec.id);
         let mut matched: Vec<String> = map
             .keys()
-            .filter(|k| k.starts_with(&prefix))
+            .filter(|key| key.starts_with(&prefix))
             .cloned()
             .collect();
         matched.sort();
         for tag in matched {
-            if !candidates.contains(&tag) {
+            if seen.insert(tag.clone()) {
                 candidates.push(tag);
             }
         }
@@ -2154,7 +2157,7 @@ fn candidate_section_group_tags(
         format!("{}-out", sec.id),
         sec.id.clone(),
     ] {
-        if !candidates.contains(&tag) {
+        if seen.insert(tag.clone()) {
             candidates.push(tag);
         }
     }
@@ -2167,6 +2170,7 @@ fn resolve_section_outbounds(
     clash_proxies: Option<&Value>,
 ) -> Vec<String> {
     let mut tags = Vec::new();
+    let mut seen = HashSet::new();
     let sel_name = format!("sel-{}", sec.id);
     let group_candidates = candidate_section_group_tags(sec, clash_proxies);
 
@@ -2177,12 +2181,12 @@ fn resolve_section_outbounds(
         for group_tag in &group_candidates {
             if let Some(arr) = px_map
                 .get(group_tag)
-                .and_then(|g| g.get("all"))
+                .and_then(|group| group.get("all"))
                 .and_then(Value::as_array)
             {
                 for item in arr.iter().filter_map(Value::as_str) {
-                    if !tags.iter().any(|t| t == item) {
-                        tags.push(item.to_string());
+                    if seen.insert(item.to_owned()) {
+                        tags.push(item.to_owned());
                     }
                 }
             }
@@ -2192,62 +2196,62 @@ fn resolve_section_outbounds(
     if let Ok(cfg) = compile_core_config(d)
         && let Some(outbounds) = cfg.get("outbounds").and_then(Value::as_array)
     {
-        for ob in outbounds {
-            let tag = ob.get("tag").and_then(Value::as_str).unwrap_or("");
+        for outbound in outbounds {
+            let tag = outbound.get("tag").and_then(Value::as_str).unwrap_or("");
             if (tag == sel_name
                 || tag == format!("{}-out", sec.id)
                 || tag == sec.id
                 || tag.starts_with(&format!("bal-{}-", sec.id)))
-                && let Some(arr) = ob.get("outbounds").and_then(Value::as_array)
+                && let Some(arr) = outbound.get("outbounds").and_then(Value::as_array)
             {
-                if tag.starts_with(&format!("bal-{}-", sec.id)) && !tags.iter().any(|t| t == tag) {
-                    tags.push(tag.to_string());
+                if tag.starts_with(&format!("bal-{}-", sec.id)) && seen.insert(tag.to_owned()) {
+                    tags.push(tag.to_owned());
                 }
-                for m in arr.iter().filter_map(Value::as_str) {
-                    if !tags.iter().any(|t| t == m) {
-                        tags.push(m.to_string());
+                for member in arr.iter().filter_map(Value::as_str) {
+                    if seen.insert(member.to_owned()) {
+                        tags.push(member.to_owned());
                     }
                 }
             }
         }
     }
 
-    for sref in &sec.outbound_source_refs {
-        if let Some(src) = d
+    for source_ref in &sec.outbound_source_refs {
+        if let Some(source) = d
             .outbound_sources
             .iter()
-            .find(|s| &s.id == sref && s.enabled)
+            .find(|source| &source.id == source_ref && source.enabled)
         {
-            for (tag, out_val, visible) in crate::config_gen::build_source_outbounds(src) {
+            for (tag, outbound, visible) in crate::config_gen::build_source_outbounds(source) {
                 if !visible {
                     continue;
                 }
-                if src.source_type == "subscription" {
-                    let is_ut = out_val.get("type").and_then(Value::as_str) == Some("urltest");
-                    let inc = if is_ut {
+                if source.source_type == "subscription" {
+                    let is_urltest = outbound.get("type").and_then(Value::as_str) == Some("urltest");
+                    let include = if is_urltest {
                         &[][..]
                     } else {
                         sec.subscription_filter_include_keywords.as_slice()
                     };
                     if !crate::config_gen::subscription_keyword_passes(
                         &tag,
-                        inc,
+                        include,
                         &sec.subscription_filter_exclude_keywords,
                     ) {
                         continue;
                     }
                 }
-                if !tags.contains(&tag) {
+                if seen.insert(tag.clone()) {
                     tags.push(tag);
                 }
             }
         }
     }
 
-    for bal_id in &sec.balancer_refs {
-        let bal_tag = format!("bal-{}-{bal_id}", sec.id);
-        if !tags.contains(&bal_tag) {
-            tags.push(bal_tag);
+    for balancer_id in &sec.balancer_refs {
+        let balancer_tag = format!("bal-{}-{balancer_id}", sec.id);
+        if seen.insert(balancer_tag.clone()) {
+            tags.push(balancer_tag);
         }
     }
 
@@ -6305,6 +6309,37 @@ mod section_count_projection_tests {
     use super::*;
 
     #[test]
+    fn candidate_group_tags_keep_balancer_then_sorted_proxy_order() {
+        let section = RoutingSection {
+            id: "main".to_owned(),
+            balancer_refs: vec![
+                "primary".to_owned(),
+                "primary".to_owned(),
+                "backup".to_owned(),
+            ],
+            ..Default::default()
+        };
+        let clash = serde_json::json!({
+            "proxies": {
+                "bal-main-backup": {},
+                "bal-main-primary": {},
+                "unrelated": {}
+            }
+        });
+
+        assert_eq!(
+            candidate_section_group_tags(&section, Some(&clash)),
+            vec![
+                "bal-main-primary".to_owned(),
+                "bal-main-backup".to_owned(),
+                "sel-main".to_owned(),
+                "main-out".to_owned(),
+                "main".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
     fn borrowed_section_counts_match_ordered_unique_collectors() {
         let mut data = RouterStoreData::empty_base();
         let mut section = RoutingSection {
@@ -6340,6 +6375,24 @@ mod section_count_projection_tests {
         assert_eq!(
             count_section_domains(&data, &section),
             collect_section_domains(&data, &section).len()
+        );
+        assert_eq!(
+            collect_section_lists(&data, &section),
+            vec![
+                "youtube".to_owned(),
+                "GitHub".to_owned(),
+                "github".to_owned(),
+                "discord".to_owned(),
+            ]
+        );
+        assert_eq!(
+            collect_section_domains(&data, &section),
+            vec![
+                "example.com".to_owned(),
+                "EXAMPLE.com".to_owned(),
+                "sub.example.com".to_owned(),
+                "other.example.com".to_owned(),
+            ]
         );
 
         section.community_lists.push("Discord".to_string());
