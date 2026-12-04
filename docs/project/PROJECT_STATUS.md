@@ -71,7 +71,7 @@ Last checked: 2026-12-05
 
 | PR | Branch / exact head | Base | Current exact-head evidence | State |
 |---|---|---|---|---|
-| #99 | `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204` — `4c5cb822391f2ab53b2caef223ab16d98bc49372` | `qualification/product-upstream-background-snapshot-optimizations-20261204` — `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Run `47427285511`: Rust/Clippy/tests, service-probe, Pure-Rust/musl audit, MIPS32, musl cross-targets and ARMv6/ARMv7 package PASS; qualified ARM64 package job is still running | Draft; dirty/non-mergeable stale base |
+| #99 | Pure-Rust telemetry + Telegram projections / observer snapshots | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | `47427285511` | Rust/Full/Light, service-probe, musl, MIPS32 and cross-target gates PASS; ARMv6/ARMv7 package build running. Draft; not mergeable. |
 | #138 | `qualification/product-upstream-telegram-device-projection-r6-20261204` — `b87645a3fa73eec425446de133386d70f4d93a3f` | #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372` | Run `47429563614`: ShellCheck/Packager, Frontend/Locale, rustfmt and Clippy PASS; unit tests running; later target/package gates pending | Draft; mergeable but unstable |
 | #137 | `qualification/product-upstream-geo-sync-boundaries-r2-20261204` — `7914893e994a650a86d9fbc041d4fcf270469a5a` | Older #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef` | Its recorded run is not evidence for the current parent stack | Draft; dirty/stale base |
 | #119 | `qualification/product-upstream-architecture-stack-20261204` — `411f4d83271227398341a1663647505361e25280` | #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | Earlier integrated architecture candidate; parent does not contain current #99 head | Draft; do not merge without parent reconciliation |
@@ -107,3 +107,13 @@ No merge, release, package promotion, install, router change, Tachyon Core chang
 - This is exact-head qualification only. PR #99 remains Draft and GitHub reports `mergeable=false / dirty` because its base is still `d38745b49600e9b88c718caaaae4d6425ba86c6a`. Do not merge or infer that the parent DAG is reconciled.
 - PR #138 remains at `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: formatting, Clippy, tests, service-probe, Pure-Rust/musl audit, MIPS32 and musl cross-targets PASS; ARMv6/ARMv7 package build is running. Keep Draft until the final package gate and artifact evidence finish.
 - Next: reconcile #99 parent-first with the qualified #91/#96 combined stack, then rebase/port #138 onto the reconciled parent and run combined exact-head CI. No force-push, merge, package promotion, install or deployment.
+
+
+## 2026-12-04 — live qualification and diagnostics snapshot checkpoint
+
+- Current #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: frontend, ShellCheck/Packager, rustfmt, Full/Light Clippy and tests, service-probe prerequisites, Pure-Rust/musl dependency audit, MIPS32 atomic compatibility and musl cross-targets passed. ARMv6/ARMv7 package build remained active at last inspection.
+- Current #138 head `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: Frontend/Locale and ShellCheck/Packager passed; Rust unit tests were running. Previous rustfmt failure was on superseded head `43c9957`.
+- Current #137 head `7914893e994a650a86d9fbc041d4fcf270469a5a` is based on stale parent `30b46bf`; its Clippy run failed with unresolved parent API/test-shape errors. Do not rebase until the active parent and device-projection child are terminal.
+- The #138 source narrows `core_config_projection` to the Telegram routing-section reference only and unifies read-only device views in `DeviceCollectionSnapshot`. Menu inventory remains 23 full-store clone sites, all transaction candidates; zero read-only full-store and zero full LiveTelemetry clones.
+- Next source audit: replace broad clones in `run_ai_doctor_with_core`, `run_fakeip_probe` and `run_leak_check` with field-specific snapshots; keep `build_doctor_report` as a separate, more complex boundary.
+- No new safe file deletion, merge, package promotion, install, router change, service restart or deployment occurred.
