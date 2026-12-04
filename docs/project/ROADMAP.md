@@ -1037,3 +1037,11 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - The three remaining read-only full-store clones are the section detail wrappers and section-node renderer. The source detail path already uses a compact projection and visible-page latency snapshot.
 - No merge, package install, router change, service restart or deployment.
 
+## 2026-12-04 — geo and synchronization primitive extraction
+
+- PR #137 extracts geographic metadata parsing into `src/geo.rs` and portable 64-bit atomic handling into `src/sync_primitives.rs`. Compatibility re-exports remain at `config_gen::detect_country_code` and `store::PortableAtomicU64`; no dependency or store-schema changes. Focused country-code and fallback-atomic tests are included.
+- PR #137 exact-head run `47424449899` is pending. Its base branch is now behind the current parent #99 head, so reconcile/rebase before treating it as mergeable.
+- Parent #99 head is `c9f1304585d00e7517f4d0b5b88821758ee3c01b`; exact-head run `47424795752`: ShellCheck/Packager PASS, Frontend/Locale running, Rust pending.
+- PR #130 exact-head run `47422263081`: formatting, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks PASS; ARMv6/ARMv7 release packaging remains in progress.
+- PR #134 exact-head run `47423039811`: ShellCheck/Packager, Frontend/Locale, formatting, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks PASS; ARMv6/ARMv7 release packaging remains in progress.
+- PR #119 completed all checks including ARM64 package qualification. PR #120 and #123 also completed all checks including ARM64 package qualification; #123 is a parallel device projection implementation pending consolidation with #134.
