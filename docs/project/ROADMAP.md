@@ -398,3 +398,11 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - PR #99 current source head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale running; Rust and package gates pending. Previous run `47414241455` on `6e42d8a` failed only rustfmt; commits `41507eb` and `33e61a5` apply formatter output.
 - #99 remains 49 commits ahead / 144 behind #105 from common base `d38745b`. Wait for #99 exact-head package gates, then rebase onto #105 and resolve overlapping files with minimal hunks. Run combined exact-head CI after rebase.
 - No new file deletion. Preserve the verified cleanup stack; no unreferenced generated or translation file is to be removed.
+
+ 
+## 2026-12-04 20:06 UTC — rustfmt gate and latest exact-head run
+
+- Run `47414241455` on `6e42d8a` reached Frontend/Locale PASS and ShellCheck/Packager PASS but failed at `cargo fmt --all --check`; Clippy, tests and package gates were skipped.
+- Commit `41507eb1037a75fd47a3829df2d2b1c1524ee735` applied the main rustfmt output; commit `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` finished the remaining `count_section_domains` wrapping and removed one extra blank line between test modules.
+- Latest exact head is `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust job not yet reported. Wait for the new exact-head formatting/Clippy/test/package results.
+- PR #107's earlier run `47414301496` failed at rustfmt on its base `6e42d8a`; it is not evidence of a semantic failure in the geo/sync extraction. Rebase/requalify it on the latest PR #99 head before integration.
