@@ -1510,7 +1510,7 @@ pub struct GlobalSettings {
 }
 
 impl GlobalSettings {
-    fn projection_base() -> Self {
+    pub(crate) fn projection_base() -> Self {
         Self::build_default(false, false)
     }
 
@@ -1561,7 +1561,11 @@ impl GlobalSettings {
             listen_addr: "0.0.0.0".to_string(),
             listen_port: 1680,
             web_base_path: "/".to_string(),
-            admin_user: "admin".to_string(),
+            admin_user: if generate_runtime_secrets {
+                "admin".to_string()
+            } else {
+                String::new()
+            },
             admin_pass_hash: pass_hash,
             admin_pass_salt: salt,
             session_secret: if generate_runtime_secrets {
@@ -1643,7 +1647,11 @@ impl GlobalSettings {
             tcp_profile: "default".to_string(),
             tcp_bbr: true,
             selector_auto_failover: true,
-            source_network_interfaces: vec![default_lan],
+            source_network_interfaces: if detect_platform_paths {
+                vec![default_lan]
+            } else {
+                Vec::new()
+            },
             enable_output_network_interface: false,
             excluded_ips: Vec::new(),
             output_network_interface: String::new(),
@@ -1818,6 +1826,7 @@ impl GlobalSettings {
         }
     }
 }
+
 
 impl Default for GlobalSettings {
     fn default() -> Self {
@@ -12295,6 +12304,8 @@ mod tests {
         assert!(store.settings.clash_api_secret.is_empty());
         assert!(store.settings.agent_api_token.is_empty());
         assert!(store.settings.server_subscription_token.is_empty());
+        assert!(store.settings.admin_user.is_empty());
+        assert!(store.settings.source_network_interfaces.is_empty());
         assert!(store.settings.core_bin_path.is_empty());
         assert!(store.settings.core_config_path.is_empty());
         assert!(store.settings.rulesets_dir.is_empty());
