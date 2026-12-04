@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04
+Last updated: 2026-12-04 17:40 UTC
 
 ## Operating rules and source of truth
 
