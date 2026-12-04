@@ -244,7 +244,7 @@ No new source deletion, merge, release, package promotion, install, router/Core/
 
 - PR #100 (ab107d3) now snapshots LiveTelemetry into an owned JSON value inside a short read-lock scope; the guard is dropped before send_json(...).await. This removes network-write time from the telemetry read-lock lifetime. It is not zero-copy and no latency percentage is claimed.
 - PR #100 exact-head run 47392969543: ShellCheck and Frontend/Locale PASS; Rust job is still running the ARMv6/ARMv7 package qualification. The earlier 4/4 success belongs to ed32099, not this head.
-- PR #90 current head 5f053de447b6190d7de0873aa7346baa51234f2a; src/ubus_bridge.rs verified complete at 23,569 lines. Latest run 47395217062 is pending; do not treat earlier formatting-failure runs as current qualification.
+- PR #90 current head 5f053de447b6190d7de0873aa7346baa51234f2a; src/ubus_bridge.rs verified complete at 23,569 lines. Latest run 47395217062 is in progress; do not treat earlier formatting-failure runs as current qualification.
 - PR #99 current head 54359f4e66438e71a36711d69d2e925678feaf9c follows a rustfmt-only failure in the prior head; exact-head run 47395310835 is in progress.
 - PR #93 current head 39250a24a3bead909c7d07fa14b829a194213504, run 47395048572 in progress. PRs #91, #96, #97 and #98 also remain in progress; none is promoted to qualified by partial jobs.
 - Keep /api/route-trace full-store snapshot unchanged for now. The matcher-only projection omits engine-path inputs including outbound source metadata and settings used for DNS/FakeIP, firewall and TUN reporting; require full output-parity tests before replacing it.
