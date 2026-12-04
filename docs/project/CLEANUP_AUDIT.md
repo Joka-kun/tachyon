@@ -73,3 +73,12 @@ A file is removable only after checking tracked references, generators, tests, b
 - `assets/readme/divider_stream.svg` is not referenced by either root `README.md` or `README.en.md`, nor by the inspected build/package scripts; repository code search returned no tracked reference. It is a standalone README asset with no current consumer.
 - PR #83 still targets legacy `main`; `tmp_msg.txt` is already absent from the Rust 2.0 integration tree. Do not transplant its deletion.
 - No further safe orphan deletion was established. Keep generated locale files, frontend bundles, documentation screenshots, tests/fixtures, contracts, package/build scripts, OpenWrt/Entware integrations and platform files.
+
+
+## 2026-12-04 20:56 UTC — qualification-tree cleanup recheck
+
+- Exact tree inspected at parent PR #99 head `4a9458ae960d1735992cd2c3fc52afe0c831986b`: 729 tree entries / 632 tracked blobs.
+- Previously proven cleanup paths are absent from this qualification tree: `luci-app-tachyon/po/ru/tachyon.ru.lmo`, `assets/readme/divider_stream.svg`, `fe-app-tachyon/.env.example`, and `tmp_msg.txt`.
+- No new safe orphan was identified. The matching POT/PO files remain in both the frontend and LuCI localization trees; the CI locale-actualization step explicitly stages both trees. English/Russian docs and screenshots are separate language assets. These are not safe deletion candidates.
+- The only path matching the earlier broad suspicious-name scan was `luci-app-tachyon/po/templates`, which contains the active LuCI gettext template and must be retained.
+- No files were deleted in this pass. Do not remove source, tests, generated frontend/LuCI bundles, translation catalogs, platform adapters or package inputs based on size or duplicate basename alone.
