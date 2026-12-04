@@ -940,3 +940,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Current inventory remains 26 full-store clones = 3 read-only section screens, 21 checked mutation candidates, 2 device-view snapshots. Full LiveTelemetry clones remain zero in menus.
 - Exact-head run `47423746260`: Frontend/Locale and ShellCheck/Packager are running; Rust and target/package gates are pending. Previous run `47423523291` was cancelled after the formatting commit.
 - PR #99 is 80 ahead / 0 behind its base, and 80 ahead / 144 behind PR #105.
+
+## 2026-12-04 20:59 UTC — exact-head qualification checkpoint
+
+- Parent PR #99 head `222353b77f2d6c59fe236aec786f78d1273b9975`, run `47423746260`: Frontend/Locale PASS; ShellCheck/Packager PASS; Rust Full/Light and Pure-Rust audit running; qualified package gates pending.
+- Parent implementation now has 26 full `RouterStoreData` clone sites and zero full `LiveTelemetry` clone sites in `menus.rs` + `tg_bot.rs`. Remaining 26 are 3 complex read-only section screens, 21 checked mutation/transaction candidates, and 2 device-view snapshots.
+- New server subscription projection keeps the existing store-based public API as a wrapper and adds a detached-input helper accepting enabled servers and the configured subscription host. A parity test compares plain/base64/Clash/JSON/WireGuard outputs.
+- PR #107 geo/synchronization boundary extraction head `1fce18fb2a5d33544ee6aac33c22f474b7c5995d`, run `47423749678`: Frontend/Locale PASS; ShellCheck/Packager PASS; Rust qualification running. It extracts pure country metadata into `src/geo.rs` and portable 64-bit atomic support into `src/sync_primitives.rs`; compatibility re-exports retain existing store API. It is currently dirty against the moving parent because both branches changed `store.rs`; rebase/merge after parent and child exact-head CI finish.
+- Invalid clipboard-helper deletion PRs #122 and #124 were closed after frontend CI proved live imports from modal and dashboard. Keep the helper until both consumers are migrated.
+- No merge, package promotion, install, router change, service restart or deployment.
