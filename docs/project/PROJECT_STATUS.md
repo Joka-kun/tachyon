@@ -597,3 +597,13 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - #111 is the same commit stack based on #105. #110 still has an older base snapshot (`33e61a5d`) and is behind the updated #99 parent; rebase after #99 exact-head CI. #113/#114/#115 are parallel sibling experiments atop #110; do not merge more than one implementation. #115 currently has Frontend and ShellCheck PASS; Rust is queued. #114's exact run failed rustfmt.
 - Cleanup qualification: #80 and #82 each have 4/4 CI PASS. #82's deletions are limited to an unused SVG divider and an obsolete SFTP deployment template with a hard-coded private-LAN/root-user default; no consumer was found. #83 is a separate one-file deletion of `tmp_msg.txt`, held until #103's diagnostics implementation/tests are verified.
 - No #99 file deletions, merge, release, package promotion, install, router/Core/service change or deployment. Structural copy reduction is not a measured runtime speedup; a matched-device benchmark remains outstanding.
+
+
+## 2026-12-04 20:24 UTC — current Telegram read-path heads
+
+- PR #114 head `57d21da5f11592583ebcda968d0bb4c0bcb07b08`, base #110 head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b`. Run `47417716239`: ShellCheck/Packager and Frontend/Locale PASS; Rust job is in unit tests. Formatting and Clippy have passed. Earlier run `47417097960` failed only formatting; the reported rustfmt diff was fixed before this fresh run.
+- PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a`, base #114 head `57d21da5f11592583ebcda968d0bb4c0bcb07b08`. Run `47418085020`: ShellCheck/Packager PASS; Frontend/Locale running; Rust job pending.
+- At #117 head, `menus.rs` has 35 full-store clone sites (6 read-only, 29 transaction/mutation) and 3 full LiveTelemetry clone sites. The six device flows now clone only the LAN-device vector.
+- PR #110 run `47415741780` remains in the ARMv6/ARMv7 package build; it has not completed. Its later run `47416994005` was cancelled and is not qualification evidence.
+- PR #99 run `47414967746` was cancelled during package qualification. No ARMv6/ARMv7 package pass is claimed for #99.
+- Remaining source changes are still Draft and stacked. No merge, release, package promotion, install, router/Core/service change or deployment.
