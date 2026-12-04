@@ -167,7 +167,19 @@ Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyo
 - Initial per-connection header buffer drops from 16 KiB to 8 KiB; the existing on-demand growth and 2 MiB request cap remain. With 256 connection slots, the eager initial-buffer budget is theoretically 4 MiB → 2 MiB; this is arithmetic, not measured process RSS.
 - No new dependency or protocol behavior change. Because #90 also edits `api.rs` on a different base, the combined branch must be reconciled and tested before merge.
 
-### 6.8 Not justified now
+### 6.8 Remaining full-store clone inventory (read-only candidates)
+
+A source scan of the current PR #90 branch found several remaining full `RouterStoreData` clones. Classify them before changing them:
+
+- **Likely projection candidates:** `ubus_bridge.rs::build_pure_rust_core_telemetry` (currently clones the full store to build telemetry tag labels and feed AdGuard telemetry); `diagnostics.rs::run_local_doctor`, `run_leak_check` and `run_fakeip_probe` (read-only probes); selected read-only UBUS display/status handlers.
+- **Not safe to replace with the current route-only projection:** `api.rs::run_route_trace` and UBUS `route_explain` call `explain_route_with_engine`. The engine trace builder consumes additional DNS/IPv6/firewall/TUN settings and outbound-source server metadata; it also calls `config_gen::resolve_section_outbound_tags`, which currently invokes the full core-config compiler. The current matcher-only snapshot intentionally omits these fields. A broader snapshot or a narrower outbound-tag resolver plus output-parity tests is required before removing those clones.
+- **Potentially expensive by design:** `ubus_bridge.rs::handle_config_validate` clones before `spawn_blocking` validation/compilation; `build_show_config_payload` clones before config rendering. Replacing these with a lock held through CPU-heavy compilation may reduce allocations but increase writer latency. Profile lock wait/hold time and memory before choosing.
+- **Preserve transactional candidate clones:** API/diagnostics paths that clone state, mutate a candidate and pass it to `commit_transaction` are intentional copy-on-write transaction boundaries. Do not remove them with a blanket substitution.
+- **Integration opportunity:** after #91 is qualified and its branch is reconciled, reuse `InlineRulesInputSnapshot` in telemetry ingestion rather than introducing a second copy of the AdGuard projection. Keep PRs on one base before cherry-picking shared helpers.
+
+No additional full-store clone was removed in this inventory pass. The goal is to select projections by consumer contract, not to maximize a raw clone count.
+
+### 6.9 Not justified now
 
 - SQLite/embedded DB: current JSON store and UCI compatibility do not establish a database requirement.
 - A second service supervisor: OpenWrt already uses procd; Entware has its own init hooks.
