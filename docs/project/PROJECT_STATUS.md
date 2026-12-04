@@ -1032,3 +1032,11 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - The Core config projection and its equality test remain unchanged semantically. Full-store clones in menus: 23; full LiveTelemetry clones: zero.
 - No merge, release, install, service restart or router change.
 
+
+
+## 2026-12-04 21:09 UTC — Core projection formatting repair
+
+- Head `85c2ff7e8d31b77e5e4c90fa651405c0fb6b70f0`; run `47425662762`.
+- Prior run `47425049361` failed only at rustfmt; formatting corrections are now committed.
+- ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
+- Full-store menu clone inventory remains 23 (0 read-only, 21 checked mutations, 2 device snapshots); full LiveTelemetry clones zero.
