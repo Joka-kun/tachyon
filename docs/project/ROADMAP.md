@@ -1123,3 +1123,14 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Exact-head run `47425900652`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
 - Integration state: PR #111 is closed. PR #119 is open and based on an earlier #99 parent plus #107; compared with current #99 it is 39 ahead / 153 behind. Reconcile only after the current #99 and #119 source branches are separately qualified.
 - PR #99 is 90 ahead / 0 behind its base, and 90 ahead / 144 behind PR #105.
+
+
+## 2026-12-04 21:11 UTC — parent projection test compatibility correction
+
+- Parent PR #99 advanced to `52309579f8c78833e1e26296cd632dc64ec63079`.
+- Follow-up commit `5230957` corrects two pre-existing Telegram projection assertions: locale is set on `telegram.language` (not `settings.language`), and `LanDevice` snapshot parity is compared through serialized values rather than requiring `PartialEq`.
+- The Core config projection, its three renderer call sites and its full-vs-projected config parity test remain present.
+- Exact-head run `47425980201`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and ARM package gates pending.
+- Static scan remains 23 full-store clone sites in `menus.rs`, all in state-changing/checked mutation paths; zero full LiveTelemetry clones.
+- PR #137 is the current Geo/synchronization extraction child but is based on older parent head `30b46bf`; rebase only after #99 exact-head qualification.
+- No new deletion candidates, merges or deployments.
