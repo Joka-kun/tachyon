@@ -2,7 +2,17 @@
 //!
 //! Keep the command behavior here; shared bridge state and helper functions remain in the parent module.
 
-use super::*;
+use super::{
+    AppState, CliExecOutput, CoreManager, collect_section_sources_with_owner,
+    compute_stability_event_counters, config_gen, crypto_gen, diagnostics,
+    format_uptime_pretty, get_json_sections_snapshot, handle_watchdog_command,
+    parse_route_explain_cli_args, requires_full_json, resolve_outbound_tag_with_telemetry_fallback,
+    set_json_sections_snapshot, sync_from_store_to_json_and_cache, sync_section_cache,
+    sync_telegram_section_to_json, sys_info, transaction, url_encode_component,
+};
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 pub(super) async fn execute_cli_part_routes_state(
     method: &str,
