@@ -878,3 +878,18 @@ build.sh допускает fallback Light на FULL_VIEWS_DIR при отсут
 ### Safety
 - Никаких изменений Tachyon Core, router runtime, production config, DNS, WireGuard, firewall, routing или services.
 - Нет deployment, release, package promotion или merge.
+
+
+---
+
+## 2026-12-04 — Architecture reassessment: evidence and adoption gates
+
+Baseline `3820165767c77011d4fcd39957b8ed8322f09f80` (current upstream mirror `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`). Source: Cargo.toml (9 direct runtime dependencies, compile-time full/light features), src/main.rs (single daemon, CLI IPC), src/platform.rs (explicit platform paths/firewall backend), openwrt/tachyon.init (procd), tools/build_openwrt_pkg.py (1095 lines on PR #43), tools/test_openwrt_pkg.py (334 lines). Do not use legacy main as 2.0 baseline.
+
+Decision: retain single binary + separate official Core. Compare standard OpenWrt package recipe/SDK against custom packager in isolated CI, not as immediate rewrite. Existing builder has explicit ELF validation, manual APK/IPK serialization, lifecycle/legacy migration and explicit payload enumeration. A candidate must preserve these behaviors and pass real clean-install, disabled-service upgrade, rollback and payload parity tests (Beads hl4252bdf-jtiy). Source https://github.com/openwrt/openwrt/blob/main/package/Makefile ; SDK wiki direct access denied. Do not equate archive validity or CI build success with on-device lifecycle verification.
+
+Firmware: prefer supported OpenWrt ASU/owut capability detection rather than custom flashing service (https://github.com/openwrt/asu). PR #43 all four jobs passed but imported router-local assets are reference-only. Current package keep-list includes local UI and TorrServer paths; preserving paths across sysupgrade is distinct from including their contents in payload. Verify clean/upgrade behavior before any package promotion. Do not modify router.
+
+Atomic portability: #39 src/sync_primitives.rs has 93 lines (native AtomicU64, Mutex fallback for MIPS32, wrapping and basic fallback tests); candidate portable-atomic crate (https://docs.rs/portable-atomic/latest/portable_atomic/) is mature but not adopted without evidence of better target coverage/semantics/cost. No new dependency required by extraction.
+
+Next verification: exact source/CI receipt review #44/#45/#43, combined regression gate after approved integration, then UI boundary task. No runtime, Core, router, DNS or routing changes. No merge or release.
