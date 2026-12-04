@@ -172,3 +172,19 @@ These are Draft component branches. Earlier green runs do not qualify newer head
 | #97 | `9a009847cee28ca0df7964350963b47cfbacc28e` | `47388393386` active. |
 | #98 | `a790daa3a7d937fdf0b9407293969824c28cbc8e` | `47388491973` active. |
 
+
+
+## 2026-12-04 17:38 UTC — telemetry and bootstrap security refresh
+
+| PR | Current head | Exact-head CI | Integration note |
+|---|---|---|---|
+| #90 | `cd7a817a45c5f2cfa37863be69f195b7219b8474` | `47388689280` active | Latest dispatcher/snapshot changes; previous formatting-only failures corrected. Still based on old #82. |
+| #93 | `b9732b3fd8d0d67956bda3bf17da706144538fb9` | `47388530340` active | Feature-gated imports fixed; still based on old #84. |
+| #96 | `6e9970fd03fe81610dc5ddeaf6261b7efae6f343` | `47388718369` pending | Extra blank line in `store.rs` fixed; still based on old #82. |
+| #97 | `9a009847cee28ca0df7964350963b47cfbacc28e` | `47388393386` active | Uses `GlobalSettings::empty_base()` for all three diagnostic projections; regression assertions added. |
+| #98 | `bf3b141ff5e61347b56f7d5ace64a26248e699cb` | `47389010190` pending | Latest UBUS leak-check snapshot; based on old #90 and currently unmergeable. |
+| #99 | `f2bba959113f5d1b579358c455771da53ea88514` | `47388919514` active | Pure-Rust telemetry snapshot stacked on #91; balancer member-count projection and parity test retained. |
+| #100 | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | `47387932191` active | `/api/bootstrap` memory reduction plus YACD/GitHub credential redaction; based on old #90 and currently unmergeable. |
+
+- #100's predecessor passed all four CI gates; current head adds coverage for `yacd_secret_key` and `github_token`, which the original bootstrap redactor omitted. The new exact-head run remains in progress.
+- No merges, releases, installs, package promotion or router/service changes.
