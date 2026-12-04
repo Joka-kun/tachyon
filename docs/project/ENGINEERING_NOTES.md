@@ -2616,3 +2616,10 @@ The first PR #120 Rust run `47419354539` caught a compile-time type mismatch: `L
 At the same time:
 - PR #114 run `47417716239`: Rust tests, Clippy, formatting and cross-compilation completed successfully; ARM64 package qualification is running.
 - PR #117 run `47418773116`: Rust tests, Clippy, formatting and cross-compilation completed successfully; real ARMv6/ARMv7 package qualification is running.
+
+ 
+## 2026-12-04 20:37 UTC — verification checkpoint
+
+- Current parent #99 head `8bed8c3` has ShellCheck/Packager PASS; Frontend/Locale is still running. No Rust/test/package result yet for this head.
+- PR #127 exact head `313ebf3` has ShellCheck/Packager PASS; Frontend/Locale is still running. The node-latency snapshot has not yet reached Rust formatting/Clippy/tests.
+- Parent commits `15d1d6b` and `8bed8c3` do not overlap the PR #127 change.
