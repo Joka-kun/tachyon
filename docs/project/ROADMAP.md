@@ -114,7 +114,7 @@ No merge, release, package promotion, install, router/Tachyon Core/service chang
 ### Latest #99 head and qualification
 
 - Current exact head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`.
-- Run `47408638981`: ShellCheck/Packager SUCCESS; Frontend/Locale in progress; Rust/Clippy, unit tests, cross-target checks and ARM64 package gate not yet reported.
+- Run `47408638981`: ShellCheck/Packager SUCCESS; Frontend/Locale SUCCESS; Rust Check/Test/Pure-Rust Audit in progress; ARM64 package gate not yet reported.
 - Previous run `47407906612` passed Frontend/Locale and ShellCheck/Packager, passed rustfmt, then failed Clippy because `telemetry_tag_display_snapshot` was compiled in Light even though all callers are behind `feature = "tg-bot"`.
 - Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` adds `#[cfg(feature = "tg-bot")]` to the helper. This matches `src/main.rs`'s module gate, avoids a broad dead-code suppression and leaves the core telemetry snapshot path available to Light. Re-run all checks; do not infer success from the previous run.
 
