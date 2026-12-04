@@ -4617,7 +4617,7 @@ async fn handle_srv_client_toggle(
 // 6. LAN Devices, WoL, Parental, Guest Wi-Fi & Schedules
 // =========================================================================
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct DeviceRegistryEntry {
     mac: String,
     custom_name: String,
@@ -4636,7 +4636,7 @@ impl From<&DeviceMeta> for DeviceRegistryEntry {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct DeviceSectionEntry {
     id: String,
     label: String,
@@ -4665,7 +4665,7 @@ impl DeviceSectionEntry {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct DeviceMenuSnapshot {
     ru: bool,
     live_devices: Vec<LanDevice>,
@@ -4687,11 +4687,11 @@ impl DeviceMenuSnapshot {
         }
     }
 
-    fn collect_devices(&self) -> Vec<LanDevice> {
+    fn collect_devices(&mut self) -> Vec<LanDevice> {
         let mut devices = if self.live_devices.is_empty() {
             discover_lan_devices()
         } else {
-            self.live_devices.clone()
+            std::mem::take(&mut self.live_devices)
         };
         let mut known_ips = devices
             .iter()
@@ -4771,7 +4771,7 @@ async fn render_devices_list(
     notice: Option<String>,
 ) -> BotReply {
     state.touch_telemetry_access();
-    let snapshot = capture_device_menu_snapshot(state).await;
+    let mut snapshot = capture_device_menu_snapshot(state).await;
     let ru = snapshot.ru;
     let devices = snapshot.collect_devices();
 
@@ -4834,7 +4834,7 @@ async fn render_devices_list(
 
 async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<String>) -> BotReply {
     state.touch_telemetry_access();
-    let snapshot = capture_device_menu_snapshot(state).await;
+    let mut snapshot = capture_device_menu_snapshot(state).await;
     let ru = snapshot.ru;
     let devices = snapshot.collect_devices();
 
@@ -4958,7 +4958,7 @@ async fn handle_dev_section(
 ) -> BotReply {
     let d_snap = Box::new(state.data.read().await.clone());
     let live_devices = state.live.read().await.lan_devices.clone();
-    let snapshot = DeviceMenuSnapshot::from_data(&d_snap, live_devices);
+    let mut snapshot = DeviceMenuSnapshot::from_data(&d_snap, live_devices);
     let ru = snapshot.ru;
     let devices = snapshot.collect_devices();
 
@@ -5018,7 +5018,7 @@ async fn handle_dev_section(
 async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let d_snap = Box::new(state.data.read().await.clone());
     let live_devices = state.live.read().await.lan_devices.clone();
-    let snapshot = DeviceMenuSnapshot::from_data(&d_snap, live_devices);
+    let mut snapshot = DeviceMenuSnapshot::from_data(&d_snap, live_devices);
     let ru = snapshot.ru;
     let devices = snapshot.collect_devices();
 
@@ -5074,7 +5074,7 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
 }
 
 async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
-    let snapshot = capture_device_menu_snapshot(state).await;
+    let mut snapshot = capture_device_menu_snapshot(state).await;
     let ru = snapshot.ru;
     let devices = snapshot.collect_devices();
 
@@ -5118,7 +5118,7 @@ async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManage
 }
 
 async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
-    let snapshot = capture_device_menu_snapshot(state).await;
+    let mut snapshot = capture_device_menu_snapshot(state).await;
     let ru = snapshot.ru;
     let devices = snapshot.collect_devices();
 
@@ -5757,7 +5757,7 @@ mod device_projection_tests {
             },
         ];
 
-        let snapshot = DeviceMenuSnapshot::from_data(
+        let mut snapshot = DeviceMenuSnapshot::from_data(
             &data,
             vec![
                 LanDevice {
