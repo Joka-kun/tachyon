@@ -59,3 +59,12 @@ Last checked: 2026-12-05
 ## Operational constraints
 
 No router writes, service restarts, package install, release, promotion, deployment, merge, force-push, destructive history rewrite or Tachyon Core change without separate explicit authorization. Preserve the historical `SERVICE_RUNNING_HOLD` and local workspace integrity hold.
+
+## 2026-12-04 21:45 UTC — parent branch retarget and divergence
+
+- PR #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`; base now points to PR #119 head `411f4d83271227398341a1663647505361e25280`. Exact compare: diverged, 41 ahead / 153 behind, merge base `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. GitHub reports dirty/non-mergeable.
+- Compare lists five overlapping Rust paths: `src/config_gen.rs`, `src/store.rs`, `src/tg_bot.rs`, `src/tg_bot/menus.rs`, `src/tg_bot/tests.rs`. Do not copy entire files or assume that a clean diff implies semantic compatibility.
+- PR #119 head `411f4d83271227398341a1663647505361e25280`, base #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0`; Draft, clean/mergeable, with earlier #99 snapshot `33e61a5`.
+- PR #99 exact-head CI remains 4/4 PASS on `4c5cb822...`; qualification is for that head only and does not qualify a rebased combined head.
+- PR #138 remains based on #99 head `4c5cb822...`; keep it Draft until the parent is reconciled and its own ARM package job completes.
+- Required next operation: parent-first Git rebase/port with conflict review, then full combined CI and package provenance. No merge, force-push, package promotion or deployment.
