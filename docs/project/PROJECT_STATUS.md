@@ -1,5 +1,12 @@
 # Tachyon — текущее состояние проекта
 
+## 2026-12-04 — latest observed qualification checkpoint
+
+- #39 and #45 currently open Draft (direct PR API); historical PASS runs remain provisional package evidence due to old payload mismatch. #44 run 47348826446 and #45 run 47348663102 4/4 SUCCESS previously checked.
+- #47 run 47352929806 FAILED frontend generated-commit guard (job 145110002997): 1711 frontend tests passed, full/light built, unexpected tracked source drift dashboard/render.ts; ShellCheck SUCCESS, Rust/ARM64 cancelled. Corrected two comment indents in f9863bf59ab208be86eb7689af210cd605fff397; replacement run 47353603256 pending. No new accepted artifact. 6/6 independent local Git fixtures PASS.
+- UCI boundary audit recorded in engineering notes and existing roadmap; source implementation not started due to dependency gates. No merge, deployment, Core or router changes. Home Lab source admission HOLD.
+
+
 ## Checkpoint: транзакции и воспроизводимость сборки — 2026-12-04
 
 - CI jobs проверены непосредственно: #39 run 47344422726, #44 run 47348826446, #45 run 47348663102 — все 4/4 SUCCESS, включая ARM64. Это отдельные runs, не combined CI и не доказательство package payload binding. #48 MASQUE extraction Draft head `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`; #50 Full/Light assets Draft `01a06a20c365b4eb67b0694b80b596a3436e6024`; #51 locale idempotence Draft `e0934b322cae8a1c6066866c717e6bbb4aa7f636`. Не дублировать.
