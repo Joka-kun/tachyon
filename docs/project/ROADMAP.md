@@ -746,3 +746,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #127 head `313ebf328736a50c6e18c5006dbe53399840352e`, run `47419891204`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/test/package gates pending.
 - Parent commit `15d1d6b` restored the domain parser and prompt boundaries after the prior prompt snapshot refactor; commit `8bed8c3` is formatting-only. Neither overlaps PR #127's node-latency projection.
 - All active PRs remain Draft. No merge, release, package promotion, install, router/Core/service change or deployment.
+
+
+## 2026-12-04 20:36 UTC — selected-server and prompt projections
+
+- Current #99 head: `b7b65a9327821e90a019732b2d9955bf7b192576`; exact-head push run `47420168252`.
+- Four more full-store read-only clones were removed in the preceding source batch: `handle_fptn_shortcut`, `prompt_section_input`, `prompt_source_fptn_input` and `render_server_view`. The latter uses a typed `ServerDetailViewSnapshot` with only displayed server fields and client count.
+- Clone inventory is now 35: 12 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- The transient removal of `normalize_domain_token` was caught in source review; the exact helper was restored before this head. The extra closing brace was also removed. Do not count the intermediate broken head as qualified.
+- The latest commit on this head is formatting-only in `src/tg_bot.rs`; the previous exact-head run was cancelled after the new commit. Current run `47420168252` has ShellCheck/Packager and Frontend/Locale in progress; Rust/package gates are pending.
+- #99 is 63 ahead / 0 behind its base, and 63 ahead / 144 behind PR #105 head.
+- Next menu candidates after exact-head CI: `handle_src_exit` can project locale + flattened source tags; `handle_srv_uri` / `handle_srv_wg` can project only selected server and host override settings. Device views remain a separate higher-coupling path.
