@@ -1,5 +1,16 @@
 ## Live snapshot — 2026-12-04 15:55 UTC
 
+## Update: first-principles architecture and alternatives scan — 2026-12-04
+
+- **Working source of truth:** `qualification/product-upstream-20261204` (base SHA `3820165767c77011d4fcd39957b8ed8322f09f80`). Compared with `2.0`: 90 ahead, 0 behind, 12 changed paths; the diff is confined to CI/build/test tooling, dashboard/update UI and locale assets, not Rust core source.
+- **Branch warning:** default `main` has no common ancestor with `2.0`; `product` is diverged 79 ahead / 143 behind. Current repository observation: 42 open PRs and 142 branches. Keep work on the qualification line; do not promote, retarget, delete or merge branches by assumption.
+- **Platform boundary:** OpenWrt init already delegates daemon supervision to `procd`; Entware uses `S99tachyon` plus Keenetic/Merlin hooks. Native OpenWrt `uhttpd`/`rpcd`/`ubus`/`uci` are candidates for optional reuse, not universal replacements.
+- **Build/SDK candidates:** native `ipkg-build`/`apk mkpkg` may replace archive assembly in `tools/build_openwrt_pkg.py`, but custom migration scripts, metadata, keep-list and deterministic artifact contracts must remain intact. Official Rust `rmcp` is a candidate for MCP protocol/transport; Hyper/Axum are candidates for HTTP framing/routing. No dependency adoption decided.
+- **Current CI observation:** PR #88 exact head run 47370522160 is still in progress; PR #84 run 47366985635 and PR #82 run 47365236027 are successful; no exact-head run was returned for PR #87. These statuses apply only to those exact commits.
+- No code, package, release, deployment, router or Tachyon Core changes in this assessment. Existing documentation branch PR #42 remains open and unmerged.
+
+
+
 ## Актуальный снимок — 2026-12-04
 
 ### Репозиторий и upstream
