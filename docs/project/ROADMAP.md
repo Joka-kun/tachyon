@@ -494,3 +494,37 @@ CI PASS относится только к указанным точным ко�
 - Не заявлять performance gain без воспроизводимого benchmark.
 - Merge, product promotion, release и deployment остаются отдельными approval gates.
 
+---
+
+## 2026-12-04 — ревизия архитектурных веток и консолидация PR
+
+### Итог
+
+- Проверены ветки `qualification/product-upstream-20261204-architecture`, `codex/geo-boundary-qualification-20261204` и `qualification/product-upstream-20261204-architecture-clean`.
+- Выбран существующий интеграционный кандидат `qualification/product-upstream-portable-atomic-20261204`: он содержит узкий geo extraction с итератором без промежуточного `Vec<char>` и перенос `PortableAtomicU64` в нейтральный `sync_primitives.rs`.
+- PR #39 перенесён с stacked base на общую qualification base `qualification/product-upstream-20261204`. Текущий HEAD: `0c3c692ccdfecd57941c09895a49e2955e0d82de`; base: `3820165767c77011d4fcd39957b8ed8322f09f80`; compare: 13 commits ahead / 0 behind, 11 files (+304/-249). PR остаётся Draft, не слит.
+- PR #37 закрыт как superseded/duplicate; его geo изменения уже входят в PR #39. Отдельно #37 не объединять.
+
+### Отклонённые варианты
+
+- `qualification/product-upstream-20261204-architecture`: отклонена как чрезмерно широкая граница модуля; в `geo.rs` попали XHTTP transport/parser helpers, не относящиеся к географии.
+- `qualification/product-upstream-20261204-architecture-clean`: функционально дублирует выбранную реализацию, но сохраняет allocation через `Vec<char>` и добавляет корневой `ROADMAP.md`, дублирующий канонический `docs/project/ROADMAP.md`.
+- `codex/geo-boundary-qualification-20261204`: полезный geo-only предшественник, уже включён в историю PR #39 через прежнюю ветку PR #37.
+- Неиспользуемые ветки сохранены для истории; автоматическое удаление refs через доступный GitHub интерфейс не поддерживается. Не переписывать и не удалять их вручную без отдельного инструмента.
+
+### CI checkpoint
+
+- Workflow run [47344422726](https://github.com/Joka-kun/tachyon/actions/runs/47344422726) выполняется на кодовом commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; финальный HEAD `0c3c692` отличается только временными заголовками четырёх сгенерированных PO/POT-файлов.
+- На последней проверке PASS: rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic guard, musl cross-checks, Frontend/Locale Sync, ShellCheck/Packager.
+- ARMv6/ARMv7 release package build ещё выполнялся. До его завершения и полного CI PASS PR остаётся Draft.
+- Предыдущий run `47341290129` завершился только на rustfmt; форматирование исправлено в `a2ef3ead`, повторный run прошёл этот этап.
+
+### Следующий шаг
+
+1. Дождаться завершения ARMv6/ARMv7 package build в run `47344422726` и перепроверить результат.
+2. Проверить итоговый diff PR #39 на точном HEAD и оставить его Draft до полного CI PASS.
+3. После квалификации отдельно обновить этот roadmap, PR #39 и инженерные заметки; merge, promotion, release и deployment не выполнять без отдельного согласования.
+
+### Инварианты
+
+Tachyon Core, router runtime, DNS, WireGuard, firewall, маршрутизация, production-конфигурация и работающий роутер не изменялись. Не выполнялись merge, release promotion, package install или deployment.
