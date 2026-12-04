@@ -16,8 +16,8 @@ Last updated: 2026-12-05
 
 ## P0 — qualify and reconcile the branch graph
 
-1. **Finish PR #99 before changing its source.** Exact head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: Frontend, ShellCheck, formatting, Clippy, tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32, musl cross-targets and ARMv6/ARMv7 packaging passed. The separate ARM64 package job is still running. The PR is Draft and currently not mergeable against its stale base.
-2. **Qualify PR #138 as a child of #99.** Current head `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: ShellCheck and Frontend passed; the Rust job is in progress. The previous Clippy failure was corrected with a struct initializer. Keep Draft until the exact current head completes every gate. Its current diff also contains three project documentation files; keep documentation ownership in PR #42 and resolve this scope overlap before promotion.
+1. **PR #99 exact-head qualification is complete.** Exact head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: all four jobs PASS, including Frontend/Locale, ShellCheck/Packager, Full/Light Rust checks, unit tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32, musl cross-targets, ARMv6/ARMv7 and the separate ARM64 package. Preserve this tested SHA. The PR remains Draft and not mergeable because its base graph is stale; reconcile ancestry before integration or more source changes.
+2. **Qualify PR #138 as a child of #99.** Current head `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit and MIPS32 passed; musl cross-compilation is in progress and ARMv6/ARMv7 plus package gates remain. Keep Draft until the exact current head completes every gate. Its current diff also contains three project documentation files; keep documentation ownership in PR #42 and resolve this scope overlap before promotion.
 3. **Reconcile #99 with the qualified integration stack.** PR #105 head `253032fbdacc70ab12dbe6ed0c033445e6a90250` passed its four qualification jobs, including ARM64 packaging. PR #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` is based on #105 but contains an earlier #99 parent. Current #99 and #125 share ancestor `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` and have diverged: #99 is 41 commits ahead and 149 behind #125. Do not blindly rebase, cherry-pick or merge. Map the 41 unique commits, overlapping files and side effects first, then build one parent-first qualification stack.
 4. **Reconcile the original #99 base.** Its base branch has advanced to `a94878361b84fc7bdbdaf034598db48d64acafb6`; compared with #99 head `4c5cb82`, the refs diverge 92 commits ahead / 103 behind from merge base `d38745b49600e9b88c718caaaae4d6425ba86c6a`. This is a branch-graph issue, not permission to force-push or rewrite history.
 5. **Rebase PR #137 only after the parent stack is stable.** Current head `7914893e994a650a86d9fbc041d4fcf270469a5a` is based on the superseded #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`; run `47426566459` failed Clippy on stale API/test assumptions. Rebase once onto the reconciled parent and rerun exact-head CI.
@@ -79,10 +79,18 @@ No upstream Core changes, production router writes, service restarts, package in
 
 ### Next execution order
 
-1. Finish exact-head run `47429563614` for #138 and ARM64 qualification run `47427285511` for #99. Record only terminal results from the exact SHAs.
+1. Preserve PR #99 run `47427285511` as 4/4 qualified at exact head `4c5cb82`; reconcile its base before integration. Continue PR #138 run `47429563614` from its current cross-compilation stage through ARM and package provenance.
 2. Reconcile #99 parent-first with the qualified #91/#96 stack; then port/rebase #138 and rerun combined exact-head Full/Light, target and package gates.
 3. Consolidate duplicate documentation copies when the branch bases are reconciled.
 4. After the branch graph is stable, review the remaining full-store read clones in AI Doctor and FakeIP diagnostics as bounded projection candidates; preserve all checked mutation snapshots.
 5. Benchmark on the same target device before reporting CPU, allocation, RSS, lock or latency improvements.
 
 No additional file deletion is justified by this pass. No Tachyon Core, router, DNS, WireGuard, firewall, service, package-promotion or deployment changes.
+
+
+## 2026-12-04 21:38 UTC — exact-head qualification refresh
+
+- PR #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: all four jobs completed SUCCESS, including the independent ARM64 package job. This qualifies that exact branch head only; it does not resolve the stale/diverged PR base or qualify a combined stack.
+- PR #138 head `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit and MIPS32 passed. Musl cross-compilation is in progress; ARMv6/ARMv7 and package provenance remain pending.
+- PR #42 documentation branch has advanced to `982861adde7a2c75fc98400b29604456a99f17e0`; it remains the canonical documentation path. PR #138 still carries duplicate documentation files in its diff.
+- No merge, rebase, file deletion, package promotion, install, router change or deployment was performed.
