@@ -2724,7 +2724,8 @@ async fn execute_pure_rust_uci_cli(
                 (
                     1,
                     String::new(),
-                    "UCI rollback baseline is missing or stale; no rollback was applied.\n".to_string(),
+                    "UCI rollback baseline is missing or stale; no rollback was applied.\n"
+                        .to_string(),
                 )
             }
         }
