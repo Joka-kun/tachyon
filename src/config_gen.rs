@@ -7976,22 +7976,18 @@ fn build_source_outbounds_inner(src: &OutboundSource) -> Vec<(String, Value, boo
         .collect()
 }
 
-/// Build outbound JSON objects for all `outbound_sources` in `store`, enforcing
-/// globally unique outbound tags across sources and rewriting internal `detour` /
-/// `outbounds` references when cross-source tag collisions occur.
+/// Build outbound JSON objects for a source slice, enforcing globally unique tags
+/// and rewriting internal `detour` / `outbounds` references on cross-source collisions.
 pub(crate) fn build_all_source_outbounds(
-    store: &RouterStoreData,
+    sources: &[OutboundSource],
 ) -> HashMap<String, Vec<(String, Value, bool)>> {
     let mut global_taken: HashSet<String> = HashSet::new();
     let mut out: HashMap<String, Vec<(String, Value, bool)>> =
-        HashMap::with_capacity(store.outbound_sources.len());
-    let src_map: HashMap<&str, &OutboundSource> = store
-        .outbound_sources
-        .iter()
-        .map(|s| (s.id.as_str(), s))
-        .collect();
+        HashMap::with_capacity(sources.len());
+    let src_map: HashMap<&str, &OutboundSource> =
+        sources.iter().map(|s| (s.id.as_str(), s)).collect();
 
-    for src in &store.outbound_sources {
+    for src in sources {
         let mut pairs =
             if src.source_type == "subscription" && !src.merged_subscription_ids.is_empty() {
                 let mut merged = src.clone();
@@ -15306,7 +15302,7 @@ pub(crate) struct PreparedSources {
 
 impl PreparedSources {
     pub(crate) fn build(store: &RouterStoreData) -> Self {
-        let all_built = build_all_source_outbounds(store);
+        let all_built = build_all_source_outbounds(&store.outbound_sources);
         let mut raw_source_tag_map: HashMap<String, Vec<String>> =
             HashMap::with_capacity(store.outbound_sources.len());
         let mut raw_outbounds: Vec<&Value> = Vec::new();
@@ -15830,7 +15826,7 @@ fn compile_core_config_with_rt_dir(
     }));
 
     // 2. Collect all outbounds from `outbound_sources` with global tag uniqueness
-    let mut all_built = build_all_source_outbounds(store);
+    let mut all_built = build_all_source_outbounds(&store.outbound_sources);
     let mut source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
     for src in &store.outbound_sources {
         let pairs = all_built.remove(&src.id).unwrap_or_default();
@@ -38295,7 +38291,7 @@ proxies:
         store.settings.dns_desync_doh_dot = true;
         store.settings.dns_type = "doh".into();
         store.settings.dns_servers = vec!["https://1.1.1.1/dns-query".into()];
-        let built = build_all_source_outbounds(&store);
+        let built = build_all_source_outbounds(&store.outbound_sources);
         assert_eq!(built["sub_merged"].len(), 1);
 
         let cfg = compile_core_config(&store).expect("compile core config");
