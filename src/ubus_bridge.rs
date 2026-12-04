@@ -232,89 +232,6 @@ fn set_json_sections_snapshot(map: Map<String, Value>) {
     }
 }
 
-#[cfg(all(feature = "tg-bot", test))]
-fn apply_telegram_config_to_sections_map(
-    store: &mut Map<String, Value>,
-    tg: &crate::store::TgBotConfig,
-) -> bool {
-    let next_idx = next_section_index(store);
-    let existed = store.contains_key("telegram");
-    let entry = store.entry("telegram".to_string()).or_insert_with(|| {
-        json!({
-            ".anonymous": false,
-            ".type": "telegram",
-            ".name": "telegram",
-            ".index": next_idx
-        })
-    });
-    let Some(sec) = entry.as_object_mut() else {
-        return false;
-    };
-    let mut changed = !existed;
-    if sec.get(".type").and_then(Value::as_str) != Some("telegram") {
-        sec.insert(".type".to_string(), json!("telegram"));
-        changed = true;
-    }
-    if sec.get(".name").and_then(Value::as_str) != Some("telegram") {
-        sec.insert(".name".to_string(), json!("telegram"));
-        changed = true;
-    }
-    if sec.get(".anonymous").and_then(Value::as_bool) != Some(false) {
-        sec.insert(".anonymous".to_string(), json!(false));
-        changed = true;
-    }
-
-    let admins_csv = tg
-        .admin_ids
-        .iter()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    let b = |v: bool| if v { "1" } else { "0" };
-    let poll_str = tg.poll_interval.to_string();
-    let pairs: [(&str, &str); 26] = [
-        ("enabled", b(tg.enabled)),
-        ("bot_token", tg.bot_token.as_str()),
-        ("admin_ids", admins_csv.as_str()),
-        ("router_name", tg.router_name.as_str()),
-        ("poll_interval", poll_str.as_str()),
-        ("bot_proxy_section", tg.bot_proxy_section.as_str()),
-        ("bot_direct_fallback", b(tg.bot_direct_fallback)),
-        ("language", tg.language.as_str()),
-        ("notify_crash", b(tg.notify_crash)),
-        ("notify_restart", b(tg.notify_restart)),
-        ("notify_server_switch", b(tg.notify_server_switch)),
-        ("notify_subscription", b(tg.notify_subscription)),
-        ("notify_dns_leak", b(tg.notify_dns_leak)),
-        ("notify_cert", b(tg.notify_cert)),
-        ("notify_auto_update", b(tg.notify_auto_update)),
-        ("notify_honeypot", b(tg.notify_honeypot)),
-        ("notify_parental", b(tg.notify_parental)),
-        ("notify_smart_detect", b(tg.notify_smart_detect)),
-        ("notify_failover", b(tg.notify_failover)),
-        ("notify_wan", b(tg.notify_wan)),
-        ("notify_update_available", b(tg.notify_update_available)),
-        ("notify_route_alert", b(tg.notify_route_alert)),
-        ("quiet_hours_enabled", b(tg.quiet_hours_enabled)),
-        ("quiet_hours_start", tg.quiet_hours_start.as_str()),
-        ("quiet_hours_end", tg.quiet_hours_end.as_str()),
-        ("webhook_secret", tg.webhook_secret.as_str()),
-    ];
-    for (k, v) in pairs {
-        let new_val = Value::String(v.to_string());
-        if sec.get(k) != Some(&new_val) {
-            sec.insert(k.to_string(), new_val);
-            changed = true;
-        }
-    }
-    for legacy_k in ["allowed_chat_ids", "admin_id", "polling_interval"] {
-        if sec.remove(legacy_k).is_some() {
-            changed = true;
-        }
-    }
-    changed
-}
-
 #[cfg(feature = "smart-detect")]
 fn apply_user_domains_to_json_obj(
     obj: &mut serde_json::Map<String, Value>,
@@ -19259,8 +19176,7 @@ mod tests {
 
     #[cfg(feature = "tg-bot")]
     #[test]
-    fn sync_telegram_section_skips_unchanged_and_roundtrips() {
-        let mut sections = Map::new();
+    fn json_section_merge_roundtrips_telegram_config() {
         let tg = crate::store::TgBotConfig {
             enabled: true,
             bot_token: "12345:secret".to_string(),
@@ -19276,8 +19192,10 @@ mod tests {
             webhook_secret: "wh-sec".to_string(),
             ..Default::default()
         };
+        let mut store = crate::store::RouterStoreData::default();
+        store.telegram = tg.clone();
 
-        assert!(apply_telegram_config_to_sections_map(&mut sections, &tg));
+        let sections = merge_json_sections_for_store(&store, Map::new());
         assert_eq!(sections["telegram"]["enabled"], "1");
         assert_eq!(sections["telegram"]["admin_ids"], "111,-222");
         assert_eq!(sections["telegram"]["poll_interval"], "10");
@@ -19287,15 +19205,9 @@ mod tests {
         assert_eq!(sections["telegram"]["quiet_hours_end"], "06:30");
         assert_eq!(sections["telegram"]["webhook_secret"], "wh-sec");
 
-        // Second sync with identical TgBotConfig must report false (no flash write)
-        assert!(!apply_telegram_config_to_sections_map(&mut sections, &tg));
-
-        // Round-trip back into RouterStoreData
-        let mut store = crate::store::RouterStoreData::default();
-        let imported = store.import_from_json_sections(&sections);
-        assert_eq!(imported, 1);
-        assert!(!store.telegram.bot_direct_fallback);
-        assert_eq!(store.telegram, tg);
+        let mut imported = crate::store::RouterStoreData::default();
+        imported.import_from_json_sections(&sections);
+        assert_eq!(imported.telegram, tg);
     }
 
     #[test]
@@ -19948,13 +19860,13 @@ mod tests {
 
         #[cfg(feature = "tg-bot")]
         {
-            let mut sec_map = Map::new();
-            let tg = crate::store::TgBotConfig {
+            let mut tg_store = crate::store::RouterStoreData::default();
+            tg_store.telegram = crate::store::TgBotConfig {
                 notify_route_alert: false,
                 notify_smart_detect: false,
                 ..Default::default()
             };
-            assert!(apply_telegram_config_to_sections_map(&mut sec_map, &tg));
+            let sec_map = merge_json_sections_for_store(&tg_store, Map::new());
             let tg_sec = sec_map["telegram"]
                 .as_object()
                 .expect("telegram section map");
