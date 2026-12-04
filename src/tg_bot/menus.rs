@@ -5124,6 +5124,10 @@ mod parental_list_projection_tests {
 
     #[tokio::test]
     async fn parental_list_projection_preserves_display_and_pagination() {
+        let _uci_guard =
+            std::sync::Arc::clone(crate::ubus_bridge::test_uci_snapshot_lock())
+                .lock_owned()
+                .await;
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("system clock")
@@ -5132,6 +5136,7 @@ mod parental_list_projection_tests {
             "tachyon-parental-list-{}-{unique}",
             std::process::id()
         ));
+        std::fs::create_dir_all(&dir).expect("create test directory");
         let state = AppState::load_or_create(dir.join("tachyon-state.json"))
             .expect("create test AppState");
 
@@ -5142,10 +5147,10 @@ mod parental_list_projection_tests {
                 .map(|idx| crate::store::ParentalProfile {
                     id: format!("profile-{idx}"),
                     enabled: idx % 2 == 0,
-                    label: if idx == 0 {
-                        String::new()
-                    } else {
-                        format!("Child {idx}")
+                    label: match idx {
+                        0 => String::new(),
+                        1 => "  Child 1  ".to_string(),
+                        _ => format!("Child {idx}"),
                     },
                     device_ips: vec!["192.0.2.1".to_string(); idx as usize],
                     safe_search: idx % 2 == 0,
@@ -5170,6 +5175,8 @@ mod parental_list_projection_tests {
             "{}",
             first_page.text
         );
+        assert!(first_page.text.contains("<b>Child 1</b>"));
+        assert!(!first_page.text.contains("<b>  Child 1  </b>"));
         assert!(!first_page.text.contains("Child 6"));
         assert!(
             first_page
@@ -5184,6 +5191,19 @@ mod parental_list_projection_tests {
         assert!(second_page.text.contains("Child 6"));
         assert!(second_page.text.contains("Child 7"));
         assert!(!second_page.text.contains("Child 1"));
+
+        let clamped_page = render_parental_list(&state, usize::MAX, None).await;
+        assert!(clamped_page.text.contains("Child 6"));
+        assert!(clamped_page.text.contains("Child 7"));
+        assert!(!clamped_page.text.contains("Child 0"));
+
+        {
+            let mut data = state.data.write().await;
+            data.profiles.clear();
+        }
+        let empty_state = render_parental_list(&state, usize::MAX, None).await;
+        assert!(empty_state.text.contains("<b>Parental Control</b> (0/0)"));
+        assert!(empty_state.text.contains("No parental profiles configured."));
 
         drop(state);
         let _ = std::fs::remove_dir_all(&dir);
