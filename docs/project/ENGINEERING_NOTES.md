@@ -1115,3 +1115,15 @@ Current #99 head is `74a88945669fd5434b55782158455ef6934d781a`; exact-head run `
 - #90, #91, #93, #96, #97, #98 and #99 remain unmerged; their exact-head CI is still running.
 - Parent-first branch reconciliation and combined-head CI remain mandatory.
 - No new deletion candidate is established. No merge, release, package promotion, install, router write, service interruption, deployment or Tachyon Core change was performed.
+
+## 26. Current run refresh — 2026-12-04 18:06 UTC
+
+- #90 exact head 255dd444fd2c55d2616b7b3515fa439f14f487d2, run 47394118859: ShellCheck PASS; frontend/locale in progress; Rust pending. The prior 20,005-line response/file-tail issue was repaired by restoring the missing conntrack test tail. Compare against base now reports src/ubus_bridge.rs +52/-24, confirming the 3,589-line deletion is gone.
+- #91 exact head cafabf175b8149fa95de490e403d4f4988c127a7, run 47392537075: ShellCheck/frontend PASS; Rust has progressed to ARMv6/ARMv7 package build.
+- #93 prior exact head 73ca15a failed Clippy because requires_full_json was imported in two modules even when its fallback call sites were cfg-elided. Updated cli_dns_fuzzer.rs import to all(mcp, not(fuzzer)) and cli_routes.rs import to all(mcp, not(adguard-hosts)); no lint suppression. New head c62121dfb775ff2f4b3eb58930c24e321affbfbd, run 47394344802 pending/in progress.
+- #96 exact head 9ff35dba93e486e789d1c0038784a4765a1f210e, run 47392200837: ShellCheck/frontend PASS; ARMv6/ARMv7 package step running.
+- #97 exact head 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0, run 47393619910: ShellCheck/frontend PASS; unit tests running.
+- #98 exact head 8e71835dc22eb2db7c793b5a215704ef00f2db05, run 47393635533: ShellCheck/frontend PASS; unit tests running.
+- #99 exact head 74a88945669fd5434b55782158455ef6934d781a, run 47393320060: ShellCheck/frontend PASS; musl cross-target checks running.
+- The previous #97 assertion and #98 Clippy failures belong to earlier heads; the current runs must finish before those branches are called green.
+- No new deletion, merge, release, package promotion, installation, router/Core/service change or deployment.
