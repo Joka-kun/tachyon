@@ -16,12 +16,13 @@ Last updated: 2026-12-05
 
 ## P0 — qualify the current parent-first stack
 
-1. **Architecture parent #119.** Current head `8f8d1676f35208df5e81c161bcb5661d16710d99`, based on #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0`. Run `47440879853`: ShellCheck/Packager PASS; Frontend/Locale is running; Rust gates have not started. This head includes geo/synchronization boundaries, portable atomics, telemetry/Telegram projections, observer snapshot, delivery policy, diagnostics, UBUS snapshots and projected config validation. Keep Draft until all exact-head target/package gates pass.
-2. **Device-detail projection child #143.** Current head `d5b19de52fef702fb8af75871d423a52c85d6aa6`, based on #119 head `8f8d167`; diff is one file, `src/tg_bot/menus.rs`. Run `47440947139`: ShellCheck/Packager PASS; Frontend/Locale is running; Rust gates have not started. Keep Draft.
+1. **Architecture parent #119.** Current head `6ad097f6c9e641e1ee2121321abdfcfbf190f8aa`, based on #125. Exact-head run `47442161567`: ShellCheck/Packager PASS; Frontend/Locale running; Rust qualification not yet started. Includes the versioned store-write guard and stale-candidate compare-and-publish protection described below. Keep Draft until all exact-head target/package gates pass.
+2. **Device-detail projection child #143.** Current head `d5b19de52fef702fb8af75871d423a52c85d6aa6`, still based on the previous #119 head `8f8d167`; it is now behind the parent transaction-safety commits. Its one-file diff is `src/tg_bot/menus.rs`. Rebase/refresh only after #119 exact-head qualification; then rerun combined CI.
 3. **What #143 adds.** Keep `DeviceCollectionSnapshot` for registry/routing metadata; add `DeviceDetailSnapshot` only for detail screens; use small `DeviceViewEntry` rows so list views do not clone detail-only `LanDevice` fields. Snapshot store-derived data, release the store guard, then read the live LAN-device vector in a separate short read section. Do discovery fallback, registry reconciliation, sorting and rendering after guards are released. Preserve empty-list fallback, registry overlays, first-match route precedence, sorting, callbacks and WoL.
 4. **Source PR #138.** Current head `55b1918339911d51154879290ffa10213402faa5`, run [47438524513](https://github.com/Joka-kun/tachyon/actions/runs/47438524513): ShellCheck/Packager and Frontend/Locale PASS; Rust/package gates are still running. Its latest menu code is ported into #143. Close #138 as superseded only after #119/#143 exact-head CI succeeds; retain its branch for audit.
 5. **Source PR #99.** Head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: all four jobs PASS, including ARM64 package provenance. Its config, store, observer, menu and tests work is already incorporated into #119. The old PR remains dirty against its stale base; close it as superseded only after #119 exact-head CI succeeds.
 6. **Closed duplicate candidates.** PRs #137, #139, #140, #141 and #142 are closed without merge; their branches are retained for audit. #140/#142 were earlier, less complete parent-first projection ports and are superseded by the current #119/#143 line. No file or branch was deleted.
+7. **Transaction publication safety.** Implemented in #119 head `6ad097f`: every mutable `StoreDataLock` guard advances a process-local revision under the write lock; cloned candidates carry a serde-skipped base revision; transactions reject stale candidates before compile and again immediately before publication. Imports/restores/reset stamp the revision captured before parsing/loading. Exact-head CI is pending; do not mark qualified yet.
 
 ## P1 — architecture and performance
 
@@ -65,3 +66,12 @@ No upstream Core changes, production router writes, service restarts, package in
 - #143 keeps compact DeviceViewEntry rows, detail-only indexes and borrowed IP membership. It releases the store guard before the separate live-device read, then performs fallback discovery, registry merge and sorting after guards are released. Registry-only rows are preallocated.
 - PR #138 remains the source branch for this device projection; close it as superseded only after #119/#143 exact-head qualification. PR #140 and #139 remain closed without merge.
 - No runtime files were deleted, no dependencies were added, and no numerical performance improvement is claimed without matched-device benchmarks.
+
+
+## 2026-12-05 — transaction freshness implementation
+
+- Parent #119 head `6ad097f6c9e641e1ee2121321abdfcfbf190f8aa`; exact-head run `47442161567`: ShellCheck/Packager PASS, Frontend/Locale running, Rust qualification pending.
+- The previous lost-update window is now guarded by a dedicated in-memory revision, not by persistence-oriented `store_generation`.
+- Stale candidates are rejected before expensive validation and rechecked under the store write lock immediately before swap. Import/restore/reset paths carry a revision captured before loading or parsing.
+- The #143 child remains based on #119 head `8f8d167`; refresh it after the parent passes exact-head CI.
+- This is a correctness change, not a measured runtime speedup. No files or dependencies were added or removed.
