@@ -13559,8 +13559,13 @@ IP address       HW type     Flags       HW address            Mask     Device
             .expect("VPN section copied into route snapshot");
         assert_eq!(vpn_section.fail_policy, "block");
         assert!(vpn_section.description.is_empty());
-        assert_eq!(snapshot.conditions[0].domains, vec!["youtube.com"]);
-        assert!(snapshot.conditions[0].expression.is_empty());
+        let youtube_condition = snapshot
+            .conditions
+            .iter()
+            .find(|condition| condition.id == "youtube")
+            .expect("YouTube condition copied into route snapshot");
+        assert_eq!(youtube_condition.domains, vec!["youtube.com"]);
+        assert!(youtube_condition.expression.is_empty());
         assert!(snapshot.outbound_sources.is_empty());
         assert!(snapshot.device_registry.is_empty());
     }
