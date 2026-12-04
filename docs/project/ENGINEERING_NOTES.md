@@ -2047,3 +2047,15 @@ No code correction has been published by this documentation update. The branch i
   `let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);`
 - `d` no longer exists in that scope, and these lines duplicate the already-built values. Remove exactly these two stale lines; retain the captured `tag_snapshot` and `tag_map`.
 - At last inspection run `47413538330` had ShellCheck/Packager PASS and Frontend/Locale still in progress. Avoid pushing into the parent while the active workflow is running unless needed to stop a confirmed blocker; re-fetch the latest head before patching.
+
+
+## 2026-12-04 20:00 UTC — routing section list snapshot and exact-head review
+
+- Current #99 source head: `83fe722cce05bd297f8c5ab108d457b53dfff235`.
+- `render_sections_list` now projects only the visible page into `RoutingSectionListEntry`, copies the narrow tag-display snapshot under the store read guard, and builds the display map after releasing the guard.
+- Count-only section list/domain display now uses borrowed `HashSet<&str>` helpers rather than allocating the full ordered `Vec<String>` results. Existing collectors remain for detail screens that need ordered values.
+- Added tests asserting count parity against the existing collectors, including trimming, case-sensitive equality, direct values and condition-derived values.
+- Remaining direct full-store clone inventory: 41 total (18 read-only, 21 checked mutation candidates, 2 device-view snapshots).
+- Blocking review: latest commit removed the `tag_snapshot` / `tag_map` declarations from `render_section_nodes`, but active/node display calls still reference them. Restore the declarations or complete the replacement before compiling. PR #99 comment records this.
+- Exact-head run `47413817238`: ShellCheck/Packager passed; Frontend/Locale was running; Rust and package checks pending.
+- Earlier nested read-guard fallbacks were moved outside the lock scope in commit `52e8594`. `render_section_conditions` still allocates DTOs for all linked conditions before pagination; next improvement should copy only the current page.
