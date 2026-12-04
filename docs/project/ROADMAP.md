@@ -1019,3 +1019,12 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Current static inventory: 26 full `RouterStoreData` clone sites remain in `src/tg_bot/menus.rs`; no full `LiveTelemetry` clone sites remain. The remaining three read-only full-store clones are complex section views that still call `compile_core_config`; the rest are transactional mutation candidates. Do not trade shorter clones for long-lived read locks without measurement.
 - Cleanup qualification: #80 and #82 each previously passed all four CI gates but remain unmerged. #83's `tmp_msg.txt` deletion remains held while diagnostics PR #103 is open. Clipboard-helper deletion PRs #122/#124 were closed after confirming live imports. Duplicate node-latency and LAN-merge PRs #131/#135 were closed after their changes were ported into #99.
 - No merge, release, install, service restart, router change or deployment. Next: finish exact-head CI, then profile the remaining section-view compile/config path before considering a broader immutable/Arc-backed store snapshot redesign.
+
+
+## 2026-12-04 21:04 UTC — final rustfmt correction for HashSet collectors
+
+- Current #99 head: `c9f1304585d00e7517f4d0b5b88821758ee3c01b`; exact-head push run `47424795752`.
+- Run `47424264602` passed Frontend/Locale and ShellCheck/Packager but failed rustfmt on one long `is_urltest` expression in `resolve_section_outbounds`.
+- The exact formatting correction is now committed. Current run `47424795752`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
+- Clone inventory unchanged: 26 full-store clones (3 read-only, 21 checked mutation, 2 device snapshots); zero full LiveTelemetry clones in menus.
+- #99 is 83 ahead / 0 behind its base, and 83 ahead / 144 behind PR #105.
