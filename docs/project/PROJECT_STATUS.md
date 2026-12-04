@@ -112,3 +112,14 @@ Current comparisons are ahead / behind:
 - No broad cleanup; no deleting generated assets, package inputs, translations, documentation images or referenced modules without source/build/runtime proof.
 - No performance claim without reproducible same-device before/after measurement.
 - Do not bypass SERVICE_RUNNING_HOLD by stopping or restarting services.
+
+## 2026-12-04 19:25 UTC — current #99 exact-head checkpoint
+
+PR #99 current head is `5ed0ab88fccfab8834033b8f42725e22b6c0b204`. Run `47407906612`: ShellCheck/Packager PASS and Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit is running Clippy. Unit tests, cross-target checks and qualified ARM64 package gate are pending. Run `47407602484` was cancelled after a newer branch push; it is not a failed run. Previous run `47407046163` failed only rustfmt; commit `c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6` applies rustfmt output.
+
+Commit `5ed0ab88fccfab8834033b8f42725e22b6c0b204` also removes the full-store clone from Telegram `handle_sec_pick` where the store was used only to build the telemetry display snapshot. The read guard is held only while building the detached snapshot and is released before label-map construction.
+
+Current branch comparisons (ahead/behind): #91→#99 = 38/103; #96→#99 = 43/120; #90→#99 = 43/80. Parent-first reconciliation and combined-head CI remain mandatory. #90/#91/#96 remain 4/4 SUCCESS on their exact heads (runs `47400565214`, `47400725982`, `47400831544` respectively). #103 remains 4/4 SUCCESS on run `47398290924`; #93 remains 4/4 on `47395048572`, with parent synchronization outstanding.
+
+No PR merged, no package promoted, no release/install, and no router/Tachyon Core/service changes or deployment.
+
