@@ -3802,3 +3802,13 @@ A `VersionedStoreLock` wrapper around Tokio's `RwLock` may centralize revision t
 - The wrapper adds one atomic revision update per mutable store-write guard and an 8-byte process-local metadata field. This is a correctness guard, not a demonstrated throughput improvement.
 - Stale conflicts are surfaced rather than silently retried because replaying arbitrary whole-store mutations would be unsafe. Callers may reload the latest state and reapply the user's intent.
 - PR #143 still targets the previous #119 head `8f8d167`; refresh it after parent qualification and rerun combined CI.
+
+## 2026-12-05 — projected validation and UCI rollback notes
+
+- The UBUS validation path previously cloned the full store, ran `analyze_config_plan` (which already compiled Core JSON), then called `compile_core_config` again. It now uses `core_config_projection` and `analyze_config_plan_with_compiled`, preserving the additional time-window validation while reusing the compiled result.
+- The projection parity tests compare full/projected Core JSON plus config-plan validity, errors, warnings and summary. A focused UBUS test verifies that invalid time-window errors survive projection.
+- Route explanation no longer clones the entire store. It receives the Core-config projection; the route-trace test uses a fixed `MacIpTable` to avoid host-dependent parity assertions.
+- The revision guard now rejects missing/zero candidate revisions in production. The explicit replacement API is for snapshots, raw/profile restores, LKG and history sources; its expected revision must be captured before the external load/parse work.
+- UCI rollback snapshots are intentionally rebased once after the expected UCI sync commit. This is distinct from silently rebasing on revert: any later store write still causes a conflict. On conflict, JSON-section/cache restoration is skipped.
+- Exact-head CI is pending on #119 head `a7da3a0cc5a7a2127a3125ba74504147f8c18be4` (run `47443145491`). Do not transfer earlier CI results to this head.
+- These are code-structure and correctness improvements; no CPU, RSS or latency benchmark has yet established a measured speedup.

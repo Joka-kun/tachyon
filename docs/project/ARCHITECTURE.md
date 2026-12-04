@@ -413,3 +413,29 @@ The original lost-update risk is addressed in the current #119 candidate head `6
 - A deterministic regression test covers same-revision candidate conflict, direct-write invalidation and no store/Core byte changes after stale rejection.
 
 The revision guard preserves full-store candidate semantics; it does not yet introduce delta transactions or remove mutation clones. Stale conflicts are returned to callers rather than automatically retried, because arbitrary whole-store mutations cannot be safely replayed without knowing the user's intent. The current exact-head CI run is `47442161567`; until it passes Full/Light Rust, tests, portability and package provenance, this remains a candidate implementation rather than qualified release evidence.
+
+## 2026-12-05 — projection and rollback consistency
+
+### Read-only configuration consumers
+
+- `RouterStoreData::core_config_projection` is available in Full and Light builds. It copies settings, sections, conditions, outbound sources, balancers, outbound groups, servers, profiles and schedules; Telegram copies only `bot_proxy_section` when the Telegram feature is enabled.
+- It deliberately omits UI/runtime-only guest-mode state, LAN device registry and applied-migration markers. Telegram credentials and unrelated bot state are not copied.
+- UBUS `config_validate` captures the public counts from the original store, validates the detached projection off the async path, and reuses the compiled Core JSON returned by `analyze_config_plan_with_compiled`.
+- UBUS `route_explain` uses the same projection. Route-trace parity is checked against the full store with a deterministic MAC table.
+
+### Transaction revision protocol
+
+- `StoreDataLock` maintains a process-local monotonic revision. Every mutable write guard increments it and writes the new value into `RouterStoreData.base_revision`.
+- `base_revision` is skipped by serde and is not part of the persisted store schema.
+- Normal transaction commits reject revision-zero candidates in production and compare the candidate revision before expensive validation and again while holding the publication write lock.
+- Explicit replacement APIs accept a revision captured before the external source is loaded or parsed. History and known-good rollback paths use these APIs; snapshot/API/UBUS restore callsites currently stamp the captured revision explicitly.
+- Stale candidates are rejected, not automatically replayed. Replaying arbitrary whole-store mutations without the user's intent would risk overwriting newer edits.
+
+### UCI rollback protocol
+
+- Capture the pre-UCI store and JSON-section snapshot before applying the pending UCI change.
+- After the expected UCI-to-store commit succeeds, update only the saved rollback candidate's base revision to the resulting store revision.
+- Any later unrelated write advances the store revision and makes the old rollback candidate stale.
+- A failed rollback must not update JSON sections/cache or claim success. The CLI and UBUS paths now surface a stale/missing rollback baseline; HTTP returns the `reverted` boolean.
+
+The device-list projection remains an observational view: store metadata and live telemetry are read separately to avoid nested lock retention. It must not be used as a transaction candidate or security decision.

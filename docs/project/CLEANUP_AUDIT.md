@@ -246,3 +246,15 @@ These are mirrored localization catalogs in two separate frontend/package trees.
 - No tracked path was added or removed, no generated asset/locale/test fixture/package input was deleted, and no dependency was added.
 - The revision field is process-local and serde-skipped; it does not alter persistent store JSON or package payload format.
 - This change does not establish a new orphan or justify deleting the existing 634 tracked blobs. Preserve the active PO/POT locale mirrors and all package/runtime inputs. Re-run the exact recursive tree audit after CI.
+
+## 2026-12-05 — tracked-tree cleanup recheck
+
+Audited the recursive Git tree at parent #119 head `a7da3a0cc5a7a2127a3125ba74504147f8c18be4`:
+
+- 634 tracked blobs, 29,525,321 bytes total, 13 root-level files; recursive tree was complete (not truncated).
+- No tracked `target/`, `node_modules/`, `dist/`, `coverage/`, cache, Python bytecode, log, swap, reject, package archive or compiled `.lmo` artifact matched the cleanup scan.
+- Previously reviewed candidates are already absent: `luci-app-tachyon/po/ru/tachyon.ru.lmo`, `assets/readme/divider_stream.svg`, `fe-app-tachyon/.env.example` and `tmp_msg.txt`. `.gitignore` already excludes `*.lmo`.
+- Duplicate locale PO/POT content is retained: frontend and LuCI catalogs are separate toolchain inputs, not safe duplicate deletions.
+- No tracked file was deleted in this pass because the current tree contains no verified orphan. Avoid deleting runtime/package inputs based only on filename or apparent duplication.
+
+The latest source changes modify existing Rust files only; no new dependencies or tracked files were introduced. Re-run the tree audit after future merges because the parent/child branches are still being reconciled.

@@ -96,3 +96,13 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - Import/restore/reset and known-good/history rollback candidates capture and carry a base revision. Profile certificate writes are deferred until after the store transaction succeeds.
 - Regression test covers two candidates cloned from one revision, a direct in-place write invalidating a prepared candidate, and unchanged persisted store/Core bytes after a stale transaction conflict.
 - #143 is still based on #119 head `8f8d167`; rebase after the new parent head qualifies. No new files/dependencies and no runtime speedup claim.
+
+## 2026-12-05 — current qualification checkpoint
+
+- Current #119 head: `a7da3a0cc5a7a2127a3125ba74504147f8c18be4`; exact-head CI: [47443145491](https://github.com/Joka-kun/tachyon/actions/runs/47443145491), pending. ShellCheck/Packager passed; Frontend/Locale is still running; Rust and ARM package jobs are pending.
+- `config_validate` no longer clones the complete store or compiles the Core config twice. It uses `core_config_projection` and reuses the compiled result from the config planner.
+- Route explanation uses the same config projection. Tests compare full/projected route traces and config-plan results.
+- Store transactions now carry process-local base revisions. Production rejects revision-zero candidates, checks freshness before validation and again under the write lock, and exposes explicit replacement APIs for external restore/import sources.
+- UCI rollback's expected synchronization is accounted for by rebasing the pre-UCI snapshot to the post-sync revision. A later independent write invalidates that rollback candidate; stale rollback is surfaced rather than silently treated as success.
+- No new dependencies or tracked files. Runtime benchmarks are still required before claiming a measurable speedup.
+- PR #143 is still based on an older parent commit and must be refreshed against the qualified #119 head before integration.

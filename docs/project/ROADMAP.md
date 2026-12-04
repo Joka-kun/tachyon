@@ -75,3 +75,15 @@ No upstream Core changes, production router writes, service restarts, package in
 - Stale candidates are rejected before expensive validation and rechecked under the store write lock immediately before swap. Import/restore/reset paths carry a revision captured before loading or parsing.
 - The #143 child remains based on #119 head `8f8d167`; refresh it after the parent passes exact-head CI.
 - This is a correctness change, not a measured runtime speedup. No files or dependencies were added or removed.
+
+## 2026-12-05 — projected validation and transaction freshness
+
+- Parent PR #119 head: `a7da3a0cc5a7a2127a3125ba74504147f8c18be4`; exact-head CI run [47443145491](https://github.com/Joka-kun/tachyon/actions/runs/47443145491) is pending. ShellCheck/Packager passed; Frontend/Locale is running; Rust and package qualification are not yet complete.
+- UBUS `config_validate` now builds the detached Core-config projection instead of cloning all UI/runtime state. It reuses the compiled Core config returned by `analyze_config_plan_with_compiled`, avoiding a second compilation. Time-window validation and full-store section/source/condition counts are preserved.
+- Full-store versus projected-store tests now compare Core JSON and config-plan validity, errors, warnings and summary. A UBUS validation regression test checks invalid time-window reporting.
+- UBUS `route_explain` also uses the Core-config projection. A deterministic route-trace test compares full and projected stores with a fixed MAC table.
+- The process-local store revision guard now rejects unstamped candidates in production. Explicit replacement commit APIs were added; history/known-good rollback paths in CoreManager use them. Remaining snapshot/API/UBUS restore callsites still carry explicit captured revisions and are candidates for migration to the shared replacement API.
+- UCI rollback now rebases its saved pre-UCI candidate after the expected UCI-to-store commit. A later unrelated store write remains a conflict. Failed/stale rollback no longer updates the JSON/cache baseline or reports success.
+- PR #143 still targets an earlier #119 parent head (`8f8d167`); refresh it only after the parent exact-head qualification is stable.
+
+This is structural allocation/CPU-work reduction and transaction correctness work. No benchmark-backed runtime speedup is claimed, and no release, install or deployment is authorized.
