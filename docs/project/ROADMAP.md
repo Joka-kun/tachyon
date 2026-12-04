@@ -738,3 +738,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #120 run `47419354539` failed at Clippy due to the actual telemetry latency map being `HashMap<String, u32>`, while the new snapshot helper had been typed as `u64`. Corrected both helper signatures to `u32` in commit `206bf2a4d5e198a3f6574ed48fe00fdf078ec126`. New exact-head run `47420094105` is in progress; ShellCheck/Packager passed, Frontend/Locale is running, Rust pending.
 - No behavioral workaround or numeric conversion was added: the snapshot helper now uses the source field's actual type.
 - #110 artifact remains verified and is not installed. No PR merged or deployed.
+
+
+## 2026-12-04 20:37 UTC — current branch qualification
+
+- Parent PR #99 head `8bed8c38f7e8c70591bebeaff2e230c12b6152cc`, run `47419997698`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust and ARM package jobs pending.
+- PR #127 head `313ebf328736a50c6e18c5006dbe53399840352e`, run `47419891204`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/test/package gates pending.
+- Parent commit `15d1d6b` restored the domain parser and prompt boundaries after the prior prompt snapshot refactor; commit `8bed8c3` is formatting-only. Neither overlaps PR #127's node-latency projection.
+- All active PRs remain Draft. No merge, release, package promotion, install, router/Core/service change or deployment.
