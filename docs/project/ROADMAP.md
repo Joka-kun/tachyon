@@ -1294,3 +1294,16 @@ PR #48's Rust checks are progressing, but its ARM64 job uses mutable `github.ref
 - All pre-fix ARM64 artifacts #39/#43/#44/#45 are quarantined because their build-info binary SHA does not match packaged `usr/bin/tachyon`. PR #43's source import remains Draft; its old artifact must not be installed/distributed.
 - Next gate: finish run 47355151541, inspect the new artifact's source/tested-source SHA, APK/IPK/source binary equality, binary_sha256 and ELF evidence; then reconcile the CI stack before requalifying PR #43. No merge, release, install or router/Core change.
 
+
+
+
+### 2026-12-04 14:36 UTC — four-artifact payload audit and qualification gate
+
+- Independently downloaded and unpacked ARM64 artifacts for PRs #39, #43, #44 and #45. In every artifact the APK and IPK contain the same binary, but the payload SHA-256 differs from `build-info.binary_sha256`. All four are quarantined; do not install or distribute them.
+- PR #39/#43/#44/#45 source-code CI jobs passed, but that does not qualify their ARM64 package evidence. PR #41 is now closed; #39/#43/#44/#45 remain Draft pending workflow correction and fresh artifact runs.
+- PR #47 current HEAD `346afae3eba0182bdca6320629ff01f08a94805f`; run `47355151541`: Frontend/Locale and ShellCheck/Packager SUCCESS; Rust is at musl cross-compilation; ARM64 job is gated. Previous runs `47352929806` and `47354763600` were cancelled during workflow iteration and do not qualify the current head.
+- The dashboard `render.ts` issue is resolved by a separate source-formatting commit `f9863bf59ab208be86eb7689af210cd605fff397`; current generated-asset allowlist keeps source files out, and the strict frontend guard passes.
+- PR #51 locale idempotence is the required companion: run `47353517308` has Frontend/Locale and ShellCheck SUCCESS; Rust is building ARMv6/ARMv7. It replaces broad date-line ignoring with exact header normalization and regression coverage for substantive translation changes. PR #47's current broad `git diff -I` guard has a demonstrated false negative; do not accept it until this is removed/replaced by #51's exact handling.
+- PR #50 edition identity / `--locked`: run `47354065081`, Frontend and ShellCheck SUCCESS; Rust is at ARMv6/ARMv7. Its branch is stacked on #47 and must be synchronized once #47 is stable.
+- PR #55 fresh-output isolation: run `47354136039`, Frontend and ShellCheck SUCCESS; Rust is at ARMv6/ARMv7. It requires a fresh output directory and avoids mixing old release artifacts into the manifest.
+- Next gates: finish #47 and #51; complete #50 and #55 on stable parent commits; then rebuild all package candidates and inspect actual APK/IPK payloads against source ELF and metadata. No merge, release, install, deployment, router or Core changes.
