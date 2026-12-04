@@ -649,3 +649,8 @@ No router write, service restart, firmware operation, reboot, Tachyon Core modif
 - PR #45 diff: `.github/workflows/ci.yml`, `docs/ubus-bridge-architecture.md`, `src/ubus_bridge.rs`, `src/ubus_bridge/exit_country.rs`; +749/-638. CI run `47348663102`: ShellCheck/Packager and Frontend/Locale PASS; Rust job at ARMv6/ARMv7 packaging at last check; ARM64 pending.
 - PR #45 is a sibling of PR #44; both target PR #39. PR #41 remains the old-base predecessor and must not be merged.
 - `hl4252bdf-mee` depends on both `hl4252bdf-gxe` and `hl4252bdf-vd2`. Accidental duplicate `hl4252bdf-hot` was closed and removed from the dependency graph.
+
+
+## 2026-12-04 — проверка архитектурной ревизии
+
+#39 ready, CI SUCCESS; #44/#45 CI in_progress; #43 CI 47346915545 completed SUCCESS; #46 closed without merge; #41 superseded. Upstream/2.0 exact match 0d310934; fork main dc2f08a1 has no common ancestor with upstream main. VPN index HOLD_INVALID_INDEX_RECEIPT. См. ROADMAP.md для exact refs, решений и следующего прохода. Production и исходный Core не менялись.
