@@ -233,3 +233,17 @@ Current #99 head remains `3c3077310a57fc2d571273f340f3863244c788b1`, run `474105
 ## 2026-12-04 — ARM package gate progress
 
 Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomic check, musl cross-target check and frontend artifact download have all passed. Real ARMv6/ARMv7 release package build is running. Do not mark the exact head fully qualified until this final package step and the overall Rust job complete successfully.
+
+
+## 2026-12-04 19:43 UTC — #99 menu projection and cleanup checkpoint
+
+- Current #99 head: `3c3077310a57fc2d571273f340f3863244c788b1`; exact-head push run `47410531338`.
+- PASS so far: ShellCheck/Packager and Frontend/Locale. Rust unit tests are running; service-probe, Pure-Rust dependency audit, MIPS32 atomics, musl cross-compilation and ARM package steps remain pending. The prior run `47408638981` was cancelled after the branch advanced; do not carry its results forward.
+- Commit `3c30773` adds page-bounded projections for `render_sources_list` and `render_servers_list`, replacing full-store clones with `OutboundSourceListEntry` and `InboundServerListEntry`.
+- Exact source inventory: 52 direct full-store clones remain in `src/tg_bot/menus.rs`: 29 read-only snapshots, 21 checked mutation candidates, 2 device-view snapshots. Preserve all 21 mutation candidates until a proven transactional replacement exists.
+- Branch divergence now: #91→#99 = 40/103, #96→#99 = 45/120, #90→#99 = 45/80 (ahead/behind). #99 remains diverged and Draft; parent-first reconciliation plus combined exact-head CI is still required.
+- Additional low-risk candidates identified for source-level review: `render_main_menu`, `render_system_status`, `render_sections_list`, `render_section_modes`, `render_section_desyncs`, `render_section_conditions`, `render_section_lists`, `render_parental_list`, `render_guest_view`, `render_schedules_list`. In `render_sections_list`, the current count-only calls allocate temporary vectors and use linear duplicate checks; a borrowed-set count can avoid those allocations while preserving case-sensitive trimmed uniqueness.
+- Cleanup review: PR #82 deletes only `assets/readme/divider_stream.svg` and `fe-app-tachyon/.env.example`; exact-head run `47390790507` passed 4/4 including ARM64 package. PR #83 is a standalone `tmp_msg.txt` deletion against `main`; the file is absent from the current cleanup/optimization stack. Do not duplicate the deletion in the stacked branch.
+- All remaining `assets/readme/*.svg` candidates are referenced by `README.md` and/or `README.en.md`; retain them. Generated LuCI assets and mirrored locale files are build/package inputs, not disposable duplicates.
+- Local cleanup remains blocked: the VPN archival helper returned `CURRENT_MANIFEST_HOLD`; the registered local source root is `CANDIDATE_ROOT_REVIEW_REQUIRED`, not a confirmed Tachyon worktree. No local files were deleted, reset or cleaned.
+- Next: finish run `47410531338`; then apply a focused, bounded read-only menu projection batch on the same qualification branch, rerun exact-head CI, and only then continue branch reconciliation. No numeric speedup is claimed without matched-device benchmarks.
