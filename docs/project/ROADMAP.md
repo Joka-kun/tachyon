@@ -224,3 +224,20 @@ Generated LuCI bundles, locale mirrors, contract files and UI assets are large b
 4. Continue deletion only when tracked references, generators, tests, packaging and runtime consumers prove a file is orphaned.
 
 No PR was merged or promoted. No release, installation, router write, service interruption or Tachyon Core change was performed.
+
+## 2026-12-04 18:06 UTC — latest CI and feature-gate fixes
+
+| PR | Exact head | Run | Latest verified state |
+|---|---|---|---|
+| #90 | 255dd444fd2c55d2616b7b3515fa439f14f487d2 | 47394118859 | ShellCheck/packager PASS; frontend/locale running; Rust pending |
+| #91 | cafabf175b8149fa95de490e403d4f4988c127a7 | 47392537075 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step running |
+| #93 | c62121dfb775ff2f4b3eb58930c24e321affbfbd | 47394344802 | New exact-head run queued/running; prior Clippy import warnings corrected with precise feature gates |
+| #96 | 9ff35dba93e486e789d1c0038784a4765a1f210e | 47392200837 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step running |
+| #97 | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | ShellCheck/frontend PASS; Rust unit tests running |
+| #98 | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | ShellCheck/frontend PASS; Rust unit tests running |
+| #99 | 74a88945669fd5434b55782158455ef6934d781a | 47393320060 | ShellCheck/frontend PASS; musl cross-target checks running |
+
+- #90's previously truncated ubus_bridge.rs tail was restored by e65ec78; compare against its base now shows only 52 additions/24 deletions in that file, not the earlier accidental 3,589-line deletion. Current exact-head CI is running.
+- #93's prior Clippy failures were unused requires_full_json imports. The fuzzer fallback import is now gated by mcp AND not(fuzzer); the routes fallback import by mcp AND not(adguard-hosts). This matches the cfg-gated call sites without lint suppression.
+- #97/#98 previous failing/cancelled runs are stale; current exact-head runs 47393619910/47393635533 are in progress. Do not mark either green until their Rust jobs finish.
+- No new source deletions, merge, release, package promotion, install, router/Core/service change or deployment.
