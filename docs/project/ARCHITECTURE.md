@@ -194,3 +194,8 @@ Full candidate clones in checked mutation handlers are intentionally retained. T
 ### LAN device telemetry boundary
 
 Telegram device flows should consume an owned `Vec<LanDevice>`, not a clone of `LiveTelemetry`. The vector is cloned while holding the live read lock, then moved into `collect_devices`; registry reconciliation, section routing lookup, sorting and host discovery happen after lock release. This preserves the current empty-snapshot discovery fallback while avoiding copies of unrelated counters, logs, latency maps and Core state. The remaining section/source views are handled separately because their displayed latency values can be narrowed to the active node or visible page.
+
+
+### Node latency projection boundary
+
+The remaining read-only Telegram views now avoid cloning the full `LiveTelemetry` struct. Section views copy only the node-latency map and, where needed, the `core_running` scalar. Source detail copies latency values only for the current page. The shared page helper preserves tag order and represents absent latency as `None`. This yields zero full `state.live.read().await.clone()` call sites in `menus.rs` at PR #120 head; it does not yet imply zero full-store snapshots, and no runtime benchmark is claimed.
