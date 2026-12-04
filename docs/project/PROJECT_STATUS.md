@@ -1,3 +1,50 @@
+## Live snapshot — 2026-12-04 15:55 UTC
+
+- Рабочий форк: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
+- Каноническая инженерная документация находится в ветке `docs/project-source-of-truth-20261204`, PR #42 открыт и не merged.
+- Все сведения ниже относятся к точным SHA, указанным в таблице; результат CI нельзя переносить на другой HEAD.
+
+### Pull requests и CI
+
+| PR | Точный HEAD | Статус PR | Проверенный результат |
+|---|---|---|---|
+| #78 | `0d6221e95f59684df4cc1efeb8fafbc35589a487` | Open / Draft | run 47363207451: 4/4 jobs SUCCESS |
+| #84 | `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b` | Open / Draft | run 47366985635: 4/4 jobs SUCCESS |
+| #85 | `5634e37f837308be366bef167f8c36ca30543b1c` | Closed / not merged | run 47364931873: 4/4 jobs SUCCESS |
+| #87 | `d2e719273fcca6a105f17e17a30f6b3ec9fe7164` | Open / Draft | Нет workflow run и commit status для exact HEAD |
+| #88 | `2ce53732463564c163570483ec02c67694a2f383` | Open / Draft | run 47370522160: in progress; Rust tests running, ShellCheck/Packager и Frontend/Locale SUCCESS |
+| #42 | docs branch | Open / Ready (not merged) | PR документации остаётся отдельным approval gate |
+
+#87 основан на #48 (base SHA `474badac6ce8da9f2d997a36170398a32a27931a`). #88 основан на ветке `qualification/product-upstream-remove-legacy-prebackup-20261204`; его exact HEAD изменился до `2ce5373`, поэтому более ранние проверки другого SHA к нему не относятся.
+
+### Source inventory
+
+Срез выполнен на exact #87 HEAD `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`:
+
+| Файл | Строк | Символов |
+|---|---:|---:|
+| `src/config_gen.rs` | 37 286 | 1 419 927 |
+| `src/ubus_bridge.rs` | 23 542 | 910 322 |
+| `src/store.rs` | 16 450 | 649 075 |
+| `src/diagnostics.rs` | 13 246 | 474 763 |
+| `src/core_mgr.rs` | 12 133 | 483 322 |
+| `src/net_stack.rs` | 10 770 | 395 150 |
+| `src/updater.rs` | 7 416 | 257 415 |
+| `src/api.rs` | 6 203 | 249 438 |
+| `src/main.rs` | 877 | 34 103 |
+
+`Cargo.toml`: 64 строки, 9 прямых dependencies. В `config_gen` уже выделены `masque.rs` (526 строк) и `wdtt.rs` (984 строки), но основной `config_gen.rs` всё ещё содержит 37 286 строк.
+
+### Safety / promotion gates
+
+- Успешный CI — только qualification конкретного SHA, не разрешение на merge или установку.
+- #87 и #88 остаются Draft до exact-head CI и review.
+- Не менять отдельный репозиторий/бинарник Tachyon Core, конфигурацию рабочего роутера и production state.
+- Не заявлять снижение RAM/CPU или улучшение runtime performance без измерений на сопоставимом устройстве и сценарии.
+- Не удалять generated assets, translations, package inputs, tests или compatibility resources без доказательства отсутствия потребителей.
+
+---
+
 # Tachyon — текущее состояние проекта
 
 ## Update: first-principles architecture reassessment baseline — 2026-12-04 15:55 UTC
