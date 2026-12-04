@@ -88,3 +88,42 @@ All PRs remain unmerged. A successful parent/sibling run is not evidence for a n
 - No broad cleanup; no deleting generated assets, package inputs, translations, documentation images or referenced modules without source/build/runtime proof.
 - No performance claim without reproducible same-device before/after measurement.
 - Do not bypass `SERVICE_RUNNING_HOLD` by stopping or restarting services.
+
+
+## 2026-12-04 17:45 UTC — current implementation and verification
+
+### Shared settings/snapshot base
+
+The six snapshot branches #90/#91/#96/#97/#98/#99 now share `src/store.rs` blob `3b248ac0a56a926c72c060febc6c73f507b774cf`.
+
+- `GlobalSettings::projection_base()` uses `build_default(false, false)`; it avoids runtime credentials, expensive password hashing and platform/interface discovery.
+- `GlobalSettings::default()` still uses `build_default(true, true)`; `RouterStoreData::default()` and `factory_defaults()` retain the real runtime defaults.
+- The projection test checks empty auth/API secrets and empty platform paths; the default test checks admin identity, credentials, paths and source interfaces.
+- The route, Smart Detect, Telegram/AI Doctor, Doctor/Leak/FakeIP, UBUS Leak Check and Pure-Rust telemetry snapshots now use this shared projection-safe construction path.
+- No benchmark numbers yet; the change removes avoidable work, but measured latency/CPU/RSS claims remain gated on same-device tests.
+
+### Exact-head CI ledger
+
+| PR | Head | Run | Current result |
+|---|---|---|---|
+| #90 | `8ef92bf36d326710a1a5f83431d185dd890c2e13` | `47390061834` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #91 | `983cc10dca48791a4dc67a79ac8928ee974fc569` | `47390174369` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #93 | `6dfc66fd3ede9e2386a1259b1516956622dcfc48` | `47389937763` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #96 | `2b1b5e4a503c247c5d8cf01ba9ee11a65ca87ff4` | `47390090561` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #97 | `2e0bf6766272fc1c3867da5644851eb06070b87c` | `47390104463` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #98 | `b0f70d68b227243eb506e027779c4d2ef7a6bf1c` | `47390121578` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #99 | `cc4194e0908666c41478ab0c72617fadfce6f7d9` | `47390134536` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #100 | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | `47387932191` | Frontend/ShellCheck/Rust PASS; ARM64 package build in progress |
+
+Previous failures and their corrections:
+- #91: rustfmt requested a final newline in `smart_detect.rs`; corrected.
+- #93: Clippy rejected one unused `requires_full_json` import; removed. Fuzzer/server-inbounds/Telegram imports are feature-gated.
+- #96: rustfmt requested final newlines in `store.rs` and `tg_bot.rs`; corrected.
+
+### Branch inventory and integration
+
+- Current inventory: **54 open PRs / 155 branches**.
+- DAG comparisons: #90 vs #82 50/6; #91 vs #82 21/5; #96 vs #82 33/10; #97 vs #90 20/26; #98 vs #90 17/25; #99 vs #91 14/21; #93 vs #84 38/3 (ahead/behind).
+- #87/#89/#92 are 32/17/10 ahead and 0 behind current #48; #95 is diverged 15/4 from current #87.
+- Some PRs report `mergeable=true`, but branch DAG comparisons still show divergence. Do not merge based on that flag alone.
+- No PR merged; no release/package promotion/install; no router, service or Core changes; no new file deletions.
