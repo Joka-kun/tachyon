@@ -6227,7 +6227,6 @@ mod list_projection_tests {
     }
 
     #[test]
-    #[test]
     fn server_detail_projection_preserves_display_fields_and_defaults() {
         let server = InboundServer {
             id: "server-2".to_owned(),
