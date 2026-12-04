@@ -3812,3 +3812,37 @@ A `VersionedStoreLock` wrapper around Tokio's `RwLock` may centralize revision t
 - UCI rollback snapshots are intentionally rebased once after the expected UCI sync commit. This is distinct from silently rebasing on revert: any later store write still causes a conflict. On conflict, JSON-section/cache restoration is skipped.
 - Exact-head CI is pending on #119 head `a7da3a0cc5a7a2127a3125ba74504147f8c18be4` (run `47443145491`). Do not transfer earlier CI results to this head.
 - These are code-structure and correctness improvements; no CPU, RSS or latency benchmark has yet established a measured speedup.
+
+## 2026-12-05 — current exact-head and observer review
+
+### CI and source identity
+
+- Current #119 head: `34c6637df18f6f551463244bbf237803213f755c`.
+- Previous head `a669ff591370403cacd5c174e3d75a3c45dd2037` failed the Rust job at `cargo fmt --all --check`; no compiler/test failure was reported before that formatting gate.
+- The formatting repair commit changes only whitespace/line wrapping in four files. Exact-head run `47445467565`: Frontend/Locale and ShellCheck/Packager passed; Rust/Clippy/tests were running at the last observation; ARM64 package gate had not yet completed.
+- CI runs were repeatedly cancelled by subsequent pushes. Avoid pushing to the integration branch until the current exact-head run reaches a terminal state.
+
+### Telegram observer projection
+
+- `BotEventObserverStoreInput::from_store` now captures Store-derived inputs and `BotNotificationPolicy` while holding locks in the consistent order data -> live. The returned input contains compact sections, balancers, source display fields, server display fields, subscription metadata, parental counters and Smart Detect condition counts.
+- `finish(now)` constructs maps/counters and reduces custom-source JSON to tag-only form after both locks are released. The raw `custom_json` string is temporarily cloned for custom sources; it is not exposed by the finished display projection. This is a bounded but potentially large field and should be measured before further expanding the projection.
+- Live health scalars plus the bounded event and honeypot rings are copied in the paired lock scope. Ring caps are 200 and 100 respectively.
+- #156's `BoundedKeySet` replaces O(n) duplicate-key scans with HashSet lookup and shares key storage through `Arc<str>`. Its alternate direct-borrow implementation avoids ring clones but does event classification/formatting under the Live read guard. Prefer a filtered snapshot of only unseen entries; preserve post-lock notification work and test sequence-zero deduplication, event ordering, restart detection and honeypot eviction.
+
+### Remaining clone audit
+
+Static direct-call counts at #119 head `34c6637`:
+- `api.rs`: 27 full-store clones, primarily versioned mutation/replacement candidates; review individually, do not replace them with unguarded partial writes.
+- `ubus_bridge.rs`: 11 full-store and 2 full-live clones. Some are intentional (UCI rollback baseline, full show-config export, test fixtures); candidate read paths include component CLI dispatch, clash-group section resolution and service-action cache sync.
+- `diagnostics.rs`: 7 full-store clones. Mutation candidate and rollback snapshots are intentional; network-stack and dnsmasq read-only paths are candidates for typed projections.
+- `core_mgr.rs`: 13 full-store clones; distinguish transaction candidates from read-only diagnostic/subscription snapshots before changing.
+- `transaction.rs`: 2 direct clones, including test/candidate construction.
+- These are syntax counts from source, not dynamic allocation counts or measured performance.
+
+### Sibling candidates
+
+- #148: typed eight-field `FlowOffloadGuardSnapshot` for fw4 quick-fix I/O; good narrow projection candidate, but rebase onto the qualified parent before adoption.
+- #159: skip the component-CLI Store clone for commands that do not consume it; the method allowlist must remain covered by a test as handlers evolve.
+- #160: deserialize only snapshot-list metadata and use `IgnoredAny` for large payload fields; fallback to the full parser for legacy profiles. Verify native/wrapped/legacy fixtures and large-file memory behavior.
+- #157/#161: scoped panel-auth compare and subscription revision handling. Prefer #161's no-op early return before mutable guard dereference; avoid incrementing Store revision for a no-op edit.
+

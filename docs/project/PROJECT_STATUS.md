@@ -128,3 +128,13 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - Device callback identity is now IP-based with reorder coverage. Remaining callback-size/ambiguity gates: short section token and duplicate-IP fail-closed behavior. Live projection still clones Vec<LanDevice>.
 - Telegram Observer still reads store and live separately. PR #143 is superseded by #119 and remains based on an older parent.
 - No additional safe file deletion; local source-root/index hold remains.
+
+## 2026-12-05 — exact-head formatting repair
+
+- Active integration PR: [#119](https://github.com/Joka-kun/tachyon/pull/119), Draft, current head `34c6637df18f6f551463244bbf237803213f755c`.
+- Commit `34c6637` is formatting-only: it applies rustfmt's reported changes to `src/api.rs`, `src/tg_bot/menus.rs`, `src/tg_bot.rs` and `src/ubus_bridge.rs`. It was created as one tree commit with a compare-and-swap ref update from `a669ff5`; no source behavior changed.
+- Exact-head run [47445467565](https://github.com/Joka-kun/tachyon/actions/runs/47445467565): Frontend/Locale PASS; ShellCheck/Packager PASS; Rust/Clippy/tests in progress; qualified ARM64 package pending. Previous run [47444779412](https://github.com/Joka-kun/tachyon/actions/runs/47444779412) failed only at rustfmt; do not transfer its result to the new SHA.
+- Freeze the integration branch until the current run is terminal. Prior rapid pushes cancelled CI before Rust and ARM64 gates completed.
+- The Telegram observer now captures Store and Live inputs under paired locks; derived maps and notification work happen after unlock. Full event/honeypot ring clones remain. The direct-borrow sibling implementation must be reviewed for Live-lock hold time before adoption.
+- Existing follow-up PRs #148, #156, #157, #159, #160 and #161 are not yet integrated or qualified against the current #119 head. Avoid creating another sibling branch; port the accepted changes after parent qualification.
+- No files or dependencies were deleted/added by the formatting repair. No router, Core, service, package or deployment operation was performed.

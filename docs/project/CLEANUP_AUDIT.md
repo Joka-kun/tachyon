@@ -266,3 +266,10 @@ The latest source changes modify existing Rust files only; no new dependencies o
 - The useful flow-offload design and qualification details have been transferred into the canonical project roadmap/status/architecture documents.
 - Remove only the two duplicate documentation paths from the #148 feature branch. Retain its Rust source changes in `src/diagnostics.rs`, `src/net_stack.rs` and `src/store.rs`.
 - This cleanup does not remove runtime code, tests, generated assets, localization catalogs, package inputs or dependencies. The post-cleanup #148 head must receive a fresh exact-head CI run.
+
+## 2026-12-05 — current integration cleanup recheck
+
+- Formatting repair `34c6637` changes no file inventory; it only adjusts Rust formatting in four existing files.
+- Current #119 branch adds three `docs/project` files in its own PR history, while PR #42 carries the fuller five-document canonical set. Do not merge competing documentation copies independently; reconcile on one canonical docs branch before promotion.
+- No new product/runtime file is proven unused by this checkpoint. Preserve locale PO/POT sources, generated LuCI/frontend assets, platform adapters, fixtures, package inputs and screenshots unless a fresh reference/build/package audit proves otherwise.
+- No files or dependencies were added or deleted by the formatting repair. Existing cleanup candidates remain separate, parent-first PR work; no bulk cleanup is authorized.

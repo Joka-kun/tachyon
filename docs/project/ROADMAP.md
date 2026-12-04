@@ -116,3 +116,15 @@ This is structural allocation/CPU-work reduction and transaction correctness wor
 - Telegram Observer still captures store and live inputs in separate scopes; review #7425955343 remains open.
 - PR #143 remains superseded and based on old #119 parent `8f8d1676f35208df5e81c161bcb5661d16710d99`; do not merge it.
 - No additional safe cleanup candidate is established; no files were deleted. Local Home Lab source-root/index hold remains in force.
+
+## 2026-12-05 — stable-head qualification and next optimization queue
+
+- Current PR #119 head: `34c6637df18f6f551463244bbf237803213f755c`. The previous head `a669ff5` failed only `cargo fmt --all --check`; this commit applies the exact rustfmt output to `src/api.rs`, `src/tg_bot/menus.rs`, `src/tg_bot.rs` and `src/ubus_bridge.rs`.
+- Exact-head CI run [47445467565](https://github.com/Joka-kun/tachyon/actions/runs/47445467565): Frontend/Locale PASS; ShellCheck/Packager PASS; Rust/Clippy/tests still running; ARM64 qualification pending. Do not treat this head as qualified until all four required jobs complete successfully.
+- Freeze the #119 branch while this run executes. Repeated pushes have cancelled previous full CI runs; batch any further source edits and start one exact-head matrix after the change set is stable.
+- The observer now captures Store and Live inputs under one paired data -> live read scope. Store-derived maps/counters and custom-source JSON reduction run after unlock. It still clones the bounded 200-event and 100-honeypot rings.
+- #156's hash-indexed bounded key set removes linear duplicate scans, but its direct-borrow variant processes/formats events while holding the Live read guard. Prefer a narrower snapshot of only unseen events/hits, then perform notification formatting and delivery after unlock; compare lock hold time and allocations before choosing.
+- Current direct full-store clone scan (not a runtime benchmark): `api.rs` 27, `ubus_bridge.rs` 11, `diagnostics.rs` 7, `core_mgr.rs` 13, `transaction.rs` 2; direct full-live clones: `ubus_bridge.rs` 2. These counts include mutation candidates, tests and intentional rollback/export snapshots; do not delete them mechanically.
+- Reconcile the existing sibling candidates only after #119 qualifies: #148 flow-offload settings projection; #159 lazy component-CLI store snapshot; #160 metadata-only snapshot listing; #156 bounded observer dedup; #157/#161 scoped subscription/panel-auth writes. Their current heads are based on earlier #119 commits and need parent-first rebase/port plus exact-head CI.
+- Remaining high-value read-only clone candidates: UBUS component CLI and route-state live projection, clash-group section lookup, service-action section-cache sync; diagnostics network-stack/dnsmasq inputs. Preserve full snapshots where a transaction, rollback or full config export requires them.
+- No new dependencies, runtime processes, API schema changes or product-file deletions in this checkpoint. No benchmark-backed CPU/RSS/latency claim.

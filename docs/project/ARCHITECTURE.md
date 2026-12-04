@@ -454,3 +454,11 @@ The component CLI dispatcher has a narrow fast path for commands that do not con
 ### Avoid duplicate stale-write guards
 
 The parent #119 uses a process-local `base_revision` carried by candidate clones and checked before validation and publication. PR #146/#149's `ExpectedStore` serializes the entire store into a byte vector to detect the same stale-candidate condition. Do not retain both mechanisms: it adds a full-store serialization and allocation without improving the parent's revision contract. For partial writes that intentionally bypass the transaction engine, use a small domain-specific expected-value snapshot (for example `PanelAuthFields`) and compare only the fields being updated under the write lock.
+
+## 2026-12-05 — current observer and projection boundaries
+
+The current #119 integration head `34c6637` uses a coherent paired snapshot in `observe_and_notify_events`: it acquires the Store read guard before the Live read guard, captures the compact `BotEventObserverStoreInput`, notification policy and the scalar/live-ring inputs, then releases both guards before building maps, counters, reducing custom-source JSON, classifying events or delivering notifications. This supersedes older notes describing separate Store and Live read scopes.
+
+The remaining observer copy is explicit: up to `MAX_EVENTS_RING = 200` events and `MAX_HONEYPOT_HITS = 100` hits are cloned. The bounded-key-set candidate #156 replaces linear duplicate scans with a hash index, but its direct-borrow approach performs event classification and notification formatting under the Live read guard. The preferred next experiment is to clone only unseen events/hits under the paired lock and process them after unlock; do not trade a bounded copy for an unmeasured increase in writer blocking.
+
+The device collection path uses compact Store inputs and view rows; the Live LAN-device vector is still cloned. Keep sorting, fallback discovery and display projection outside the locks. Full-store snapshots remain appropriate for checked mutation candidates, rollback and full configuration export; the source-level clone counts in the roadmap are an audit index, not a deletion list.
