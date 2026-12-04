@@ -713,3 +713,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #120 head `437ea2d3c61aeaeb31b30088954af0cbb75c1945`, based on current #117 head, run `47419354539`: ShellCheck/Packager PASS; Frontend/Locale running; Rust job pending. It narrows the final three full LiveTelemetry read snapshots to latency-map/page values.
 - At #117 head: 35 full RouterStoreData clones (6 read-only/view, 29 mutation/transaction) and 3 full LiveTelemetry clones. At #120 head: full LiveTelemetry clones are removed from the three remaining read-only menu views; the wrappers now snapshot the latency map or visible-page latency values.
 - The next correctness gate is the exact combined #120 head after parent PR #114 and #117 complete. No PR merged, no package installed, no deployment.
+
+ 
+## 2026-12-04 20:35 UTC — PR #127 isolates the remaining live snapshot
+
+- PR #99 parent commit `14ed4b2725e173ae36b38d2938ed31a09b969ed9` already absorbed the FPTN shortcut and prompt projections plus the server-detail snapshot and regression test. The duplicate PRs #110 and #126 were closed without merge.
+- PR #127: `https://github.com/Joka-kun/tachyon/pull/127`, head `313ebf328736a50c6e18c5006dbe53399840352e`, based on parent head `15d1d6bb309a78de1c81688d955beff3672a0755`. It isolates the only remaining unique change from #110: no full `LiveTelemetry` clone in `render_section_nodes`; it reads `core_running` and only visible-page latency values, with an ordering/missing-value regression test.
+- PR #127 run `47419891204`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/test/package gates pending.
+- Parent PR #99 run for the preceding head was cancelled by the newer commit; exact-head CI for `15d1d6b` must complete before integration.
