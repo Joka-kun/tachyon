@@ -3204,3 +3204,14 @@ The current menu mutation path has an important distinction between transaction 
 Therefore a candidate created from revision N can be published after another candidate has already committed revision N+1, replacing that newer state with a stale whole-store candidate. This is existing behavior in the shared transaction path, not a regression introduced by PR #138. The transaction still validates the candidate and has persistence rollback; those guarantees are not equivalent to stale-candidate conflict detection.
 
 Before removing full candidate clones or introducing delta writes, design a versioned candidate contract (for example, generation plus owned candidate), compare the expected revision under the store write lock immediately before swap, and audit every in-process writer/external reload/restore/import path to ensure revision changes are observable. Add a regression test where two candidates start from the same revision: the first commit succeeds, the second returns a conflict and cannot erase the first change. Define explicit overwrite semantics for import/restore separately. No transaction code was changed in this audit.
+
+## 2026-12-04 21:47 UTC — function-level overlap map for #99/#119
+
+The exact compare file summaries show that #119 and #99 overlap in three central Rust modules:
+
+- `src/tg_bot/menus.rs`: #119 changes imports, the `ScheduleListEntry` region, server-client rendering, parental toggles and guest view. #99 changes the same top-level helper region and multiple section/server/device snapshot paths. This is the primary conflict-resolution hotspot; reconcile by function and preserve both sides' distinct projection responsibilities.
+- `src/store.rs`: #119 removes/relocates legacy constants/helpers and adjusts subscription-cache handling; #99 adds the Core-config projection method. Recheck impl placement, feature gates, and all fields consumed by `compile_core_config`.
+- `src/config_gen.rs`: #119 removes an old URL-decoding helper; #99 adds detached subscription payload construction and projection parity coverage. Verify no callers still depend on the removed helper and preserve the new snapshot-based exporter.
+- #99-only changes in this compare are `src/tg_bot.rs` and `src/tg_bot/tests.rs`, including `BotNotificationPolicy` and observer changes. #119-only architecture additions include `src/geo.rs` and `src/sync_primitives.rs`, plus platform/main/CI wiring.
+
+The file list is a conflict map, not a substitute for a three-way merge. A successful textual rebase is insufficient: run Full/Light tests, feature-gate checks, service-probe, musl/MIPS32 and target package qualification on the final combined SHA.
