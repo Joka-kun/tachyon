@@ -50,3 +50,10 @@ Last updated: 2026-12-04
 ## Safety boundary
 
 No merge, release, install, production deployment, router configuration change, service interruption or Tachyon Core modification without explicit authorization. A passing parent or sibling PR does not qualify a combined head.
+
+## 2026-12-04 — performance and lock-boundary work
+
+- **#90 — JSON copies and read-lock duration:** current head `72fb046418233ccd7c4d08849beb884ba55adcb9`, Draft, stacked on #82. Borrows MCP params/arguments; uses a route-only snapshot; redacts owned JSON in place across MCP, diagnostics, REST and UBUS; moves network sends outside store read guards. Run `47375182062` is active on the exact head; ShellCheck/Packager SUCCESS, Frontend in progress, Rust job not yet started. A previous run failed only rustfmt spacing; fixes are in the current head. Require route-output parity coverage and exact-head Full/Light/ARM64 qualification before promotion.
+- **#91 — background snapshots:** current head `d8b39d2630b904fd040c40009e5ac28857b07588`, Draft, sibling of #90 on #82. Narrows AdGuard/DNS telemetry inputs, Smart Detect 30-second worker snapshots and Smart Detect status construction. Includes snapshot/status regression tests. Run `47375390184` is active on the exact head; Frontend and ShellCheck jobs in progress, Rust job not yet started. Exact-head qualification remains pending.
+- Both changes are structural memory/lock reductions; no numeric speedup is claimed until a same-device workload benchmark passes. Keep them Draft; do not merge or deploy.
+- Baseline proof: upstream 2.0 commit `0d3109340aad4ccbbce6602b6c9bac3f1a555e13` and fork cleanup head `6fc20c3019956927bb369460edb88ce31cc999f1` have identical 31-file `src/` trees and identical Cargo.toml/Cargo.lock blobs. Fork build and package scripts differ; package sizes from different workflows are not a valid runtime benchmark.
