@@ -946,3 +946,42 @@ This is a defensible reduction in avoidable CPU/randomness/path-probe work. It i
 - Current comparisons (ahead/behind): #90 vs #82 50/6; #91 vs #82 21/5; #96 vs #82 33/10; #97 vs #90 20/26; #98 vs #90 17/25; #99 vs #91 14/21; #93 vs #84 38/3. #87/#89/#92 are 32/17/10 ahead and 0 behind #48; #95 diverges 15/4 from #87.
 - GitHub `mergeable=true` is not proof of a clean conceptual stack. Do not merge or promote before parent-first reconciliation and combined-head CI.
 - No merge, release, package promotion, installation, router write, service interruption, Tachyon Core change or additional file deletion was performed.
+
+
+## 22. Single-mode projection constructor and Light-build lint — 2026-12-04 17:50 UTC
+
+### Reduce invalid constructor states
+
+- Simplified `GlobalSettings::build_default(generate_runtime_secrets, detect_platform_paths)` to `build_with_runtime_defaults(runtime_defaults)`.
+- The two flags were always passed as identical pairs (`false, false` for projections; `true, true` for real defaults). A single boolean expresses the only two supported modes and prevents accidental mixed configurations.
+- `projection_base()` remains `build_with_runtime_defaults(false)`; `Default` uses `build_with_runtime_defaults(true)`.
+- The common `src/store.rs` blob is `f05288a4aaaf60c31eeefa027b85e5a2231732b0` across #90/#91/#96/#97/#98/#99.
+
+### Light-edition dead-code finding
+
+- #98's Clippy run `47390121578` failed because Light edition compiles out the only snapshot call sites, leaving `GlobalSettings::projection_base` and `RouterStoreData::empty_base` unused under `-D warnings`.
+- Added method-local `#[allow(dead_code)]` with an explicit comment that snapshot call sites are edition-gated. No crate-wide or module-wide lint suppression was introduced.
+- Current #98 head `4003163` includes the correction; exact-head run `47391307191` is in progress.
+- The same shared store file is used by the other snapshot branches, so they receive the same Light-build correction.
+
+### UBUS CLI formatting follow-up
+
+- #93's run `47389937763` failed only because `src/ubus_bridge/cli_routes.rs` lacked its final newline. The current head `41958fe` adds it; run `47391013765` has ShellCheck/Frontend SUCCESS and Rust setup in progress.
+- Explicit feature-gated imports remain: `fuzzer` for fuzzer helpers/UCI lock, `server-inbounds` for inbound inspection, `tg-bot` for Telegram sync. `requires_full_json` was removed from the routes module after Clippy showed it was unused.
+
+### Current exact-head queue
+
+- #90 `f78c306` / `47391252379`: ShellCheck PASS; Frontend in progress; Rust pending.
+- #91 `30ae2e4` / `47391267396`: ShellCheck PASS; Frontend in progress; Rust pending.
+- #93 `41958fe` / `47391013765`: ShellCheck/Frontend PASS; Rust toolchain setup in progress.
+- #96 `15152a5` / `47391280384`: ShellCheck PASS; Frontend in progress; Rust pending.
+- #97 `1c68273` / `47391295398`: ShellCheck PASS; Frontend in progress; Rust pending.
+- #98 `4003163` / `47391307191`: ShellCheck PASS; Frontend in progress; Rust pending.
+- #99 `ba3ff05` / `47391323003`: ShellCheck PASS; Frontend in progress; Rust pending.
+- #100 `ed32099` / `47387932191`: all 4 jobs SUCCESS, including ARM64 package build. This is CI qualification only, not installation/deployment.
+
+### Branch graph
+
+- Inventory: 53 open PRs / 155 branches.
+- Ahead/behind comparisons: #90 vs #82 53/7; #91 vs #82 24/6; #96 vs #82 37/11; #97 vs #90 22/29; #98 vs #90 19/28; #99 vs #91 17/24; #93 vs #84 39/3. #87/#89/#92 are 32/17/10 ahead and 0 behind #48; #95 diverges 15/4 from #87.
+- No merge, release, package promotion, install, router write, service interruption, Tachyon Core change or additional file deletion.
