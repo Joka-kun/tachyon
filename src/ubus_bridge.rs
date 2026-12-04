@@ -7284,7 +7284,7 @@ async fn handle_clash_set_group_proxy(
         }
     }
     let _ = state.save().await;
-    let d_updated = state.data.read().await.clone();
+    let d_updated = state.data.read().await;
     sync_from_store_to_json_and_cache(&d_updated);
     Some((0, "{\"success\":true}\n".to_string(), String::new()))
 }
@@ -14122,9 +14122,9 @@ async fn execute_cli_part_dns_fuzzer(
                     response,
                     new_sections,
                 } => {
-                    set_json_sections_snapshot(new_sections);
                     {
                         let cur = state.data.read().await;
+                        set_json_sections_snapshot(new_sections);
                         sync_section_cache(&cur);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
@@ -14798,9 +14798,9 @@ async fn execute_cli_part_routes_state(
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
                 Ok((prof, restored_secs)) => {
-                    set_json_sections_snapshot(restored_secs);
                     {
                         let cur = state.data.read().await;
+                        set_json_sections_snapshot(restored_secs);
                         sync_section_cache(&cur);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
@@ -14854,9 +14854,9 @@ async fn execute_cli_part_routes_state(
                     response,
                     new_sections,
                 } => {
-                    set_json_sections_snapshot(new_sections);
                     {
                         let cur = state.data.read().await;
+                        set_json_sections_snapshot(new_sections);
                         sync_section_cache(&cur);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
@@ -14877,9 +14877,9 @@ async fn execute_cli_part_routes_state(
             .await
             {
                 Ok((resp, default_secs)) => {
-                    set_json_sections_snapshot(default_secs);
                     {
                         let cur = state.data.read().await;
+                        set_json_sections_snapshot(default_secs);
                         sync_section_cache(&cur);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
@@ -15747,8 +15747,11 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        set_json_sections_snapshot(pre_sections);
-        sync_section_cache(&pre_store);
+        {
+            let committed = state.data.read().await;
+            set_json_sections_snapshot(pre_sections);
+            sync_section_cache(&committed);
+        }
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -16767,7 +16770,7 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                let d = state.data.read().await.clone();
+                let d = state.data.read().await;
                 sync_from_store_to_json_and_cache(&d);
             }
             let rt_tags = {
