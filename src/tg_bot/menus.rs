@@ -3466,9 +3466,8 @@ async fn render_source_view(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let (ru, core_bin_path, src, tag_inputs, node_latencies_ms) = {
+    let (ru, core_bin_path, src, tag_inputs) = {
         let data = state.data.read().await;
-        let live = state.live.read().await;
         let src = data
             .outbound_sources
             .iter()
@@ -3479,17 +3478,11 @@ async fn render_source_view(
         } else {
             Vec::new()
         };
-        let node_latencies_ms = if src.is_some() {
-            live.node_latencies_ms.clone()
-        } else {
-            HashMap::new()
-        };
         (
             is_ru(&data),
             data.settings.core_bin_path.clone(),
             src,
             tag_inputs,
-            node_latencies_ms,
         )
     };
     let Some(src) = src.as_ref() else {
@@ -3623,14 +3616,17 @@ async fn render_source_view(
 
     if !src_nodes.is_empty() {
         let (safe_page, total_pages, start, end) = paginate(src_nodes.len(), page, PER_PAGE);
+        let page_latencies = {
+            let live = state.live.read().await;
+            snapshot_node_latencies(&live, &src_nodes[start..end])
+        };
         lines.push(format!(
             "\n<b>{} ({}):</b>",
             tr(ru, "Узлы", "Nodes"),
             src_nodes.len()
         ));
-        for tag in &src_nodes[start..end] {
-            let latency = node_latencies_ms
-                .get(tag)
+        for (tag, latency_ms) in src_nodes[start..end].iter().zip(page_latencies) {
+            let latency = latency_ms
                 .map(|ms| format!(" ({ms} ms)"))
                 .unwrap_or_default();
             lines.push(format!("- <code>{}</code>{latency}", escape_html(tag)));
