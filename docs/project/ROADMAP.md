@@ -55,7 +55,7 @@
 - P0 next: finish #47 exact-head CI and inspect final artifact bytes, source lineage and package metadata. Then port proven CI to current architecture branches before qualification/promotion. Do not start overlapping UCI/UI refactors until consolidated base. Continue source-only review of UCI cache ownership and universal cards. No router/Core/runtime writes, merge or deployment; local Home Lab source admission HOLD unchanged.
 
 
-## Live checkpoint: MASQUE module extraction / CI repair — 2026-12-04 14:20 UTC
+## Live checkpoint: MASQUE module extraction / CI repair — 2026-12-04 14:26 UTC
 
 **Authoritative checkpoint.** This section supersedes older dated status snapshots below; historical records remain preserved. Re-check live GitHub state before any merge, promotion, release or deployment.
 
@@ -74,7 +74,7 @@
 | [#45](https://github.com/Joka-kun/tachyon/pull/45) | UBUS exit-country extraction | Draft; open, not merged | Run `47348663102`: 4/4 jobs SUCCESS on head `0cdb2421a4accf828c6aadf9db2a1a063c2125b4` |
 | [#43](https://github.com/Joka-kun/tachyon/pull/43) | router-local UI source import/reference audit | Draft; open, not merged; reference-only | Run `47346915545`: 4/4 jobs SUCCESS on code commit `114c5bf8b911cc572961aed65faefb3728a33e49`; this does not authorize importing router-specific backend into the product |
 | [#42](https://github.com/Joka-kun/tachyon/pull/42) | canonical docs + separate roadmap | Open, not merged; this branch is updated on each project continuation | Documentation-only |
-| [#48](https://github.com/Joka-kun/tachyon/pull/48) | extract MASQUE parsing from `config_gen.rs` | Draft; open, not merged | First run `47352239237` failed only `cargo fmt --all --check` (signature wrapping); corrected in `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`. Rerun `47352624272` is in progress; no Rust tests, cross-target or ARM64 PASS is claimed yet. |
+| [#48](https://github.com/Joka-kun/tachyon/pull/48) | extract MASQUE parsing from `config_gen.rs` | Draft; open, not merged | First run `47352239237` failed only `cargo fmt --all --check` (signature wrapping); corrected in `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`. Rerun `47352624272` is in progress. Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32 compatibility and musl target checks PASS; ARMv6/ARMv7 release package build is running; qualified ARM64 awaits it. |
 
 PR #44 and #45 remain siblings based on #39. Their individual green CI does not replace a combined integration/rebase CI after an authorized integration sequence. Do not merge any PR automatically.
 
