@@ -1086,7 +1086,10 @@ pub async fn run_ai_doctor_v4(
     core: &Arc<CoreManager>,
     user_query: Option<&str>,
 ) -> Value {
-    Box::pin(run_ai_doctor_v4_with_endpoint(state, core, user_query, None)).await
+    Box::pin(run_ai_doctor_v4_with_endpoint(
+        state, core, user_query, None,
+    ))
+    .await
 }
 
 /// Internal testable AI Doctor v4 entry point allowing custom HTTP endpoint override for mock tests.
