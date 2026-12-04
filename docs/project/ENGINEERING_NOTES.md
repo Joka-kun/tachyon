@@ -3251,3 +3251,36 @@ The older branches already contain the next snapshot implementations:
 Pairwise comparisons show #97 and #98 diverged from common base `96d2a1b`; both modify `src/store.rs` and diagnostics, while #98 additionally modifies UBUS. #100 is a three-commit API-only sibling from `96d2a1b`. These successful runs are old-parent evidence only. Rebase after #119/#99 reconciliation; combine #97 and #98 by selecting one canonical `GlobalSettings::projection_base` / `RouterStoreData::empty_base` implementation and preserving both diagnostic/UBUS parity suites. Port #100 separately.
 
 No new source branch, merge, force-push, file deletion, package promotion or deployment was performed during this mapping.
+
+## 22. Parent-stack range map and redundant geo/sync branch closure — 2026-12-04 21:45 UTC
+
+### Range evidence from common ancestor `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`
+
+- Current #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372` contributes 41 commits across five files: `src/config_gen.rs` (+134/-2), `src/store.rs` (+23), `src/tg_bot.rs` (+361/-243), `src/tg_bot/menus.rs` (+1204/-329) and `src/tg_bot/tests.rs` (+48).
+- Qualified #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` contributes 149 commits across eleven files: CI, `.gitignore`, AI Doctor, API, crypto generation, diagnostics, MCP, Smart Detect, Telegram observer/tests and UBUS bridge.
+- The direct changed-file overlap between those two ranges is `src/tg_bot.rs` and `src/tg_bot/tests.rs`. This is a first conflict map, not proof that semantic integration is trivial: inspect commit order, lock behavior, feature gates, side effects and tests.
+
+### Existing architecture child #119
+
+PR #119 is four commits on top of #125: `8dfdf358` extracts geo and portable synchronization primitives; `b432edf9` projects server-client and guest menu snapshots; `bc9554b9` applies rustfmt; `411f4d83` fixes the Telegram locale in the guest projection test. It changes CI, `config_gen.rs`, `geo.rs`, `main.rs`, `platform.rs`, `store.rs`, `sync_primitives.rs` and `tg_bot/menus.rs`. Exact-head run `47421169815` passed 4/4 including ARM64. It remains Draft because it is based on the earlier #125/#99 parent. When integrating current #99, review the additional overlap in `config_gen.rs`, `store.rs` and `tg_bot/menus.rs`.
+
+### Duplicate PR #137 decision
+
+PR #137 was closed without merge after comparing raw Git blob SHAs against #119:
+
+- `src/geo.rs`: `2839bd11be225ce3c354ee17babe9c3da2abeba2`.
+- `src/sync_primitives.rs`: `7c1c1d7660e45295dc2340f7ca57da675c286837`.
+- `src/config_gen.rs`: `29d9daa5f52ac5059d503bce2e1d9c37eb755bfe`.
+- `src/main.rs`: `a30ca3f61ff522ce722d5409f653f858d0d4d823`.
+- `src/platform.rs`: `cf57f6f2514f76c179a7b32cbe1b6f0e4708af25`.
+- `src/store.rs`: `4245ca46418eacec2d62bb8e330d5dd0af98c25e`.
+
+The CI workflow difference was one comment; the #137 Telegram menu diff was formatting-only. Its stale-parent run failed against mismatched snapshot API/test shapes. No unique functional change was discarded; keep the branch for history and use #119 as the canonical candidate.
+
+### Current exact-head state and integration order
+
+- #99 exact head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: 4/4 PASS, including ARMv6/ARMv7 and separate ARM64 package. ARM64 artifact `15893182138`; package source/tested SHA, ELF architecture, payload identity and checksum evidence passed. This does not resolve the dirty base.
+- #138 exact head `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: still active at the last live check, with ARMv6/ARMv7 package qualification in progress. Do not modify the branch while that run is active.
+- #42 remains the canonical docs branch. #138 still carries duplicate ROADMAP/STATUS/ENGINEERING_NOTES files; remove them only after the current CI run is terminal and preserve the canonical content on #42.
+
+Integrate parent-first: port the 41 #99 commits onto the qualified #125 parent; reconcile #119's four commits with the overlapping Rust files; then port #138's device/config projection after its package qualification. Run combined exact-head CI after integration. Do not force-push or merge production branches as part of this audit.
