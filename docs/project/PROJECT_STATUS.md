@@ -767,3 +767,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Added regression coverage for registry merge, metadata, sorting/routing semantics and first matching section.
 - Remaining direct menu clones: 31 = 8 read-only + 21 checked mutations + 2 device snapshots.
 - ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending. PR remains Draft.
+
+
+## 2026-12-04 20:45 UTC — current exact-head state
+
+- PR #110: 4/4 PASS; AArch64 artifact verified.
+- PR #114: 4/4 PASS; AArch64 artifact `15888075586` verified against source/tested commit `57d21da5f11592583ebcda968d0bb4c0bcb07b08`. All manifest checksums pass; APK/IPK binaries identical; ELF AArch64. Not installed.
+- PR #117 run `47418773116`: ShellCheck/Frontend and Rust gates through cross-compilation passed; ARMv6/ARMv7 package build running.
+- PR #120 run `47420628181`: ShellCheck/Frontend, Clippy, tests and cross-compilation passed; ARMv6/ARMv7 package build running.
+- PR #130 head `eda6e34e451439693b91ee454192bcf717c77a53`, run `47421371251`: ShellCheck passed; Frontend running; Rust pending.
+- At #130 head: 30 full RouterStoreData clones, zero full LiveTelemetry clones in `menus.rs`. Remaining read-only full-store clones are the two section-view wrappers; other full clones are retained mutation/transaction candidates.
+- All optimization PRs remain Draft and stacked. No merge, package install, router change, service restart or deployment.
