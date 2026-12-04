@@ -9045,7 +9045,8 @@ impl TelemetryStoreSnapshot {
         let mut snapshot = Self::from_store_for_tag_display(store);
         #[cfg(feature = "adguard-hosts")]
         {
-            snapshot.inline_rules = crate::adguard_hosts::InlineRulesInputSnapshot::from_store(store);
+            snapshot.inline_rules =
+                crate::adguard_hosts::InlineRulesInputSnapshot::from_store(store);
         }
         snapshot
     }
@@ -9055,9 +9056,7 @@ fn telemetry_store_snapshot(store: &crate::store::RouterStoreData) -> TelemetryS
     TelemetryStoreSnapshot::from_store(store)
 }
 
-fn telemetry_tag_display_snapshot(
-    store: &crate::store::RouterStoreData,
-) -> TelemetryStoreSnapshot {
+fn telemetry_tag_display_snapshot(store: &crate::store::RouterStoreData) -> TelemetryStoreSnapshot {
     TelemetryStoreSnapshot::from_store_for_tag_display(store)
 }
 async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
