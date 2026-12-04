@@ -7476,7 +7476,7 @@ fn lkg_rollback_response(
                             } else {
                                 None
                             };
-                            lkg_rollback_response(component, commit_result, apply_result)
+                            Self::lkg_rollback_response(component, commit_result, apply_result)
                         }
                         Err(err) => {
                             let message = format!(
@@ -9027,7 +9027,7 @@ mod core_mgr_tests {
 
     #[test]
     fn lkg_rollback_response_rejects_commit_failure() {
-        let response = lkg_rollback_response(
+        let response = CoreManager::lkg_rollback_response(
             "tachyon",
             Err(anyhow::anyhow!("validation failed")),
             None,
@@ -9044,7 +9044,7 @@ mod core_mgr_tests {
 
     #[test]
     fn lkg_rollback_response_rejects_apply_failure_after_commit() {
-        let response = lkg_rollback_response(
+        let response = CoreManager::lkg_rollback_response(
             "tachyon",
             Ok(()),
             Some(Err(anyhow::anyhow!("core binary missing"))),
@@ -9063,7 +9063,7 @@ mod core_mgr_tests {
 
     #[test]
     fn lkg_rollback_response_succeeds_only_after_commit_and_apply() {
-        let response = lkg_rollback_response("tachyon", Ok(()), Some(Ok(())));
+        let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), Some(Ok(())));
         assert_eq!(response["ok"], true);
         assert_eq!(response["changed"], true);
         assert_eq!(response["config_committed"], true);
@@ -9072,7 +9072,7 @@ mod core_mgr_tests {
 
     #[test]
     fn lkg_rollback_response_rejects_missing_apply_receipt() {
-        let response = lkg_rollback_response("tachyon", Ok(()), None);
+        let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), None);
         assert_eq!(response["ok"], false);
         assert_eq!(response["config_committed"], true);
         assert_eq!(response["applied"], false);
