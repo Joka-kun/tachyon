@@ -493,3 +493,27 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - The snapshot uses `RouterStoreData::empty_base()`, because `Default::default()` imports legacy files and runs migrations. This keeps projection construction side-effect-free under the read lock.
 - Existing aggregation helpers consume the partial store without output-shape changes. Tests compare full-store and snapshot tag maps, AdGuard inline-rule JSON, server inbound labels and omission of secrets/unrelated collections.
 - Base: qualified PR #91 head `d38745b49600e9b88c718caaaae4d6425ba86c6a`. PR #99 head `4a634c1f77b3ef432ccf01c70d39284f793fcc14`; exact-head CI `47383145877` pending. No runtime benchmark yet.
+
+
+## 15. Doctor and UBUS snapshot review — PRs #97–#99
+
+### #97 — Doctor / Leak Check / FakeIP projections
+
+- Current head `eeec99353b6e5d07d40b778b074556ee0747578`; run `47383082516` active. The PR is based on an older #90 head `32f02512a21747563db645be098367ffec24384e`; current #90 head has moved to `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4`. Rebase after #90 stabilizes.
+- `build_doctor_store_snapshot` must preserve the exact inputs used by `selective_tproxy_active`: settings `selective_tproxy`, `smart_detect`, `routing_strategy`, `proxy_mode`, `fakeip_enabled`; section `enabled`, `match_all`, `action`, `connection_type`. A review caught omissions in the first projection; these fields and a full-store-vs-snapshot parity test are now included.
+- Doctor report also reads referenced condition matchers to detect FakeIP-disabled domain sections. It checks only whether `domains`, `user_domains`, `community_lists` and `remote_domain_lists` are empty, so the snapshot preserves `condition_refs`, copies only referenced enabled/disabled condition identity and uses empty-string sentinels for non-empty matcher lists. Do not remove these conditions or refs: that would silently omit the doctor finding.
+- The route-snapshot fixture also needed to locate the VPN section by ID rather than assume it is element zero; `RouterStoreData::default()` seeds default sections. The fixture now uses `empty_base()` and ID-based lookup.
+- #97 remains unqualified until exact-head Frontend, Full/Light Rust and package gates complete.
+
+### #98 — UBUS leak-check projection
+
+- Current head `c97feb07de12fa6fef884babbdd92440521fee6d`; run `47381941389` active. It is based on older #90 head `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a`; rebase after #90 stabilizes.
+- The flow obtains Core proxy metadata before the store read, then copies only leak-check settings and the resolved exit tag under the read guard; Core requests and final response construction happen after releasing the guard. Runtime `core_running` is read separately instead of cloning all live telemetry.
+- Keep output-parity tests for exit-tag selection, DNS/IPv6 settings and the final payload; no numeric latency or RSS gain is claimed.
+
+### #99 — Pure-Rust Core telemetry projection
+
+- Current head `4a634c1f77b3ef432ccf01c70d39284f793fcc14`, stacked on #91 head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; exact-head CI `47383145877` pending.
+- `telemetry_store_snapshot` copies section IDs/labels/enabled flags and outbound/balancer refs, outbound source IDs/names/types and only the `tag` member from custom JSON, balancers, server inbound IDs/labels and AdGuard static/section DNS-host inputs. It omits passwords, subscription URLs, unrelated settings, cached nodes and unrelated collections.
+- It uses `RouterStoreData::empty_base()` to avoid legacy-file imports/migrations. Tests compare tag-display maps and AdGuard inline-rule output and assert secret/unrelated fields are absent. The snapshot reduces clone payload by design; benchmark before claiming runtime benefit.
+
