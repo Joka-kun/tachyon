@@ -300,3 +300,12 @@ Required regression tests: concurrent partial edits from one revision must merge
 - Fork #82 artifact 15857969216: exact-source Full ARM64 APK/IPK payload identity verified; both contain identical 5,140,216-byte binary with SHA256 `f54e2bd1ed766e18a2cbdeda284ff5631d6c74d5b557f558d9f9da80b22fb666`.
 - Upstream baseline and fork #82 share identical 31-file Rust source trees and Cargo manifests/lockfile. Fork packaging scripts differ, so package size comparisons across workflows are not A/B evidence.
 - No numeric speedup, RAM reduction or latency improvement is claimed. Next benchmark must use the same device, Core binary, config, edition, workload, warm-up and measurement window; record p50/p95 latency, peak RSS and CPU. Router health/source identity currently remain on HOLD.
+
+
+## Cleanup audit — 2026-12-04
+
+- Audited the recursive tree at PR #90 source snapshot `839afdc461c5f73ea65751d906f2475c6a788ba8`: 632 tracked blobs / 29,345,251 bytes. No tracked temporary, backup, log, `.DS_Store`, `.env` or compiled `.lmo` artifacts were found.
+- All 36 English/Russian documentation screenshots and the README illustration SVGs are referenced. The duplicate PO/POT pairs are identical Git blob objects at two required frontend/LuCI paths; removing a mirror path would not reduce Git object storage and could break packaging.
+- A suspected orphan, `src/platform_keenetic.rs`, is consumed by `src/sys_info.rs`; no unreferenced top-level Rust module was established.
+- Cleanup PR #82 removes the proven orphan divider SVG and stale SFTP `.env.example`. `tmp_msg.txt` is absent from the Rust 2.0 integration tree and exists only on the separate legacy `main` line.
+- Conclusion: no additional file deletion is justified by current evidence. Continue removing only files proven unused across source references, generators, tests, packaging and runtime consumers.
