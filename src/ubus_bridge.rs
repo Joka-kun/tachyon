@@ -9041,6 +9041,7 @@ impl TelemetryStoreSnapshot {
     }
 }
 
+#[cfg(feature = "tg-bot")]
 pub(crate) fn telemetry_tag_display_snapshot(
     store: &crate::store::RouterStoreData,
 ) -> TelemetryStoreSnapshot {
