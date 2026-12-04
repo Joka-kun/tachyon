@@ -222,3 +222,11 @@ At current integration head 8f8d1676, the recursive Git tree contains 634 tracke
 - fe-app-tachyon/locales/tachyon.ru.po ↔ luci-app-tachyon/po/ru/tachyon.po
 
 These are mirrored localization catalogs in two separate frontend/package trees. Their identical content alone is not proof that either path is unused; both are retained because their build/package consumers are distinct. No file deletion is justified by this scan.
+
+
+## 2026-12-05 — latest #119/#143 tracked-tree recheck
+
+- Exact recursive tree at #119 head `8f8d1676f35208df5e81c161bcb5661d16710d99`: 634 tracked blobs, 29,508,148 bytes, 13 root-level files, not truncated.
+- Exact recursive tree at #143 head `d5b19de52fef702fb8af75871d423a52c85d6aa6`: 634 tracked blobs, 29,507,798 bytes, 13 root-level files, not truncated. The PR changes one existing Rust source file; no path was added or removed.
+- The only duplicate blob groups remain the active PO/POT locale mirrors: `fe-app-tachyon/locales/tachyon.pot` with `luci-app-tachyon/po/templates/tachyon.pot`, and `fe-app-tachyon/locales/tachyon.ru.po` with `luci-app-tachyon/po/ru/tachyon.po`.
+- No new duplicate group or safe orphan deletion was established. No files were deleted in this continuation.
