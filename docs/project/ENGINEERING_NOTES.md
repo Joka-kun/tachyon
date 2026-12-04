@@ -781,3 +781,64 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - #100 redaction coverage now includes `yacd_secret_key` and `github_token`, alongside existing admin/session, Clash, agent, AI Doctor, subscription and Telegram credentials. The new head is not yet fully qualified.
 - The #90/#96/#97 formatting and feature-gating fixes are present on newer branch heads; only the current HEAD's CI can qualify them.
 - Preserve no-delete policy beyond already proven orphan artifacts; no new cleanup candidate was validated.
+
+## 17. Latest verified architecture pass — 2026-12-04
+
+> This section supersedes older “current head” statements in earlier chronological notes. Earlier entries are retained as history; use `PROJECT_STATUS.md` for the live matrix.
+
+### Canonical inert projection constructor — #82 / #101
+
+- Current #82 head: `95a6b5fbc6e196219c42ac154ae4da4c84c9b9ae`. The branch now owns the narrower implementation: private `GlobalSettings::projection_base()`, `RouterStoreData::base_with_settings()` and public `RouterStoreData::empty_base()`.
+- Projection base does not generate bootstrap credentials, password hashes, session/API tokens, resolve platform paths or probe the LAN interface. `base_with_settings()` avoids constructing a default settings object and then replacing it.
+- Real `Default` and `factory_defaults()` still use `GlobalSettings::default()` and retain runtime credentials, platform paths and default interface detection.
+- PR #101 duplicates the behavior with a separate public `GlobalSettings::empty_base()` API. It was converted to Draft and marked superseded in comment `7419312889`; do not merge. Prefer the narrower #82 API.
+- #90/#91/#96 currently carry older branch-local constructor implementations. Rebase them onto #82 and remove duplicate public/helper APIs instead of maintaining parallel versions.
+
+### #93 — explicit UBUS CLI imports
+
+- Four extracted child modules now use explicit imports rather than `use super::*`.
+- Optional helpers are gated by the same features as their definitions (`fuzzer`, `server-inbounds`, `tg-bot`); shared non-optional imports remain separate.
+- Earlier Clippy failure came from importing optional helpers unconditionally. Current head is `a7a9b47b6de8a3b859ba83ed3f2f4c5dc83921e9`; ShellCheck passed and Frontend is in progress. Rust/Full/Light and package qualification are not yet confirmed.
+- This is a cohesion/navigation improvement, not a claimed runtime speedup. Preserve command-output parity.
+
+### #96 — Telegram observer / AI Doctor
+
+- Earlier exact-head unit test failed because the observer projection used `GlobalSettings::default()`, which generated an admin password hash, salt, session secret and API tokens even though the snapshot must omit credentials.
+- The branch now starts from `RouterStoreData::empty_base()` and copies only notification inputs; the shared store constructor has been synchronized with the #90/#101 implementation and will be superseded by #82 after rebase.
+- Current head: `c5d85c860e8dfc572ebbd1097f43bbe4619f6a74`; ShellCheck passed, Frontend is in progress, Rust pending. Do not weaken the credential-omission assertions.
+
+### #97 — Local Doctor / Leak Check / FakeIP projections
+
+- `build_doctor_store_snapshot` derives the referenced condition set from relevant sections and copies only condition ID/enabled state plus non-empty sentinels for matcher collections. Unreferenced conditions and full rule lists are omitted.
+- A duplicate local `conditions` projection was removed; the current branch keeps one projection before section construction.
+- Current head: `07b74ef513754ee4824a725fce030d920f60a825`; ShellCheck passed, Frontend is in progress, Rust pending. Rebase onto the final #90/#82 line before combined qualification.
+
+### #98 — UBUS leak-check snapshot
+
+- Uses a typed settings projection, borrows the first DNS address rather than cloning the full address list, moves the report object instead of cloning its map, and resolves the selected group once after async probes.
+- The route snapshot fixture also uses the side-effect-free store base. Current head: `8a6f5d5a2adbd03213848248f37d89068a358bea`; ShellCheck passed, Frontend is in progress, Rust queued. Rebase onto current #90 before combined tests.
+
+### #99 — Pure-Rust telemetry snapshot
+
+- The snapshot uses `RouterStoreData::empty_base()` and omits unrelated state.
+- Full balancer clones were removed. The projection retains `id`, `enabled`, `name`, `balancer_type` and `mode`, while a compact map carries the maximum member count across `balancer_pool`, `outbound_group_levels` and `priority_levels`.
+- Failover-group output and member counts have parity tests. The earlier review comment about full balancer-vector clones is addressed (follow-up comment `7419252573`).
+- Remaining candidate: custom-source JSON is parsed into `Value`, serialized as a tag-only string, then parsed again by the display-map builder. Measure before replacing it with a typed tag projection.
+- Current head: `7eabb0d1c4f6ca9a645872c25d1380ffa28a1cf2`; ShellCheck passed, Frontend is in progress, Rust pending. Rebase onto current #91 before integration.
+
+### #100 — API bootstrap snapshot / redaction
+
+- Adds redaction coverage for `yacd_secret_key` and `github_token` in addition to existing auth/API credentials.
+- It serializes the redacted store/live JSON under separate read guards rather than cloning the full Rust structs, then drops the guards before `tokio::join!`. This trades clone allocations for read-lock duration and allows store/live values to be sampled at different times.
+- Current head: `ed32099e94f5ccc510f579c9741e24cace7b95c4`; Frontend/ShellCheck passed, Rust in progress. Rebase onto final #90 and verify redaction/output parity, lock hold time and consistency contract.
+
+### #90/#91/#82 exact-head qualification
+
+- Previous #90 head `96d2a1b` passed 4/4 including ARM64; previous #91 head `d38745b` also passed 4/4 including ARM64. These are historical results and do not qualify the newer current heads.
+- Current #82 has Frontend/ShellCheck in progress; current #90/#91 have ShellCheck PASS and Frontend in progress; Rust/package gates are not yet confirmed for their current heads.
+- No branch is promoted on the basis of a parent/sibling's green run. Reconcile branch bases, then rerun the combined exact head.
+
+### Cleanup and measurement
+
+- The current cleanup scope remains #80/#82. No new orphan file was proven. Preserve translation catalogs, generated assets, tests, fixtures and package/platform hooks.
+- Do not claim speedup from source inspection alone. Benchmark same-device p50/p95, CPU, peak RSS, lock hold/writer wait and allocation counts before/after with identical workload and Core/config/edition.
