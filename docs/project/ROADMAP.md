@@ -45,7 +45,7 @@ PR #44 and #45 remain siblings based on #39. Their individual green CI does not 
 ### Current architecture task
 
 - Beads task `hl4252bdf-wl68` — “Tachyon Fork: вынести MASQUE parsing и key validation из config_gen.rs в изолированный модуль”; status `in_progress`.
-- PR #48 changes only `src/config_gen.rs` and `src/config_gen/masque.rs` (+530/-515). A 516-line MASQUE-specific block was moved into the child module; existing callers and test suite remain in place.
+- PR #48 has two code-bearing source paths (`src/config_gen.rs` and `src/config_gen/masque.rs`, +530/-515) plus four generated PO/POT locale files. The four locale diffs were checked and contain only `POT-Creation-Date` / `PO-Revision-Date` header timestamp changes (13:30 to 14:19 UTC). Source-bearing commit is `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`; generated-only follow-up is `474badac6ce8da9f2d997a36170398a32a27931a`. A 516-line MASQUE-specific block was moved into the child module; existing callers and test suite remain in place.
 - The next code step is to finish the exact-head CI and review #48. Do not start a second large `config_gen` split before this gate is resolved.
 - After #48, inventory remaining cohesive parser families in `config_gen.rs` from source and call sites before choosing another boundary. Do not introduce generic parser traits, a registry or a plugin framework merely to split files.
 - The previously identified `uci_compat.rs` extraction still touches `ubus_bridge.rs`; wait until #39/#44/#45 have been integrated/rebased with authorization and combined CI. Preserve one cache owner, transaction ownership and the existing UCI rollback boundary.
