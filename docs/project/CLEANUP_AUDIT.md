@@ -82,3 +82,8 @@ A file is removable only after checking tracked references, generators, tests, b
 - No new safe orphan was identified. The matching POT/PO files remain in both the frontend and LuCI localization trees; the CI locale-actualization step explicitly stages both trees. English/Russian docs and screenshots are separate language assets. These are not safe deletion candidates.
 - The only path matching the earlier broad suspicious-name scan was `luci-app-tachyon/po/templates`, which contains the active LuCI gettext template and must be retained.
 - No files were deleted in this pass. Do not remove source, tests, generated frontend/LuCI bundles, translation catalogs, platform adapters or package inputs based on size or duplicate basename alone.
+## 2026-12-04 — clipboard helper dependency verification
+
+- `fe-app-tachyon/src/helpers/copyToClipboard.ts` has live consumers in `fe-app-tachyon/src/partials/modal/renderModal.ts` and `fe-app-tachyon/src/tachyon/tabs/dashboard/initController.ts`.
+- A repository code-search query returned no matches, but that result was incomplete; exact frontend imports and a missing-module CI failure on the duplicate deletion attempt are stronger evidence.
+- Keep the helper. Any future removal must first migrate both consumers to a verified replacement and pass the frontend build. PR #129 was closed without merge; no deletion was merged.
