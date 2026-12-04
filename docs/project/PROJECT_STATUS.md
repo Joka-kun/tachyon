@@ -1,3 +1,39 @@
+## Live snapshot — 2026-12-04
+
+### Repository baseline
+
+- Fork: `Joka-kun/tachyon` (Admin/Push access confirmed); upstream: `Dushnilin/tachyon`.
+- Default `main` is the separate legacy ucode history; do not use it as the Rust 2.0 qualification base.
+- Upstream mirror `2.0`: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Integration base `integration/product-upstream-20261204`: `3820165767c77011d4fcd39957b8ed8322f09f80`; compare is 90 ahead / 0 behind and contains 12 changed paths, none in Rust source.
+- Integration tree: 634 blobs / 29,675,522 bytes. These are tracked-tree totals, not installed package size.
+- There are now 43 open PRs after creating #89. Several are stacked; do not merge or retarget them blindly.
+
+### Current work and exact verification
+
+| PR | Head / relevant SHA | Current evidence |
+|---|---|---|
+| #89 — geo allocation reduction | `2d0c58efc1852191d5f040cb3c950573f88ffc46` | run 47371848455: ShellCheck SUCCESS; Rust and Frontend in progress |
+| #88 — manual rollback receipt | `2ce53732463564c163570483ec02c67694a2f383` | run 47370522160: ShellCheck and Frontend SUCCESS; Rust/package step in progress |
+| #87 — WDTT/CSQTT extraction | current `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`; code-bearing `021969f5cb3c34bfd0da33eb6d300b2fbd2cd661` | run 47369259449 CANCELLED; not qualified |
+| #84 — DNS selftest CLI dedup | `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b` | run 47366985635: 4/4 SUCCESS |
+| #82 — cleanup | `6fc20c3019956927bb369460edb88ce31cc999f1` | run 47365236027: 4/4 SUCCESS |
+| #80 — legacy LMO cleanup | `be12d3d35f85fd338c4290ebe863b7aaf97e49df` | run 47363633622: 4/4 SUCCESS |
+| #78 — consolidated build candidate | `0d6221e95f59684df4cc1efeb8fafbc35589a487` | run 47363207451: 4/4 SUCCESS |
+| #42 — documentation source of truth | `docs/project-source-of-truth-20261204` | open, not merged; documentation changes only plus the audited orphan divider deletion |
+
+### Architecture / performance
+
+- #39 extracts geo helpers and portable synchronization primitives.
+- #48 extracts MASQUE parsing from `config_gen.rs`.
+- #87 extracts WDTT/CSQTT parsing; current CI run was cancelled, so do not mark complete.
+- #89 reduces temporary allocations in ASCII country-name and ISO-token detection in `src/geo.rs`. This is a source-level allocation reduction only; no runtime benchmark has yet established CPU or latency improvement.
+- No new dependencies were introduced by #89.
+
+### Safety state
+
+Tachyon Core source, live router, DNS/WireGuard configuration, production package installation and deployment remain untouched. No PR has been merged or promoted by this work session.
+
 ## Current verified snapshot — 2026-12-04
 
 ### Repository and branch identity
