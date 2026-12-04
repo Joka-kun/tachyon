@@ -209,3 +209,7 @@ PR #138 removes only duplicate documentation copies from its feature branch; no 
 - The only duplicate blob groups remain `fe-app-tachyon/locales/tachyon.pot` with `luci-app-tachyon/po/templates/tachyon.pot`, and `fe-app-tachyon/locales/tachyon.ru.po` with `luci-app-tachyon/po/ru/tachyon.po`. Both are active localization inputs consumed by separate frontend and LuCI packaging paths.
 - No new duplicate group, unused source asset or safe orphan deletion was established. Preserve locale mirrors, generated UI assets, fixtures, screenshots, package/build scripts, platform adapters and service hooks.
 - PRs #140/#141/#142 were closed without merge; their branches remain available for audit. No files or branches were deleted by those closures.
+
+## 2026-12-05 — integrated-head tree audit
+
+Exact recursive Git tree for PR #119 head `40221e149460671851e55feec0b5259332435cf4`: complete (not truncated), 634 blobs, 29,506,095 bytes. No path matched temporary/temp, backup, cache, dist/build output, log, swap, orig or reject patterns. The recent Telegram device refactor modifies existing Rust source and tests only; it adds no files or dependencies. No further safe deletion is justified.
