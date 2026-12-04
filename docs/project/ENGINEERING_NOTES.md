@@ -535,3 +535,7 @@ The UBUS architecture map identifies UI/static assets/translations as the next s
 - Canonical roadmap and status are kept under `docs/project/`; root `ROADMAP.md` copies are not carried into the consolidated architecture PR.
 - CI run `47344422726`: all checks except the ARMv6/ARMv7 package step had passed at the last inspection; keep #39 Draft until the complete run passes.
 - No router, Tachyon Core, runtime, DNS, WireGuard, firewall, routing or production configuration changes; no merge or deployment.
+
+### CI run 47344422726 — latest observation
+
+The ShellCheck/Packager, Frontend/Locale and complete Rust Check/Test/Pure-Rust Audit jobs have now finished successfully. The Rust job includes passing formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 guard, musl checks and ARMv6/ARMv7 package builds. The separate `Qualified product ARM64 package` job is still running its packager step; package/ELF evidence binding and artifact upload remain pending. Do not mark PR #39 Ready until this final ARM64 qualification and exact diff review complete.
