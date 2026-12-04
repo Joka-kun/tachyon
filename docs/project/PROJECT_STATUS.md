@@ -523,3 +523,10 @@ Run `47414967746` on exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` has n
 - PR #107 head `21e569c4ff789d5a5fef00e28df14fb91b6c169a`, based on #99 current head (2/0), run `47415696712`: ShellCheck/Packager and Frontend/Locale PASS; Rust setup/cache in progress. `src/geo.rs` reuses exact blob `2839bd11be225ce3c354ee17babe9c3da2abeba2` from PR #89; `sync_primitives.rs` moves PortableAtomicU64 to a neutral module and preserves the `store::PortableAtomicU64` compatibility path.
 - PR #99 remains 51 ahead / 144 behind combined PR #105 from common base `d38745b`; reconcile parent-first. #107 and #110 are sibling children of #99 and must be rebased onto the final #105+#99 head before combined qualification.
 - No new source deletion. Cleanup stack #80/#82/#84 is already inherited by #90 and #105. PRs #104/#106/#108 are closed as superseded; no code was lost. No merge, release, package promotion, install or deployment.
+
+ 
+## 2026-12-04 20:14 UTC — qualification update
+
+- #99: all source/test gates PASS, including unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32, musl cross-compilation and frontend artifact download. ARMv6/ARMv7 package build is still running.
+- #110: ShellCheck, Frontend, rustfmt and Clippy PASS; unit tests running; target/package gates pending.
+- Both PRs report mergeable=true against their declared bases, but remain Draft and unqualified until package gates complete and the parent stack is reconciled.
