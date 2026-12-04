@@ -8,9 +8,9 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use tokio::process::Command;
 
+use super::resolve_clash_group_for_target;
 use crate::core_mgr::CoreManager;
 use crate::store::{AppState, RouterStoreData, RoutingSection, url_encode_component};
-use super::resolve_clash_group_for_target;
 
 pub(super) const EXIT_COUNTRY_CACHE_TTL_SECS: u64 = 120;
 pub(super) const EXIT_COUNTRY_CACHE_MAX_ENTRIES: usize = 256;
@@ -35,7 +35,8 @@ impl ExitCountryCache {
     }
 }
 
-pub(super) type ExitCountryCacheMap = std::collections::HashMap<String, (ExitCountryCache, u64, u64)>;
+pub(super) type ExitCountryCacheMap =
+    std::collections::HashMap<String, (ExitCountryCache, u64, u64)>;
 
 static EXIT_COUNTRY_CACHE: OnceLock<tokio::sync::Mutex<ExitCountryCacheMap>> = OnceLock::new();
 
