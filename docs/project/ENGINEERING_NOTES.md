@@ -1950,3 +1950,21 @@ Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: Shel
 - Its merge commit `94c94edb85cf7c2d2183609f930c6aee283769e7` has the same source tree `a07899cf0d8d269846c2e8d1253721a15157c775` as the canonical combined stack now tracked by Draft PR #105; both have #91 and #96 as parents. The temporary branch differs only by a provenance manifest and a CI-trigger commit.
 - Canonical integration work is tracked by `qualification/product-upstream-snapshot-stack-20261204` / PR #105. The duplicate branch has no PR and is not the branch to rebase or promote.
 - It was left untouched rather than deleting a remote branch without explicit owner approval. If cleanup is approved, delete only the duplicate branch after confirming no workflow or collaborator depends on it.
+
+ 
+## 2026-12-04 19:50 UTC — PR #106 page-projection implementation
+
+### Source-level change
+- Added `ParentalListEntry` for the eight values used by the parental-profile list. The projection clones only the ID and trimmed label for the six visible rows; device IPs are reduced to a count and the remaining fields are copied as scalars.
+- `render_parental_list` now calculates locale, pagination, enabled/total counts and the detached page projection under one short read guard. String formatting and Telegram keyboard construction occur after guard release.
+- The previous implementation cloned the entire `RouterStoreData`, including all profile policy/device vectors and unrelated configuration. The new implementation has no full-store clone on this read-only path.
+- Parity requirements explicitly preserved: empty-state text; enabled/total counts; trimmed label/ID fallback; device count; quota display only when quota > 0; SafeSearch/DoH badges; page boundaries; callback payload `par_tog <id>`; navigation buttons.
+- Added an async regression test with eight profiles. It checks summary counts, empty-label fallback, device/quota display, callback ID and two-page visibility. This test is source-added but not yet CI-verified.
+
+### Branch and verification
+- PR #106 head `a8240012d43b52f8d4465fd48c4faf32c369ebdb`, branch `perf/telegram-parental-list-projection-20261204`, based exactly on PR #99 head `3c3077310a57fc2d571273f340f3863244c788b1`. Keep stacked and Draft.
+- At last inspection no workflow run was returned for #106. #99 run `47410531338` has passed all Rust source/test gates and is still building the ARMv6/ARMv7 package. Its prior-head run was cancelled after the new commit and must not be used as a pass for the new head.
+- The change adds no dependency, store schema, API or Core behavior. It is an allocation/copy-scope reduction inferred from source, not a measured runtime speedup.
+
+### Cleanup discipline
+- PR #82's two-file cleanup remains the only separately verified orphan/stale-file cleanup with exact-head 4/4 CI PASS. PR #83's `tmp_msg.txt` removal stays coordinated with #103. Do not delete further assets or examples based solely on filename; require reference, packaging and runtime checks.
