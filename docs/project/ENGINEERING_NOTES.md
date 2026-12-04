@@ -2607,3 +2607,12 @@ CI:
 - The helper is intentionally absent from `src/helpers/index.ts` but imported directly by these consumers. GitHub code search returned no matches despite the imports; therefore code-search absence is not sufficient proof of orphan status.
 - PR #124 was closed without merge. The default/base branch file remains untouched.
 - Future deletion gate: verify direct/static/dynamic imports, glob-based loading, package/build scripts, generated manifests and tests. Prefer the actual compiler/bundler import graph over filename or barrel heuristics.
+
+
+## 2026-12-04 20:36 UTC — validation follow-up
+
+The first PR #120 Rust run `47419354539` caught a compile-time type mismatch: `LiveTelemetry.node_latencies_ms` is `HashMap<String, u32>`, not `HashMap<String, u64>`. Both the section-view map parameter and shared page-snapshot helper now use `u32` in commit `206bf2a4d5e198a3f6574ed48fe00fdf078ec126`. No cast or conversion was introduced. Fresh run `47420094105` is in progress after ShellCheck/Packager passed.
+
+At the same time:
+- PR #114 run `47417716239`: Rust tests, Clippy, formatting and cross-compilation completed successfully; ARM64 package qualification is running.
+- PR #117 run `47418773116`: Rust tests, Clippy, formatting and cross-compilation completed successfully; real ARMv6/ARMv7 package qualification is running.
