@@ -899,3 +899,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #107 (`1fce18fb2a5d33544ee6aac33c22f474b7c5995d`) separates pure geo metadata and portable atomic compatibility into dedicated modules. Its exact run `47423749678`: Frontend/Locale and ShellCheck/Packager PASS, Rust running. The PR currently conflicts with the moving parent in `store.rs`; rebase only after the parent stack stabilizes.
 - Clipboard helper is retained: PRs #122/#124 were closed after CI found two live imports. No unsafe deletion was merged.
 - No merge, release, package promotion, install, router/Core/service change or deployment. Runtime benchmark not yet run.
+
+
+## 2026-12-04 21:01 UTC — ordered HashSet deduplication
+
+- Head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`; run `47424264602`.
+- Ordered deduplication for section lists/domains, balancer candidates and resolved outbound tags now uses HashSet membership.
+- Added order/case-sensitivity parity tests. Full-store clone inventory unchanged at 26 (3 read-only,21 checked mutations,2 device); full LiveTelemetry clones zero.
+- ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust pending.
