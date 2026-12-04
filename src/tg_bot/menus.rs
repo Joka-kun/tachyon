@@ -2209,7 +2209,7 @@ fn resolve_section_outbounds(
 fn snapshot_node_page_latencies(
     tags: &[String],
     node_latencies_ms: &HashMap<String, u32>,
-) -> Vec<Option<u64>> {
+) -> Vec<Option<u32>> {
     tags.iter()
         .map(|tag| node_latencies_ms.get(tag).copied())
         .collect()
