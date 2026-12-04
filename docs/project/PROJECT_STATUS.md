@@ -735,3 +735,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - The domain-normalization helper and module scope were restored after an intermediate source regression.
 - Latest exact-head run: ShellCheck/Packager and Frontend/Locale in progress; Rust and target/package gates pending.
 - PR #99 remains Draft; 63 ahead / 0 behind base, 63 ahead / 144 behind PR #105.
+
+ 
+## 2026-12-04 20:38 UTC — PR #128
+
+- PR #128 head `5037707`, based on parent #99 head `b7b65a9`; removes full LiveTelemetry clone from section-node rendering and adds an ordered/missing latency regression test.
+- Run `47420440058`: ShellCheck PASS; Frontend running; Rust/package pending.
+- Prior PR #127 failed only at parse/format stage because its stale base retained an extra brace already removed by parent commit `15d1d6b`; closed and replaced by rebased PR #128.
+- Parent #99 run `47420168252`: ShellCheck PASS; Frontend running.
