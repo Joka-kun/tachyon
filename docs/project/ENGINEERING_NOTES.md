@@ -49,7 +49,7 @@ Redaction can run on large diagnostic and support-bundle JSON trees. Recursive t
 - Use an explicit `Vec<&mut Value>` work stack for in-place traversal of objects and arrays.
 - Preserve the existing sensitive-key behavior: redact the value (or each array element) without descending into its contents; recurse iteratively only through non-sensitive values.
 - When the caller already owns the JSON context, call `redact_json_value_in_place` directly rather than building a second redacted tree.
-- The borrowed `redact_json_value` API remains available and delegates to the same in-place semantics after cloning its input.
+- Keep the borrowed `redact_json_value` API unchanged for callers that cannot transfer ownership; use the iterative in-place helper when the caller already owns the value, as AI Doctor now does.
 - Keep a deep-nesting regression test and verify behavior parity with the existing redaction fixtures.
 
 ## Cleanup policy
