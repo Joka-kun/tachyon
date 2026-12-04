@@ -1,34 +1,35 @@
 # Инженерная документация Tachyon Fork
 
-Этот каталог — целевой канонический источник инженерной документации форка `Joka-kun/tachyon`. Миграция проходит в [PR #42](https://github.com/Joka-kun/tachyon/pull/42); после его принятия эти файлы заменят Library-копии как рабочий источник.
+Этот каталог — целевой канонический источник инженерной документации форка `Joka-kun/tachyon`. Миграция проходит в [PR #42](https://github.com/Joka-kun/tachyon/pull/42); до его принятия рабочая версия находится в ветке `docs/project-source-of-truth-20261204`.
 
 ## Документы
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — source-backed current architecture, module boundaries, coupling findings and target design.
-- [ROADMAP.md](ROADMAP.md) — приоритеты, этапы, зависимости, критерии завершения и следующие действия.
-- [PROJECT_STATUS.md](PROJECT_STATUS.md) — подтверждённое состояние upstream, веток, PR, CI и ограничений.
-- [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md) — технические аудиты, архитектурные решения, инварианты, риски и планы тестирования.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — фактическая архитектура, границы модулей, связность и целевая схема.
+- [ROADMAP.md](ROADMAP.md) — компактный актуальный план, приоритеты, зависимости и критерии завершения.
+- [PROJECT_STATUS.md](PROJECT_STATUS.md) — текущие ветки, PR, точные SHA, CI и блокеры.
+- [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md) — исходные аудиты, технические доказательства, решения и исторические детали.
+- [CLEANUP_AUDIT.md](CLEANUP_AUDIT.md) — доказательства использования файлов и обоснование удалений/сохранения.
 
 ## Правила ведения
 
 1. После каждого продолжения проекта обновлять `ROADMAP.md` и `PROJECT_STATUS.md`.
-2. Обновлять `ENGINEERING_NOTES.md` при появлении нового source-backed аудита, архитектурного решения или реализации.
-3. Фиксировать точные branch names, полные commit SHA, PR, CI run IDs и результаты.
-4. Разделять подтверждённое, ожидающее проверки и предположения. Старый CI PASS не переносить на новый commit.
-5. Upstream mirror `2.0` держать чистым; продуктовые изменения проводить через qualification branches и PR.
-6. Не выполнять merge, product promotion, release, deployment и изменения роутера/Tachyon Core без отдельного разрешения.
-7. Не сохранять в документации API keys, credentials, tunnel secrets и чувствительные данные конфигурации роутера.
+2. `ROADMAP.md` — план следующих работ, а не журнал каждого действия.
+3. `PROJECT_STATUS.md` — один актуальный снимок состояния; не дублировать в нём историю запросов.
+4. Обновлять `ENGINEERING_NOTES.md` при новом source-backed аудите, архитектурном решении или реализации.
+5. Обновлять `CLEANUP_AUDIT.md` при изменении доказательств использования или удалении файлов.
+6. Фиксировать точные branch names, полные commit SHA, PR, CI run IDs и результаты. Не переносить PASS со старого commit на новый.
+7. Upstream mirror `2.0` держать чистым; продуктовые изменения проводить через qualification branches и PR.
+8. Не выполнять merge, product promotion, release, deployment и изменения роутера/Tachyon Core без отдельного разрешения.
+9. Не сохранять API keys, credentials, tunnel secrets и чувствительные данные конфигурации роутера.
 
 ## Источник истины
 
-После принятия PR #42 именно эти файлы в GitHub являются рабочей версией. До слияния рабочая версия находится в ветке `docs/project-source-of-truth-20261204`; Library-копии сохранены без дальнейших обновлений. Существующие копии в ChatGPT Library `/VPN/Tachyon/` сохранены как архивный снимок миграции и не должны обновляться параллельно.
+После принятия PR #42 эти файлы в GitHub становятся рабочей версией. До слияния рабочая версия находится в ветке `docs/project-source-of-truth-20261204`. Копии в ChatGPT Library `/VPN/Tachyon/` являются архивным снимком и не должны обновляться параллельно.
 
-
-## Documentation migration PR #42 — 2026-12-04
+## Documentation migration PR #42
 
 - PR: https://github.com/Joka-kun/tachyon/pull/42
-- Branch: `docs/project-source-of-truth-20261204`.
-- Base: `qualification/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`.
-- Scope: four new files under `docs/project/` and engineering-documentation links in root `README.md`.
-- GitHub reports PR open, not merged, not Draft, and mergeable. Use the PR metadata for the live head SHA and current diff; those values change as these self-updating documents are revised.
-- No runtime or router files changed. Do not merge automatically; merge remains a separate approval gate.
+- Branch: `docs/project-source-of-truth-20261204`
+- Base: `qualification/product-upstream-20261204`
+- Scope: engineering documentation, cleanup audit and root README references; no runtime changes.
+- Merge remains a separate approval gate.
