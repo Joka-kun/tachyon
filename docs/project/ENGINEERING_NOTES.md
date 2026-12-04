@@ -2154,3 +2154,20 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - Created Beads task `hl4252bdf-ngoc` to audit full-store clone hot paths outside Telegram menus. Initial candidates: `api.rs::run_route_trace`, selected read-only `dispatch_api` paths, `ubus_bridge.rs::try_fast_diag_and_ruleset`, `execute_pure_rust_tachyon_cli`, `handle_config_validate`, `build_show_config_payload`, `run_full_ubus_leak_check`; diagnostics report/AI Doctor/leak/FakeIP probes; `tg_bot.rs::observe_and_notify_events`; and read-only menus in `tg_bot/ops.rs`.
 - Treat these as audit candidates, not proven waste. Preserve checked mutation candidates, rollback baselines and Core lifecycle snapshots. Do not create a generic snapshot framework or add dependencies.
 - No additional source or repository files were deleted. Local cleanup remains blocked by `CURRENT_MANIFEST_HOLD` and unresolved canonical-root identity.
+
+
+## 2026-12-04 20:06 UTC — exact package qualification and telemetry head
+
+### PR #105 — parent stack
+- Combined #91+#96 stack head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, run `47411287623`: all four jobs passed.
+- Rust Check/Test/Pure-Rust Audit passed Full/Light Clippy/tests, service-probe prerequisites, Pure-Rust dependency tree, MIPS32 atomic compatibility, musl cross-compilation and real ARMv6/ARMv7 package build.
+- Native ARM64 package job passed exact-source checkout and identity checks, native aarch64 runner check, package build, APK/IPK equality with the source release binary, ELF AArch64/static validation (no INTERP), and SHA256SUMS.
+- Qualified artifact ID `15883471864`, name `product-openwrt-aarch64-2.0.0-ci-253032fbdacc70ab12dbe6ed0c033445e6a90250`. The build-info binds source commit and tested source commit; artifact upload succeeded. Keep PR #105 Draft/unmerged; no package promotion or install.
+- PR #99 remains divergent: 49 commits ahead / 144 behind #105 from common base `d38745b`. Rebase only after PR #99 exact-head CI/package passes, then rerun the combined matrix.
+
+### PR #99 — current head
+- Current exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, push run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale running at inspection; Rust, cross-target and package gates pending.
+- Previous run `47414241455` on `6e42d8a` failed only `cargo fmt --check`. Commit `41507eb` applied the formatter output for the page DTO and section-list helpers; commit `33e61a5` applied the remaining count-helper/test-module formatting.
+- Earlier run results on stale/cancelled heads do not qualify `33e61a5`.
+- Current clone inventory remains 41 full-store clones (18 read-only, 21 checked mutation candidates, 2 device-view snapshots) and 10 full LiveTelemetry clones.
+- No new cleanup candidate; the 632-blob tree scan found no clear temporary/backup/build-output files. No new deletion.
