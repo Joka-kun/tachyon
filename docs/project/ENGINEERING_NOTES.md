@@ -479,9 +479,9 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 
 ### Branch-DAG reconciliation — latest comparison
 
-- #48 current head `2f6194e9fb687caed05e97c09a578e4256c9219a` vs #87/#89: #87 is now ahead 28 / behind 0; #89 ahead 13 / behind 0. Both are rebased and mergeable. Their prior runs `47377349206` and `47376023912` passed four jobs before rebase; no post-rebase exact-head CI was observed. #92 remains diverged 4/2 from #48.
+- #48 current head `2f6194e9fb687caed05e97c09a578e4256c9219a` vs #87/#89: #87 is ahead 28 / behind 0; #89 ahead 13 / behind 0. Both are rebased and mergeable. Their prior runs `47377349206` and `47376023912` passed four jobs before rebase; no post-rebase exact-head CI was observed. #92 is now rebased onto #48 (ahead 5 / behind 0); run `47383228361` is in progress.
 - #82 current head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` vs #90/#91/#96: diverged 28/2, 5/2 and 4/2 ahead/behind. Reconcile onto the current cleanup base and rerun combined CI.
-- #84 current head `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80` vs #93: diverged 9/3. Run `47378354695` passed four jobs before rebase; the branch still needs base reconciliation and exact-head CI.
+- #84 current head `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80` vs #93: diverged 15/3. Run `47378354695` passed four jobs before the latest import changes; current corrected head `1277aff18d3b9aca2a117c6deb252e105a76fe69` has a new pending run `47383478547`. Rebase onto current #84 before promotion.
 - #87 current head `73374c9044e212bce658ac250e4bd66333189e12` vs #95: diverged 9/4. #95 is unmergeable until rebased onto the current parent.
 - Cleanup chain #80 → #82 → #84 is aligned: #82 uses #80 head `0779925a6abcdf5900e64699ad1b2927b3097468`; #84 uses #82 head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`. Current runs `47379867917` and `47380146614` are still active.
 - #94 duplicates geo extraction already present on #39 → #48 → #89; do not promote it separately.
@@ -517,3 +517,20 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - `telemetry_store_snapshot` copies section IDs/labels/enabled flags and outbound/balancer refs, outbound source IDs/names/types and only the `tag` member from custom JSON, balancers, server inbound IDs/labels and AdGuard static/section DNS-host inputs. It omits passwords, subscription URLs, unrelated settings, cached nodes and unrelated collections.
 - It uses `RouterStoreData::empty_base()` to avoid legacy-file imports/migrations. Tests compare tag-display maps and AdGuard inline-rule output and assert secret/unrelated fields are absent. The snapshot reduces clone payload by design; benchmark before claiming runtime benefit.
 
+
+
+## 2026-12-04 — latest CLI and HTTP branch synchronization
+
+### #92 — HTTP header scanner rebase
+
+- #92 has been rebased onto current #48 head `2f6194e9fb687caed05e97c09a578e4256c9219a`. Current branch head `bd17f90c2da59ce77a6f7258b007b5c89d77db63` is ahead 5 / behind 0. Run `47383228361`: Frontend/ShellCheck SUCCESS; Rust unit tests are running. Earlier run `47376015091` is pre-rebase evidence only.
+
+### #93 — explicit imports and rustfmt correction
+
+- The four extracted modules (`cli_early.rs`, `cli_dns_fuzzer.rs`, `cli_components.rs`, `cli_routes.rs`) now all use explicit parent imports; no `use super::*` remains in those four files. The latest changes aligned `cli_components.rs` and `cli_routes.rs` to rustfmt in commits `eb71fa25a1c4d40d2af18048b195776ff9447841` and `1277aff18d3b9aca2a117c6deb252e105a76fe69`.
+- Run `47382870069` failed only `cargo fmt --all --check` on the previous import wrapping. Current head `1277aff18d3b9aca2a117c6deb252e105a76fe69` has a new pending run `47383478547`. #93 remains based on old #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; current #84 vs #93 is diverged 15/3. Rebase after the corrected exact-head CI is known.
+
+### Current parent/child state
+
+- #87/#89 are rebased onto current #48 and mergeable; their previous green runs predate rebase, so exact-head CI is still required. #95 remains based on the old #87 head and is diverged 9/4 from current #87.
+- #90/#91/#96 remain based on old #82 head and are diverged 28/2, 5/2 and 4/2 from current #82. Their current exact-head runs are in progress; rebase after component qualification.
