@@ -301,6 +301,46 @@ struct GuestModeViewSnapshot {
     daily_time_limit: u32,
 }
 
+struct ServerViewSnapshot {
+    id: String,
+    label: String,
+    enabled: bool,
+    protocol: String,
+    listen_port: u16,
+    security: String,
+    public_host: String,
+    routing_mode: String,
+    client_count: usize,
+}
+
+impl ServerViewSnapshot {
+    fn from_server(server: &InboundServer) -> Self {
+        Self {
+            id: server.id.clone(),
+            label: if server.label.trim().is_empty() {
+                server.id.clone()
+            } else {
+                server.label.trim().to_owned()
+            },
+            enabled: server.enabled,
+            protocol: server.protocol.clone(),
+            listen_port: server.listen_port,
+            security: if server.security.is_empty() {
+                "none".to_owned()
+            } else {
+                server.security.clone()
+            },
+            public_host: server.public_host.clone(),
+            routing_mode: if server.routing_mode.is_empty() {
+                "rules".to_owned()
+            } else {
+                server.routing_mode.clone()
+            },
+            client_count: server.clients.len(),
+        }
+    }
+}
+
 const COMMUNITY_LIST_CATALOG: &[&str] = &[
     "youtube",
     "discord",
@@ -4098,10 +4138,17 @@ async fn render_server_view(
     srv_id: &str,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let (ru, snapshot) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.servers
+                .iter()
+                .find(|server| server.id == srv_id)
+                .map(ServerViewSnapshot::from_server),
+        )
+    };
+    let Some(snapshot) = snapshot else {
         return render_servers_list(
             state,
             0,
@@ -4110,77 +4157,68 @@ async fn render_server_view(
         .await;
     };
 
-    let label = if srv.label.trim().is_empty() {
-        srv.id.as_str()
-    } else {
-        srv.label.trim()
-    };
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
         lines.push(String::new());
     }
-    lines.push(format!("<b>{}</b>", escape_html(label)));
+    lines.push(format!("<b>{}</b>", escape_html(&snapshot.label)));
     lines.push(format!(
         "ID: <code>{}</code> | {}",
-        escape_html(&srv.id),
-        status_badge(srv.enabled)
+        escape_html(&snapshot.id),
+        status_badge(snapshot.enabled)
     ));
     lines.push(format!(
         "{}: <code>{}</code> | {}: <code>{}</code> | {}: <code>{}</code>",
         tr(ru, "Протокол", "Protocol"),
-        escape_html(&srv.protocol),
+        escape_html(&snapshot.protocol),
         tr(ru, "Порт", "Port"),
-        srv.listen_port,
+        snapshot.listen_port,
         tr(ru, "Защита", "Security"),
-        escape_html(if srv.security.is_empty() {
-            "none"
-        } else {
-            &srv.security
-        })
+        escape_html(&snapshot.security)
     ));
-    if !srv.public_host.is_empty() {
+    if !snapshot.public_host.is_empty() {
         lines.push(format!(
             "Host: <code>{}</code>",
-            escape_html(&srv.public_host)
+            escape_html(&snapshot.public_host)
         ));
     }
     lines.push(format!(
         "{}: <code>{}</code> | {}: {}",
         tr(ru, "Маршрутизация", "Routing"),
-        escape_html(if srv.routing_mode.is_empty() {
-            "rules"
-        } else {
-            &srv.routing_mode
-        }),
+        escape_html(&snapshot.routing_mode),
         tr(ru, "Клиенты", "Clients"),
-        srv.clients.len()
+        snapshot.client_count
     ));
 
     let mut rows = vec![vec![
         cb_btn(
-            if srv.enabled {
+            if snapshot.enabled {
                 tr(ru, "Выключить", "Disable")
             } else {
                 tr(ru, "Включить", "Enable")
             },
-            &format!("srv_tog {}", srv.id),
+            &format!("srv_tog {}", snapshot.id),
         ),
         cb_btn(
             tr(ru, "Share URI", "Share URI"),
-            &format!("srv_uri {}", srv.id),
+            &format!("srv_uri {}", snapshot.id),
         ),
     ]];
-    if srv.protocol == "awg" || srv.protocol == "wireguard" {
+    if snapshot.protocol == "awg" || snapshot.protocol == "wireguard" {
         rows.push(vec![cb_btn(
             tr(ru, "Скачать .conf", "Download .conf"),
-            &format!("srv_wg {}", srv.id),
+            &format!("srv_wg {}", snapshot.id),
         )]);
     }
     rows.push(vec![
         cb_btn(
-            &format!("{} ({})", tr(ru, "Клиенты", "Clients"), srv.clients.len()),
-            &format!("srv_clients {} 0", srv.id),
+            &format!(
+                "{} ({})",
+                tr(ru, "Клиенты", "Clients"),
+                snapshot.client_count
+            ),
+            &format!("srv_clients {} 0", snapshot.id),
         ),
         cb_btn(tr(ru, "<- Серверы", "<- Servers"), "srv_list 0"),
     ]);
@@ -5655,6 +5693,34 @@ mod list_projection_tests {
     }
 
     #[cfg(feature = "parental")]
+
+    #[test]
+    fn server_view_snapshot_preserves_display_fallbacks_and_counts() {
+        let server = InboundServer {
+            id: "server-1".to_owned(),
+            label: "  ".to_owned(),
+            enabled: true,
+            protocol: "wireguard".to_owned(),
+            listen_port: 51820,
+            security: String::new(),
+            public_host: "vpn.example.test".to_owned(),
+            routing_mode: String::new(),
+            clients: vec![InboundClient::default(), InboundClient::default()],
+            ..Default::default()
+        };
+
+        let snapshot = ServerViewSnapshot::from_server(&server);
+        assert_eq!(snapshot.id, "server-1");
+        assert_eq!(snapshot.label, "server-1");
+        assert!(snapshot.enabled);
+        assert_eq!(snapshot.protocol, "wireguard");
+        assert_eq!(snapshot.listen_port, 51820);
+        assert_eq!(snapshot.security, "none");
+        assert_eq!(snapshot.public_host, "vpn.example.test");
+        assert_eq!(snapshot.routing_mode, "rules");
+        assert_eq!(snapshot.client_count, 2);
+    }
+
     #[test]
     fn guest_mode_snapshot_contains_only_fields_used_by_the_view() {
         let mut data = RouterStoreData::empty_base();
