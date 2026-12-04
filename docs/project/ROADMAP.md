@@ -57,7 +57,8 @@ Last updated: 2026-12-05
 ## 2026-12-05 — test-only lock accessor correction
 
 - PR #119 parent head at this continuation: `9a6c2cdb2c98d74cfbd48e561ad90d4c75b9c2d9` on `qualification/product-upstream-architecture-stack-20261204`.
-- Parent exact-head CI run [47446435514](https://github.com/Joka-kun/tachyon/actions/runs/47446435514) was still in progress when checked; run 47446632505 was cancelled. The previous run 47445467565 on the superseded `34c6637` head failed in Clippy; frontend and ShellCheck/packager jobs passed, while Rust tests and ARM64 qualification were skipped.
-- The parent follow-up removed `StoreDataLock::blocking_read/write`, but synchronous unit-test fixtures in `src/store.rs` and `src/snapshots.rs` still call them. Restore these helpers only under `#[cfg(test)]` so production remains async-only without breaking test builds.
+- Parent exact-head CI run [47446435514](https://github.com/Joka-kun/tachyon/actions/runs/47446435514) completed with Rust compile failure: `E0599` for missing `blocking_write` in `src/snapshots.rs` and missing `blocking_read` in synchronous tests in `src/store.rs` (six call-site errors). Frontend/Locale and ShellCheck/Packager passed; ARM64 qualification was skipped. Run 47446632505 was cancelled.
+- The earlier run [47445467565](https://github.com/Joka-kun/tachyon/actions/runs/47445467565) on superseded head `34c6637` failed in Clippy. Its warnings were addressed in subsequent parent commits, but deleting the blocking helpers made the test target uncompilable.
+- The parent follow-up removed `StoreDataLock::blocking_read/write`, but synchronous unit-test fixtures in `src/store.rs` and `src/snapshots.rs` still call them. This branch restores the helpers only under `#[cfg(test)]` so production remains async-only without breaking test builds.
 - Isolated correction branch: `qualification/product-upstream-clippy-cleanup-parent119-r2-20261205`, based on the exact parent head above. Its exact-head CI is pending.
 - No new runtime dependency, Core change, router change, deployment or file deletion is part of this correction.
