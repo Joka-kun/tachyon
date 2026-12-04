@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 19:34 UTC
+Last updated: 2026-12-04 19:36 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -173,3 +173,13 @@ Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `4740
 3. Reconcile #99 against that combined parent with minimal conflict resolution; preserve the tag-display-only snapshot boundary.
 4. Re-run #87 on its exact current head, including the updated CI rerun-safety path.
 5. Keep new optimization branches frozen until the active DAG is reconciled. No merge, release, install, package promotion or deployment.
+
+## 2026-12-04 19:36 UTC — #99 exact-head package qualification progress
+
+- Exact PR #99 head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`; run `47408638981`.
+- PASS: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic compatibility, musl cross-compilation and frontend artifact download.
+- In progress: real ARMv6/ARMv7 release binary build and package. No completed package artifact has been qualified yet; no ARM64 package job has been reported for this push run.
+- Keep #99 Draft. Exact-head code checks are strong, but the package gate is not complete and the branch remains diverged from current #91/#96.
+- Current comparisons (ahead/behind): #91→#99 = 39/103; #96→#99 = 44/120; #90→#99 = 44/80. Reconcile parent-first and run combined-head CI before promotion.
+- The PR description was corrected to reflect its five-file diff, the Telegram node-selection clone removal, the Light-only feature gate and current CI evidence.
+- No merge, release, package promotion, install, router/Tachyon Core/service change or deployment.
