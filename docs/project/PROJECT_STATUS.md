@@ -684,3 +684,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #124 is the replacement qualification branch for the orphan helper deletion: head `d8a9703`, run `47419623916`: ShellCheck PASS, Frontend/Locale in progress, Rust pending.
 - Parent PR #99 head `14ed4b2`, run `47419637201`: Frontend/Locale in progress, ShellCheck queued.
 - PR #117: ShellCheck/Frontend PASS; Rust in progress. PR #116: latest runs cancelled; exact-head qualification pending.
+
+
+## 2026-12-04 20:32 UTC — qualification update
+
+- PR #110 exact head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b`: run `47415741780` completed **4/4 PASS**. This qualifies the combined PR #99 + #110 stack; the older #99 run `47414967746` remains cancelled and is superseded by #110's exact-head result.
+- PR #110 package artifact verified: artifact `15886160011`, source/tested commit matches the head, all manifest checksums pass, APK/IPK embedded binaries are byte-identical, and ELF metadata reports AArch64. Artifact build status is `QUALIFIED_FOR_OWNER_DEPLOYMENT`; no installation/deployment occurred.
+- PR #114 head `57d21da5f11592583ebcda968d0bb4c0bcb07b08`, run `47417716239`: ShellCheck, Frontend, formatting, Clippy, tests and cross-compilation passed; ARMv6/ARMv7 package build is running.
+- PR #117 head `94303009e65683bd4bf0a8df7fe51c367f1ba881`, run `47418773116`: ShellCheck and Frontend passed; Rust job is in musl cross-compilation checks.
+- PR #120 head `437ea2d3c61aeaeb31b30088954af0cbb75c1945`, run `47419354539`: ShellCheck passed; Frontend running; Rust pending. It is correctly rebased onto the current #117 head.
+- Source inventory at #117 head: 35 full-store clone sites (6 read-only/view, 29 mutation/transaction), 3 full-live clones. #120 removes those remaining 3 full-live clones from read-only menu paths.
+- All work remains in stacked Draft PRs. No merge, installation, service restart, router mutation or deployment.
