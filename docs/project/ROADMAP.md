@@ -137,3 +137,6 @@ These are ahead/behind counts. #99 remains diverged; reconcile parent-first with
 
 Next: finish run `47408638981`; then integrate #91/#96/#99 in dependency order. Only after the stack is coherent, choose one low-risk read-only menu path for a measured narrow-projection experiment. No same-device benchmark has been run and no numeric performance gain is claimed. No merge, release, package promotion, install or deployment.
 
+## 2026-12-04 19:29 UTC — CI progress correction for #99
+
+Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit is running. Within the Rust job, `cargo fmt --all --check` has passed and Clippy is running; unit tests, cross-target checks and ARM64 package gate remain pending. The PR is still Draft and not qualified.
