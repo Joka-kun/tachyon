@@ -2,6 +2,8 @@
 //!
 //! Keep the command behavior here; shared bridge state and helper functions remain in the parent module.
 
+#[cfg(feature = "tg-bot")]
+use super::sync_telegram_section_to_json;
 use super::{
     AppState, CliExecOutput, CoreManager, collect_section_sources_with_owner,
     compute_stability_event_counters, crypto_gen, format_uptime_pretty, get_json_sections_snapshot,
@@ -10,8 +12,6 @@ use super::{
     sync_from_store_to_json_and_cache, sync_section_cache, sys_info, transaction,
     url_encode_component,
 };
-#[cfg(feature = "tg-bot")]
-use super::sync_telegram_section_to_json;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
