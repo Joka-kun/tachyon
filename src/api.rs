@@ -3537,18 +3537,18 @@ async fn verify_luci_ubus_session(username: &str, password: &str) -> Result<bool
 }
 
 async fn verify_panel_credentials(state: &Arc<AppState>, username: &str, password: &str) -> bool {
+    let auth = {
+        let d = state.data.read().await;
+        PanelAuthFields::capture(&d.settings)
+    };
+    verify_panel_auth_fields(&auth, username, password).await
+}
+
+async fn verify_panel_auth_fields(auth: &PanelAuthFields, username: &str, password: &str) -> bool {
     if username.trim().is_empty() {
         return false;
     }
-    let (mode, expected_user, pass_hash, pass_salt) = {
-        let d = state.data.read().await;
-        (
-            crate::store::normalize_panel_auth_mode(&d.settings.panel_auth_mode),
-            d.settings.admin_user.clone(),
-            d.settings.admin_pass_hash.clone(),
-            d.settings.admin_pass_salt.clone(),
-        )
-    };
+    let mode = crate::store::normalize_panel_auth_mode(&auth.mode);
     if mode == "luci" && !crate::platform::is_entware() {
         match verify_luci_ubus_session(username.trim(), password).await {
             Ok(matched) => return matched,
@@ -3558,8 +3558,8 @@ async fn verify_panel_credentials(state: &Arc<AppState>, username: &str, passwor
             Err(_) => return false,
         }
     }
-    crypto_gen::constant_time_eq(username.trim(), &expected_user)
-        && crypto_gen::verify_password(password, &pass_salt, &pass_hash)
+    crypto_gen::constant_time_eq(username.trim(), &auth.user)
+        && crypto_gen::verify_password(password, &auth.salt, &auth.hash)
 }
 
 async fn handle_auth_status(
@@ -3742,7 +3742,7 @@ async fn handle_update_credentials(
             )
             .await;
         };
-        if !verify_panel_credentials(state, &cur_login_user, cur_pw).await {
+        if !verify_panel_auth_fields(&expected_auth, &cur_login_user, cur_pw).await {
             return send_json(
                 stream,
                 403,
