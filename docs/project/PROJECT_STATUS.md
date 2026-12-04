@@ -589,3 +589,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #105 combined #91+#96 remains the only currently recorded fully qualified stack in this line: run `47411287623`, 4/4 jobs, native ARM64 package artifact and checksum verification. It remains Draft/unmerged.
 - Next candidate: replace six device-handler full LiveTelemetry clones with a narrow `lan_devices` snapshot. Preserve full-store candidate clones in mutation/transaction paths; no partial-write refactor without concurrency/rollback proof.
 - No additional file deletion, merge, package promotion, install, router/Core/service change or deployment.
+
+## 2026-12-04 20:23 UTC — current implementation and validation state
+
+- Current #99 head: `843db5642cf08cb5ac382603189f90434ea46dba` (Draft). The event observer no longer clones the complete router store or live telemetry. It reads them under canonical data-then-live read locks, performs synchronous observer work by reference, and releases both guards before Clash network calls and certificate checks.
+- CI history must be read per exact commit: `4a95c68a` run `47417186039` failed only formatting; no Clippy/unit/package step ran. Formatting was corrected in `843db564`; run `47417682321` has ShellCheck/Packager PASS and Frontend/Locale in progress. Rust and package qualification are pending.
+- #111 is the same commit stack based on #105. #110 still has an older base snapshot (`33e61a5d`) and is behind the updated #99 parent; rebase after #99 exact-head CI. #113/#114/#115 are parallel sibling experiments atop #110; do not merge more than one implementation. #115 currently has Frontend and ShellCheck PASS; Rust is queued. #114's exact run failed rustfmt.
+- Cleanup qualification: #80 and #82 each have 4/4 CI PASS. #82's deletions are limited to an unused SVG divider and an obsolete SFTP deployment template with a hard-coded private-LAN/root-user default; no consumer was found. #83 is a separate one-file deletion of `tmp_msg.txt`, held until #103's diagnostics implementation/tests are verified.
+- No #99 file deletions, merge, release, package promotion, install, router/Core/service change or deployment. Structural copy reduction is not a measured runtime speedup; a matched-device benchmark remains outstanding.
