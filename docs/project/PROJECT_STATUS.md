@@ -289,3 +289,14 @@ Cleanup evidence:
 - Current optimization parent #90 (`b0d79e07132e3f937ca3cffb9f388db954648e53`) is 69 commits ahead / 0 behind #82 and has a 632-blob tree excluding all four cleanup candidates.
 - PR #105 is based on #90, so the combined #91+#96 stack already inherits the cleanup changes. Do not create another cleanup branch or repeat those deletions.
 - PR #80/#82 remain open Draft; their changes are qualified on the #90 stack but not merged into the integration baseline.
+
+
+## 2026-12-04 19:56 UTC — latest #99 progress
+
+- Current PR #99 head: `14544270e49d58af00ac27882eb585cbca025860`.
+- Exact-head run: `47413263277` — ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
+- Telegram menu clone inventory: 43 remaining (20 read-only, 21 checked mutation candidates, 2 device snapshots).
+- Page-bounded projections now cover sources, inbound servers and parental profiles; focused DTO tests were added.
+- Four missing-section fallback awaits were moved outside store read-guard scopes in commit `52e8594`.
+- `render_section_conditions` still creates owned entries for all linked conditions before pagination; optimize to copy only the visible page.
+- Prior run `47412547664` failed rustfmt; `47413079113` was cancelled after a new commit. Neither qualifies current head.
