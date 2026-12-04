@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 20:16 UTC
+Last updated: 2026-12-04 20:18 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -62,6 +62,12 @@ These are individually qualified, not yet one combined integration head. Current
 - Generated PO/POT timestamp-only commits must not trigger repeated rebases when source behavior is unchanged. Preserve real translation updates and separate frontend/LuCI packaging paths.
 - Batch compatible edits and run exact-head CI once. Do not force-push active branches or commit while their CI is running.
 - Keep transaction candidate clones that protect checked writes; do not replace them with long-lived writer-blocking locks.
+
+### Remaining Telegram read-clone order
+
+- Current #99 head: 41 full-store clones (20 read-only, 21 checked transaction paths) and 10 full LiveTelemetry clones.
+- PR #110 reduces the stacked head to 38 full-store clones and 9 live clones. After its current CI passes, extend the same branch with the six device flows: clone only `lan_devices` under a short guard, release before host discovery, then move the vector into `collect_devices`.
+- Next: narrow `render_source_view`, then server/guest views. Preserve all checked mutation snapshots.
 
 ## P1 — measured optimization and adoption
 
