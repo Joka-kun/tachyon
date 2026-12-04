@@ -2661,6 +2661,129 @@ async fn update_fptn_prompts_normalize_token_and_count_all_servers() {
 }
 
 #[test]
+#[test]
+fn bot_event_observer_snapshot_copies_only_notification_inputs() {
+    let mut store = crate::store::RouterStoreData::empty_base();
+    store.settings.wan_failover_enabled = true;
+    store.settings.admin_pass_hash = "do-not-copy".to_string();
+    store.telegram.enabled = true;
+    store.telegram.bot_token = "secret-bot-token".to_string();
+    store.telegram.admin_ids = vec![1001];
+    store.telegram.language = "en".to_string();
+    store.telegram.notify_server_switch = false;
+    store.telegram.quiet_hours_enabled = true;
+    store.telegram.quiet_hours_start = "22:00".to_string();
+    store.telegram.quiet_hours_end = "07:00".to_string();
+
+    store.sections.push(RoutingSection {
+        id: "main".to_string(),
+        enabled: true,
+        label: "Main VPN".to_string(),
+        active_selected_tag: "bal-main-b1".to_string(),
+        outbound_source_refs: vec!["custom1".to_string()],
+        balancer_refs: vec!["b1".to_string()],
+        description: "unrelated UI metadata".to_string(),
+        ..Default::default()
+    });
+    store.outbound_sources = vec![
+        crate::store::OutboundSource {
+            id: "sub1".to_string(),
+            source_type: "subscription".to_string(),
+            last_updated_unix: 42,
+            sub_last_error: "timeout".to_string(),
+            cached_nodes: vec![Default::default(), Default::default()],
+            ..Default::default()
+        },
+        crate::store::OutboundSource {
+            id: "custom1".to_string(),
+            name: "Custom source".to_string(),
+            source_type: "custom_json".to_string(),
+            custom_json: r#"{"tag":"custom-node","password":"must-not-be-copied"}"#.to_string(),
+            ..Default::default()
+        },
+    ];
+    store.balancers.push(crate::store::BalancerConfig {
+        id: "b1".to_string(),
+        name: "Sticky".to_string(),
+        mode: "sticky".to_string(),
+        ..Default::default()
+    });
+    store.profiles.push(crate::store::ParentalProfile {
+        id: "kids".to_string(),
+        enabled: true,
+        paused_until_unix: 2_000,
+        ..Default::default()
+    });
+    store.conditions.push(crate::store::TrafficCondition {
+        id: "smart_detect_test".to_string(),
+        name: "Smart Detect".to_string(),
+        user_domains: vec!["one.example".to_string(), "two.example".to_string()],
+        ..Default::default()
+    });
+    store.servers.push(crate::store::InboundServer {
+        id: "srv1".to_string(),
+        enabled: true,
+        label: "TLS inbound".to_string(),
+        security: "tls".to_string(),
+        tls_certificate_path: "/etc/tachyon/cert.pem".to_string(),
+        server_uuid: "must-not-be-copied".to_string(),
+        ..Default::default()
+    });
+
+    let snapshot = BotEventObserverStoreSnapshot::from_store(&store, 1_000);
+
+    assert!(snapshot.data.settings.admin_pass_hash.is_empty());
+    assert!(snapshot.data.telegram.bot_token.is_empty());
+    assert!(snapshot.data.telegram.admin_ids.is_empty());
+    assert!(snapshot.data.profiles.is_empty());
+    assert!(snapshot.data.conditions.is_empty());
+    assert!(snapshot.data.outbound_sources[0].cached_nodes.is_empty());
+    assert_eq!(
+        snapshot.data.outbound_sources[1].custom_json,
+        r#"{"tag":"custom-node"}"#
+    );
+    assert_eq!(snapshot.data.servers[0].tls_certificate_path, "/etc/tachyon/cert.pem");
+    assert!(snapshot.data.servers[0].server_uuid.is_empty());
+    assert_eq!(snapshot.data.sections[0].active_selected_tag, "bal-main-b1");
+    assert!(snapshot.data.sections[0].description.is_empty());
+
+    assert_eq!(snapshot.subscription_state["sub1"].0, 42);
+    assert_eq!(snapshot.subscription_state["sub1"].1, "timeout");
+    assert_eq!(snapshot.subscription_node_counts.get("sub1"), Some(&2));
+    assert_eq!(snapshot.parental_blocked.get("kids"), Some(&true));
+    assert_eq!(snapshot.smart_detect_domain_count, 2);
+
+    let expected_tags = crate::ubus_bridge::build_telemetry_tag_display_map(&store);
+    let actual_tags = crate::ubus_bridge::build_telemetry_tag_display_map(&snapshot.data);
+    assert_eq!(actual_tags, expected_tags);
+    assert_eq!(
+        crate::ubus_bridge::resolve_telemetry_tag_display_name(
+            "custom-node",
+            &actual_tags,
+            &snapshot.data,
+        ),
+        crate::ubus_bridge::resolve_telemetry_tag_display_name(
+            "custom-node",
+            &expected_tags,
+            &store,
+        )
+    );
+    assert!(is_per_flow_balancer_group(
+        &snapshot.data,
+        "main",
+        "bal-main-b1"
+    ));
+    assert_eq!(is_ru(&snapshot.data), is_ru(&store));
+    assert_eq!(
+        should_emit_notification_at(&snapshot.data, "server_switch", "switch", 0),
+        should_emit_notification_at(&store, "server_switch", "switch", 0)
+    );
+    assert_eq!(
+        should_emit_notification_at(&snapshot.data, "crash", "crash", 0),
+        should_emit_notification_at(&store, "crash", "crash", 0)
+    );
+}
+
 fn test_event_observer_200_ring_does_not_replay_and_advances_seq() {
     let mut live = crate::store::LiveTelemetry::default();
     for idx in 0..204 {
