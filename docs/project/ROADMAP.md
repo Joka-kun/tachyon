@@ -26,6 +26,7 @@ Last updated: 2026-12-05
 - [ ] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
 - [x] Add a focused merge regression proving a stale supplied managed value is replaced by the current store while `ui_prefs_json` survives.
 - [x] Require live store guards in the canonical JSON/UCI publication API; migrate Telegram snapshot restore/import, quick-fix and settings updates away from detached Telegram/map copies.
+- [x] Make the raw JSON section-map setter private so production callers cannot bypass guarded publication; keep the Telegram map mutator test-only.
 - [ ] Add end-to-end REST/UBUS concurrency tests that exercise the publication window, not only the pure merge helper.
 - [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
