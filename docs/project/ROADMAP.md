@@ -441,3 +441,14 @@ PR #39 HEAD `650c7f4e9b94f61b5f7dec4a8b11b606ddb30a62`, 5 files (+99/-85), Draft
 - PR #39 (PortableAtomicU64): open Draft, head `0d621397bb48c320729c2c2425e6456169ffbb9b`, base `qualification/product-upstream-architecture-20261204`; not merged.
 - GitHub Actions run/status data for those exact current heads was not returned by the connected GitHub interface at this checkpoint. Treat CI for the exact current heads as **unverified**; older CI results do not qualify newer commits.
 - No merge, product promotion, release, deployment, router change, Tachyon Core runtime change, DNS/WireGuard/firewall/routing change was performed as part of this documentation migration.
+
+
+## Documentation migration PR #42 — 2026-12-04
+
+- PR: https://github.com/Joka-kun/tachyon/pull/42
+- Branch: `docs/project-source-of-truth-20261204`
+- Head at checkpoint: `54bb9fcb5bbc23832b2681cab6b700c88e7bbf73`
+- Base: `qualification/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`.
+- Diff: 5 files, +1,388 / 0 deletions: 4 new files under `docs/project/` and root `README.md` links.
+- GitHub reports PR open, not merged, not Draft, mergeable=true. No runtime or router files changed.
+- Do not merge automatically; merge remains a separate approval gate.
