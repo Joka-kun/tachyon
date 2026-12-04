@@ -9,6 +9,8 @@ use super::{
 };
 #[cfg(feature = "fuzzer")]
 use super::{apply_desync_strategy_to_store, normalize_fuzzer_start_args, uci_mutex};
+#[cfg(feature = "mcp")]
+use super::requires_full_json;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
