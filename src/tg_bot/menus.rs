@@ -16,7 +16,8 @@ use crate::config_gen::{
 use crate::core_mgr::CoreManager;
 use crate::crypto_gen::auto_configure_server;
 use crate::store::{
-    AppState, InboundServer, LiveTelemetry, OutboundSource, ParentalProfile, ParsedProxyNode,
+    AppState, InboundClient, InboundServer, LiveTelemetry, OutboundSource, ParentalProfile,
+    ParsedProxyNode,
     RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
 };
 use crate::sys_info::{
@@ -226,6 +227,78 @@ impl ScheduleListEntry {
             }
         )
     }
+}
+
+struct ServerClientListEntry {
+    index: usize,
+    enabled: bool,
+    display_name: String,
+    up: u64,
+    down: u64,
+}
+
+impl ServerClientListEntry {
+    fn from_client(index: usize, client: &InboundClient) -> Self {
+        let display_name = if !client.name.trim().is_empty() {
+            client.name.trim().to_owned()
+        } else if !client.id.trim().is_empty() {
+            client.id.trim().to_owned()
+        } else {
+            "client".to_owned()
+        };
+
+        Self {
+            index,
+            enabled: client.enabled,
+            display_name,
+            up: client.up,
+            down: client.down,
+        }
+    }
+}
+
+struct ServerClientsViewSnapshot {
+    ru: bool,
+    server_id: String,
+    server_label: String,
+    client_count: usize,
+    safe_page: usize,
+    total_pages: usize,
+    clients: Vec<ServerClientListEntry>,
+}
+
+impl ServerClientsViewSnapshot {
+    fn from_server(server: &InboundServer, page: usize, ru: bool) -> Self {
+        let (safe_page, total_pages, start, end) =
+            paginate(server.clients.len(), page, PER_PAGE);
+        let clients = server.clients[start..end]
+            .iter()
+            .enumerate()
+            .map(|(offset, client)| ServerClientListEntry::from_client(start + offset, client))
+            .collect();
+
+        Self {
+            ru,
+            server_id: server.id.clone(),
+            server_label: server.label.clone(),
+            client_count: server.clients.len(),
+            safe_page,
+            total_pages,
+            clients,
+        }
+    }
+}
+
+struct GuestModeViewSnapshot {
+    ru: bool,
+    enabled: bool,
+    mode: String,
+    isolate_lan: bool,
+    block_router_admin: bool,
+    guest_device_count: usize,
+    trusted_device_count: usize,
+    bandwidth_limit_mbps: u32,
+    daily_time_limit: u32,
 }
 
 const COMMUNITY_LIST_CATALOG: &[&str] = &[
@@ -4468,13 +4541,17 @@ async fn render_server_clients(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.servers
+            .iter()
+            .find(|server| server.id == srv_id)
+            .map(|server| ServerClientsViewSnapshot::from_server(server, page, is_ru(&data)))
+    };
+    let Some(snapshot) = snapshot else {
         return render_servers_list(state, 0, None).await;
     };
 
-    let (safe_page, total_pages, start, end) = paginate(srv.clients.len(), page, PER_PAGE);
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -4482,61 +4559,51 @@ async fn render_server_clients(
     }
     lines.push(format!(
         "<b>{}</b> — {} ({})",
-        tr(ru, "Клиенты сервера", "Server Clients"),
-        escape_html(&srv.label),
-        srv.clients.len()
+        tr(snapshot.ru, "Клиенты сервера", "Server Clients"),
+        escape_html(&snapshot.server_label),
+        snapshot.client_count
     ));
 
     let mut rows = Vec::new();
-    if srv.clients.is_empty() {
+    if snapshot.client_count == 0 {
         lines.push(
             tr(
-                ru,
+                snapshot.ru,
                 "Отдельных клиентских записей нет (используются общие ключи сервера).",
                 "No individual client entries (shared server credentials in use).",
             )
             .to_string(),
         );
     } else {
-        for (offset, cli) in srv.clients[start..end].iter().enumerate() {
-            let idx = start + offset;
-            let cname = if cli.name.trim().is_empty() {
-                if cli.id.trim().is_empty() {
-                    "client"
-                } else {
-                    cli.id.trim()
-                }
-            } else {
-                cli.name.trim()
-            };
+        for client in &snapshot.clients {
             lines.push(format!(
                 "#{} {} <b>{}</b> | TX {} / RX {}",
-                idx + 1,
-                status_badge(cli.enabled),
-                escape_html(cname),
-                fmt_bytes(cli.up),
-                fmt_bytes(cli.down)
+                client.index + 1,
+                status_badge(client.enabled),
+                escape_html(&client.display_name),
+                fmt_bytes(client.up),
+                fmt_bytes(client.down)
             ));
             rows.push(vec![cb_btn(
                 &format!(
                     "{} {}",
-                    status_badge(cli.enabled),
-                    truncate_label(cname, 24)
+                    status_badge(client.enabled),
+                    truncate_label(&client.display_name, 24)
                 ),
-                &format!("srv_client_tog {} {idx}", srv.id),
+                &format!("srv_client_tog {} {}", snapshot.server_id, client.index),
             )]);
         }
     }
 
     add_pagination_row(
         &mut rows,
-        &format!("srv_clients {}", srv.id),
-        safe_page,
-        total_pages,
+        &format!("srv_clients {}", snapshot.server_id),
+        snapshot.safe_page,
+        snapshot.total_pages,
     );
     rows.push(vec![cb_btn(
-        tr(ru, "<- Сервер", "<- Server"),
-        &format!("srv_view {}", srv.id),
+        tr(snapshot.ru, "<- Сервер", "<- Server"),
+        &format!("srv_view {}", snapshot.server_id),
     )]);
 
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
@@ -5172,9 +5239,21 @@ async fn handle_parental_toggle(
 }
 
 async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let g = &d.guest_mode;
+    let snapshot = {
+        let data = state.data.read().await;
+        let guest = &data.guest_mode;
+        GuestModeViewSnapshot {
+            ru: is_ru(&data),
+            enabled: guest.enabled,
+            mode: guest.mode.clone(),
+            isolate_lan: guest.isolate_lan,
+            block_router_admin: guest.block_router_admin,
+            guest_device_count: guest.guest_devices.len(),
+            trusted_device_count: guest.trusted_devices.len(),
+            bandwidth_limit_mbps: guest.bandwidth_limit_mbps,
+            daily_time_limit: guest.daily_time_limit,
+        }
+    };
 
     let mut lines = Vec::new();
     if let Some(n) = notice {
@@ -5183,32 +5262,36 @@ async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> Bot
     }
     lines.push(format!(
         "<b>{}</b>",
-        tr(ru, "Гостевой режим Wi-Fi", "Guest Wi-Fi Mode")
+        tr(
+            snapshot.ru,
+            "Гостевой режим Wi-Fi",
+            "Guest Wi-Fi Mode"
+        )
     ));
     lines.push(format!(
-        "{}: {} | {}: <code>{}</code>\n\
-         {}: {} | Block Admin: {}\n\
-         {}: {} | {}: {}\n\
+        "{}: {} | {}: <code>{}</code>\n\\
+         {}: {} | Block Admin: {}\n\\
+         {}: {} | {}: {}\n\\
          {}: {} Mbps | {}: {} min",
-        tr(ru, "Статус", "Enabled"),
-        status_badge(g.enabled),
-        tr(ru, "Режим", "Mode"),
-        escape_html(if g.mode.is_empty() {
+        tr(snapshot.ru, "Статус", "Enabled"),
+        status_badge(snapshot.enabled),
+        tr(snapshot.ru, "Режим", "Mode"),
+        escape_html(if snapshot.mode.is_empty() {
             "selected"
         } else {
-            &g.mode
+            &snapshot.mode
         }),
-        tr(ru, "Изоляция LAN", "Isolate LAN"),
-        status_badge(g.isolate_lan),
-        status_badge(g.block_router_admin),
-        tr(ru, "Гостевых устр.", "Guest devices"),
-        g.guest_devices.len(),
-        tr(ru, "Доверенных", "Trusted"),
-        g.trusted_devices.len(),
-        tr(ru, "Лимит скорости", "Speed limit"),
-        g.bandwidth_limit_mbps,
-        tr(ru, "Лимит времени", "Time limit"),
-        g.daily_time_limit
+        tr(snapshot.ru, "Изоляция LAN", "Isolate LAN"),
+        status_badge(snapshot.isolate_lan),
+        status_badge(snapshot.block_router_admin),
+        tr(snapshot.ru, "Гостевых устр.", "Guest devices"),
+        snapshot.guest_device_count,
+        tr(snapshot.ru, "Доверенных", "Trusted"),
+        snapshot.trusted_device_count,
+        tr(snapshot.ru, "Лимит скорости", "Speed limit"),
+        snapshot.bandwidth_limit_mbps,
+        tr(snapshot.ru, "Лимит времени", "Time limit"),
+        snapshot.daily_time_limit
     ));
 
     let kb = inline_kb(vec![
@@ -5216,23 +5299,23 @@ async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> Bot
             cb_btn(
                 &format!(
                     "{} {}",
-                    tr(ru, "Гостевой режим", "Guest Mode"),
-                    status_badge(g.enabled)
+                    tr(snapshot.ru, "Гостевой режим", "Guest Mode"),
+                    status_badge(snapshot.enabled)
                 ),
                 "guest_tog",
             ),
             cb_btn(
                 &format!(
                     "{} {}",
-                    tr(ru, "Изоляция LAN", "Isolate LAN"),
-                    status_badge(g.isolate_lan)
+                    tr(snapshot.ru, "Изоляция LAN", "Isolate LAN"),
+                    status_badge(snapshot.isolate_lan)
                 ),
                 "guest_iso",
             ),
         ],
         vec![
-            cb_btn(tr(ru, "Родители", "Parental"), "par_list"),
-            cb_btn(tr(ru, "<- Меню", "<- Menu"), "menu"),
+            cb_btn(tr(snapshot.ru, "Родители", "Parental"), "par_list"),
+            cb_btn(tr(snapshot.ru, "<- Меню", "<- Menu"), "menu"),
         ],
     ]);
     BotReply::with_kb(lines.join("\n"), kb)
@@ -5532,6 +5615,82 @@ mod list_projection_tests {
         assert_eq!(no_quota.display_name(), "fallback-id");
         assert_eq!(no_quota.quota_label(), "-");
     }
+    #[test]
+    fn server_clients_snapshot_copies_only_the_requested_page_and_preserves_indexes() {
+        let clients = (0..7)
+            .map(|index| InboundClient {
+                id: format!("client-{index}"),
+                name: if index == 6 {
+                    "  ".to_owned()
+                } else {
+                    format!(" Client {index} ")
+                },
+                enabled: index % 2 == 0,
+                up: index as u64 * 1024,
+                down: index as u64 * 2048,
+                ..Default::default()
+            })
+            .collect();
+        let server = InboundServer {
+            id: "server-1".to_owned(),
+            label: "Edge".to_owned(),
+            clients,
+            ..Default::default()
+        };
+
+        let snapshot = ServerClientsViewSnapshot::from_server(&server, 1, true);
+        assert!(snapshot.ru);
+        assert_eq!(snapshot.server_id, "server-1");
+        assert_eq!(snapshot.server_label, "Edge");
+        assert_eq!(snapshot.client_count, 7);
+        assert_eq!(snapshot.safe_page, 1);
+        assert_eq!(snapshot.total_pages, 2);
+        assert_eq!(snapshot.clients.len(), 1);
+        assert_eq!(snapshot.clients[0].index, 6);
+        assert_eq!(snapshot.clients[0].display_name, "client-6");
+        assert!(snapshot.clients[0].enabled);
+        assert_eq!(snapshot.clients[0].up, 6 * 1024);
+        assert_eq!(snapshot.clients[0].down, 6 * 2048);
+    }
+
+    #[cfg(feature = "parental")]
+    #[test]
+    fn guest_mode_snapshot_contains_only_fields_used_by_the_view() {
+        let mut data = RouterStoreData::empty_base();
+        data.settings.language = "en".to_owned();
+        data.guest_mode.enabled = true;
+        data.guest_mode.mode = "all".to_owned();
+        data.guest_mode.isolate_lan = false;
+        data.guest_mode.block_router_admin = false;
+        data.guest_mode.guest_devices = vec!["192.0.2.1".to_owned()];
+        data.guest_mode.trusted_devices = vec!["192.0.2.2".to_owned()];
+        data.guest_mode.bandwidth_limit_mbps = 25;
+        data.guest_mode.daily_time_limit = 90;
+
+        let guest = &data.guest_mode;
+        let snapshot = GuestModeViewSnapshot {
+            ru: is_ru(&data),
+            enabled: guest.enabled,
+            mode: guest.mode.clone(),
+            isolate_lan: guest.isolate_lan,
+            block_router_admin: guest.block_router_admin,
+            guest_device_count: guest.guest_devices.len(),
+            trusted_device_count: guest.trusted_devices.len(),
+            bandwidth_limit_mbps: guest.bandwidth_limit_mbps,
+            daily_time_limit: guest.daily_time_limit,
+        };
+
+        assert!(!snapshot.ru);
+        assert!(snapshot.enabled);
+        assert_eq!(snapshot.mode, "all");
+        assert!(!snapshot.isolate_lan);
+        assert!(!snapshot.block_router_admin);
+        assert_eq!(snapshot.guest_device_count, 1);
+        assert_eq!(snapshot.trusted_device_count, 1);
+        assert_eq!(snapshot.bandwidth_limit_mbps, 25);
+        assert_eq!(snapshot.daily_time_limit, 90);
+    }
+
 }
 
 #[cfg(test)]
