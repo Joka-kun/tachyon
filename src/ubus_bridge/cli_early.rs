@@ -1,5 +1,7 @@
 //! execute cli part early command handler extracted from the ubus bridge.
 
+#[cfg(feature = "server-inbounds")]
+use super::build_check_inbounds_result;
 use super::{
     AppState, CliExecOutput, CoreManager, DAEMON_MODE, NftTableSummary,
     build_core_health_check_payload, check_proc_port_listening, crypto_gen, diagnostics,
@@ -8,8 +10,6 @@ use super::{
     resolve_latency_targets, sanitize_job_slug, sys_info, tachyon_core_binary_installed,
     transaction, url_encode_component,
 };
-#[cfg(feature = "server-inbounds")]
-use super::build_check_inbounds_result;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::sync::Arc;
