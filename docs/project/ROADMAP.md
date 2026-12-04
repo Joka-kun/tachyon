@@ -1,5 +1,17 @@
 # ROADMAP — Tachyon / Tachyon Core
 
+## Актуальный checkpoint — идемпотентность распространения локалей, 2026-12-04
+
+**Реализовано:** существующий PR #51 дополнен атомарным commit [1e49080686bb24a1a1d888452bee1e0337f13b23](https://github.com/Joka-kun/tachyon/commit/1e49080686bb24a1a1d888452bee1e0337f13b23) поверх e0934b322cae8a1c6066866c717e6bbb4aa7f636, без force/rewrite. Три файла: locales-utils.js, distribute-locales.js, locales-utils.node-check.js. Existing generation helper ignores only two volatile gettext header dates; distribution uses new copyLocaleIfChanged with Buffer.equals on exact bytes (not date normalization), skips identical target writes, propagates changes including date-only canonical-source differences, rejects non-ENOENT read errors. No new dependencies, no runtime changes. Logs still say Copied on no-op; this is cosmetic, not a write receipt.
+
+**Independent test evidence:** Node v22.16.0, isolated fixture; git hash-object verified all three committed blobs: 0662481f34125ccfb31b966c784173f599cb7b26, 7d858eed8eb56d22bc92616da60da994c9339c53, adc64bd6b6f1c34f88118cb3ca2cf303a6824b9c. node --test locales-utils.node-check.js 2/2 PASS; actual distribute-locales.js exercised with POT and RU PO fixtures, both exact-byte mirrors, repeat invocation preserved mtime, changed PO propagated while unchanged POT mtime preserved. No full npm build or router benchmark executed locally. CI [47353042421](https://github.com/Joka-kun/tachyon/actions/runs/47353042421) in_progress at exact commit; previous run cancelled on new source. PR #51 remains Draft. No merge.
+
+**Fresh PR snapshot supersedes older Ready statuses:** #39 0c3c692c, #44 53a645bb, #45 0cdb2421 are all open Draft again, prior source CI PASS, no merge. Do not toggle them back automatically: package provenance requalification and concurrent work remain active. #47 head f4a228e1f210cca720e540e75644af1190eb4be9, run 47352929806 in_progress; #48 MASQUE extraction head 474badac6ce8da9f2d997a36170398a32a27931a, prior source run 47352624272 in_progress (head is newer); #50 Full/Light assets + locked build head 30a1ac878dc55cda52db6aaa2be96ed605601a25, run 47353108633 queued on e8721de0c65f6051b45e4908351e47e2b14e3b94; verify exact delta before using results. #43 remains reference-only. #41 no longer open. #42 documentation remains canonical work branch. No new PR duplicates.
+
+**P0 integration:** resolve #47 immutable source and APK/IPK payload receipts, #50 Full/Light assets and Cargo.lock, #51 generator + distribution idempotence; ensure CI changes from #39/#45/#47/#50 and #51 cooperate, not duplicate. #48 separate MASQUE extraction, no new dependency, requalify exact head. Re-run combined full/light tests and cross-target/package checks before any promotion; retain #39/#44/#45 dependency chain and blocked uci_compat Beads hl4252bdf-eh3. Check current heads before writes; parallel sessions are updating branches. No source-root bypass, production/router/Core changes, merge or deployment. Local performance not measured.
+
+
+
 ## Checkpoint: PR #51 — идемпотентная локализация — 2026-12-04
 
 - [PR #51](https://github.com/Joka-kun/tachyon/pull/51), Draft, code SHA `e0934b322cae8a1c6066866c717e6bbb4aa7f636`, base `3820165767c77011d4fcd39957b8ed8322f09f80`, Beads `hl4252bdf-vbl0`.
