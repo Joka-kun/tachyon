@@ -1510,10 +1510,10 @@ pub struct GlobalSettings {
 }
 
 impl GlobalSettings {
-    /// Build default-shaped settings without generating credentials or tokens.
+    /// Deterministic settings skeleton for read-only projections.
     ///
-    /// Use this for read-only projections and snapshots. The full Default
-    /// implementation below adds fresh credentials for a real configuration.
+    /// Unlike `Default`, this does not generate authentication/API secrets or hash
+    /// the bootstrap password. Use `Default` when creating a real new store.
     pub fn empty_base() -> Self {
         #[cfg(target_os = "linux")]
         let (default_core_bin, default_core_cfg, default_rulesets) = {
@@ -12268,26 +12268,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn empty_base_omits_generated_credentials_but_default_initializes_them() {
-        let empty = GlobalSettings::empty_base();
-        assert!(empty.admin_user.is_empty());
-        assert!(empty.admin_pass_hash.is_empty());
-        assert!(empty.admin_pass_salt.is_empty());
-        assert!(empty.session_secret.is_empty());
-        assert!(empty.clash_api_secret.is_empty());
-        assert!(empty.agent_api_token.is_empty());
-        assert!(empty.server_subscription_token.is_empty());
-        assert!(empty.source_network_interfaces.is_empty());
+    fn empty_base_settings_do_not_generate_auth_or_api_secrets() {
+        let settings = GlobalSettings::empty_base();
+        assert!(settings.admin_user.is_empty());
+        assert!(settings.admin_pass_hash.is_empty());
+        assert!(settings.admin_pass_salt.is_empty());
+        assert!(settings.session_secret.is_empty());
+        assert!(settings.clash_api_secret.is_empty());
+        assert!(settings.agent_api_token.is_empty());
+        assert!(settings.server_subscription_token.is_empty());
+        assert!(settings.source_network_interfaces.is_empty());
 
-        let configured = GlobalSettings::default();
-        assert_eq!(configured.admin_user, "admin");
-        assert!(!configured.admin_pass_hash.is_empty());
-        assert!(!configured.admin_pass_salt.is_empty());
-        assert!(!configured.session_secret.is_empty());
-        assert!(!configured.clash_api_secret.is_empty());
-        assert!(!configured.agent_api_token.is_empty());
-        assert!(!configured.server_subscription_token.is_empty());
-        assert!(!configured.source_network_interfaces.is_empty());
+        let store = RouterStoreData::empty_base();
+        assert!(store.settings.admin_pass_hash.is_empty());
+        assert!(store.settings.session_secret.is_empty());
+    }
+
+    #[test]
+    fn global_settings_default_still_creates_bootstrap_auth_material() {
+        let settings = GlobalSettings::default();
+        assert_eq!(settings.admin_user, "admin");
+        assert!(!settings.admin_pass_hash.is_empty());
+        assert!(!settings.admin_pass_salt.is_empty());
+        assert!(!settings.session_secret.is_empty());
+        assert!(!settings.clash_api_secret.is_empty());
+        assert!(!settings.agent_api_token.is_empty());
+        assert!(!settings.server_subscription_token.is_empty());
+        assert!(!settings.source_network_interfaces.is_empty());
     }
 
     #[test]
