@@ -721,3 +721,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #127: `https://github.com/Joka-kun/tachyon/pull/127`, head `313ebf328736a50c6e18c5006dbe53399840352e`, based on parent head `15d1d6bb309a78de1c81688d955beff3672a0755`. It isolates the only remaining unique change from #110: no full `LiveTelemetry` clone in `render_section_nodes`; it reads `core_running` and only visible-page latency values, with an ordering/missing-value regression test.
 - PR #127 run `47419891204`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/test/package gates pending.
 - Parent PR #99 run for the preceding head was cancelled by the newer commit; exact-head CI for `15d1d6b` must complete before integration.
+
+ 
+## 2026-12-04 20:36 UTC — reject clipboard helper deletion after CI evidence
+
+- PR #124 was closed without merge after exact-head Frontend CI run `47419623916` failed with `ERR_MODULE_NOT_FOUND`. It identified two direct imports of `fe-app-tachyon/src/helpers/copyToClipboard.ts`: `src/partials/modal/renderModal.ts` and `src/tachyon/tabs/dashboard/initController.ts`.
+- The earlier GitHub code-search result was incomplete and the helper is not exported from the helpers barrel, but direct imports exist. The file is not orphaned. Keep it; no deletion reached the base branch.
+- Update cleanup method: require import-graph/dependency scan and build evidence, not search-index absence or barrel-export absence. Do not treat frontend files absent from the barrel as unused.
+- PR #117 still has ShellCheck/Frontend PASS and Rust qualification in progress at last inspection.
