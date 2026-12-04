@@ -127,3 +127,27 @@ Previous failures and their corrections:
 - #87/#89/#92 are 32/17/10 ahead and 0 behind current #48; #95 is diverged 15/4 from current #87.
 - Some PRs report `mergeable=true`, but branch DAG comparisons still show divergence. Do not merge based on that flag alone.
 - No PR merged; no release/package promotion/install; no router, service or Core changes; no new file deletions.
+
+
+## 2026-12-04 17:50 UTC — latest Light-build and CI checkpoint
+
+- Shared settings constructor now uses a single `runtime_defaults` mode instead of two booleans. Projection mode skips secrets, password hashing and platform/interface discovery; real defaults retain all of them.
+- `projection_base()` and `RouterStoreData::empty_base()` have narrow dead-code allowances because their call sites are edition/feature-gated and absent in Light builds. #98's previous Clippy failure was exactly these two intentionally unused methods; current head includes the correction.
+- Common `src/store.rs` blob: `f05288a4aaaf60c31eeefa027b85e5a2231732b0` across #90/#91/#96/#97/#98/#99.
+- #93's previous rustfmt failure was a missing final newline in `cli_routes.rs`; corrected in the current head.
+
+| PR | Current head | Run | Latest state |
+|---|---|---|---|
+| #90 | `f78c3065e9bf7b259a2cd1825f20fe7a069a969d` | `47391252379` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #91 | `30ae2e4247eccd3e033d85d65a3fb7e1c3228910` | `47391267396` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #93 | `41958fe6c388968dc43230484b8b4597c87bb513` | `47391013765` | ShellCheck/Frontend PASS; Rust toolchain setup in progress |
+| #96 | `15152a51c64921774e9d8549c37d6cb1850a734c` | `47391280384` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #97 | `1c6827307aa61946c8cafb670a757fe962ed8022` | `47391295398` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #98 | `4003163b87b5a43e9482090631c680d4c1fee855` | `47391307191` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #99 | `ba3ff0567f719960cd6e0f5a7aa9d4fa6f30c01b` | `47391323003` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #100 | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | `47387932191` | 4/4 SUCCESS including ARM64 package |
+
+- Repository inventory: 53 open PRs / 155 branches.
+- Current branch comparisons: #90/#91/#96 vs #82 = 53/7, 24/6, 37/11; #97/#98 vs #90 = 22/29, 19/28; #99 vs #91 = 17/24; #93 vs #84 = 39/3. #87/#89/#92 remain 32/17/10 ahead and 0 behind #48; #95 remains 15/4 diverged from #87.
+- These stacks remain separate and unmerged. Some PRs are marked mergeable despite large divergence; parent-first reconciliation and combined-head CI remain required.
+- No router/Core/service changes, no releases, no installs, no merges and no additional file deletions.
