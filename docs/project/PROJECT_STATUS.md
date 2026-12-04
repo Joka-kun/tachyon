@@ -1003,3 +1003,12 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Current tree: 632 tracked blobs / 29,419,341 bytes; two known locale PO/POT mirror duplicate groups only. No new deletion candidates.
 - No merge, release, install, service restart, router change or deployment. Exact-head CI is the qualification gate.
 
+
+
+## 2026-12-04 21:07 UTC — read-only store clone inventory reaches zero
+
+- Head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`; run `47425049361`.
+- All three section screens now use `core_config_projection()`; no read-only full-store clone remains in `menus.rs`.
+- Remaining full-store clones: 23 = 21 checked mutation candidates + 2 device-view snapshots.
+- No full LiveTelemetry clones remain in menus.
+- ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
