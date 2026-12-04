@@ -3775,3 +3775,30 @@ A `VersionedStoreLock` wrapper around Tokio's `RwLock` may centralize revision t
 - #143 contains only src/tg_bot/menus.rs. It retains compact DeviceViewEntry rows, builds detail indexes only on detail screens, releases the store guard before reading live LAN devices, then performs fallback discovery, registry reconciliation and sorting after locks are released. Registry-only rows are preallocated.
 - #138 remains the source branch for the device projection; close it only after #119/#143 exact-head CI passes. #140/#139 remain closed as superseded.
 - No same-device benchmarks have been run; structural copy/lock reductions are not numerical runtime speedup claims. No files or dependencies were added/deleted in this checkpoint.
+
+
+## 2026-12-05 — versioned store transaction publication (PR #119)
+
+### Implementation
+
+- Replaced `AppState.data: tokio::sync::RwLock<RouterStoreData>` with `StoreDataLock`, a thin wrapper over the same Tokio RwLock plus a `PortableAtomicU64` in-memory revision. Read/write/blocking guard APIs preserve the existing access pattern.
+- `StoreDataWriteGuard` marks mutable access through `DerefMut`. On drop, while the inner write lock is still held, it advances the revision and writes the new revision into the live `RouterStoreData.base_revision`. Read-only write-lock scopes do not advance it.
+- `RouterStoreData.base_revision` is `#[serde(skip)]`: process-local concurrency metadata only; no persisted JSON schema or API change. Ordinary clone-based candidates inherit the source revision without changing all mutation call sites.
+- The transaction captures the candidate revision, rejects stale candidates before spawning validation/compile work, then compares again while holding the store write lock immediately before LKG promotion and publication. A mismatch returns a conflict before store/Core persistence.
+- The existing `store_generation` remains persistence-oriented and is not reused as a compare token. This avoids conflating disk-byte generation with every in-memory mutation.
+- Explicit external candidates are stamped at operation start: config import, raw API restore, profile/snapshot restore, factory reset, known-good restore, diagnostics rollback and config-history/automatic rollback. Profile-based import preserves the revision from its current-store snapshot.
+- Snapshot/profile certificate restoration is deferred until the config transaction succeeds, avoiding certificate side effects on a stale-candidate conflict.
+
+### Regression coverage
+
+- Two candidates are cloned from the same revision. The first commit succeeds; the second is rejected as stale and cannot overwrite it.
+- A candidate cloned before a direct in-place store write is also rejected, proving that non-transactional write guards advance the same revision.
+- The test checks persisted store bytes, Core config bytes and persistence generation remain unchanged after the stale transaction is rejected.
+- Exact-head parent branch: `6ad097f6c9e641e1ee2121321abdfcfbf190f8aa`; run `47442161567` currently has ShellCheck/Packager PASS, Frontend/Locale running and Rust qualification pending. Do not treat this as qualified until all target/package jobs pass.
+
+### Scope and trade-offs
+
+- No new dependency, file, process, public API or persisted schema field.
+- The wrapper adds one atomic revision update per mutable store-write guard and an 8-byte process-local metadata field. This is a correctness guard, not a demonstrated throughput improvement.
+- Stale conflicts are surfaced rather than silently retried because replaying arbitrary whole-store mutations would be unsafe. Callers may reload the latest state and reapply the user's intent.
+- PR #143 still targets the previous #119 head `8f8d167`; refresh it after parent qualification and rerun combined CI.
