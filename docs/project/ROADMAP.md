@@ -17,7 +17,7 @@ Last updated: 2026-12-04
 - #48 is the MASQUE extraction parent, current head `2f6194e9fb687caed05e97c09a578e4256c9219a`, Ready for review. Earlier run `47352624272` passed four jobs, but its ARM64 artifact is not accepted as deployment evidence because source/artifact provenance was not independently valid. Current head includes later CI/frontend commits and still needs exact-head qualification.
 - #87 has been rebased onto current #48: base `2f6194e9fb687caed05e97c09a578e4256c9219a`, current branch head `73374c9044e212bce658ac250e4bd66333189e12`, mergeable. Its previous run `47377349206` passed four jobs before the rebase; no post-rebase exact-head run has been observed.
 - #89 has also been rebased onto current #48: current head `18faf25e14d26c6e874a772758a2366f6a4a3e3c`, mergeable. Previous run `47376023912` passed four jobs before the rebase; no post-rebase exact-head run has been observed.
-- #92 remains based on the old #48 head `474badac6ce8da9f2d997a36170398a32a27931a`; current comparison is diverged 4 ahead / 2 behind. Its earlier run `47376015091` passed four jobs, but it needs base reconciliation and new exact-head CI.
+- #92 has now been rebased onto current #48: head `bd17f90c2da59ce77a6f7258b007b5c89d77db63`, ahead 5 / behind 0, mergeable. New run `47383228361`: Frontend/ShellCheck PASS; Rust unit tests in progress. Do not rely on the earlier pre-rebase run `47376015091`.
 - #95 (URI dispatcher) remains based on old #87 head `b96cf3b3e44d007c86165b565decec04cefb0553`; current #87 is `73374c9044e212bce658ac250e4bd66333189e12`, so the branches are diverged 9/4 and #95 is unmergeable. Code commit `50452c48c26e2d2c3639e6d8e97269e3693c66be` replaces `use super::*` with explicit imports; current branch head `5b84c2fded32477e29064376ed56e193a50ce4c9` is a generated PO/POT-only child. Earlier run `47380112087` failed rustfmt on the pre-fix commit; no CI run on the corrected code SHA has been observed. Rebase after #87 is qualified.
 
 ### 2. Performance/snapshot stack
@@ -35,7 +35,7 @@ Last updated: 2026-12-04
 
 - Cleanup chain is aligned: #80 head `0779925a6abcdf5900e64699ad1b2927b3097468` removes the obsolete compiled LuCI `.lmo` and run `47375805717` passed four jobs; #82 is based on #80 and current head is `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`; #84 is based on #82 and current head is `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`.
 - Current #82 run `47379867917` and #84 run `47380146614`: Frontend/ShellCheck PASS; Rust ARMv6/ARMv7 package qualification is in progress.
-- #82 removes only the verified orphan divider SVG and stale SFTP `.env.example`. #93 (UBUS CLI extraction) is based on old #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; current #84 vs #93 is diverged 9/3. Run `47378354695` passed four jobs, but the branch must be rebased and requalified. Review its broad `use super::*` imports; this is organization, not runtime optimization.
+- #82 removes only the verified orphan divider SVG and stale SFTP `.env.example`. #93 (UBUS CLI extraction) remains based on old #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; current #84 vs #93 is diverged 15/3. All four extracted modules now use explicit imports. The earlier run `47378354695` passed four jobs before the import cleanup; run `47383478547` is pending on the corrected head. Rebase onto current #84 before promotion.
 - #94 duplicates the geo extraction already present in #39; do not merge or promote it separately.
 
 ### 4. Updater and artifact provenance
