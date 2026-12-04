@@ -75,8 +75,8 @@ Generated PO/POT timestamp-only commits can make the branch HEAD differ from the
 
 | PR | Scope | Exact-head CI |
 |---|---|---|
-| #90 | Borrow MCP JSON params; route-only state snapshot; in-place JSON redaction in MCP/diagnostics/REST/UBUS; shorten read-lock lifetime | Head `72fb046418233ccd7c4d08849beb884ba55adcb9`; run `47375182062` active. ShellCheck/Packager PASS; Frontend in progress; Rust pending |
-| #91 | Narrow AdGuard/DNS telemetry and Smart Detect worker/status snapshots | Head `d8b39d2630b904fd040c40009e5ac28857b07588`; run `47375390184` active. Frontend and ShellCheck in progress; Rust pending |
+| #90 | Borrow MCP JSON params; route-only state snapshot; in-place JSON redaction in MCP/diagnostics/REST/UBUS; shorten read-lock lifetime | Head `839afdc461c5f73ea65751d906f2475c6a788ba8`; run `47375748880` active. ShellCheck/Packager PASS; Frontend in progress; Rust pending |
+| #91 | Narrow AdGuard/DNS telemetry and Smart Detect worker/status snapshots | Head `d8b39d2630b904fd040c40009e5ac28857b07588`; run `47375390184` active. Frontend and ShellCheck PASS; Rust/Clippy in progress |
 
 Both PRs are Draft and stacked as siblings on cleanup #82. Structural copy/lock reductions are reviewed; numeric performance gains remain unmeasured. #90 requires route-result parity coverage and final Full/Light/ARM64 gates. Neither PR is merged, released or deployed.
 
