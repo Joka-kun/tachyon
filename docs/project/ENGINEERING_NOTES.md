@@ -3183,3 +3183,11 @@ A follow-up read of `run_leak_check` shows why this candidate needs a more caref
 - Preserve the current order of notification checks, locale selection, critical-notification quiet-hour exceptions, and the behavior of DNS listener reachability. Build the snapshot under the data/live read guards, then release both before the IPv6 probe, TCP connect, Core request, notification outbox write or JSON construction.
 
 This is a bounded future refactor, not a generic diagnostics framework. Keep separate purpose-specific snapshots for AI Doctor, FakeIP probe and leak-check unless the exact shared field set proves stable and smaller. Add output-parity tests plus notification-policy tests; do not make a numerical performance claim without target measurements.
+
+## 2026-12-04 21:45 UTC — branch-DAG reconciliation evidence
+
+PR #99 was retargeted to PR #119's architecture-stack branch. The current compare is not a fast-forward: base #119 head `411f4d83271227398341a1663647505361e25280`, head #99 `4c5cb822391f2ab53b2caef223ab16d98bc49372`, merge base `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, status `diverged`, 41 commits ahead / 153 behind.
+
+Only five paths appear in the compare file summary (`config_gen.rs`, `store.rs`, `tg_bot.rs`, `tg_bot/menus.rs`, `tg_bot/tests.rs`), but those are central state/config/Telegram paths with overlapping edits. The #119 side contributes geo/synchronization boundaries and an earlier #99 snapshot; the #99 side contributes later telemetry and projection work. A whole-file overwrite would risk losing either side's behavior.
+
+Safe integration requires a real Git rebase or carefully reviewed port from the common ancestor, preserving both sets of invariants and resolving conflicts by function/contract rather than copying entire files. The resulting combined head must rerun all Full/Light tests, portability checks and target package qualification. PR #138 remains a child of #99 and must follow the reconciled parent; do not rebase it independently.
