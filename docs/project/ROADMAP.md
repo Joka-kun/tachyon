@@ -14,6 +14,13 @@ Last updated: 2026-12-05
 - Prefer mature components only when compatibility, security, target footprint and operational cost are demonstrated. No speculative frameworks, brokers, databases, microservices or second supervisors.
 - Do not modify upstream Tachyon Core or the production router.
 
+## P0 — transaction publication correctness
+
+- Existing correctness risk: callers clone/edit whole-store candidates before entering `commit_transaction_boxed_in_history_dir`. The global `commit_lock` serializes validation/publication but does not compare the candidate's source revision under the store write lock. `store_generation` is incremented by persisted writes and disk reloads, but transactions do not capture or validate it. A candidate from revision N can therefore publish after N+1 and overwrite newer changes.
+- Before replacing full candidates with deltas or removing mutation clones, add a versioned-candidate contract: capture the generation while holding `state.data.read()`, validate it while holding `state.data.write()` immediately before swap, and return a conflict without changing disk/Core/LKG when stale.
+- Add a deterministic regression test with two candidates from one generation: the first succeeds; the second conflicts and cannot erase the first change. Audit every writer, external reload, Smart Detect, subscription update, rollback, import, reset and known-good restore. Intentional full replacements need a separate explicit overwrite policy.
+- Keep existing checked whole-store candidates until the versioned contract and all call-site migrations are proven.
+
 ## P0 — stabilize the qualification graph
 
 1. **Keep the qualified parent stack intact.** #105 → #125 → #119 each passed exact-head 4/4 CI. #119 is the canonical geo/synchronization boundary candidate.
@@ -29,7 +36,7 @@ Last updated: 2026-12-05
 - #138 consolidates device read models and releases the store guard before copying live LAN devices; collection, discovery, merge and sorting happen after the read guards are released. It narrows lock overlap, not the number of LAN-vector copies.
 - The store and live snapshots are not one atomic cross-store view. Accept eventual consistency explicitly or add a revision check; do not hold locks through discovery/rendering.
 - The shared device snapshot also builds detail-only indexes on list/WOL paths. Measure before splitting it into multiple projections; avoid extra abstractions without a demonstrated benefit.
-- Core config projection copies only fields consumed by the compiler, including only telegram.bot_proxy_section from Telegram config. Keep populated Full/Light parity tests.
+- Core config projection omits UI/runtime collections and copies only `telegram.bot_proxy_section` from Telegram config, but it still clones `GlobalSettings` wholesale. The compiler directly reads 58 settings fields plus helper-mediated inputs from a 229-field settings object; do not claim a minimal settings projection. A narrower DTO requires a complete transitive field audit and populated Full/Light parity tests.
 - Reuse existing read-model branches after parent-first rebase: #97 is the stronger Doctor/AI Doctor/FakeIP/Leak Check diagnostics implementation; #98 contributes the UBUS `LeakCheckSettingsSnapshot`, while its diagnostics file is older; #100 is the isolated API-bootstrap borrow path. The `projection_base()` and `empty_base()` helpers in #97/#98 are already byte-identical to #119, so do not add another store helper. Use #97 diagnostics plus only #98's UBUS snapshot; review #100's read-lock duration before adoption. Old-parent CI does not qualify a combined head.
 - Split large modules only along cohesive ownership boundaries with explicit dependencies and characterization/golden tests. File length alone is not a reason to split.
 - Build-versus-adopt candidates: official Rust rmcp behind the existing MCP adapter; uhttpd-mod-ubus only for the OpenWrt UBUS edge; native ipkg-build/apk mkpkg for archive assembly only. Require protocol/package parity, minimal dependency trees, cross-target builds and measured binary/RAM/operational cost. Retain Tokio HTTP and regex until a replacement proves net benefit.
