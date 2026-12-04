@@ -61,7 +61,7 @@ Generated PO/POT timestamp-only commits can make the branch HEAD differ from the
 
 ## Integration structure
 
-- #78 → #80 → #82 → #84 is now one explicit stack. #84's diff relative to #82 is only `src/main.rs`.
+- Intended stack is #78 → #80 → #82 → #84. #80 advanced by one `.gitignore`-only commit after #82 was based: compare of current #80 and #82 refs is diverged (2 commits on #82, 1 on #80; merge base `be12d3d35f85fd338c4290ebe863b7aaf97e49df`). #82's diff remains only the two reviewed deletions; reconcile the branch before promotion. #84's diff relative to #82 remains only `src/main.rs`.
 - #39 → #48 → #87 is the parser/geo architecture stack; #89 is a separate child of #48.
 - #88 is stacked on the updater ownership/backup sequence ending at #75.
 - #90 and #91 are sibling performance PRs based on #82; #92 is based on #48 and changes a separate part of `api.rs`. Reconcile the branch DAG and run combined-head CI before merge; do not infer combined qualification from individual PR runs.
