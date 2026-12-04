@@ -1387,3 +1387,47 @@ Exact baseline 3820165767c77011d4fcd39957b8ed8322f09f80. This supersedes earlier
 - #56 run [47354939688](https://github.com/Joka-kun/tachyon/actions/runs/47354939688) completed SUCCESS all four jobs, source 80c04acf218ce0eb02139bdb924c388417a200f3. Compared exact source to current head 564da599c87c96dcc2870be4d8e2bf481f173c47: only four PO/POT timestamp header updates. Canonical durable streaming writer with rename-failure and platform tests. Verified no open PR used #54 branch as base; closed duplicate [#54](https://github.com/Joka-kun/tachyon/pull/54) without merge, review comment 7414981467, preserved branch/history. #56 remains Draft, integrated-stack CI and corrected package provenance still HOLD. Beads f4dh/8u92 updated; #58 depends on #56, its prior run 47357597291 failed Rust formatting, Frontend/Packager passed. No source or runtime writes.
 - Reviewed #60 subscription (observed head b7d77934463fce9e96c5e718cbc136340c35be63) and #61 Smart Detect (4047cf12bf31a0d47c8743aa43d95ac1c29ffc0a). Both duplicate ExpectedStore generation+exact compact JSON bytes and commit_transaction_checked in transaction.rs. Use a single shared implementation after #60 formatting/qualification; #61 should retain only Smart Detect callsites and unique nested unversioned mutation/ABA regressions. capture must be available in Light for subscriptions (do not retain Smart Detect-only cfg). Both verify before compile and under data write lock before publication; #60 also moves memory-only generation bump under lock and updates accepted attempt timestamps. #61 still syncs precomputed sync_list after commit, so postcommit mirror race and ignored persistence errors remain separate eh3 work. Need complete partial-writer migration, explicit full replacements, measured serialization/lock/RSS cost. No global lost-update fix claim. #60 run 47358202126 formatting failure at observation. Review posted https://github.com/Joka-kun/tachyon/pull/61#issuecomment-7414987042; Beads 0fvm updated. No second shared API or new PR created.
 - #47 head observed 22a14801cf7836d035084f6a327c310b3546d3f8, run 47357803615 on 93ae6a903bccde941fba9de3df57c5804c608438 ShellCheck/Frontend PASS, Rust pending. #50 observed head 4f14ee0caaa5b6b26d175bc0f9e03f1592a7b47d, run 47357617354 on d248544440c466c6518aaf9ec0b9969aa857f437 ShellCheck/Frontend PASS, Rust pending; parent moved again, PR mergeable=false. Do not repeatedly cancel CI; reconcile stable exact heads. #51 all4 PASS, ready for review, source helper still must be reconciled with provenance stack. #52 all4 PASS, old package evidence HOLD. Next: finish package provenance proof, review/qualify #58 and #60/#61 common API, then JSON/UCI owner and UI, no merge into product, release, install, deployment or router/Core changes.
+
+
+
+## 24. Extended artifact audit: PR #51, #55, #56 and #50
+
+### PR #51 — locale idempotence
+- Run `47353517308`, artifact `15853627056`.
+- Extracted APK/IPK payload SHA-256: `138d61f5b3c9707e259dea569e27a3463bd1bcc55606d4afe67b47da5cd76fa4`.
+- `build-info.binary_sha256`: `e824e3d8e5a9692062df9c40c615860e832835121fd58ae268bf8e2ddd81dbcb`.
+- Mismatch. Source-code CI passed, package provenance did not. PR comment: `7415026141`.
+
+### PR #55 — fresh output-directory isolation
+- Run `47354136039`, artifact `15853538184`.
+- Extracted APK/IPK payload SHA-256: `bf99802ff837e29491a683afcf27677be757f2c1bddf426e12ebce483fce642e`.
+- `build-info.binary_sha256`: `b591595ef3cf99a0194e0e4f5b361c7346017d5b1ba2eb2bb5244dcab9b90b89`.
+- Mismatch. Source-code CI passed, package provenance did not. PR comment: `7415026957`.
+- Release workflow compatibility reviewed: each architecture matrix job runs on a fresh runner and invokes `build.sh` once, with a fresh `dist/release-final`; the guard does not break the current release workflow contract.
+
+### PR #56 — shared durable atomic writer
+- Run `47354939688`, artifact `15851709330`.
+- Extracted APK/IPK payload SHA-256: `dd236f43460fdcc505cb72ca4533d2e358729aa101f12d33938ef05fda4d59cf`.
+- `build-info.binary_sha256`: `fbc3633f88dedd52569a36511ed8aed3425de9ff8c1fea8913fe9ed64f0a5a28`.
+- Mismatch; artifact name source SHA `80c04acf...` differs from `build-info.source_commit` `564da599...`. Source-code CI passed, package provenance did not. PR comment: `7415027778`.
+- Code review: helper writes to a unique sibling temporary file, hashes during stream copy, applies executable permissions before sync, calls `sync_all`, atomically renames and best-effort syncs the parent directory. No new dependencies; regression tests cover partial-write failure and changed source. Earlier formatting failure on `93f15c2` was fixed by `7f9ed9d9`; later run `47354939688` passed all jobs.
+
+### PR #50 — full/light identity and locked builds
+- Run `47354065081`, artifact `15852233188`, exact run source `add0773e450440c6f176b1e2e858d76fc9d2129f`.
+- Extracted APK/IPK payload SHA-256 and `build-info.binary_sha256` both equal `501e7a48a4d9b2df4e30b3d29c147c79b75b60000228dcb40d835e3dfbfb308e`; artifact-name source SHA and `build-info.source_commit` also match.
+- This is a valid artifact for `add0773e` only. PR #50 has since advanced to `4f14ee0caaa5b6b26d175bc0f9e03f1592a7b47d` after parent synchronization and generated locale metadata updates; it is not current-head qualification. PR comment: `7415028650`.
+
+## 25. PR #47 workflow recovery and current qualification
+
+- Duplicate YAML job blocks caused several runs to fail before any jobs were provisioned. Commit `b16c6ca86b41e18d3c86a385bef5dc4082a4b68c` removed the duplicated blocks and restored a single valid workflow structure.
+- Current source workflow commit `93ae6a903bccde941fba9de3df57c5804c608438`; generated frontend commit `22a14801cf7836d035084f6a327c310b3546d3f8`.
+- Run `47357803615`: Frontend/Locale and ShellCheck/Packager SUCCESS; Rust job at musl cross-compilation; ARM64 package job pending.
+- The workflow no longer uses `git diff -I` to suppress locale changes. Timestamp metadata changes are explicit and cannot hide body translations. The prior broad-filter false-negative finding is superseded by this removal.
+- The dashboard `render.ts` formatting normalization is committed separately at `f9863bf59ab208be86eb7689af210cd605fff397`; it is not treated as generated output.
+- PR #51's exact locale-header normalization remains a useful idempotence improvement to reduce timestamp-only churn, but is no longer a prerequisite for the PR #47 safety guard.
+
+## 26. PR #55 / #56 design review
+
+- PR #55 fresh-output guard is compatible with the current release workflow: matrix jobs use isolated runners and one `build.sh` invocation per target. It intentionally rejects stale reserved release artifacts rather than silently mixing them with new output.
+- PR #56 consolidates durable atomic writes rather than adding a second snapshot-specific temp-file implementation. It reuses one helper, verifies bytes while streaming, preserves executable mode, syncs and renames atomically, and has no new dependencies.
+- Both source-code PRs passed all CI jobs in their recorded runs, but their old-workflow ARM64 artifacts remain quarantined as documented above.
