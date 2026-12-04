@@ -839,3 +839,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #134 head `c8b71b6d45503e3fba557f18890f71dc1f5fa141`, run `47422519204`: ShellCheck PASS; Frontend running; Rust pending.
 - At #134 head, `menus.rs` has 26 full-store clones and zero full-live clones: 23 transaction/mutation candidates and 3 complex section views. The section-node screen is the third complex view because outbound resolution calls `compile_core_config`.
 - All PRs remain stacked Draft. No merge, install, router change, service restart or deployment.
+
+
+## 2026-12-04 20:52 UTC — full telemetry clone removal
+
+- Head `4088b1852f08e342102a6dc9ff5d8dab9b0e751a`; run `47422700547`.
+- No full `LiveTelemetry` clones remain in `src/tg_bot/menus.rs`.
+- Section views now use a narrow `SectionLiveSnapshot` with Core running state and node latency map.
+- Remaining full `RouterStoreData` clones: 27 = 4 read-only + 21 checked mutation + 2 device snapshots.
+- Frontend/Locale and ShellCheck/Packager are running; Rust and package checks pending.
