@@ -24030,7 +24030,6 @@ tls=TLSv1.3
     }
 }
 
-
 #[cfg(test)]
 mod committed_json_publication_tests {
     use super::merge_json_sections_for_store;
