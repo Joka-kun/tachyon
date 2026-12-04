@@ -1521,3 +1521,30 @@ Current qualification: PR #103 head `6fa4699bbe57ac9b2cf1c56d587b509445638451`, 
 - #96 is aligned with current #82 (39/0). #93 is 13 commits behind current #84. #99 is 32/33 diverged from current #91.
 - #103 is a separate diagnostics-only draft; no backend runtime changes are included in its current five-file diff.
 - No source file was deleted, no PR merged, and no package/install/router/Core/service deployment was performed.
+
+## 2026-12-04 — PR #99 Telegram notification snapshot boundary
+
+### Failure evidence
+
+- Exact-head run `47402215434` on commit `619fed312c6cdd62a82f7503ccca2692e3d3053c` completed Frontend/Locale and ShellCheck/Packager successfully, but Rust Check/Test/Pure-Rust Audit failed.
+- Rust compiler reported E0425 in `src/tg_bot.rs` at lines 1948, 1961, 2039, 2116 and 2121: the notification code still referenced `build_telemetry_tag_display_map` and `resolve_telemetry_tag_display_name`, which PR #99 had removed while replacing full-store telemetry inputs with `TelemetryStoreSnapshot`.
+- This was a real compile break, not a benchmark or lint-only issue. Do not restore a production adapter that clones the full `RouterStoreData`.
+
+### Corrective change
+
+Commit `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` changes only `src/tg_bot.rs`:
+
+- `collect_section_store_switch_notifications` creates one `telemetry_tag_display_snapshot(d)`, builds the display map from that snapshot, and resolves the selected node label through `resolve_telemetry_tag_display_name_from_snapshot`.
+- `collect_clash_node_switch_notifications_at` uses the same one-snapshot-per-operation pattern for group and node labels.
+- All five references to the removed store-based helpers are eliminated.
+- Notification selection, suppression, HTML text, fallback labels and event-state mutation remain unchanged in the patch. No new dependency, Core interface or configuration change is introduced.
+- The snapshot is a typed narrow projection; this path no longer needs a full-store clone just to resolve telemetry display labels.
+
+### Qualification and integration constraints
+
+- New exact-head run `47407046163` on `6c86535`: ShellCheck/Packager SUCCESS; Frontend/Locale in progress at last inspection; Rust and ARM64 qualification pending. Do not mark PR #99 green until all four jobs pass.
+- Current #90/#91/#96 heads each have 4/4 exact-head CI success: #90 `b0d79e0` / `47400565214`; #91 `a948783` / `47400725982`; #96 `152bf7f` / `47400831544`.
+- Current branch comparisons show #91→#99 = 36/103 and #96→#99 = 41/120 (ahead/behind). The #99 branch must be reconciled with current #91 and #96 before any combined promotion. The overlapping `src/store.rs`, `src/adguard_hosts.rs` and `src/tg_bot.rs` changes require source-level conflict review and combined exact-head CI.
+- #103 has 4/4 exact-head CI on `78dd19b` / `47398290924`; #93 has 4/4 on `39250a2` / `47395048572`, but its parent synchronization remains.
+- No same-device benchmark has been run; no numeric speedup is claimed. No merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred.
+
