@@ -1213,10 +1213,11 @@ mod tests {
         .await
         .expect("baseline commits");
 
-        let (expected, mut candidate_a, mut candidate_b) = {
+        let (expected_a, expected_b, mut candidate_a, mut candidate_b) = {
             let current = state.data.read().await;
             (
-                ExpectedStore::capture(&state, &current).expect("capture"),
+                ExpectedStore::capture(&state, &current).expect("capture A"),
+                ExpectedStore::capture(&state, &current).expect("capture B"),
                 clone_store_boxed(&current),
                 clone_store_boxed(&current),
             )
@@ -1224,11 +1225,12 @@ mod tests {
         candidate_a.sections[0].label = "first committed edit".into();
         candidate_b.settings.disable_quic_mode = "all".into();
 
-        commit_transaction_boxed_in_history_dir(
+        commit_transaction_checked(
             &state,
             candidate_a,
             "subscription",
             Some(history_dir.clone()),
+            Some(expected_a),
         )
         .await
         .expect("first independent edit commits");
@@ -1237,8 +1239,8 @@ mod tests {
             &state,
             candidate_b,
             "subscription",
-            Some(history_dir),
-            Some(expected),
+            Some(history_dir.clone()),
+            Some(expected_b),
         )
         .await;
         let (live_label, live_quic) = {
@@ -1252,8 +1254,6 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&store_path).expect("read store"))
                 .expect("parse persisted store");
         let core_after_b = std::fs::read(&core_path).expect("read final core config");
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-
         assert_eq!(
             live_label, "first committed edit",
             "stale candidate silently erased the first committed edit"
@@ -1267,6 +1267,132 @@ mod tests {
             core_after_b, core_after_a,
             "rejection must preserve Core config"
         );
+
+        // A caller may rebuild a partial edit from fresh state, never retry
+        // the rejected stale candidate. Both independent edits must survive.
+        let (expected_retry, mut retry) = {
+            let current = state.data.read().await;
+            (
+                ExpectedStore::capture(&state, &current).expect("capture retry"),
+                clone_store_boxed(&current),
+            )
+        };
+        retry.settings.disable_quic_mode = "all".into();
+        commit_transaction_checked(
+            &state,
+            retry,
+            "subscription",
+            Some(history_dir),
+            Some(expected_retry),
+        )
+        .await
+        .expect("fresh edit commits");
+        {
+            let current = state.data.read().await;
+            assert_eq!(current.sections[0].label, "first committed edit");
+            assert_eq!(current.settings.disable_quic_mode, "all");
+        }
+        let persisted: RouterStoreData =
+            serde_json::from_slice(&std::fs::read(&store_path).expect("read retry store"))
+                .expect("parse retry store");
+        assert_eq!(persisted.sections[0].label, "first committed edit");
+        assert_eq!(persisted.settings.disable_quic_mode, "all");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_compact_expected_store_rejects_nested_unversioned_changes() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_compact_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(tmp_dir.join("store.json")).unwrap();
+        let mut current = state.data.write().await;
+        for i in 0..64 {
+            current.device_registry.insert(
+                format!("fixture-{i}"),
+                crate::store::DeviceMeta {
+                    custom_name: format!("device-{i}"),
+                    ..Default::default()
+                },
+            );
+        }
+        let expected = ExpectedStore::capture(&state, &current).unwrap();
+        assert_eq!(expected.data, serde_json::to_vec(&*current).unwrap());
+        expected.ensure_current(&state, &current).unwrap();
+
+        // Test a nested map edit without relying on generation or a hash.
+        current
+            .device_registry
+            .get_mut("fixture-17")
+            .unwrap()
+            .custom_name = "edited".into();
+        assert!(expected.ensure_current(&state, &current).is_err());
+        assert_eq!(state.store_generation(), expected.generation);
+
+        // Restoring the same value in the same map restores the byte identity.
+        current
+            .device_registry
+            .get_mut("fixture-17")
+            .unwrap()
+            .custom_name = "device-17".into();
+        expected.ensure_current(&state, &current).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_optimistic_transaction_rejects_stale_store_without_publishing() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_stale_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        let (expected, candidate) = {
+            let current = state.data.read().await;
+            (
+                ExpectedStore::capture(&state, &current).expect("capture"),
+                clone_store_boxed(&current),
+            )
+        };
+        let original_bytes = std::fs::read(&store_path).expect("read store");
+        let original_label = candidate.sections[0].label.clone();
+        let original_generation = state.store_generation();
+        // Direct writer without a generation bump must still invalidate the candidate.
+        state.data.write().await.sections[0].label = "concurrent edit".into();
+        assert_eq!(state.store_generation(), original_generation);
+        let error = commit_transaction_checked(
+            &state,
+            candidate,
+            "subscription",
+            Some(tmp_dir.join("history")),
+            Some(expected),
+        )
+        .await
+        .expect_err("stale transaction must fail");
+        assert!(error.to_string().contains("Transaction conflict"));
+        assert_eq!(state.data.read().await.sections[0].label, "concurrent edit");
+        assert_eq!(std::fs::read(&store_path).unwrap(), original_bytes);
+        assert!(!state.lkg_path.exists());
+        assert!(!tmp_dir.join("history").exists());
+
+        // Generation catches an ABA change even when the data has returned to its prior value.
+        let expected = {
+            let current = state.data.read().await;
+            ExpectedStore::capture(&state, &current).expect("capture")
+        };
+        {
+            let mut current = state.data.write().await;
+            current.sections[0].label = original_label;
+            state.bump_generation();
+            current.sections[0].label = "concurrent edit".into();
+            state.bump_generation();
+            assert!(expected.ensure_current(&state, &current).is_err());
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[tokio::test]
