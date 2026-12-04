@@ -1,6 +1,6 @@
 # Architecture — Tachyon Fork
 
-Last inspected: 2026-12-04 19:15 UTC
+Last inspected: 2026-12-04 19:37 UTC
 
 ## Scope and evidence
 
@@ -78,7 +78,8 @@ The counts show where review and ownership boundaries are difficult; they do **n
 
 ### P0 — clarify dependency direction and state ownership
 
-- **Store/config compiler coupling:** `store.rs` imports `config_gen`; production use is currently `config_gen::detect_country_code` (the other observed `compile_core_config` calls are tests). `config_gen.rs` imports store domain types. This creates a module-level dependency cycle. Move the pure country-detection helper behind a neutral domain boundary (the existing geo extraction work is a candidate), then remove the production `store -> config_gen` edge. Do not introduce a new crate for this.
+- **Store/config compiler coupling:** On the inspected integration baseline, `store.rs` imports `config_gen` for one production call, `config_gen::detect_country_code`; the two other `config_gen` references in `store.rs` are test-only `compile_core_config` calls. `config_gen.rs` imports store domain types, so this creates an avoidable production dependency cycle.
+- **Existing neutral-module implementation — PR #89:** Do not create another `country.rs` or duplicate helper. PR #89 already adds the small pure `src/geo.rs` module, moves `detect_country_code` and `extract_flag_emoji_country_code` there, re-exports them from `config_gen.rs` to preserve existing compiler call sites, and changes the store path to `crate::geo::detect_country_code`. It also avoids temporary lowercase/uppercase strings for ASCII matching and adds tests for flag emoji, Russian/English/city aliases, standalone ISO codes and case-insensitive tokens. The integration baseline does not yet contain `src/geo.rs`; the current #89 branch is 17 commits ahead / 0 behind current #48 head. Its code-bearing run `47386686685` passed 4/4 on `dfb102d`; current #89 head `642e206` differs from that tested SHA only in four PO/POT timestamp files. Reuse this implementation after parser-stack qualification; verify exact package provenance before promotion. No new crate is needed.
 - **Persistent state:** `AppState` owns the primary `RouterStoreData`, `LiveTelemetry`, sessions, dirty state, disk fingerprint and generation. Preserve one canonical writer for `tachyon.json`; distinguish persistent configuration from telemetry, session state, UCI compatibility data and derived caches.
 - **UCI compatibility:** `ubus_bridge.rs` contains a UCI lock, cached JSON sections, mtime tracking and pending-Core-reload state. Determine which values are derived compatibility caches and which are externally observable state before consolidation. Do not delete or merge them based on naming alone.
 - **Lock scope:** `reload_from_disk` currently acquires the store write lock before reading/parsing the file; `save` obtains a read guard while persisting. Any lock-scope change must preserve external UCI/SSH edits, concurrent checked transactions, disk-fingerprint semantics and rollback. Parse-then-publish is only acceptable with generation/fingerprint revalidation and race tests.
