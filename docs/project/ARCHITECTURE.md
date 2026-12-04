@@ -369,3 +369,7 @@ PR #143 exact-head run `47439898570` has passed ShellCheck/Packager and Frontend
 PRs #137, #139, #140, #141 and #142 are closed without merge; branches retained for audit. #140/#142 were earlier, less complete parent-first ports. No files or branches were deleted.
 
 The next bounded optimization after #119/#143 qualification is UBUS `handle_config_validate`: reuse `core_config_projection()` after widening the feature gate, with Full/Light validation-report and compiled-JSON parity tests. No runtime speedup is claimed without same-device benchmarks.
+
+### UBUS config validation path — 2026-12-05
+
+`handle_config_validate` captures a minimal `core_config_projection()` and response counts under the store read guard, then releases the guard before `spawn_blocking`. `validate_and_compile_store_sync` obtains both the validation plan and compiled Core config from `analyze_config_plan_with_compiled`, avoiding a second compilation. Full-store vs projection parity tests cover errors, warnings, summary and malformed time-window input.
