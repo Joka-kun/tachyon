@@ -1,5 +1,15 @@
 # Tachyon --- текущее состояние проекта
 
+## Переоценка архитектуры с нуля — 2026-12-04
+
+- Проверены реальные `Cargo.toml`, `src/main.rs` на integration/product-upstream-20261204 и `src/sync_primitives.rs`, `src/platform.rs` на qualification/product-upstream-portable-atomic-20261204. Rust 2024, 9 прямых зависимостей, single-binary, 11 optional feature flags в full. Не вводить новые службы или альтернативное ядро.
+- Рабочая qualification base `3820165767c77011d4fcd39957b8ed8322f09f80`; #39 Ready (head `0c3c692ccdfecd57941c09895a49e2955e0d82de`); #44 Draft (head `53a645bb5ef660abc680cc0b9676683fb37580c9`); #45 Draft (head `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`), новая exit-country ветка на #39, вместо устаревшей #41. #44/#45 обе затрагивают ubus_bridge.rs — проверить совместный diff/CI после последовательной интеграции, не считать старые PASS доказательством нового head. API workflow lookup на heads #44/#45 не вернул runs; финальный CI не подтверждён в этой сессии. #43 остаётся reference-only. #42 — каноническая рабочая документация до merge.
+- GitHub compare main с Dushnilin:main и с integration/docs branches вернул No common ancestor. Локальный VPN HEAD `0f4e53e3d55ff95dcfc3c67b5c7f485ef00c244a`, dirty ROADMAP/STATUS, >=27 untracked; не использовать как clean source checkout и не чистить автоматически.
+- P0: верифицировать точные upstream/product SHA, повторно проверить CI #44/#45, согласовать #39. P1: собрать карту владельцев конфигурации, runtime lifecycle и API/UBUS/CLI; проверить reuse native procd/ubus и existing upstream features вместо новых локальных сервисов. P1: оценить portable-atomic против текущего 3-operation std/Mutex wrapper на MIPS32; не добавлять зависимость без тестов. P2: отдельно проверить Full/Light, универсальность #43 и независимые обновления Core/оркестратора/списков.
+- Acceptance gates: cargo fmt/clippy/test locked Full/Light, MIPS32 + ARMv6/ARMv7 + ARM64 APK/IPK build, чистая установка и upgrade/rollback в изолированном OpenWrt, parity API/config fixtures, измерения RSS/PSS/CPU/flash и размер пакета до/после. Никаких заявлений о выигрыше без измерений.
+- Никаких router/Core/runtime writes, merge/promotion/deploy; изменения этой сессии только документационные. Не создавать дублирующие PR и roadmap.
+
+
 **Обновлено:** 2026-12-04 — актуальное состояние PR #39/#44/#41/#43
 
 ## Текущий checkpoint — 2026-12-04 (latest GitHub observation)
