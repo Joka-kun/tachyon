@@ -1,12 +1,14 @@
 //! execute cli part early command handler extracted from the ubus bridge.
 
 use super::{
-    AppState, CliExecOutput, CoreManager, NftTableSummary, build_check_inbounds_result,
-    build_core_health_check_payload, check_proc_port_listening, dns_probe_succeeded,
-    handle_service_action_async, is_safe_sub_job_id, normalize_entware_dns_mode,
-    parse_nft_table_summary, resolve_dns_bench_target, tachyon_core_binary_installed,
+    AppState, CliExecOutput, CoreManager, DAEMON_MODE, NftTableSummary,
+    build_check_inbounds_result, build_core_health_check_payload, check_proc_port_listening,
+    crypto_gen, diagnostics, dns_probe_succeeded, handle_service_action_async,
+    is_safe_sub_job_id, net_stack, next_job_seq, normalize_entware_dns_mode,
+    parse_nft_table_summary, resolve_dns_bench_target, resolve_latency_targets,
+    sanitize_job_slug, sys_info, tachyon_core_binary_installed, transaction, url_encode_component,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
