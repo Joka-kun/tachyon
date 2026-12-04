@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last verified: 2026-12-04
+Last verified: 2026-12-04 17:45 UTC
 
 ## Repository baseline
 
@@ -64,3 +64,22 @@ Statuses below refer to the current branch heads listed, not older successful ru
 - No service was stopped or restarted.
 - No Tachyon Core change, merge, release, install or deployment was performed.
 - Keep all code PRs Draft until exact-head CI, branch reconciliation and output-parity review are complete.
+
+
+## 2026-12-04 17:45 UTC — consolidated projection base and branch DAG
+
+| PR | Current head | Current base / comparison | Exact-head CI |
+|---|---|---|---|
+| #82 | `11d53638ee9bb85cf8369fcb3d617b81768d210f` | #80 | `47389660243` active; shared `projection_base()` and `base_with_settings()` implementation. |
+| #90 | `8ef92bf36d326710a1a5f83431d185dd890c2e13` | old #82; diverged 49/5 | `47390061834` active. |
+| #91 | `9cdef0ebcc40faebc7a6cd94226d84fb595cb1e1` | old #82; diverged 19/4 | `47390076285` active. |
+| #93 | `6dfc66fd3ede9e2386a1259b1516956622dcfc48` | old #84; diverged 38/3 | `47389937763` active. |
+| #96 | `2b1b5e4a503c247c5d8cf01ba9ee11a65ca87ff4` | old #82; diverged 33/9 | `47390090561` active. |
+| #97 | `2e0bf6766272fc1c3867da5644851eb06070b87c` | old #90; diverged 20/25 | `47390104463` queued; four inert projection bases verified in source. |
+| #98 | `b0f70d68b227243eb506e027779c4d2ef7a6bf1c` | old #90; diverged 17/24 | `47390121578` active. |
+| #99 | `cc4194e0908666c41478ab0c72617fadfce6f7d9` | old #91; diverged 14/19 | `47390134536` pending. |
+| #100 | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | old #90; diverged 2/25 | `47387932191` active; adds YACD/GitHub credential redaction. |
+| #101 | `d71a5275a5cc429fab60e9fbd324732a2df6abeb` | closed, not merged | Superseded: identical `src/store.rs` blob already present in #82. |
+
+- The common projection base is owned by #82; do not merge or reopen #101.
+- No branch has been merged in this checkpoint.
