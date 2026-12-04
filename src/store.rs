@@ -1543,7 +1543,7 @@ impl GlobalSettings {
             listen_addr: "0.0.0.0".to_string(),
             listen_port: 1680,
             web_base_path: "/".to_string(),
-            admin_user: "admin".to_string(),
+            admin_user: String::new(),
             admin_pass_hash: String::new(),
             admin_pass_salt: String::new(),
             session_secret: String::new(),
@@ -4167,7 +4167,7 @@ impl RouterStoreData {
     }
 
     pub fn factory_defaults() -> Self {
-        let mut s = Self::empty_base();
+        let mut s = Self::with_settings(GlobalSettings::default());
         s.seed_defaults();
         s.apply_relax_probe_intervals_v1();
         s.apply_fail_closed_auto_defaults();
@@ -12262,6 +12262,7 @@ mod tests {
     #[test]
     fn empty_base_omits_generated_credentials_but_default_initializes_them() {
         let empty = GlobalSettings::empty_base();
+        assert!(empty.admin_user.is_empty());
         assert!(empty.admin_pass_hash.is_empty());
         assert!(empty.admin_pass_salt.is_empty());
         assert!(empty.session_secret.is_empty());
