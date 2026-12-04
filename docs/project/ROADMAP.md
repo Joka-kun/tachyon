@@ -234,3 +234,34 @@ Generated LuCI bundles, locale mirrors, contract files and UI assets are large b
 4. Continue deletion only when tracked references, generators, tests, packaging and runtime consumers prove a file is orphaned.
 
 No new source deletion, merge, release, package promotion, install, router/Core/service change or deployment was performed.
+
+
+## 2026-12-04 18:17 UTC — package qualification and telemetry refinement
+
+### Exact-head state
+
+| PR | Current head | Run | State |
+|---|---|---|---|
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | `47395217062` | ShellCheck/Frontend PASS; Rust musl cross-compilation in progress |
+| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `47395344882` | ShellCheck/Frontend PASS; Rust musl cross-compilation in progress |
+| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
+| #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `47395592676` | ShellCheck/Frontend PASS; Rust musl cross-compilation in progress |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
+| #99 | `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8` | `47396036028` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | **4/4 SUCCESS**, including qualified ARM64 package; artifact `15873880853` |
+
+### New source and qualification details
+
+- #96 now includes current #82 as a tree-neutral parent merge plus the generated LuCI ignore rule `*.lmo`. PO/POT sources remain tracked. Exact-head cross-target qualification is still running.
+- #99 splits the telemetry projection into a full telemetry snapshot and a tag-display-only snapshot. Tag-only callers no longer copy AdGuard inline-rule inputs; the full telemetry path retains the required inline-rule projection. The latest commit also applies rustfmt to the new tests.
+- #100's current head `ab107d3` passed all four jobs. The ARM64 artifact `15873880853` is present and not expired. This is package CI qualification only, not owner deployment or release.
+- #90/#91 have passed ShellCheck and Frontend after parent synchronization; Rust musl cross-compilation remains in progress. #93 has passed ShellCheck/Frontend and is at ARMv6/ARMv7 package qualification. #97/#98 are at the same package stage.
+
+### Integration order
+
+- #82→#90 60/0; #82→#91 27/0; #82→#96 39/0; #90→#97 24/43; #90→#98 20/42; #91→#99 24/33; #90→#100 3/43; #84→#93 52/13 (ahead/behind).
+- #100 is component-qualified but remains stacked on an older #90 commit; do not merge until parent-first rebase and combined-head CI.
+- #96 has the current #82 ancestry; #90 and #91 also have current #82 ancestry. #93, #97, #98, #99 and #100 still require parent reconciliation after their respective parent CI completes.
+
+No new qualification branch, source deletion, merge, release, install, router/Core/service change or deployment.
