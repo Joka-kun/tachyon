@@ -485,3 +485,43 @@ No router, Tachyon Core, DNS, WireGuard, firewall, routing or service changes. N
 - Scope: four new files under `docs/project/` and engineering-documentation links in root `README.md`.
 - GitHub reports PR open, not merged, not Draft, and mergeable. Use the PR metadata for the live head SHA and current diff; those values change as these self-updating documents are revised.
 - No runtime or router files changed. Do not merge automatically; merge remains a separate approval gate.
+
+---
+
+## 17. Source-backed audit — UBUS exit-country extraction and CI repair (2026-12-04 13:32 UTC)
+
+### PR #41 — exit-country module boundary
+
+- Current branch: `qualification/product-upstream-20261204-ubus-exit-country`, HEAD `2f3d7043a74b5cac2edb0d0190250ee1ac28c021`.
+- New module: `src/ubus_bridge/exit_country.rs` (652 lines); `src/ubus_bridge.rs` remains 22,911 lines after extraction.
+- Parent bridge keeps `pub(crate) use exit_country::get_exit_country`; existing API/CLI callers continue to use the bridge path. The HTTP `GET /api/exit-country` contract and JSON result fields are preserved.
+- The extracted workflow retains active exit-node resolution, Clash exit probe, Cloudflare trace fallback, IPWhoIs fallback, local mixed-proxy selection and the per-node cache.
+- Cache invariants: TTL 120 seconds, maximum 256 entries, key by active node, and validity tied to store generation plus Clash credential epoch. Only successful results are inserted.
+- Curl probe retains a 4-second curl max-time and a 6-second Tokio timeout with kill-on-drop.
+- Existing regression tests remain in the parent bridge test module and cover cache TTL/refresh/node isolation/eviction, explicit-node behavior and Clash probe parsing.
+- The only notable shared helpers are the existing parent Clash group resolver and store URL-component encoder; do not duplicate them.
+- No Tachyon Core, router runtime, DNS, WireGuard, firewall, routing or production configuration changes.
+
+### PR #41 CI checkpoint
+
+Run `47342819973` is still in progress. Frontend/Locale Sync and ShellCheck/Packager jobs passed. In Rust Check/Test/Pure-Rust Audit, formatting, Clippy, unit tests, service-probe prerequisites, musl dependency checks, MIPS32 atomic guard and musl target checks passed. Only the ARMv6/ARMv7 release package build step was still running at the last inspection. Keep PR #41 Draft until the complete run and final diff review pass.
+
+### PR #39 — rustfmt-only repair
+
+- Previous run `47341290129` failed at `cargo fmt --all --check` on old code commit `650c7f4e9b94f61b5f7dec4a8b11b606ddb30a62`.
+- The log showed exactly two formatting issues: `mod sync_primitives` appeared before cfg-gated `mod switch_history` in `src/main.rs`, and one extra blank line remained in `src/store.rs`.
+- Corrected only those two preimages in commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; no behavior, public interface, algorithm or dependency changes.
+- CI run `47344422726` is running on that code commit. Formatting, Clippy, unit tests, service-probe prerequisites, musl dependency checks and MIPS32 guard passed; ARMv6/ARMv7 packaging was still running.
+- Current branch HEAD `0c3c692ccdfecd57941c09895a49e2955e0d82de` is an automated `[skip ci]` locale metadata commit whose parent is the code commit above; its diff changes only the four PO/POT timestamp headers.
+
+### Next safe extraction — UI/static assets
+
+The UBUS architecture map identifies UI/static assets/translations as the next small boundary after exit-country. Before editing, map the external call sites in `api.rs` and test references for login page, LuCI shell, subview sanitization, translation caching/ETags, asset lookup and MIME detection. Move existing implementation to `src/ubus_bridge/ui.rs`; preserve bridge entrypoints via explicit re-exports. Do not combine this with RPC, file operations or behavior changes. Start only after #41 completes CI and its diff is reviewed.
+
+### Documentation and tooling invariants
+
+- Canonical working docs are under `docs/project/` on PR #42's branch; Library copies are frozen migration snapshots.
+- PR #38/#41 root `ROADMAP.md` copies are duplicates of `docs/project/ROADMAP.md`; reconcile before code merges.
+- Home Lab AI-Dev project `VPN` currently has `HOLD_INVALID_INDEX_RECEIPT` and `CANDIDATE_ROOT_REVIEW_REQUIRED`; no local source writes were made through that workspace.
+- No merge, product promotion, release, router deployment or Tachyon Core modification was performed.
+

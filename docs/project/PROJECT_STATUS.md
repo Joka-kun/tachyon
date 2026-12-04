@@ -441,3 +441,51 @@ Next: review and merge the documentation-only PR; then update docs in GitHub PRs
 - Scope: four new files under `docs/project/` and engineering-documentation links in root `README.md`.
 - GitHub reports PR open, not merged, not Draft, and mergeable. Use the PR metadata for the live head SHA and current diff; those values change as these self-updating documents are revised.
 - No runtime or router files changed. Do not merge automatically; merge remains a separate approval gate.
+
+---
+
+## Current verified checkpoint — 2026-12-04 13:32 UTC
+
+### Repository topology
+
+- Upstream `Dushnilin/tachyon:main` and fork mirror `Joka-kun/tachyon:2.0` are exact matches at `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Qualification base `qualification/product-upstream-20261204`: `3820165767c77011d4fcd39957b8ed8322f09f80`.
+- Product promotion has not occurred. Do not target default `main`; it has a separate history.
+- Canonical engineering docs are being migrated in PR #42 under `docs/project/`; the PR is open, not merged, not Draft, and mergeable. Library copies are frozen migration snapshots.
+
+### Current PR and CI matrix
+
+| PR | Current branch HEAD | State | Latest relevant CI |
+|---|---|---|---|
+| #37 | `a4c70edd3d38c9c5a25a0e0ea3259a01a353f62f` | Open, Draft | `47338054728` SUCCESS on code parent `62ffbc231ff40f88094e6c120c502767884e44e7`; current HEAD adds only timestamp-only PO/POT metadata. |
+| #38 | `a3bda6651f04f67ee0c92c2d8502b864543e34ad` | Open, Draft | `47339577809` SUCCESS on code parent `7dd744b3664e6cf23135fd7375f0b74c10acddf3`; current HEAD adds only timestamp-only PO/POT metadata. |
+| #39 | `0c3c692ccdfecd57941c09895a49e2955e0d82de` | Open, Draft | `47344422726` in progress on code commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; fmt, Clippy, unit tests, service prerequisites, musl and MIPS32 steps passed; ARMv6/ARMv7 package step in progress. |
+| #41 | `2f3d7043a74b5cac2edb0d0190250ee1ac28c021` | Open, Draft | `47342819973` in progress; Frontend/Locale and ShellCheck/Packager passed; Rust fmt, Clippy, unit tests, service prerequisites, musl and MIPS32 steps passed; ARMv6/ARMv7 package step in progress. |
+| #40 | — | Closed | Duplicate of #41. |
+| #42 | `19f2ce95d7651701021c4a2d300dd19f235fc4f1` | Open, not Draft | Documentation-only PR; mergeable; no review submissions or review threads. |
+
+The #37/#38 CI results apply to the code commits listed above. Their current branch heads differ only by automated `[skip ci]` commits changing timestamps in four PO/POT files. The #39 formatting failure on older commit `650c7f4e9b94f61b5f7dec4a8b11b606ddb30a62` was corrected in `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; its new CI is still running.
+
+### Current architecture changes
+
+- #37: extracted pure country/flag classification into `src/geo.rs`, removing the `store -> config_gen` dependency while preserving compatibility re-exports.
+- #38: combines the geo boundary with `PortableAtomicU64` extraction into `src/sync_primitives.rs`; `store::PortableAtomicU64` remains as a compatibility re-export and `platform` no longer depends on `store` for this primitive.
+- #39: focused stacked PR for the portable atomic boundary; no behavior change intended.
+- #41: extracted exit-country discovery/probing/cache into `src/ubus_bridge/exit_country.rs`; the public bridge entrypoint remains available.
+- No PR in this series has been merged. No product promotion, release or deployment has occurred.
+
+### Documentation consistency
+
+PR #38 and #41 currently carry a root `ROADMAP.md`, while PR #42 introduces the canonical `docs/project/ROADMAP.md`. Remove or replace the root duplicate before merging code PRs; continue updating only `docs/project/ROADMAP.md`, `PROJECT_STATUS.md` and `ENGINEERING_NOTES.md` on the documentation branch.
+
+### Home Lab tooling boundary
+
+The separate Home Lab AI-Dev project named `VPN` reports `HOLD_INVALID_INDEX_RECEIPT` and `CANDIDATE_ROOT_REVIEW_REQUIRED`; its source worktree also has pre-existing tracked documentation changes and 24 untracked entries. No source writes were made through that local root. GitHub repository `Joka-kun/tachyon` was used as the code source of truth for this continuation; Beads task metadata remains a separate project-management record.
+
+### Safety and release gates
+
+- Tachyon Core unchanged.
+- Router runtime, DNS, WireGuard, firewall, routing and production configuration unchanged.
+- No router installation or deployment.
+- No merge, product promotion or release without explicit approval.
+

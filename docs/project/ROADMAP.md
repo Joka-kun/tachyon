@@ -451,3 +451,46 @@ PR #39 HEAD `650c7f4e9b94f61b5f7dec4a8b11b606ddb30a62`, 5 files (+99/-85), Draft
 - Scope: four new files under `docs/project/` and engineering-documentation links in root `README.md`.
 - GitHub reports PR open, not merged, not Draft, and mergeable. Use the PR metadata for the live head SHA and current diff; those values change as these self-updating documents are revised.
 - No runtime or router files changed. Do not merge automatically; merge remains a separate approval gate.
+
+---
+
+## 2026-12-04 13:32 UTC — актуальный checkpoint
+
+### Источник истины и базовые ветки
+
+- Upstream `Dushnilin/tachyon:main` и fork mirror `Joka-kun/tachyon:2.0` совпадают на `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Рабочая qualification base: `qualification/product-upstream-20261204` = `3820165767c77011d4fcd39957b8ed8322f09f80`.
+- `product` не продвигается; `main` не используется как база этой линии.
+- Каноническая документация ведётся в `docs/project/` на ветке `docs/project-source-of-truth-20261204`, PR #42. PR открыт, не слит; Library-копии — архив миграции, параллельно не обновлять.
+- В PR #38 и stacked PR #41 пока присутствует отдельный root `ROADMAP.md`. Это дублирует канонический `docs/project/ROADMAP.md`; до слияния code PR нужно удалить root-дубликат либо заменить его короткой ссылкой на канонический файл.
+
+### Проверенное состояние архитектурных PR
+
+| PR | Ветка / текущий HEAD | Состояние и CI |
+|---|---|---|
+| #37 | `qualification/product-upstream-architecture-20261204` / `a4c70edd3d38c9c5a25a0e0ea3259a01a353f62f` | Open, Draft. CI `47338054728` SUCCESS на кодовом commit `62ffbc231ff40f88094e6c120c502767884e44e7`. Текущий HEAD — только автоматический `[skip ci]` commit с timestamp-only изменениями четырёх PO/POT-файлов. |
+| #38 | `qualification/product-upstream-20261204-architecture-v1` / `a3bda6651f04f67ee0c92c2d8502b864543e34ad` | Open, Draft. CI `47339577809` SUCCESS на кодовом commit `7dd744b3664e6cf23135fd7375f0b74c10acddf3`. Текущий HEAD — только автоматический timestamp-only PO/POT commit. |
+| #39 | `qualification/product-upstream-portable-atomic-20261204` / `0c3c692ccdfecd57941c09895a49e2955e0d82de` | Open, Draft, stacked поверх #37. Исправление rustfmt опубликовано в `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; CI `47344422726` выполняется на этом кодовом commit. Текущий HEAD дополнен только автоматическим timestamp-only PO/POT commit. |
+| #41 | `qualification/product-upstream-20261204-ubus-exit-country` / `2f3d7043a74b5cac2edb0d0190250ee1ac28c021` | Open, Draft, stacked поверх #38. CI `47342819973` выполняется; Frontend/Locale и ShellCheck/Packager PASS, Rust fmt/Clippy/tests/service prerequisites/musl/MIPS32 PASS; ARMv6/ARMv7 package build ещё выполняется. |
+| #40 | — | Closed, duplicate of #41. |
+| #42 | `docs/project-source-of-truth-20261204` / `19f2ce95d7651701021c4a2d300dd19f235fc4f1` | Documentation-only PR, open, not Draft, mergeable; reviews/threads отсутствуют. |
+
+CI PASS относится только к указанным точным кодовым commits. Автоматические timestamp-only PO/POT commits помечены `[skip ci]`; не переносить результат на новые изменения кода.
+
+### P0 — следующие действия
+
+1. Дождаться завершения ARMv6/ARMv7 package build в #39 и #41.
+2. Повторно проверить актуальные refs, CI run IDs и полный diff перед переводом PR из Draft.
+3. Сохранить #39 и #41 stacked; не выполнять merge, promotion, release или deployment.
+4. Устранить дублирование root `ROADMAP.md` и `docs/project/ROADMAP.md` до слияния code PR.
+5. После квалификации #41 начать следующий узкий перенос из UBUS Bridge: UI/static assets/translations в `src/ubus_bridge/ui.rs`. Сначала зафиксировать call graph, внешние API entrypoints и тестовые зависимости; затем перемещать реализацию без переписывания.
+6. Последующие границы — UBUS RPC/file operations, CLI/rulesets, Clash/metadata, telemetry/conntrack, firewall/DNS diagnostics и UCI persistence. Каждую выделять отдельно.
+
+### Постоянные ограничения
+
+- Tachyon Core не изменять.
+- Не менять router runtime, DNS, WireGuard, firewall, маршрутизацию или production-конфигурацию.
+- Никакой установки на роутер в рамках этой архитектурной серии.
+- Не заявлять performance gain без воспроизводимого benchmark.
+- Merge, product promotion, release и deployment остаются отдельными approval gates.
+
