@@ -2231,3 +2231,12 @@ This removes the production `store -> config_gen` and `platform -> store` edges.
 - PR #105 combines #91+#96 on #90 at head `253032fbdacc70ab12dbe6ed0c033445e6a90250`; exact run `47411287623` passed 4/4 including native ARM64 package qualification. Draft/unmerged.
 - PR #99 head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager and Frontend/Locale passed; Rust job is in progress at Clippy. Exact-head tests, cross-target and package gates must finish before rebase. PR #99 is 51 ahead / 144 behind #105 from common base `d38745b49600e9b88c718caaaae4d6425ba86c6a`.
 - No benchmark was run; reduced clone count is structural evidence, not a measured runtime speedup. No file deletion, merge, release, package promotion, install, router/Core/service change or deployment.
+
+
+## 2026-12-04 20:10 UTC — PR #107 rebased onto corrected telemetry parent
+
+- PR #99 exact parent: `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`.
+- PR #107 new head: `21e569c4ff789d5a5fef00e28df14fb91b6c169a`; its parent is now the exact #99 head above.
+- New push run `47415696712` is active. Frontend/Locale and ShellCheck/Packager are running; Rust Full/Light, Clippy, tests, cross-target and package gates are pending.
+- This rebase incorporates the rustfmt corrections committed to #99 after run `47414301496` failed at formatting on the older parent. No source changes were added to the seven-file boundary diff during the rebase.
+- PR #107 remains Draft and mergeable. It is not yet qualified; wait for its own exact-head checks and then test it again on the final #105 + #99 combined stack.
