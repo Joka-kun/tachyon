@@ -18,6 +18,69 @@ pub(crate) fn extract_flag_emoji_country_code(label: &str) -> String {
     String::new()
 }
 
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    let haystack = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|candidate| candidate.eq_ignore_ascii_case(needle))
+}
+
+fn standalone_iso_country_code(token: &str) -> Option<&'static str> {
+    let [first, second] = token.as_bytes() else {
+        return None;
+    };
+    match (first.to_ascii_uppercase(), second.to_ascii_uppercase()) {
+        (b'N', b'L') => Some("NL"),
+        (b'D', b'E') => Some("DE"),
+        (b'F', b'I') => Some("FI"),
+        (b'U', b'S') => Some("US"),
+        (b'G', b'B') => Some("GB"),
+        (b'U', b'K') => Some("UK"),
+        (b'F', b'R') => Some("FR"),
+        (b'S', b'E') => Some("SE"),
+        (b'P', b'L') => Some("PL"),
+        (b'T', b'R') => Some("TR"),
+        (b'S', b'G') => Some("SG"),
+        (b'J', b'P') => Some("JP"),
+        (b'K', b'R') => Some("KR"),
+        (b'H', b'K') => Some("HK"),
+        (b'K', b'Z') => Some("KZ"),
+        (b'R', b'U') => Some("RU"),
+        (b'A', b'T') => Some("AT"),
+        (b'C', b'H') => Some("CH"),
+        (b'E', b'E') => Some("EE"),
+        (b'L', b'V') => Some("LV"),
+        (b'L', b'T') => Some("LT"),
+        (b'I', b'E') => Some("IE"),
+        (b'B', b'E') => Some("BE"),
+        (b'N', b'O') => Some("NO"),
+        (b'D', b'K') => Some("DK"),
+        (b'I', b'T') => Some("IT"),
+        (b'E', b'S') => Some("ES"),
+        (b'C', b'Z') => Some("CZ"),
+        (b'A', b'E') => Some("AE"),
+        (b'C', b'A') => Some("CA"),
+        (b'B', b'R') => Some("BR"),
+        (b'I', b'N') => Some("IN"),
+        (b'A', b'U') => Some("AU"),
+        (b'U', b'A') => Some("UA"),
+        (b'M', b'D') => Some("MD"),
+        (b'R', b'O') => Some("RO"),
+        (b'B', b'G') => Some("BG"),
+        (b'G', b'R') => Some("GR"),
+        (b'P', b'T') => Some("PT"),
+        (b'H', b'U') => Some("HU"),
+        (b'S', b'K') => Some("SK"),
+        (b'S', b'I') => Some("SI"),
+        (b'H', b'R') => Some("HR"),
+        (b'R', b'S') => Some("RS"),
+        (b'I', b'L') => Some("IL"),
+        _ => None,
+    }
+}
+
 /// Detect a two-letter ISO country code from a flag emoji, Russian/English country or city name,
 /// or a standalone ISO token.
 pub fn detect_country_code(label: &str) -> String {
@@ -28,7 +91,8 @@ pub fn detect_country_code(label: &str) -> String {
     }
 
     // 2. Check Russian and English country names and common city aliases.
-    let lower = label.to_lowercase();
+    // ASCII labels can be searched case-insensitively without allocating a lowercase copy.
+    let lower = (!label.is_ascii()).then(|| label.to_lowercase());
     for (kw, cc) in [
         ("нидерланды", "NL"),
         ("netherlands", "NL"),
@@ -97,62 +161,23 @@ pub fn detect_country_code(label: &str) -> String {
         ("uae", "AE"),
         ("dubai", "AE"),
     ] {
-        if lower.contains(kw) {
+        let contains = match lower.as_deref() {
+            Some(lower) => lower.contains(kw),
+            None => contains_ascii_case_insensitive(label, kw),
+        };
+        if contains {
             return cc.to_string();
         }
     }
 
-    // 3. Check standalone two-letter ISO codes.
+    // 3. Check standalone two-letter ISO codes without allocating an uppercase String per token.
     for token in label.split(|c: char| !c.is_ascii_alphabetic()) {
-        let up = token.to_ascii_uppercase();
-        if matches!(
-            up.as_str(),
-            "NL" | "DE"
-                | "FI"
-                | "US"
-                | "GB"
-                | "UK"
-                | "FR"
-                | "SE"
-                | "PL"
-                | "TR"
-                | "SG"
-                | "JP"
-                | "KR"
-                | "HK"
-                | "KZ"
-                | "RU"
-                | "AT"
-                | "CH"
-                | "EE"
-                | "LV"
-                | "LT"
-                | "IE"
-                | "BE"
-                | "NO"
-                | "DK"
-                | "IT"
-                | "ES"
-                | "CZ"
-                | "AE"
-                | "CA"
-                | "BR"
-                | "IN"
-                | "AU"
-                | "UA"
-                | "MD"
-                | "RO"
-                | "BG"
-                | "GR"
-                | "PT"
-                | "HU"
-                | "SK"
-                | "SI"
-                | "HR"
-                | "RS"
-                | "IL"
-        ) {
-            return if up == "UK" { "GB".to_string() } else { up };
+        if let Some(code) = standalone_iso_country_code(token) {
+            return if code == "UK" {
+                "GB".to_string()
+            } else {
+                code.to_string()
+            };
         }
     }
     String::new()
@@ -184,6 +209,15 @@ mod tests {
         assert_eq!(detect_country_code("UK London"), "GB");
         assert_eq!(detect_country_code("Canada CA"), "CA");
         assert_eq!(detect_country_code("Unknown region"), "");
+        assert_eq!(detect_country_code("nL Edge"), "NL");
+        assert_eq!(detect_country_code("uK London"), "GB");
+    }
+
+    #[test]
+    fn country_name_matching_is_ascii_case_insensitive() {
+        assert_eq!(detect_country_code("nEtHeRlAnDs node"), "NL");
+        assert_eq!(detect_country_code("fRaNkFuRt"), "DE");
+        assert_eq!(detect_country_code("uNiTeD kInGdOm"), "GB");
     }
 
     #[test]
