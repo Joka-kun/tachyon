@@ -2290,22 +2290,10 @@ pub async fn build_client_transfer_ticket(state: &AppState) -> Value {
     }
 }
 
-pub async fn import_client_transfer_ticket(
-    state: &std::sync::Arc<AppState>,
-    current_sections: &Map<String, Value>,
-    raw_ticket: &str,
-) -> ImportOutcome {
-    let ticket = match decode_client_transfer_ticket(raw_ticket) {
-        Ok(t) => t,
-        Err(e) => {
-            return ImportOutcome::ResponseOnly(json!({
-                "success": false,
-                "error": e.to_string(),
-            }));
-        }
-    };
-
-    let mut next_store = state.data.read().await.clone();
+fn stage_client_transfer_ticket(
+    next_store: &mut RouterStoreData,
+    ticket: &ClientTransferTicket,
+) -> (usize, usize) {
     let mut added_subs = 0usize;
     let mut added_nodes = 0usize;
 
@@ -2397,8 +2385,47 @@ pub async fn import_client_transfer_ticket(
         }
     }
 
-    if let Err(e) =
-        transaction::commit_transaction_with_source(state, next_store, "ticket_import").await
+    (added_subs, added_nodes)
+}
+
+pub async fn import_client_transfer_ticket(
+    state: &std::sync::Arc<AppState>,
+    current_sections: &Map<String, Value>,
+    raw_ticket: &str,
+) -> ImportOutcome {
+    let ticket = match decode_client_transfer_ticket(raw_ticket) {
+        Ok(t) => t,
+        Err(e) => {
+            return ImportOutcome::ResponseOnly(json!({
+                "success": false,
+                "error": e.to_string(),
+            }));
+        }
+    };
+
+    let (expected, mut next_store) = {
+        let current = state.data.read().await;
+        let expected = match transaction::ExpectedStore::capture(state, &current) {
+            Ok(expected) => expected,
+            Err(e) => {
+                return ImportOutcome::ResponseOnly(json!({
+                    "success": false,
+                    "error": e.to_string(),
+                }));
+            }
+        };
+        (expected, Box::new(current.clone()))
+    };
+    let (added_subs, added_nodes) = stage_client_transfer_ticket(&mut next_store, &ticket);
+
+    if let Err(e) = transaction::commit_transaction_checked(
+        state,
+        next_store,
+        "ticket_import",
+        None,
+        Some(expected),
+    )
+    .await
     {
         return ImportOutcome::ResponseOnly(json!({
             "success": false,
@@ -2696,6 +2723,62 @@ mod tests {
         assert!(!is_allowed_snapshot_import_path(Path::new(
             "/etc/tachyon/snapshots/../tachyon.json"
         )));
+    }
+
+    #[tokio::test]
+    async fn test_client_transfer_ticket_rejects_stale_candidate() {
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon_ticket_stale_{}_{}",
+            std::process::id(),
+            crypto_gen::generate_hex(4)
+        ));
+        let state = make_test_state(&tmp);
+        let (expected, mut candidate) = {
+            let current = state.data.read().await;
+            (
+                transaction::ExpectedStore::capture(&state, &current).unwrap(),
+                Box::new(current.clone()),
+            )
+        };
+        let ticket = ClientTransferTicket {
+            v: 1,
+            source: "router".into(),
+            subscriptions: vec![TransferTicketSub {
+                name: "Fixture".into(),
+                url: "https://example.invalid/ticket-stale".into(),
+                interval_min: 60,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(stage_client_transfer_ticket(&mut candidate, &ticket), (1, 0));
+        let before = std::fs::read(&state.path).unwrap();
+        {
+            let mut current = state.data.write().await;
+            current.sections[0].label = "independent edit".into();
+            state.bump_generation();
+        }
+        let error = transaction::commit_transaction_checked(
+            &state,
+            candidate,
+            "ticket_import",
+            None,
+            Some(expected),
+        )
+        .await
+        .expect_err("stale ticket must not erase the independent edit");
+        assert!(error.to_string().contains("Transaction conflict"));
+        let current = state.data.read().await;
+        assert_eq!(current.sections[0].label, "independent edit");
+        assert!(!current.outbound_sources.iter().any(|source| {
+            source
+                .subscription_urls
+                .iter()
+                .any(|url| url == "https://example.invalid/ticket-stale")
+        }));
+        drop(current);
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+        assert!(!state.lkg_path.exists());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[tokio::test]
