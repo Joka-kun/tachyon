@@ -76,9 +76,9 @@ These modules are shared with upstream on the current integration base. Do not t
 
 ### WDTT/CSQTT extraction boundary
 
-PR #87's current code-bearing head is `f25cbf425638a3c050964fab3a283c0f22c4a4a2` (CI run `47374204626` is active). It now places protocol-specific code in `src/config_gen/wdtt.rs` and shared percent/query/host-port helpers in `src/config_gen/uri_common.rs`, keeping dispatch in `config_gen.rs`. This is a meaningful private-module boundary without adding a dependency or process.
+PR #87's current code-bearing head is `300bf115a04cd10649a34cc63fc57389b92a7b6b` (CI run `47374915622` is active on this exact head). It places protocol-specific code in `src/config_gen/wdtt.rs` and shared percent/query/host-port/base64 helpers in `src/config_gen/uri_common.rs`, keeping dispatch in `config_gen.rs`. This is a meaningful private-module boundary without adding a dependency or process.
 
-Review caveat: `wdtt.rs` still imports `super::decode_b64_flex` from `config_gen.rs`, as well as `crate::geo::detect_country_code` and store model/hash helpers. The latter are domain integration points; the base64 decoder is a generic parser helper and is a candidate to move into `uri_common.rs` or a small encoding module if its semantics and all consumers are covered by golden tests. Do not describe the parser as fully standalone yet, and do not add another extraction PR before #87's exact-head CI and stack review complete.
+Boundary check: `wdtt.rs` now imports `decode_b64_flex` and the URI helpers directly from `uri_common`; no `config_gen.rs` compiler helper remains in that module. It still depends on `crate::geo::detect_country_code` and `crate::store::{ParsedProxyNode, parse_csqtt_hashes_tokens}` as explicit domain integration points. Keep those dependencies visible and covered by golden tests; do not add another extraction PR before #87's exact-head CI and stack review complete.
 
 ## 5. Dependency and frontend footprint
 
