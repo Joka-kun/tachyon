@@ -3171,3 +3171,15 @@ PR #42 remains the canonical documentation migration. PR #138 currently contains
 Run `47427285511` completed all four jobs successfully on exact source `4c5cb822391f2ab53b2caef223ab16d98bc49372`. This includes Full/Light Clippy and tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 compatibility, musl cross-compilation, ARMv6/ARMv7 packaging and the separate ARM64 package job. The ARM64 artifact is `15893182138` (`product-openwrt-aarch64-2.0.0-ci-4c5cb822391f2ab53b2caef223ab16d98bc49372`, 8,392,527 bytes); its job completed source identity, architecture and package/ELF binding checks.
 
 The qualification does not resolve Git ancestry: PR #99 still targets the old base SHA `d38745b49600e9b88c718caaaae4d6425ba86c6a` and is reported dirty/non-mergeable. Treat the next operation as a parent-first integration/rebase task, not as permission to merge. PR #138 is a child of #99; its exact-head run `47429563614` has passed the Rust source/test and cross-target checks but its ARMv6/ARMv7 package job remains in progress.
+
+### Leak-check projection boundary — 2026-12-04 21:43 UTC
+
+A follow-up read of `run_leak_check` shows why this candidate needs a more careful contract than a simple field copy:
+
+- `run_leak_check` currently clones all `RouterStoreData` and all `LiveTelemetry`; the live snapshot is used only for `core_running` and `nft_table_active`.
+- The config-derived output uses selected DNS/FakeIP/WebRTC/IPv6 settings, the effective DNS strategy and local DNS probe address. `build_ipv6_leak_summary` itself reads only `settings.ipv6_leak_guard` and `settings.ipv6_mode`.
+- The proxy IPv6 result scans enabled outbound sources and returns only the first parseable IPv6 host. The projection can preserve this exact source precedence while computing/copying only that candidate, rather than cloning every source and cached node.
+- The Telegram notification path is the main coupling point: `notify_if_enabled` accepts the whole store, but the same module already has a purpose-built `BotNotificationPolicy` that copies only notification toggles and quiet-hours fields and a policy-based emitter. A narrow `pub(crate)` adapter can expose that existing policy seam without duplicating notification logic or copying bot credentials.
+- Preserve the current order of notification checks, locale selection, critical-notification quiet-hour exceptions, and the behavior of DNS listener reachability. Build the snapshot under the data/live read guards, then release both before the IPv6 probe, TCP connect, Core request, notification outbox write or JSON construction.
+
+This is a bounded future refactor, not a generic diagnostics framework. Keep separate purpose-specific snapshots for AI Doctor, FakeIP probe and leak-check unless the exact shared field set proves stable and smaller. Add output-parity tests plus notification-policy tests; do not make a numerical performance claim without target measurements.
