@@ -2850,10 +2850,7 @@ async fn prompt_section_input(
         tr(ru, "Отмена", "Cancel"),
         &format!("sec_view {sec_id}"),
     )]]);
-    BotReply::with_kb(
-        format!("<b>{sec_label}</b>\n\n{msg}"),
-        kb,
-    )
+    BotReply::with_kb(format!("<b>{sec_label}</b>\n\n{msg}"), kb)
 }
 
 fn normalize_domain_token(raw: &str) -> Option<String> {
@@ -4199,10 +4196,7 @@ async fn render_server_view(
         lines.push(n);
         lines.push(String::new());
     }
-    lines.push(format!(
-        "<b>{}</b>",
-        escape_html(server.display_name())
-    ));
+    lines.push(format!("<b>{}</b>", escape_html(server.display_name())));
     lines.push(format!(
         "ID: <code>{}</code> | {}",
         escape_html(&server.id),
@@ -5786,7 +5780,6 @@ mod list_projection_tests {
         assert_eq!(snapshot.routing_mode_label(), "rules");
         assert_eq!(snapshot.client_count, 2);
     }
-
 }
 
 #[cfg(test)]
