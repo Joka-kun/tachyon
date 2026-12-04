@@ -2848,7 +2848,13 @@ async fn dispatch_api(
             if ip.is_empty() {
                 return send_json(stream, 400, &json!({"error": "missing ip"})).await;
             }
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             let entry = candidate.device_registry.entry(ip.clone()).or_default();
             entry.ip = ip;
             if let Some(m) = val.get("mac").and_then(Value::as_str) {
@@ -2863,7 +2869,7 @@ async fn dispatch_api(
             if let Some(sl) = val.get("static_lease").and_then(Value::as_bool) {
                 entry.static_lease = sl;
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => send_json(stream, 200, &json!({"ok": true, "plan": plan})).await,
                 Err(e) => {
                     send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
@@ -2874,7 +2880,13 @@ async fn dispatch_api(
             let Ok(val) = serde_json::from_slice::<Value>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(mode) = val.get("ui_mode").and_then(Value::as_str) {
                 candidate.settings.ui_mode = crate::store::normalize_ui_mode(mode);
             }
@@ -2891,7 +2903,7 @@ async fn dispatch_api(
                 candidate.settings.accent_theme = acc.trim().to_string();
             }
             let ui_mode = candidate.settings.ui_mode.clone();
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(_) => send_json(stream, 200, &json!({"ok": true, "ui_mode": ui_mode})).await,
                 Err(e) => {
                     send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
@@ -2911,7 +2923,13 @@ async fn dispatch_api(
                 };
                 let id = val.get("id").and_then(Value::as_str).unwrap_or("");
                 let action = val.get("action").and_then(Value::as_str).unwrap_or("add30");
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = match capture_partial_edit(state).await {
+                    Ok(edit) => edit,
+                    Err(e) => {
+                        return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                            .await;
+                    }
+                };
                 if let Some(p) = candidate.profiles.iter_mut().find(|x| x.id == id) {
                     match action {
                         "add30" => p.daily_quota_minutes = p.daily_quota_minutes.saturating_add(30),
@@ -2921,7 +2939,7 @@ async fn dispatch_api(
                         _ => {}
                     }
                 }
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => send_json(stream, 200, &json!({"ok": true, "plan": plan})).await,
                     Err(e) => {
                         send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
@@ -2944,7 +2962,13 @@ async fn dispatch_api(
                 .and_then(Value::as_str)
                 .unwrap_or("section");
             let target_id = val.get("target_id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             #[cfg(feature = "parental")]
             if target_type == "profile" {
                 for p in &mut candidate.profiles {
@@ -2970,7 +2994,7 @@ async fn dispatch_api(
                     }
                 }
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -5127,6 +5151,39 @@ mod tests {
             before
         );
         assert!(!state.lkg_path.exists(), "rejected edit must not create LKG");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_ui_preferences_edit_preserves_concurrent_device_metadata() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-api-device-stale-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let (expected, mut candidate) = capture_partial_edit(&state).await.unwrap();
+        candidate.settings.sidebar_pos = "top".into();
+        let before = std::fs::read(&state.path).unwrap();
+        // Simulate an existing direct writer that did not bump generation.
+        {
+            let mut current = state.data.write().await;
+            current
+                .device_registry
+                .entry("192.0.2.1".into())
+                .or_default()
+                .custom_name = "concurrent device edit".into();
+        }
+        let error = commit_and_sync_checked(&state, candidate, expected)
+            .await
+            .expect_err("stale preferences must not replace device metadata");
+        assert!(error.to_string().contains("Transaction conflict"));
+        assert_eq!(
+            state.data.read().await.device_registry["192.0.2.1"].custom_name,
+            "concurrent device edit"
+        );
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+        assert!(!state.lkg_path.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
