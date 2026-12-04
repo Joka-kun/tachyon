@@ -329,3 +329,6 @@ The Local Doctor and Leak Check projections intentionally retain a `RouterStoreD
 The snapshots are not an atomic Store+LiveTelemetry transaction. Read guards are released before network, filesystem and blocking operations. Eventual consistency is the current trade-off. No runtime speedup percentage is asserted without matched target measurements.
 
 The code was ported from older CI-qualified #97/#98 branches by exact hunks. The superseded Route Explain changes from #97 were omitted. PR #139 exact-head CI is pending; historical branch CI is not combined-head qualification.
+
+
+The existing `store_generation` is currently persistence-oriented rather than a complete in-memory revision: `save_locked()` increments it only when serialized disk bytes change, while reload increments it separately. It must not be used as a stale-candidate compare token until every in-memory mutation advances a monotonic revision under the same write lock. Candidate capture and validation must be atomic with their respective data-lock operations.
