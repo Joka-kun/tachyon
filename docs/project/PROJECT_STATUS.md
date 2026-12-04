@@ -1,5 +1,12 @@
 # Tachyon — текущее состояние проекта
 
+## 2026-12-04 — cleanup candidates and qualification
+
+- #77 formatting correction eb1f5c7, run 47363729540 unit tests/frontend/packager PASS, cross target active.
+- #80 legacy LMO removed (364404 bytes) on #78, #81 obsolete SVG and SFTP env template removed (202+397 bytes) on separate qualification branch. Independently verified exact trees, no duplicate writes; both CI active. Three files removed in candidate branches, not merged or deployed.
+- Local VPN cleanup inspection CURRENT_MANIFEST_HOLD, index HOLD_INVALID_INDEX_RECEIPT; no local deletion. #78 and #79 qualification active. Preserve generated locales, prebuilt UI, docs/test and platform features. No performance measurement or accepted combined package.
+
+
 ## Актуальный checkpoint — очистка файлов, квалификация транзакций и восстановление, 2026-12-04
 
 - **Очистка:** exact base 3820165767c77011d4fcd39957b8ed8322f09f80 recursive tree 634 tracked blobs, not truncated; duplicate hashes only 2 pairs (frontend PO/POT and LuCI copies). Retain both because packaging/distribution consumes them; no .bak/.orig/.tmp/.pyc/.log archive candidates in inspected tree. Candidate assets/readme/divider_stream.svg (202 bytes, blob 9d5a8be5cd73257f1a1b8097c9a22e6aa5d6a164) not referenced in 71 inspected relevant source files (14 README/build/docs tooling, 19 EN docs, 19 RU docs, 19 other SVGs), zero failures; additional 5 changed docs PR files also checked, zero references. Upstream default code search returned no matches (supplemental only). Deleted exactly this unused doc SVG in existing #42 branch, [507d9837976571f040c26ab8ee9ef71f603646ae](https://github.com/Joka-kun/tachyon/commit/507d9837976571f040c26ab8ee9ef71f603646ae), parent d35857e39fddbbc2d8d98d2d87e2835de4cea0ac, readback only removal +0/-3, no force. Not full repo text-reference audit; external links not tested; no runtime or measurable size improvement claimed. Preserve generated UI, Entware resources, lockfiles, tests, packaging and documentation. No duplicate PR.
