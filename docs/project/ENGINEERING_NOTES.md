@@ -3860,3 +3860,9 @@ Static direct-call counts at #119 head `34c6637`:
 - Corrected in #119 commit `377f8a4788bb55539ed3a11f8f6db636f67d828c`: both methods are retained under `#[cfg(test)]`, so production builds do not compile them and the test fixtures retain their API. This supersedes the earlier note that they were removed.
 - The other Clippy fixes remain: remove unnecessary `mut`, replace a one-item loop with direct assignments, initialize `base_revision` in struct literals, and use an array instead of a two-item Vec.
 - Exact-head run `47447294930` is the current qualification attempt. Freeze #119 until it completes.
+
+## 2026-12-05 — AI Doctor future stack reduction
+
+- The Full unit-test run on #119 head `377f8a4` reached the AI Doctor v4 tool-loop test and aborted with stack overflow under `RUST_MIN_STACK=524288`. Formatting and both Clippy configurations had passed; test compilation also passed.
+- Fix commit `693d4140f87ca9ac110dde23dd5e491ffca542f4` heap-boxes the large `run_ai_doctor_v4_with_endpoint` future at the public `run_ai_doctor_v4` wrapper and direct test call sites (tool-loop, no-key fallback and HTTP-error fallback). This keeps the constrained stack unchanged and moves the large future to the heap.
+- Exact-head run `47448461811` on `4b043a9` is the retest. ShellCheck/Packager and Frontend/Locale passed; Rust/Clippy/tests plus cross-target and ARM64 qualification remain pending. Do not claim the stack fix is verified until the test completes.

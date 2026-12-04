@@ -154,3 +154,11 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - The other reported Clippy findings were fixed: unused `mut`, single-element loop, `field_reassign_with_default` fixtures, and unnecessary `vec!`.
 - Duplicate PRs #162, #164 and #166 were closed as superseded; their changes are now on #119. Duplicate docs PR #150 was also closed in favor of this canonical five-document set in #42.
 - A freeze comment was added to #119. Do not push another change until run `47447294930` reaches a terminal result; previous rapid pushes repeatedly cancelled the matrix.
+
+## 2026-12-05 — AI Doctor constrained-stack retest
+
+- Current #119 head: `4b043a9beb87969512ebded619edbd80c2b1db4b`.
+- Exact-head CI run [47448461811](https://github.com/Joka-kun/tachyon/actions/runs/47448461811): ShellCheck/Packager PASS and Frontend/Locale PASS; Rust/Clippy/tests and portability/package gates are still running. No qualification is claimed yet.
+- The previous exact-head run `47447294930` passed formatting and Clippy but failed the unit-test run with stack overflow in `ai_doctor::tests::test_ai_doctor_v4_tool_calling_loop_and_redaction_against_mock_server` under `RUST_MIN_STACK=524288`.
+- Fix commit `693d4140` heap-boxes the AI Doctor v4 analysis future in the public wrapper and direct test call sites. This reduces caller stack-frame pressure without increasing the 512 KiB limit or skipping the test.
+- Keep #119 frozen until run `47448461811` is terminal; prior rapid pushes repeatedly cancelled the matrix.

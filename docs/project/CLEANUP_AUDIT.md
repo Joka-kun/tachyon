@@ -285,3 +285,8 @@ The latest source changes modify existing Rust files only; no new dependencies o
 - Correction to the previous checkpoint: `blocking_read` and `blocking_write` are used by test fixtures. They were briefly removed, causing E0599 in the Rust test build, then restored under `#[cfg(test)]` in #119 commit `377f8a4`. No production call site remains; no functionality is removed from test builds.
 - PR #166 was closed as superseded after its exact test-only gating was applied to #119. PRs #162 and #164 remain closed as duplicate Clippy fixes. PR #150 remains closed as duplicate documentation.
 - No tracked files, dependencies, generated assets, locale catalogs, fixtures or package inputs were deleted in this step.
+
+## 2026-12-05 — constrained-stack test repair
+
+- AI Doctor v4 future heap-boxing is a source change, not a file cleanup. It preserves the 512 KiB test stack and keeps the tool-loop/redaction test enabled.
+- No tracked files, dependencies, locale sources, generated assets, fixtures or package inputs were deleted in this step.

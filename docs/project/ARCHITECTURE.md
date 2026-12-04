@@ -466,3 +466,7 @@ The device collection path uses compact Store inputs and view rows; the Live LAN
 ## 2026-12-05 — test-only lock accessors
 
 The synchronous `StoreDataLock::blocking_read` and `blocking_write` wrappers are retained under `#[cfg(test)]` for synchronous test fixtures. They are intentionally absent from production builds. This avoids a dead-code warning without breaking snapshot/reset tests. Do not describe these wrappers as unused or delete them.
+
+## 2026-12-05 — constrained async stack
+
+AI Doctor v4's analysis future is heap-boxed at its public entry wrapper and direct async test call sites. This reduces caller stack-frame pressure under the 512 KiB constrained-stack test gate without increasing `RUST_MIN_STACK` or disabling the tool-loop/redaction test. Verify on exact-head CI before treating the fix as qualified.
