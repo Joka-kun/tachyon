@@ -1279,3 +1279,18 @@ PR #48's Rust checks are progressing, but its ARM64 job uses mutable `github.ref
 - Earlier run `47354763600` on prior head `a411a83e6fb1cd7037729cc8ce23c02e14049f50` was cancelled after the branch advanced; do not use it as qualification evidence.
 - The current workflow checks Prettier before and after the existing frontend CI script. The `render.ts` delta is whitespace-only relative to qualification base and is not part of the generated-frontend auto-commit.
 - Keep #47 Draft until run `47355151541` (or a newer exact-head run) passes all jobs and a new artifact independently proves source identity, APK/IPK payload equality, package binary SHA and ELF metadata.
+
+
+---
+
+## PR #47 current qualification checkpoint — 2026-12-04 14:34 UTC
+
+- PR #47 current HEAD: `346afae3eba0182bdca6320629ff01f08a94805f`; Open Draft, mergeable; 6 changed files. Run `47355151541` is active on this exact HEAD.
+- ShellCheck/Packager PASS. Frontend `Actualize locales and run frontend CI` is in progress; Rust unit tests are in progress. ARM64 package job has not started because it depends on these jobs.
+- Current workflow: full edition only; exact frontend-qualified source SHA handoff and lineage check; APK/IPK/source binary byte comparison; package-derived binary hash and ELF evidence; exact source SHA in artifact name.
+- Dashboard `render.ts` was changed only by Prettier comment indentation. A formatting-only source commit is retained, `prettier --check src` runs before/after frontend CI, and source files are excluded from generated asset commit allowlist.
+- The previous runs 47351639659, 47352267611, 47352929806, 47353603256, 47353874639 and 47354132407 were cancelled or failed before producing an accepted artifact. Do not treat them as qualification.
+- PR #47 changes the same CI workflow as #39/#45 and must be reconciled with those branches; #50 is stacked on #47, while #51/#53 are parallel CI/build fixes. Avoid duplicate workflow edits and avoid repeated branch syncs that cancel CI.
+- All pre-fix ARM64 artifacts #39/#43/#44/#45 are quarantined because their build-info binary SHA does not match packaged `usr/bin/tachyon`. PR #43's source import remains Draft; its old artifact must not be installed/distributed.
+- Next gate: finish run 47355151541, inspect the new artifact's source/tested-source SHA, APK/IPK/source binary equality, binary_sha256 and ELF evidence; then reconcile the CI stack before requalifying PR #43. No merge, release, install or router/Core change.
+
