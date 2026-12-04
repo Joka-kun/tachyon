@@ -1709,3 +1709,21 @@ The new #99 change at `handle_sec_pick` is a proven safe case: the complete stor
 - Current #91→#99 = 39/103, #96→#99 = 44/120, #90→#99 = 44/80 (ahead/behind). Parent-first reconciliation and combined-head CI remain required.
 - No same-device A/B benchmark has been run. Structural reduction in cloned data is not a measured runtime speedup. No merge, release, package promotion, install, router/Core/service change or deployment occurred.
 
+
+
+## 2026-12-04 19:30 UTC — PR #99 Light-build lint fix and adapter-boundary review
+
+### Exact failure and correction
+
+- PR #99 head `5ed0ab88fccfab8834033b8f42725e22b6c0b204`, run `47407906612`, passed formatting and failed Clippy in the Light feature build with `dead_code` for `telemetry_tag_display_snapshot` at `src/ubus_bridge.rs:9044`.
+- A source scan showed this wrapper is consumed only by Telegram menu code in `src/tg_bot/menus.rs`; the underlying snapshot-map and resolver helpers have other UBUS call sites and must remain available.
+- Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` adds `#[cfg(feature = "tg-bot")]` to the wrapper only. This matches the actual consumer feature and avoids a broad `allow(dead_code)`.
+- The branch now points exactly to `32f1d75`. Push run `47408638981` reported ShellCheck/Packager SUCCESS and Frontend/Locale in progress; it is not the full PR qualification workflow. Full Rust Full/Light, tests, cross-target and ARM64 package evidence is still pending.
+
+### Boundary observation
+
+The current Telegram menu implementation calls snapshot and label-resolution helpers through `crate::ubus_bridge`. This removes the full-store clone, but creates a dependency from one adapter (Telegram) to another adapter (UBUS bridge). The pure projection and display-label resolution are shared application/domain operations, not intrinsically UBUS behavior. After the current parent graph is reconciled, evaluate moving only these pure helpers to the existing store/domain boundary (or a small shared telemetry module if that is demonstrably simpler). Do not add a new module or expand the current PR while exact-head qualification and parent reconciliation remain unresolved.
+
+### Performance claim boundary
+
+The change removes a full `RouterStoreData` clone in Telegram node selection and uses a narrow display snapshot. It still copies the fields required for display labels. No zero-copy or numeric runtime improvement is claimed; measure allocations, lock hold time, CPU and p50/p95 latency on the same target device before quantifying.
