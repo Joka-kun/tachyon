@@ -31,7 +31,7 @@
 
 Не выполнять merge, product promotion, release, install или deployment. Не менять Tachyon Core, рабочий роутер, DNS/WireGuard и production-конфигурацию. Не заявлять runtime performance gain без сопоставимого benchmark.
 
-## Current architecture checkpoint — 2026-12-04
+## Architecture assessment baseline — 2026-12-04
 
 ### Verified repository baseline
 
@@ -41,7 +41,9 @@
 - GitHub compare reports integration **90 commits ahead, 0 behind, 12 changed paths** versus upstream `2.0`. This is a narrow fork delta, not a justification to fork or rewrite upstream subsystems.
 - Historical `main` is the old ucode line. Do not use it as the Rust 2.0 base.
 
-### Current branch / PR gates
+### Initial PR gate snapshot — historical; live state is above
+
+Current PR heads and CI runs are maintained in the top checkpoint and `PROJECT_STATUS.md`; the bullets below are an earlier snapshot, not live status.
 
 - PR #42 documentation migration is open and unmerged; working branch: `docs/project-source-of-truth-20261204`. Keep this as the only live documentation source.
 - PR #39 portable geo/synchronization boundary is Draft/open at `0c3c692ccdfecd57941c09895a49e2955e0d82de`. No current-head check run was observed; older CI on a different SHA does not qualify this head.
