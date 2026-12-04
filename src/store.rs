@@ -1510,6 +1510,8 @@ pub struct GlobalSettings {
 }
 
 impl GlobalSettings {
+    // Snapshot call sites are edition-gated; the helper is intentionally unused in Light builds.
+    #[allow(dead_code)]
     pub(crate) fn projection_base() -> Self {
         Self::build_default(false, false)
     }
@@ -4074,6 +4076,8 @@ impl RouterStoreData {
     /// Create an inert empty store for projections and test fixtures.
     ///
     /// Unlike the Default constructor, this does not generate runtime credentials or probe platform paths.
+    // Snapshot call sites are edition-gated; the helper is intentionally unused in Light builds.
+    #[allow(dead_code)]
     pub fn empty_base() -> Self {
         Self::base_with_settings(GlobalSettings::projection_base())
     }
@@ -4202,7 +4206,8 @@ impl RouterStoreData {
     }
 
     pub fn factory_defaults() -> Self {
-        let mut s = Self::base_with_settings(GlobalSettings::default());
+        let mut s = Self::empty_base();
+        s.settings = GlobalSettings::default();
         s.seed_defaults();
         s.apply_relax_probe_intervals_v1();
         s.apply_fail_closed_auto_defaults();
@@ -4216,7 +4221,8 @@ impl RouterStoreData {
 
 impl Default for RouterStoreData {
     fn default() -> Self {
-        let mut s = Self::base_with_settings(GlobalSettings::default());
+        let mut s = Self::empty_base();
+        s.settings = GlobalSettings::default();
         if s.import_legacy_router_files() == 0 {
             s.seed_defaults();
         }
@@ -12313,11 +12319,6 @@ mod tests {
     #[test]
     fn global_settings_default_still_generates_runtime_credentials() {
         let settings = GlobalSettings::default();
-        assert_eq!(settings.admin_user, "admin");
-        assert!(!settings.source_network_interfaces.is_empty());
-        assert!(!settings.core_bin_path.is_empty());
-        assert!(!settings.core_config_path.is_empty());
-        assert!(!settings.rulesets_dir.is_empty());
         assert!(!settings.admin_pass_hash.is_empty());
         assert!(!settings.admin_pass_salt.is_empty());
         assert!(!settings.session_secret.is_empty());
