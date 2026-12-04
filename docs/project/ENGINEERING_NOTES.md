@@ -2379,3 +2379,18 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 5. Keep all 21 mutation candidates on checked transactional snapshots until optimistic conflict/rollback semantics are proven with tests.
 
 Do not add another sibling branch for these changes. Extend the existing PR #110 read-snapshot line after its current exact-head CI finishes, then rerun the complete qualification matrix.
+
+
+## 2026-12-04 20:19 UTC — PR #107 portability and geo provenance audit
+
+### Geo implementation provenance
+- PR #107 `src/geo.rs` blob `2839bd11be225ce3c354ee17babe9c3da2abeba2` is byte-identical to `src/geo.rs` on PR #89 in this fork (`Joka-kun/tachyon`, head `642e206b746e32834ab3239e346b2038c5b45d7a`).
+- Clarification: this is reuse of the project's own PR #89, not an external upstream implementation. The actual parent repository `Dushnilin/tachyon` default branch has no `src/geo.rs`; its PR #89 is an unrelated Reality/X25519MLKEM768 feature.
+- Internal PR #89 remains Draft, based on `qualification/product-upstream-masque-module-20261204` (base `2f6194e9fb687caed05e97c09a578e4256c9219a`), 19/0 ahead/behind, with no check runs at inspection. PR #107 is based on #99. #89 and #107 share merge base `3820165767c77011d4fcd39957b8ed8322f09f80` and compare 96 ahead / 39 behind; they are not parent/child branches.
+- PR #89 additionally contains a generated-frontend rerun guard in `.github/workflows/ci.yml` that PR #107 does not carry. Before closing #89 as superseded, evaluate and port that independent workflow fix if still needed. Do not merge both branches blindly; retain one canonical `geo.rs` owner.
+
+### Portable synchronization boundary
+- An intermediate PR #107 head referenced `portable_atomic::AtomicU64` without a direct Cargo dependency. Current head `21e569c4ff789d5a5fef00e28df14fb91b6c169a` supersedes that version with a standard-library `std::sync::Mutex<u64>` fallback in `src/sync_primitives.rs`; no new crate or Cargo.lock change is required.
+- The fallback is used for store generation, last telemetry access timestamp and last disk mtime. These are low-frequency metadata operations, not per-packet counters, so the simple blocking fallback is reasonable. It is not lock-free; the fallback ignores the atomic `Ordering` argument, while the mutex provides stronger synchronization. Do not claim it is as fast as native atomics.
+- Exact-head run `47415696712` passed formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and the MIPS32 atomic source guard; musl cross-compilation is in progress. Target/package gates must still complete.
+- The current fallback unit test exercises load/store/fetch_add sequentially and wrapping behavior. Add a multi-threaded increment test before promotion to prove no lost updates under contention; measure on representative MIPS32 hardware if this path becomes hot.
