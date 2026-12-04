@@ -986,7 +986,10 @@ async fn render_main_menu(state: &Arc<AppState>) -> BotReply {
         let data = state.data.read().await;
         (
             is_ru(&data),
-            data.sections.iter().filter(|section| section.enabled).count(),
+            data.sections
+                .iter()
+                .filter(|section| section.enabled)
+                .count(),
             data.sections.len(),
             data.outbound_sources
                 .iter()
@@ -1439,7 +1442,10 @@ async fn render_sections_list(
             safe_page,
             total_pages,
             start,
-            data.sections.iter().filter(|section| section.enabled).count(),
+            data.sections
+                .iter()
+                .filter(|section| section.enabled)
+                .count(),
             data.sections.len(),
             entries,
             tag_snapshot,
@@ -1874,11 +1880,7 @@ async fn render_section_modes(state: &Arc<AppState>, sec_id: &str) -> BotReply {
         let row = chunk
             .iter()
             .map(|&mode| {
-                let mark = if connection_type == mode {
-                    "* "
-                } else {
-                    ""
-                };
+                let mark = if connection_type == mode { "* " } else { "" };
                 cb_btn(
                     &format!("{mark}{mode}"),
                     &format!("sec_mode {} {mode}", section_id),
