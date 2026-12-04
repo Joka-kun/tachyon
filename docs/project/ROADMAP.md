@@ -766,3 +766,13 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #128 run `47420440058`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/test/package gates pending.
 - PR #99 run `47420168252` on parent head `b7b65a9`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/package gates pending.
 - PR #127 closed without merge; PR #128 is the only active node-latency snapshot branch.
+
+
+## 2026-12-04 20:40 UTC — rustfmt correction and new exact-head run
+
+- Current #99 head: `6da93a2aeb4543a23f3727fcc9085478bbae7448`; exact-head run `47420741985`.
+- Run `47420168252` on prior head `b7b65a9` passed ShellCheck/Packager and Frontend/Locale but failed `cargo fmt --all --check` in two menu expressions, a test tuple layout and blank-line spacing.
+- Applied the exact rustfmt corrections in `src/tg_bot/menus.rs` and `src/tg_bot/tests.rs`. No logic changed in this formatting repair.
+- Current run `47420741985`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
+- Clone inventory remains 35 = 12 read-only + 21 checked mutation candidates + 2 device-view snapshots.
+- PR #99 remains Draft; 65 ahead / 0 behind its base, 65 ahead / 144 behind PR #105.
