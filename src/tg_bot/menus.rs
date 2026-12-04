@@ -4910,8 +4910,6 @@ async fn handle_srv_client_toggle(
 struct DeviceRegistryEntrySnapshot {
     mac: String,
     custom_name: String,
-    note: String,
-    static_lease: bool,
 }
 
 struct DeviceSectionButtonEntry {
@@ -4919,13 +4917,33 @@ struct DeviceSectionButtonEntry {
     display_name: String,
 }
 
+/// Shared collection data used by list, detail, mutation and WoL paths.
 struct DeviceCollectionSnapshot {
     ru: bool,
     registry: HashMap<String, DeviceRegistryEntrySnapshot>,
     routed_section_by_ip: HashMap<String, String>,
+}
+
+/// Detail-only indexes are built only when a device detail screen is opened.
+struct DeviceDetailSnapshot {
     excluded_ips: HashSet<String>,
     section_labels: HashMap<String, String>,
     visible_sections: Vec<DeviceSectionButtonEntry>,
+}
+
+/// Minimal Telegram view model. Avoid cloning telemetry-only fields from LanDevice.
+struct DeviceViewEntry {
+    ip: String,
+    mac: String,
+    hostname: String,
+    custom_name: String,
+    vendor: String,
+    interface: String,
+    reachable: bool,
+    routed_section: String,
+    upload_bytes: u64,
+    download_bytes: u64,
+    active_sessions: usize,
 }
 
 impl DeviceCollectionSnapshot {
@@ -4939,14 +4957,105 @@ impl DeviceCollectionSnapshot {
                     DeviceRegistryEntrySnapshot {
                         mac: meta.mac.clone(),
                         custom_name: meta.custom_name.clone(),
-                        note: meta.note.clone(),
-                        static_lease: meta.static_lease,
                     },
                 )
             })
             .collect();
 
         let mut routed_section_by_ip = HashMap::new();
+        for section in &data.sections {
+            for ip in &section.fully_routed_ips {
+                routed_section_by_ip
+                    .entry(ip.clone())
+                    .or_insert_with(|| section.id.clone());
+            }
+        }
+
+        Self {
+            ru: is_ru(data),
+            registry,
+            routed_section_by_ip,
+        }
+    }
+
+    fn project_live_devices(&self, live_devices: &[LanDevice]) -> Vec<DeviceViewEntry> {
+        live_devices
+            .iter()
+            .map(|device| {
+                let meta = self.registry.get(&device.ip);
+                let custom_name = meta
+                    .filter(|meta| !meta.custom_name.is_empty())
+                    .map(|meta| meta.custom_name.as_str())
+                    .unwrap_or(&device.custom_name);
+                let mac = if device.mac.is_empty() {
+                    meta.map(|meta| meta.mac.as_str()).unwrap_or("")
+                } else {
+                    device.mac.as_str()
+                };
+
+                DeviceViewEntry {
+                    ip: device.ip.clone(),
+                    mac: mac.to_owned(),
+                    hostname: device.hostname.clone(),
+                    custom_name: custom_name.to_owned(),
+                    vendor: device.vendor.clone(),
+                    interface: device.interface.clone(),
+                    reachable: device.reachable,
+                    routed_section: self
+                        .routed_section_by_ip
+                        .get(&device.ip)
+                        .cloned()
+                        .unwrap_or_default(),
+                    upload_bytes: device.upload_bytes,
+                    download_bytes: device.download_bytes,
+                    active_sessions: device.active_sessions,
+                }
+            })
+            .collect()
+    }
+
+    fn finish_devices(&self, mut devices: Vec<DeviceViewEntry>) -> Vec<DeviceViewEntry> {
+        // Borrow existing IP strings: the membership index must not clone every live IP.
+        let mut known_ips: HashSet<&str> =
+            devices.iter().map(|device| device.ip.as_str()).collect();
+        let mut registry_only = Vec::new();
+
+        for (ip, meta) in &self.registry {
+            if known_ips.insert(ip.as_str()) {
+                registry_only.push(DeviceViewEntry {
+                    ip: ip.clone(),
+                    mac: meta.mac.clone(),
+                    hostname: String::new(),
+                    custom_name: meta.custom_name.clone(),
+                    vendor: String::new(),
+                    interface: "br-lan".to_owned(),
+                    reachable: false,
+                    routed_section: self
+                        .routed_section_by_ip
+                        .get(ip)
+                        .cloned()
+                        .unwrap_or_default(),
+                    upload_bytes: 0,
+                    download_bytes: 0,
+                    active_sessions: 0,
+                });
+            }
+        }
+
+        drop(known_ips);
+        devices.extend(registry_only);
+        devices.sort_by(|left, right| left.ip.cmp(&right.ip));
+        devices
+    }
+
+    #[cfg(test)]
+    fn collect_devices(&self, live_devices: &[LanDevice]) -> Vec<DeviceViewEntry> {
+        self.finish_devices(self.project_live_devices(live_devices))
+    }
+}
+
+impl DeviceDetailSnapshot {
+    fn from_store(data: &RouterStoreData) -> Self {
         let mut excluded_ips = HashSet::new();
         let mut section_labels = HashMap::new();
         let mut visible_sections = Vec::with_capacity(6);
@@ -4955,12 +5064,6 @@ impl DeviceCollectionSnapshot {
             section_labels
                 .entry(section.id.clone())
                 .or_insert_with(|| section_display_name(section).to_owned());
-
-            for ip in &section.fully_routed_ips {
-                routed_section_by_ip
-                    .entry(ip.clone())
-                    .or_insert_with(|| section.id.clone());
-            }
             excluded_ips.extend(section.excluded_ips.iter().cloned());
 
             if visible_sections.len() < 6 {
@@ -4972,63 +5075,74 @@ impl DeviceCollectionSnapshot {
         }
 
         Self {
-            ru: is_ru(data),
-            registry,
-            routed_section_by_ip,
             excluded_ips,
             section_labels,
             visible_sections,
         }
     }
-
-    fn collect_devices(&self, live_devices: Vec<LanDevice>) -> Vec<LanDevice> {
-        let mut devices = if live_devices.is_empty() {
-            discover_lan_devices()
-        } else {
-            live_devices
-        };
-        let mut known_ips = devices
-            .iter()
-            .map(|device| device.ip.clone())
-            .collect::<HashSet<_>>();
-
-        for (ip, meta) in &self.registry {
-            if known_ips.insert(ip.clone()) {
-                devices.push(LanDevice {
-                    ip: ip.clone(),
-                    mac: meta.mac.clone(),
-                    custom_name: meta.custom_name.clone(),
-                    note: meta.note.clone(),
-                    static_lease: meta.static_lease,
-                    interface: "br-lan".to_owned(),
-                    ..Default::default()
-                });
-            }
-        }
-
-        for device in &mut devices {
-            if let Some(meta) = self.registry.get(&device.ip) {
-                if !meta.custom_name.is_empty() {
-                    device.custom_name.clone_from(&meta.custom_name);
-                }
-                if device.mac.is_empty() && !meta.mac.is_empty() {
-                    device.mac.clone_from(&meta.mac);
-                }
-                device.static_lease = meta.static_lease;
-            }
-            device.routed_section = self
-                .routed_section_by_ip
-                .get(&device.ip)
-                .cloned()
-                .unwrap_or_default();
-        }
-
-        devices.sort_by(|left, right| left.ip.cmp(&right.ip));
-        devices
-    }
 }
 
-fn device_display_name(dev: &LanDevice) -> &str {
+/// Capture store and live projections under the existing data -> live lock order.
+/// Discovery, registry merging and sorting happen only after both guards are released.
+async fn collect_device_snapshot(
+    state: &AppState,
+    include_details: bool,
+) -> (
+    DeviceCollectionSnapshot,
+    Option<DeviceDetailSnapshot>,
+    Vec<DeviceViewEntry>,
+) {
+    let (snapshot, detail_snapshot, live_entries) = {
+        let data = state.data.read().await;
+        let live = state.live.read().await;
+        let snapshot = DeviceCollectionSnapshot::from_store(&data);
+        let detail_snapshot = include_details.then(|| DeviceDetailSnapshot::from_store(&data));
+        let live_entries = if live.lan_devices.is_empty() {
+            None
+        } else {
+            Some(snapshot.project_live_devices(&live.lan_devices))
+        };
+        (snapshot, detail_snapshot, live_entries)
+    };
+
+    let projected = match live_entries {
+        Some(entries) => entries,
+        None => {
+            let discovered = discover_lan_devices();
+            snapshot.project_live_devices(&discovered)
+        }
+    };
+    let devices = snapshot.finish_devices(projected);
+    (snapshot, detail_snapshot, devices)
+}
+
+/// Project the live vector while its guard is held, but do discovery, registry merging and
+/// sorting after releasing it. Empty telemetry never causes filesystem/process probes under lock.
+async fn collect_device_entries(
+    state: &AppState,
+    snapshot: &DeviceCollectionSnapshot,
+) -> Vec<DeviceViewEntry> {
+    let live_entries = {
+        let live = state.live.read().await;
+        if live.lan_devices.is_empty() {
+            None
+        } else {
+            Some(snapshot.project_live_devices(&live.lan_devices))
+        }
+    };
+
+    let projected = match live_entries {
+        Some(entries) => entries,
+        None => {
+            let discovered = discover_lan_devices();
+            snapshot.project_live_devices(&discovered)
+        }
+    };
+
+    snapshot.finish_devices(projected)
+}
+
+fn device_display_name(dev: &DeviceViewEntry) -> &str {
     if !dev.custom_name.trim().is_empty() {
         dev.custom_name.trim()
     } else if !dev.hostname.trim().is_empty() {
@@ -5046,13 +5160,8 @@ async fn render_devices_list(
     notice: Option<String>,
 ) -> BotReply {
     state.touch_telemetry_access();
-    let snapshot = {
-        let data = state.data.read().await;
-        DeviceCollectionSnapshot::from_store(&data)
-    };
-    let live_devices = state.live.read().await.lan_devices.clone();
+    let (snapshot, _, devices) = collect_device_snapshot(state, false).await;
     let ru = snapshot.ru;
-    let devices = snapshot.collect_devices(live_devices);
 
     let (safe_page, total_pages, start, end) = paginate(devices.len(), page, PER_PAGE);
     let mut lines = Vec::new();
@@ -5113,13 +5222,9 @@ async fn render_devices_list(
 
 async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<String>) -> BotReply {
     state.touch_telemetry_access();
-    let snapshot = {
-        let data = state.data.read().await;
-        DeviceCollectionSnapshot::from_store(&data)
-    };
-    let live_devices = state.live.read().await.lan_devices.clone();
+    let (snapshot, detail_snapshot, devices) = collect_device_snapshot(state, true).await;
+    let detail_snapshot = detail_snapshot.expect("device detail snapshot requested");
     let ru = snapshot.ru;
-    let devices = snapshot.collect_devices(live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5131,9 +5236,9 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
     };
 
     let name = device_display_name(dev);
-    let is_excluded = snapshot.excluded_ips.contains(&dev.ip);
+    let is_excluded = detail_snapshot.excluded_ips.contains(&dev.ip);
     let route_desc = if !dev.routed_section.is_empty() {
-        snapshot
+        detail_snapshot
             .section_labels
             .get(&dev.routed_section)
             .map(String::as_str)
@@ -5182,7 +5287,7 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
     ));
 
     let mut rows = Vec::new();
-    let sec_buttons: Vec<Value> = snapshot
+    let sec_buttons: Vec<Value> = detail_snapshot
         .visible_sections
         .iter()
         .map(|section| {
@@ -5240,8 +5345,7 @@ async fn handle_dev_section(
     let d_snap = Box::new(state.data.read().await.clone());
     let snapshot = DeviceCollectionSnapshot::from_store(&d_snap);
     let ru = snapshot.ru;
-    let live_devices = state.live.read().await.lan_devices.clone();
-    let devices = snapshot.collect_devices(live_devices);
+    let devices = collect_device_entries(state, &snapshot).await;
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5300,8 +5404,7 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
     let d_snap = Box::new(state.data.read().await.clone());
     let snapshot = DeviceCollectionSnapshot::from_store(&d_snap);
     let ru = snapshot.ru;
-    let live_devices = state.live.read().await.lan_devices.clone();
-    let devices = snapshot.collect_devices(live_devices);
+    let devices = collect_device_entries(state, &snapshot).await;
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5355,13 +5458,8 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
 }
 
 async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
-    let snapshot = {
-        let data = state.data.read().await;
-        DeviceCollectionSnapshot::from_store(&data)
-    };
-    let live_devices = state.live.read().await.lan_devices.clone();
+    let (snapshot, _, devices) = collect_device_snapshot(state, false).await;
     let ru = snapshot.ru;
-    let devices = snapshot.collect_devices(live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5404,13 +5502,8 @@ async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManage
 }
 
 async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
-    let snapshot = {
-        let data = state.data.read().await;
-        DeviceCollectionSnapshot::from_store(&data)
-    };
-    let live_devices = state.live.read().await.lan_devices.clone();
+    let (snapshot, _, devices) = collect_device_snapshot(state, false).await;
     let ru = snapshot.ru;
-    let devices = snapshot.collect_devices(live_devices);
 
     if !arg.is_empty() {
         if let Some((idx, _)) = devices.iter().enumerate().find(|(_, dev)| {
@@ -6001,16 +6094,15 @@ mod list_projection_tests {
         };
 
         let snapshot = DeviceCollectionSnapshot::from_store(&data);
-        let devices = snapshot.collect_devices(live.lan_devices);
+        let devices = snapshot.collect_devices(&live.lan_devices);
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].ip, "192.0.2.1");
         assert_eq!(devices[0].mac, "02:00:00:00:00:01");
         assert_eq!(devices[0].custom_name, " Office ");
-        assert!(devices[0].static_lease);
         assert_eq!(devices[0].routed_section, "first");
         assert_eq!(devices[1].ip, "192.0.2.2");
         assert_eq!(devices[1].custom_name, "Printer");
-        assert_eq!(devices[1].note, String::new());
+        assert_eq!(devices[1].interface, "br-lan");
     }
 
     #[test]
@@ -6356,7 +6448,7 @@ mod device_collection_snapshot_tests {
     use super::*;
 
     #[test]
-    fn device_snapshot_precomputes_route_exclusion_and_visible_section_indexes() {
+    fn device_detail_snapshot_precomputes_exclusion_and_visible_section_indexes() {
         let mut data = RouterStoreData::empty_base();
         data.device_registry.insert(
             "192.0.2.1".to_owned(),
@@ -6404,6 +6496,7 @@ mod device_collection_snapshot_tests {
         }
 
         let snapshot = DeviceCollectionSnapshot::from_store(&data);
+        let detail = DeviceDetailSnapshot::from_store(&data);
         assert_eq!(
             snapshot
                 .routed_section_by_ip
@@ -6418,17 +6511,17 @@ mod device_collection_snapshot_tests {
                 .map(String::as_str),
             Some("second")
         );
-        assert!(snapshot.excluded_ips.contains("192.0.2.3"));
+        assert!(detail.excluded_ips.contains("192.0.2.3"));
         assert_eq!(
-            snapshot.section_labels.get("first").map(String::as_str),
+            detail.section_labels.get("first").map(String::as_str),
             Some("First section")
         );
-        assert_eq!(snapshot.visible_sections.len(), 6);
-        assert_eq!(snapshot.visible_sections[0].id, "first");
-        assert_eq!(snapshot.visible_sections[0].display_name, "First section");
-        assert_eq!(snapshot.visible_sections[5].id, "section-5");
+        assert_eq!(detail.visible_sections.len(), 6);
+        assert_eq!(detail.visible_sections[0].id, "first");
+        assert_eq!(detail.visible_sections[0].display_name, "First section");
+        assert_eq!(detail.visible_sections[5].id, "section-5");
 
-        let devices = snapshot.collect_devices(vec![
+        let devices = snapshot.collect_devices(&[
             LanDevice {
                 ip: "192.0.2.1".to_owned(),
                 mac: "DD:DD:DD:DD:DD:01".to_owned(),
@@ -6449,12 +6542,9 @@ mod device_collection_snapshot_tests {
         );
         assert_eq!(devices[0].mac, "DD:DD:DD:DD:DD:01");
         assert_eq!(devices[0].custom_name, "Registry phone");
-        assert!(devices[0].static_lease);
         assert_eq!(devices[0].routed_section, "first");
         assert_eq!(devices[1].mac, "BB:BB:BB:BB:BB:02");
         assert_eq!(devices[1].custom_name, "Registry-only");
-        assert_eq!(devices[1].note, "managed");
-        assert!(devices[1].static_lease);
         assert_eq!(devices[1].interface, "br-lan");
         assert_eq!(devices[1].routed_section, "second");
         assert!(devices[2].routed_section.is_empty());
