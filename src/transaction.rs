@@ -795,8 +795,53 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
 ) -> std::pin::Pin<
     Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
 > {
+    commit_transaction_checked(state, candidate, source, hist_dir, None)
+}
+
+/// Snapshot of the state from which a partial configuration edit was prepared.
+/// Compact serialized bytes also detect direct writers that did not bump generation.
+/// Capture and compare under the data lock; a different map order is a conflict.
+pub(crate) struct ExpectedStore {
+    generation: u64,
+    data: Vec<u8>,
+}
+
+impl ExpectedStore {
+    pub(crate) fn capture(state: &AppState, data: &RouterStoreData) -> anyhow::Result<Self> {
+        Ok(Self {
+            generation: state.store_generation(),
+            data: serde_json::to_vec(data)?,
+        })
+    }
+
+    pub(crate) fn ensure_current(
+        &self,
+        state: &AppState,
+        data: &RouterStoreData,
+    ) -> anyhow::Result<()> {
+        if self.generation != state.store_generation() || self.data != serde_json::to_vec(data)? {
+            anyhow::bail!("Transaction conflict: store changed while preparing candidate");
+        }
+        Ok(())
+    }
+}
+
+#[inline(never)]
+pub(crate) fn commit_transaction_checked<'a>(
+    state: &'a Arc<AppState>,
+    candidate: Box<RouterStoreData>,
+    source: &'a str,
+    hist_dir: Option<std::path::PathBuf>,
+    expected: Option<ExpectedStore>,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
+> {
     Box::pin(async move {
         let _commit_guard = commit_lock().lock().await;
+        if let Some(ref expected) = expected {
+            let current = state.data.read().await;
+            expected.ensure_current(state, &current)?;
+        }
 
         // Phase 1: PLAN (deduplicate cloned conditions and enforce cascade invariants)
         // Phase 2: PREFLIGHT & Phase 5: VALIDATE (offloaded so single-thread Tokio runtime stays responsive)
@@ -822,6 +867,9 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
         // in-process writer may interleave with publication of these two files.
         let recorded_id = {
             let mut committed = state.data.write().await;
+            if let Some(expected) = expected {
+                expected.ensure_current(state, &committed)?;
+            }
             if !state.lkg_path.exists() {
                 let _ = promote_to_known_good(&state.lkg_path, &committed);
             }
@@ -1084,6 +1132,96 @@ mod tests {
             .expect("parse compiled core");
         assert!(core.is_object());
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    // Regression: serializing commits alone must not silently overwrite an
+    // independent edit prepared from the same earlier store snapshot.
+    #[tokio::test]
+    async fn test_stale_candidate_cannot_silently_erase_committed_edit() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_stale_candidate_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let core_path = tmp_dir.join("tachyon-core-config.json");
+        let history_dir = tmp_dir.join("history");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        let mut baseline = {
+            let current = state.data.read().await;
+            clone_store_boxed(&current)
+        };
+        baseline.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        baseline.settings.tun_inet4 = "172.19.0.1/30".into();
+        baseline.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        baseline.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        baseline.settings.fakeip_inet6_range = "fc00::/18".into();
+        baseline.settings.disable_quic_mode = "off".into();
+        baseline.sections[0].label = "baseline label".into();
+        commit_transaction_boxed_in_history_dir(
+            &state,
+            baseline,
+            "subscription",
+            Some(history_dir.clone()),
+        )
+        .await
+        .expect("baseline commits");
+
+        let (expected, mut candidate_a, mut candidate_b) = {
+            let current = state.data.read().await;
+            (
+                ExpectedStore::capture(&state, &current).expect("capture"),
+                clone_store_boxed(&current),
+                clone_store_boxed(&current),
+            )
+        };
+        candidate_a.sections[0].label = "first committed edit".into();
+        candidate_b.settings.disable_quic_mode = "all".into();
+
+        commit_transaction_boxed_in_history_dir(
+            &state,
+            candidate_a,
+            "subscription",
+            Some(history_dir.clone()),
+        )
+        .await
+        .expect("first independent edit commits");
+        let core_after_a = std::fs::read(&core_path).expect("read first core config");
+        let result_b = commit_transaction_checked(
+            &state,
+            candidate_b,
+            "subscription",
+            Some(history_dir),
+            Some(expected),
+        )
+        .await;
+        let (live_label, live_quic) = {
+            let current = state.data.read().await;
+            (
+                current.sections[0].label.clone(),
+                current.settings.disable_quic_mode.clone(),
+            )
+        };
+        let persisted: RouterStoreData =
+            serde_json::from_slice(&std::fs::read(&store_path).expect("read store"))
+                .expect("parse persisted store");
+        let core_after_b = std::fs::read(&core_path).expect("read final core config");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        assert_eq!(
+            live_label, "first committed edit",
+            "stale candidate silently erased the first committed edit"
+        );
+        assert_eq!(persisted.sections[0].label, live_label);
+        assert_eq!(persisted.settings.disable_quic_mode, live_quic);
+        let error = result_b.expect_err("stale edit must be rejected");
+        assert!(error.to_string().contains("Transaction conflict"));
+        assert_eq!(live_quic, "off", "rejection must preserve the first state");
+        assert_eq!(
+            core_after_b, core_after_a,
+            "rejection must preserve Core config"
+        );
     }
 
     #[tokio::test]
