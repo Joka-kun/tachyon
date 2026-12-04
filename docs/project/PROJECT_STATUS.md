@@ -8,6 +8,7 @@ Last updated: 2026-12-05
 - Active integration PR: #119 — Integrated architecture qualification.
 - PR state: open, Draft; it is not approved for merge or promotion.
 - Working branch: `qualification/product-upstream-architecture-stack-20261204`.
+- Parallel mirror-sync PR #168: open, Draft; branch `fix/mirror-sync-order-lock-20261205`; head `01091359dfa68a308a5f9621c1fbcb8780642afd`, based on current parent `e3a85107fab63ae4a9b634c5e530ef191bdbb419`.
 - Parent branch: `qualification/product-upstream-telemetry-snapshot-stack-20261204`.
 - PR #143 was closed as superseded; its useful device-detail projection work is already present in #119. Do not recreate it as a duplicate PR.
 
@@ -16,10 +17,20 @@ Last updated: 2026-12-05
 - Added the explicit expected-revision path to REST full-store replacement and restore operations.
 - Captured the store revision before parsing/preparing a full replacement, so intervening writes cause a conflict rather than silent overwrite.
 - Moved profile restore JSON/UCI map publication until after successful transaction commit.
-- Kept committed-store read guards through REST mirror synchronization and removed avoidable full-store clones in the affected API paths.
-- Updated UBUS and CoreManager synchronization paths to publish from the current committed store under a read guard.
-- Reordered snapshot/import/reset mirror publication so the JSON/UCI map and derived section cache are updated while the committed store is guarded.
+- Moved mirror/cache generation outside Store read-lock scopes using a per-AppState publication gate and a latest owned Store snapshot; full-store cloning is a temporary trade-off pending a narrower projection.
+- Migrated UBUS and CoreManager mirror/cache paths to state-aware publication helpers; no long-lived Store guard is retained during cache generation or file writes.
+- Snapshot/import/reset publication now occurs only after successful transaction commit and under the mirror gate; the full helper re-reads the current Store and publishes JSON/UCI plus derived caches from the owned snapshot.
 - Preserved stable IP-based Telegram device callback identity and fail-closed behavior.
+- Routed Telegram Bot commit, restore, import and quick-fix synchronization through the same gate, retaining the custom Telegram UCI serializer.
+- Added a concurrency regression test for Store-writer progress and latest-snapshot ordering; exact-head execution is still pending.
+
+## Mirror publication PR #168
+
+- PR #168 moves state-aware JSON/UCI and section-cache publication to a per-`AppState` gate.
+- The Store read guard is held only while cloning the current state; cache construction and filesystem writes happen after it is released.
+- REST, UBUS, CoreManager, startup/reload and Telegram Bot paths use the shared helpers. The Telegram-specific compatibility serializer runs under the same gate.
+- The branch is 2 commits ahead and 0 behind the current parent at the time of this update. It remains Draft and is not approved for merge.
+- The current mirror snapshot still clones full `RouterStoreData`; a narrow `SectionCacheSnapshot` is the next optimization after field-use and parity audits.
 
 ## Latest integration CI blocker — AI Doctor stack
 
@@ -30,8 +41,9 @@ Last updated: 2026-12-05
 
 ## Qualification state
 
-- No local build or benchmark result is claimed by this pass.
-- The latest observed CI runs before this documentation commit were still running; they do not qualify the final tree after documentation changes.
+- No local build, test or benchmark result is claimed by this pass.
+- No workflow run or combined status is currently attached to exact head PR #119 (`e3a85107...`) or PR #168 (`01091359...`); no Full/Light, Clippy or test pass is claimed for those heads.
+- Historical workflow results qualify only their exact commit trees and do not qualify later rebases or commits.
 - Documentation commits also require the repository's normal CI/doc checks to complete.
 - Keep PR #119 Draft until all exact-head checks pass and the stacked parent is reconciled.
 
@@ -44,8 +56,8 @@ Last updated: 2026-12-05
 
 ## Immediate next actions
 
-1. Verify the current exact-head CI results and fix only evidence-backed failures.
+1. Obtain exact-head CI for PR #119 and PR #168; keep both Draft until formatting, Clippy, Full/Light tests and portability/package gates pass.
 2. Add REST-level regression tests for full replacement success, concurrent-write conflict and failed-restore mirror preservation.
-3. Finish the transaction-caller and JSON/UCI publication audit.
+3. Replace the temporary full-store mirror clone with a narrow `SectionCacheSnapshot`, backed by field-use and parity tests.
 4. Reconcile the PR stack and re-run all required qualification gates on the final combined head.
-5. Measure CPU, memory, allocations and lock timing before claiming runtime improvements.
+5. Measure CPU, memory, allocations and lock timing before claiming runtime improvements; only then remove files with a complete reference proof.

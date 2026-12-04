@@ -22,13 +22,28 @@ Use ordinary checked transactions for partial mutations cloned from `state.data`
 
 ## JSON/UCI mirror publication
 
-Publishing a detached clone after releasing the store guard permits this ordering bug: an older commit clones revision N, a newer commit publishes N+1, then the old clone publishes N over the mirror.
+### Serialized publication protocol
 
-State-aware publication should read the current committed store and keep its read guard through synchronous JSON/UCI map and section-cache publication. This prevents a newer store write from interleaving between snapshot selection and mirror publication. Avoid cloning the full store solely to sync the mirror.
+State-aware mirror publication uses a per-`AppState` `mirror_sync_lock`:
 
-External section maps from restore/import/reset must be published only after the store transaction succeeds and while the committed store is guarded. A failed transaction must leave the existing JSON/UCI mirror untouched.
+1. Acquire the mirror lock before selecting a snapshot.
+2. Read and clone the latest `RouterStoreData` under a short `state.data.read()` guard.
+3. Drop the Store read guard immediately after the ownership copy.
+4. Build `PreparedSources`, per-section metadata and subscription caches, apply Telegram's compatibility serializer when enabled, and perform filesystem writes while retaining only the mirror lock.
+5. Release the mirror lock only after the JSON/UCI map and derived cache publication are complete.
 
-Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_json_and_cache` callers. Test-only helpers may continue using detached fixtures; production callers should use a current guarded store snapshot.
+A later publisher waits for the current publisher, then re-reads the latest Store. It must not reuse a candidate or detached snapshot captured before acquiring the mirror lock. This prevents an older publisher from finishing after and overwriting a newer publication, provided every relevant state-changing path uses the state-aware helper.
+
+Production state-aware paths in REST, UBUS, CoreManager, startup/reload and Telegram Bot commit/restore/import/quick-fix now use the shared helpers. Low-level `sync_from_store_to_json_and_cache`, `sync_section_cache` and `set_json_sections_snapshot` remain implementation primitives for the helpers and local test fixtures; do not call them directly from new production paths.
+
+External section maps from restore/import/reset must be supplied only after the store transaction succeeds. The full publication helper applies the supplied map, regenerates the JSON/UCI representation from the latest owned Store snapshot, then publishes derived caches. A failed transaction must leave the existing mirror untouched.
+
+### Snapshot trade-off and next optimization
+
+The current owned snapshot is a full `RouterStoreData` clone. This bounds Store read-lock duration and gives the cache builders a consistent owned view, but it adds one full clone per mirror publication. It is an interim correctness/lock-duration trade-off, not a proven performance win.
+
+Next, derive a narrow `SectionCacheSnapshot` containing only the transitive inputs required by JSON/UCI generation, Telegram serialization and cache builders. Prove field coverage with a call-graph audit and parity tests before replacing the full snapshot. Measure same-device CPU, peak RSS, allocations and Store/mirror lock wait/hold times before claiming improvement.
+
 
 ## Constrained async stack
 
