@@ -38980,3 +38980,64 @@ mod router_subscription_snapshot_tests {
         }
     }
 }
+
+
+#[cfg(test)]
+mod core_config_projection_parity_tests {
+    use super::*;
+
+    #[test]
+    fn core_config_projection_matches_full_store_without_ui_only_state() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.settings.proxy_mode = "tun".to_owned();
+        store.sections.push(crate::store::RoutingSection {
+            id: "projection-section".to_owned(),
+            label: "Projection section".to_owned(),
+            connection_type: "direct".to_owned(),
+            domains: vec!["example.com".to_owned()],
+            ..Default::default()
+        });
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "projection-condition".to_owned(),
+            domains: vec!["condition.example".to_owned()],
+            ..Default::default()
+        });
+        store.sections[0]
+            .condition_refs
+            .push("projection-condition".to_owned());
+        store.device_registry.insert(
+            "192.0.2.10".to_owned(),
+            crate::store::DeviceMeta {
+                custom_name: "UI-only device".to_owned(),
+                ..Default::default()
+            },
+        );
+        store.applied_migrations.push("ui-only-marker".to_owned());
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            store.guest_mode = serde_json::json!({"enabled": true});
+        }
+
+        let projection = store.core_config_projection();
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        #[cfg(feature = "parental")]
+        assert!(!projection.guest_mode.enabled);
+        #[cfg(not(feature = "parental"))]
+        assert!(
+            projection
+                .guest_mode
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty)
+        );
+
+        let full_config = compile_core_config(&store).expect("compile full store");
+        let projected_config =
+            compile_core_config(&projection).expect("compile projected store");
+        assert_eq!(projected_config, full_config);
+    }
+}
