@@ -3409,3 +3409,35 @@ All three existing PRs passed their own old-parent exact-head CI (4/4), but none
 ### Port order after the parent stack is stable
 
 Use #119 as the base; reuse #97 diagnostics projections, add only #98's UBUS snapshot, then evaluate #100's API borrow path. Preserve the #119 store helpers. Do not cherry-pick whole diagnostics/UBUS/API files, and rerun all exact-head Full/Light, integration and target-package checks after reconciliation.
+
+
+## 2026-12-05 — function-level reconciliation map for #99 onto #119
+
+The merge base is 33e61a5d2216928c8a23617a5a1142f6dcdb5e55. #119 is a 153-commit descendant of that base; #99 is a separate 41-commit descendant. The current #119 → #99 comparison is therefore 41 ahead / 153 behind, not a fast-forward.
+
+### Cleanly portable paths
+
+- src/config_gen.rs: both #99 hunks apply to #119 by exact context. #119's geo extraction and compatibility re-export are in a different region; retain them and add #99's detached server-subscription payload builder.
+- src/store.rs: #99's Core-config projection hunk applies cleanly after #119's portable atomic extraction. Preserve the neutral sync_primitives module and the store compatibility re-export.
+- src/tg_bot/tests.rs: #99's notification-policy parity test and #119's event-slice test updates are independent; retain both suites.
+
+### Telegram menu overlap
+
+- #119 already contains ServerClientListEntry / ServerClientsViewSnapshot and GuestModeViewSnapshot, including their read-only renderers. The corresponding #99 definitions/renderers are functionally the same projection. Keep one canonical implementation from #119; do not duplicate the types or render functions.
+- #99's imports must be unioned with #119's InboundClient and server-subscription imports. Preserve HashMap/HashSet and build_router_subscription_payload_from_snapshot usage.
+- The remaining #99 menu hunks cover source/section/server/device projections, ordered deduplication, and Core-config rendering. These should be ported while retaining #119's server-client and guest-view implementation.
+- The device snapshot tests were inserted at a location that #119 has since extended with server-client tests. Preserve both test groups by placing device_collection_snapshot_tests alongside the other projection tests; do not replace the entire test module.
+
+### Telegram event-observer overlap
+
+- #119 introduces BotEventObserverStoreSnapshot and changes collect_observed_event_notifications to accept an event slice. Keep that narrow projection and slice API; reverting to a full LiveTelemetry or RouterStoreData clone would undo qualified work.
+- #99 introduces BotNotificationPolicy and a larger observer/outbox refactor. Merge its notification policy and deferred-outbox behavior into the #119 snapshot path, adapting the observer to use snapshot.data, snapshot.subscription_state, snapshot.subscription_node_counts, snapshot.parental_blocked, snapshot.smart_detect_domain_count and the owned live event/honeypot inputs.
+- Keep network/Core and filesystem/certificate probes after releasing store/live guards. Preserve notification ordering, quiet-hours behavior, event deduplication, restart rate limits, subscription counts and parental/Smart Detect notices.
+- This function is the main semantic conflict. A textual patch is not sufficient; add parity tests that compare the combined observer's notification decisions and event cursor behavior against the established helpers.
+
+### Integration procedure
+
+1. Build a single merge candidate with #119 as first parent and #99 as second parent, using the five-file conflict map above.
+2. Keep the candidate isolated; do not force-update either source branch while the merge tree is unverified.
+3. Run rustfmt, Full/Light Clippy and tests, feature-gate checks, service-probe, Pure-Rust/musl, MIPS32 and ARMv6/ARMv7/ARM64 package qualification on the exact combined SHA.
+4. Only after the combined candidate is green should #138 be rebased/ported onto it and qualified again.
