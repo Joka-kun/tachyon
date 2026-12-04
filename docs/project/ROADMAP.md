@@ -1103,3 +1103,13 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - New exact-head run `47425662762`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and ARM package gates pending.
 - Static full-store clone inventory remains 23 in `menus.rs`; all are mutation/transaction candidate paths. Full `LiveTelemetry` clone sites remain zero.
 - Await exact-head formatting, Clippy, tests, cross-target and package results before promotion. No merge or deployment.
+
+
+## 2026-12-04 21:09 UTC — Core projection parity test formatting
+
+- Current #99 head: `85c2ff7e8d31b77e5e4c90fa651405c0fb6b70f0`; exact-head push run `47425662762`.
+- Run `47425049361` passed Frontend/Locale and ShellCheck/Packager but failed rustfmt in the new Core projection parity test and the `outbound_sources.clone_from` line.
+- Applied the exact formatting corrections in `src/config_gen.rs` and `src/store.rs`.
+- Current run `47425662762`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
+- Clone inventory remains 23 = 0 read-only, 21 checked mutation candidates, 2 device-view snapshots; full LiveTelemetry clones remain zero.
+- #99 is 89 ahead / 0 behind its base, and 89 ahead / 144 behind PR #105.
