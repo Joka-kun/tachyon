@@ -1,5 +1,19 @@
 # Tachyon — текущее состояние проекта
 
+## Checkpoint: CI и граница JSON/UCI — 2026-12-04
+
+- #39 остаётся Ready, open, mergeable, not merged; head `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- #44 run [47348826446](https://github.com/Joka-kun/tachyon/actions/runs/47348826446) **SUCCESS**, source SHA `a7dd56fd2fcec7706262a60d407f662321284043`, ARM64 artifact ID 15850599819, digest sha256:bfea6ba909772d68fb3cf3b4f879b72405176f7a85dff4da77ee4a7c1a876607. Current head `53a645bb5ef660abc680cc0b9676683fb37580c9` remains Draft; confirm timestamp-only delta before ready.
+- #45 run [47348663102](https://github.com/Joka-kun/tachyon/actions/runs/47348663102) **SUCCESS** at exact head `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`; all four jobs pass. Artifact ID 15850616830, 8351684 bytes, digest sha256:603ef4b45e837c06f251029e883945af554f3c589b70464915325afe2e0978b6. PR is now Ready, open, mergeable. Static comparison of removed 636 lines vs extracted implementation: normalized strings (whitespace and visibility ignored) equal, 14462 characters. This is a structural check, not proof of semantic equivalence. #41 remains superseded candidate, do not integrate. #44/#45 are siblings based on #39, both touch ubus_bridge; combined CI mandatory.
+- New #47 ARM64 payload binding: head `4c5e377e3ad0997e3a6b0aa1baccc57d21a8831f`, Draft; run 47352267611 pending at observation, no full PASS yet. Verify package digest and embedded binary identity separately; artifact metadata alone is not evidence of installed bytes.
+- Native CI already has fmt, Full AND Light Clippy and locked tests (ci.yml lines 44–56 on #45); reuse existing matrix, don't add duplicate CI.
+
+### Next architecture boundary — Beads hl4252bdf-eh3
+Primary source inspected on exact #45 head: ubus_bridge.rs lines 31–33, 75–233, 329–438, 15279+, 17796+; smart_detect.rs 814–843 and 1158–1183. Confirmed one process-wide JSON_SECTIONS_STORE and LAST_UCI_MTIME_NS; 3 Smart Detect calls to bridge, two workflows commit transaction → compatibility sync → Core apply/reload. Existing separate PURE_UCI_LOCK and rollback snapshot must remain with UCI dispatcher. Move cache owner, path resolution, mtime, persistence, serializer, snapshot getter/setter and Smart Detect helpers together into uci_compat.rs; reuse store UCI parser, crypto_gen no-op writers and platform paths; keep Telegram/transport/rollback/lifecycle in bridge. Preserve legacy import fallback, Entware exclusion, TACHYON_DATA_DIR and current write suppression. No second cache, no new dependency, no new daemon. Check all existing callers, test-only serialization and global lock access, full/light compilation; pure fixture tests for section/linked-condition update, empty list removal, excludes/no-op and UCI serialization. Potential existing risk for separate follow-up: mtime read/check before write lock and ignored persistence errors; do not alter transaction or error semantics during extraction; add deterministic race/failure tests before redesign. Do not edit the shared bridge until #39/#44/#45 are integrated/rebased in order. Home Lab source root remains CANDIDATE_ROOT_REVIEW_REQUIRED, dirty, >=27 untracked; source index HOLD_INVALID_INDEX_RECEIPT. No cleanup or bypass.
+
+Next: validate #44 timestamp delta and #47 CI, resolve sibling stack in qualification with explicit approval; then implement uci_compat extraction. No source modification, merge, production, Core or router changes in this audit checkpoint. No benchmark performed.
+
+
 ## Checkpoint 2026-12-04 — fork delta и immutable ARM64 source
 
 - Cross-repo compare `2.0...Dushnilin:main`: identical, SHA `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. Qualification `qualification/product-upstream-20261204`: ahead 90/behind 0, 12 files; product: ahead 79/behind 143 (diverged). Не продвигать старый product автоматически.
