@@ -110,7 +110,7 @@ A: upstream-oriented single binary, minimal patches, existing Full/Light and pla
 Inspect committed source/diffs, package contents, actual dependency graph (`cargo tree --locked -e features`), compile all feature/target combinations supported by CI, compare configuration/API contracts and reproducible install/upgrade/rollback fixtures, measure RSS/PSS/CPU, binary/package size and independent component updates. Current inspection is partial; no benchmark or runtime test executed here. Do not equate module extraction with measurable performance gain.
 
 
-**Обновлено:** 2026-12-04 — подтверждены CI и порядок PR #39/#44/#45
+**Обновлено:** 2026-12-04 14:27 UTC — latest package-provenance checkpoint
 
 ## 1. Общий подход
 
@@ -1111,3 +1111,39 @@ Source audit at 3820165767c77011d4fcd39957b8ed8322f09f80: tools/build_openwrt_pk
 - Limitations: parent fsync is best-effort, as before; individual atomic file replace is not atomic transaction of binary + meta.json, and does not serialize concurrent backup/rollback. Next design audit: identify all callers and locking scope, decide whether native package-manager rollback or one per-component serialized transaction is sufficient; avoid changing metadata layout unless demonstrated necessary. Verify failure before rename, power interruption between binary/meta, concurrency, disk exhaustion and valid cache-hit no writes on fixtures. No performance claim.
 - Other work: #52 run 47353153447 still in_progress when checked; #53 separate Draft SOURCE_DATE_EPOCH reproducibility, #51 locale idempotence, #50 edition asset separation, #47 artifact binding, #48 MASQUE. Do not duplicate or integrate pending stack automatically. #44/#45 full CI previously passed, older ARM64 evidence still subject to #47 requalification. #39 unmerged.
 - Next: qualify #52/#54 exact code heads, review formatting/compile/tests and update artifacts on authorized integrated base. Continue source-backed atomicity/caller audit and UCI/JSON boundary after prerequisites. No merge, Core, router, release, or deployment changes.
+
+
+---
+
+## 21. ARM64 package payload provenance — confirmed mismatch and workflow correction (2026-12-04)
+
+### Confirmed evidence
+Three previously successful ARM64 CI artifacts contain APK/IPK binaries that are byte-identical to each other but do not match build-info.binary_sha256:
+- PR #39 artifact 15848391345: metadata 8d5da8c94cc7f7a21668ccbba2d984915015ef0a88e894d653f19163c1856993; actual APK/IPK payload da2956ad264a33838412941d002159d19b93e3aec5b17ebc68a7265f300f2d17 (5,140,200 bytes).
+- PR #43 artifact 15849572187: metadata 08e7ab9073ce8569cb75d440e7154aba46e1c3da8e53d580cd3c2fe0b7094187; actual APK/IPK payload 40a84b3097896bce596db9aaec6234409ed97c8e007bc9698dde96ccf7a3cdfb.
+- PR #45 artifact 15850616830: metadata 69407e5704558e764a261d266bc6ebb0bd43f8f4a78f4904397020a15c7d3c81; actual APK/IPK payload c5bddb7d164c0c5b6125d8a0e622ec54c780921fba85f17bd76da4e5ec70610d.
+- PR #44 artifact 15850599819 was produced by the same old workflow but has not yet been independently extracted; treat it as provisional, not as qualified deployment evidence.
+
+### Root cause
+- build.sh defaults to building both full and light editions for one Rust target. The Full APK/IPK are packaged, but the shared target/.../release/tachyon path is overwritten by the Light build.
+- The old workflow hashed that last target binary while copying Full packages into the artifact.
+- The artifact name used github.sha, while generated-frontend sync can create a new exact source commit after the workflow trigger SHA.
+
+### PR #47 correction
+- PR: https://github.com/Joka-kun/tachyon/pull/47; Beads hl4252bdf-bgp; branch qualification/product-upstream-arm64-package-payload-binding-20261204.
+- Force TACHYON_EDITIONS=full; frontend job exports immutable package_source_sha; ARM64 job checks out that SHA and validates it is the direct generated-frontend child of the tested trigger SHA.
+- Extract usr/bin/tachyon from APK and IPK, compare APK == IPK == source target, and compute binary_sha256, ELF and program-header evidence from the extracted package payload.
+- Record source_commit and tested_source_commit separately; use exact package source SHA in artifact name.
+- Current HEAD 5b66667c1c8b85e4b939904d1c198ce80bfefd0e; run 47353874639 is in progress. ShellCheck/Packager PASS; Rust formatting PASS, Clippy/unit tests and Frontend still running; no ARM64 artifact yet.
+- Previous run 47352929806 failed the generated-commit guard because npm run ci invokes npm run format (prettier --write src) and changed fe-app-tachyon/src/tachyon/tabs/dashboard/render.ts. The guard correctly refused to commit unrelated source churn. Commit 5b66667 now ignores formatter-only whitespace changes for detection and restores fe-app-tachyon/src before the generated-only commit. Review this guard after CI; do not widen the allowlist to include incidental render.ts formatting.
+- No package artifact from run 47353874639 exists yet. Do not mark the task complete until the exact artifact is downloaded/inspected and all source/APK/IPK/metadata hashes match.
+
+### Impact on architecture PRs
+- PR #39 code tests passed but its previous ARM64 artifact is not accepted; PR #39 is Draft.
+- PR #44 and #45 full CI jobs passed, but their old-workflow artifacts are not deployment evidence; both remain Draft.
+- PR #43 remains router-local reference-only and its ARM64 artifact is also invalid.
+- After #47 passes, require a new package qualification on the exact code-bearing #39/#44/#45 heads (or the final combined head). Do not reuse the previous artifacts.
+- UI extraction hl4252bdf-mee remains blocked by #44 and #45.
+
+### Safety
+No Tachyon Core, router runtime/configuration, DNS policy, WireGuard, firewall or routing changes. No merge, promotion, release, install or deployment.
