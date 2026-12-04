@@ -46,7 +46,7 @@ Last checked: 2026-12-05
 - Stack order: #105 → #125 → #119 → #99 → #138.
 - #119 → #99 is diverged: #99 is 41 commits ahead / 153 behind, merge base 33e61a5d2216928c8a23617a5a1142f6dcdb5e55. The diff touches five Rust files; preserve both sides through function-level conflict resolution.
 - #138 is 14 commits ahead / 0 behind #99. Its current diff is code-only: src/config_gen.rs, src/store.rs, src/tg_bot/menus.rs. Its three duplicate documentation files have been removed.
-- #97/#98/#100 are older-parent read-model branches. #97/#98 overlap in store/diagnostics projection ownership; combine one canonical base implementation and preserve both test suites. Their historical green CI does not qualify the final combined parent.
+- #97 is the canonical diagnostics projection source; #98 adds only the UBUS `LeakCheckSettingsSnapshot` and its diagnostics file is older. Their `projection_base()`/`empty_base()` helpers are already byte-identical to #119, so no duplicate store helper is needed. #100's API bootstrap borrows under the read guard while redacting; review lock hold. Their historical green CI does not qualify the final combined parent.
 - #137 is closed unmerged; #119 is the canonical geo/sync candidate.
 - Repository snapshot: 58 open PRs and at least 100 listed branches. Freeze new sibling optimization branches until parent-first reconciliation is complete.
 
