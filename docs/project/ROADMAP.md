@@ -838,3 +838,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Current parent PR #99 head `5a285179647412b3ed627ef8325f400f1ba18bd3`, run `47421696612`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust and ARM package gates pending.
 - PR #131 is the rebased node-latency projection: `https://github.com/Joka-kun/tachyon/pull/131`, head `716cabe755b834506b1b31148641e613f6dd88e5`, based on parent `5a285179`. It removes one full `LiveTelemetry` clone in section-node rendering and adds a page-order/missing-value test. Run `47421851103`: ShellCheck PASS; Frontend/Locale in progress; Rust/package pending.
 - PR #128 closed without merge; PR #131 is the current node-latency branch.
+
+
+## 2026-12-04 20:48 UTC — per-source node tag deduplication
+
+- Current #99 head: `fe626d85a39d0a391948ebccfa36161b7c3b8b4d`; exact-head push run `47422176923`.
+- `render_source_view` now builds a per-source `HashSet<String>` seeded from cached node tags, then uses it for proxy-link and FPTN-expanded tag deduplication. The output `Vec` still preserves the original first-seen order and callback indexes.
+- Added/adjusted the source-tag regression assertion to use owned strings. No full-store clone count change: 29 = 6 read-only, 21 checked mutation candidates, 2 device snapshots.
+- Current run: Frontend/Locale IN PROGRESS; ShellCheck/Packager QUEUED; Rust and target/package gates pending. Run `47422068116` was superseded by this source-index commit.
+- PR #99 is 72 ahead / 0 behind its base, and 72 ahead / 144 behind PR #105.
