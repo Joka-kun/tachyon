@@ -1,6 +1,6 @@
 //! Interactive Telegram Bot menus and CRUD handlers for Tachyon Router.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
@@ -16,8 +16,8 @@ use crate::config_gen::{
 use crate::core_mgr::CoreManager;
 use crate::crypto_gen::auto_configure_server;
 use crate::store::{
-    AppState, InboundServer, LiveTelemetry, OutboundSource, ParentalProfile, ParsedProxyNode,
-    RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
+    AppState, InboundServer, OutboundSource, ParentalProfile, ParsedProxyNode, RouterStoreData,
+    RoutingSection, ScheduleRule, unix_now_secs,
 };
 use crate::sys_info::{
     LanDevice, collect_dnsmasq_status, collect_host_info, count_open_fds, daemon_uptime_secs,
@@ -1655,8 +1655,8 @@ async fn render_section_view_no_core(
     notice: Option<String>,
 ) -> BotReply {
     let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    render_section_view_inner(&d, &live, None, sec_id, notice)
+    let node_latencies_ms = state.live.read().await.node_latencies_ms.clone();
+    render_section_view_inner(&d, &node_latencies_ms, None, sec_id, notice)
 }
 
 async fn render_section_view(
@@ -1666,20 +1666,29 @@ async fn render_section_view(
     notice: Option<String>,
 ) -> BotReply {
     let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    let clash_proxies = if live.core_running {
+    let (core_running, node_latencies_ms) = {
+        let live = state.live.read().await;
+        (live.core_running, live.node_latencies_ms.clone())
+    };
+    let clash_proxies = if core_running {
         Box::pin(core.clash_request("GET", "/proxies", None))
             .await
             .ok()
     } else {
         None
     };
-    render_section_view_inner(&d, &live, clash_proxies.as_ref(), sec_id, notice)
+    render_section_view_inner(
+        &d,
+        &node_latencies_ms,
+        clash_proxies.as_ref(),
+        sec_id,
+        notice,
+    )
 }
 
 fn render_section_view_inner(
     d: &RouterStoreData,
-    live: &LiveTelemetry,
+    node_latencies_ms: &HashMap<String, u64>,
     clash_proxies: Option<&Value>,
     sec_id: &str,
     notice: Option<String>,
@@ -1740,8 +1749,7 @@ fn render_section_view_inner(
             &tag_map,
             &tag_snapshot,
         );
-        let rtt = live
-            .node_latencies_ms
+        let rtt = node_latencies_ms
             .get(&active_tag)
             .map(|ms| format!(" ({ms} ms)"))
             .unwrap_or_default();
@@ -2198,6 +2206,15 @@ fn resolve_section_outbounds(
     tags
 }
 
+fn snapshot_node_page_latencies(
+    tags: &[String],
+    node_latencies_ms: &HashMap<String, u64>,
+) -> Vec<Option<u64>> {
+    tags.iter()
+        .map(|tag| node_latencies_ms.get(tag).copied())
+        .collect()
+}
+
 async fn render_section_nodes(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
@@ -2244,10 +2261,7 @@ async fn render_section_nodes(
     let (safe_page, total_pages, start, end) = paginate(nodes.len(), page, PER_PAGE);
     let page_latencies = {
         let live = state.live.read().await;
-        nodes[start..end]
-            .iter()
-            .map(|tag| live.node_latencies_ms.get(tag).copied())
-            .collect::<Vec<_>>()
+        snapshot_node_page_latencies(&nodes[start..end], &live.node_latencies_ms)
     };
     let mut lines = Vec::new();
     if let Some(n) = notice {
@@ -3399,7 +3413,6 @@ async fn render_source_view(
     notice: Option<String>,
 ) -> BotReply {
     let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
     let ru = is_ru(&d);
 
     let Some(src) = d.outbound_sources.iter().find(|s| s.id == src_id) else {
@@ -3538,10 +3551,12 @@ async fn render_source_view(
             tr(ru, "Узлы", "Nodes"),
             src_nodes.len()
         ));
-        for tag in &src_nodes[start..end] {
-            let lat = live
-                .node_latencies_ms
-                .get(tag)
+        let page_latencies = {
+            let live = state.live.read().await;
+            snapshot_node_page_latencies(&src_nodes[start..end], &live.node_latencies_ms)
+        };
+        for (tag, latency_ms) in src_nodes[start..end].iter().zip(page_latencies) {
+            let lat = latency_ms
                 .map(|ms| format!(" ({ms} ms)"))
                 .unwrap_or_default();
             lines.push(format!("- <code>{}</code>{lat}", escape_html(tag)));
@@ -5862,5 +5877,25 @@ mod device_collection_snapshot_tests {
         assert_eq!(devices[1].note, "managed");
         assert!(devices[1].static_lease);
         assert_eq!(devices[1].mac, "aa:bb:cc:dd:ee:02");
+    }
+}
+
+#[cfg(test)]
+mod node_page_latency_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn page_latency_snapshot_preserves_order_and_missing_values() {
+        let tags = vec![
+            "node-a".to_owned(),
+            "node-missing".to_owned(),
+            "node-c".to_owned(),
+        ];
+        let latencies = HashMap::from([("node-a".to_owned(), 12), ("node-c".to_owned(), 34)]);
+
+        assert_eq!(
+            snapshot_node_page_latencies(&tags, &latencies),
+            vec![Some(12), None, Some(34)]
+        );
     }
 }
