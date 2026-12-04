@@ -5809,7 +5809,6 @@ mod telegram_detail_projection_tests {
     }
 }
 
-
 #[cfg(test)]
 mod device_collection_snapshot_tests {
     use super::*;
@@ -5852,7 +5851,10 @@ mod device_collection_snapshot_tests {
 
         let devices = collect_devices(&store, live_devices);
         assert_eq!(
-            devices.iter().map(|device| device.ip.as_str()).collect::<Vec<_>>(),
+            devices
+                .iter()
+                .map(|device| device.ip.as_str())
+                .collect::<Vec<_>>(),
             vec!["192.0.2.1", "192.0.2.2", "192.0.2.3"]
         );
         assert_eq!(devices[0].routed_section, "route-vpn");
