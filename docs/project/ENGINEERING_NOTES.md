@@ -3191,3 +3191,16 @@ PR #99 was retargeted to PR #119's architecture-stack branch. The current compar
 Only five paths appear in the compare file summary (`config_gen.rs`, `store.rs`, `tg_bot.rs`, `tg_bot/menus.rs`, `tg_bot/tests.rs`), but those are central state/config/Telegram paths with overlapping edits. The #119 side contributes geo/synchronization boundaries and an earlier #99 snapshot; the #99 side contributes later telemetry and projection work. A whole-file overwrite would risk losing either side's behavior.
 
 Safe integration requires a real Git rebase or carefully reviewed port from the common ancestor, preserving both sets of invariants and resolving conflicts by function/contract rather than copying entire files. The resulting combined head must rerun all Full/Light tests, portability checks and target package qualification. PR #138 remains a child of #99 and must follow the reconciled parent; do not rebase it independently.
+
+## 2026-12-04 21:47 UTC — Telegram menu transaction conflict audit
+
+The current menu mutation path has an important distinction between transaction validation/rollback and optimistic concurrency protection:
+
+- `handle_dev_section` and `handle_dev_block` clone `state.data` into a candidate before calling `commit_and_reload`.
+- `commit_and_reload` reaches `commit_and_sync_tg_tx_boxed`, which calls `transaction::commit_transaction_boxed`.
+- `commit_transaction_boxed_in_history_dir` acquires the global `commit_lock`, validates/compiles the already-created candidate off-thread, then swaps it under the store write lock. It does not accept an expected generation or compare a captured store revision/snapshot before publication.
+- `store_generation` is bumped by persisted store writes/reloads, but the transaction publication path does not read it for a stale-candidate check. The commit mutex serializes publication; it is acquired after the caller has cloned and edited the candidate.
+
+Therefore a candidate created from revision N can be published after another candidate has already committed revision N+1, replacing that newer state with a stale whole-store candidate. This is existing behavior in the shared transaction path, not a regression introduced by PR #138. The transaction still validates the candidate and has persistence rollback; those guarantees are not equivalent to stale-candidate conflict detection.
+
+Before removing full candidate clones or introducing delta writes, design a versioned candidate contract (for example, generation plus owned candidate), compare the expected revision under the store write lock immediately before swap, and audit every in-process writer/external reload/restore/import path to ensure revision changes are observable. Add a regression test where two candidates start from the same revision: the first commit succeeds, the second returns a conflict and cannot erase the first change. Define explicit overwrite semantics for import/restore separately. No transaction code was changed in this audit.
