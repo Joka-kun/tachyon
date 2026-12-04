@@ -187,6 +187,22 @@ Independent proof:
 - Read-only device version/provenance, RAM and flash checks before deployment.
 - Same-device before/after benchmarks for any performance claim.
 
+### Baseline mutation-path findings
+
+Read-only scan of `qualification/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80` found these gaps. Counts are lexical call-site counts, not runtime invocation counts:
+
+- `api.rs`: 31 direct `let _ = core.apply_or_reload().await` sites. Several follow a successful persistence path. Classify each as intentional best-effort or required error propagation; a mutating endpoint must not return success if runtime application failed.
+- `ubus_bridge.rs`: 13 `let _ = sync_uci_to_rust_store_inner(...)` sites.
+- `persist_json_sections()` returns no result and discards JSON/UCI file-write errors. The scan found 25 textual occurrences including the definition (24 call sites).
+- Baseline `transaction::commit_transaction` accepts a whole candidate without an expected revision. `store_generation` exists but is not used as a stale-candidate compare-and-swap in that baseline path. PR #57 adds the regression test; #60 adds `ExpectedStore` checks (generation plus serialized snapshot) before compile and publication; #66 applies checked commits to 27 partial REST mutation paths; #73 captures source state before async parsing. Full replacement/import/restore routes still require explicit revision or overwrite semantics.
+- PR #79 adds compatibility persistence receipts, but caller propagation/reconciliation and stale post-commit mirror publication remain separate work. These are Draft/stacked changes, not baseline behavior.
+- UCI state is not merely dead duplication: `JSON_SECTIONS_STORE`, `config_sections.json`, `/etc/config/tachyon`, mtime tracking and pending reload state preserve LuCI batch edit/apply and external UCI compatibility. Treat it as a versioned staging adapter around the canonical `RouterStoreData`/`tachyon.json` state; prove set/add/delete/changes/apply/confirm/revert and external edit reconciliation before simplifying it.
+- `commit_transaction` persists validated state and generated Core configuration; runtime Core/network apply and verification occur later through caller paths. The actual operation boundary is therefore distributed. Define one internal coordinator and typed receipt distinguishing persisted, applied, verified, rolled back and recovery-required states. Do not mechanically replace every ignored result or add another store/lock/daemon.
+
+The #88 fix that reports `changed=true` with `applied=false` after a committed-but-not-applied rollback is the right direction for truthful partial-failure reporting. It does not by itself make the whole persistence/apply/verify sequence atomic.
+
+Required regression tests: concurrent partial edits from one revision must merge safely or return a conflict; injected persistence/apply/verify failures must never return false success; Last Known Good must advance only after verified apply; process restart at each transaction phase must recover deterministically.
+
 ## 11. Decision log
 
 - Keep Tachyon Core unchanged and external.
