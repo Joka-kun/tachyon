@@ -186,3 +186,17 @@ No Tachyon Core changes, router configuration changes, service interruption, mer
 - #99 head 74a88945669fd5434b55782158455ef6934d781a, run 47393320060: ShellCheck PASS; frontend/locale running.
 - #87/#89/#92/#95 current heads differ from their successful code-bearing test SHAs only by a one-commit generated locale timestamp refresh (four PO/POT files, no Rust or runtime source changes). Record this as generated-only drift; avoid further timestamp-only commits.
 - No new deletion is justified; no source files removed in this checkpoint. No merge, release, package promotion, install, router/Core/service change or deployment.
+
+## Architecture inventory — next safe simplification targets
+
+A recursive Git tree audit of the qualification baseline branch (tracked source blobs; byte sizes, not runtime memory) found the largest Rust modules:
+
+| File | Size | Direction |
+|---|---:|---|
+| src/config_gen.rs | 1,473,417 B | Active decomposition: WDTT/CSQTT, geo helpers and proxy URI dispatcher are being extracted into cohesive private modules. |
+| src/ubus_bridge.rs | 912,405 B | Active decomposition: CLI handler groups are being extracted; preserve feature-gated imports and test tail. |
+| src/store.rs | 651,825 B | Shared projection/default constructor simplified; next audit should separate schema/default/persistence only where ownership is cohesive. |
+| src/diagnostics.rs | 488,574 B | Snapshot reductions underway; defer module split until route/doctor/leak/fakeip responsibilities and tests stabilize. |
+| src/core_mgr.rs | 486,394 B | Candidate for a focused lifecycle/telemetry boundary audit after current branches qualify. |
+
+Generated LuCI bundles, locale mirrors, contract files and UI assets are large by design and remain build/runtime inputs; size alone is not deletion evidence. Do not create another decomposition branch while the current stacked snapshot/parser branches are still being qualified. Prefer finishing/reconciling current work, then take the smallest cohesive extraction with regression tests.
