@@ -384,13 +384,13 @@ async fn execute_readonly_tool(
         "get_core_health" => match core.get_core_health().await {
             Ok(v) => v,
             Err(e) => {
-                let live = state.live.read().await.clone();
+                let live = state.live.read().await;
                 json!({
                     "error": e.to_string(),
                     "core_running": live.core_running,
                     "wan_healthy": live.wan_healthy,
                     "dns_healthy": live.dns_healthy,
-                    "outbound_health": live.outbound_health,
+                    "outbound_health": &live.outbound_health,
                 })
             }
         },
@@ -454,11 +454,11 @@ async fn execute_readonly_tool(
                 let plan = transaction::analyze_config_plan(&d);
                 (plan.valid, plan.errors, plan.warnings)
             };
-            let live = state.live.read().await.clone();
+            let live = state.live.read().await;
             json!({
                 "config_drift": live.config_drift,
-                "desired_digest": live.desired_config_digest,
-                "applied_digest": live.applied_config_digest,
+                "desired_digest": &live.desired_config_digest,
+                "applied_digest": &live.applied_config_digest,
                 "plan_valid": plan_valid,
                 "plan_errors": plan_errors,
                 "plan_warnings": plan_warnings,
