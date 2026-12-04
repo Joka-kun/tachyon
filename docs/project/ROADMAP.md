@@ -613,3 +613,9 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Static menu clone inventory remains 41 sites: 18 read-only, 21 checked mutation candidates, 2 device-view snapshots.
 - Next bounded candidates after this exact-head CI finishes: (1) `render_guest_view` scalar/length projection; (2) `render_section_conditions` should build DTOs only for the visible page, not every linked condition; (3) `render_server_view` and `render_server_clients` should snapshot only the selected server and current client page. Keep all fallback awaits outside the read guard.
 - Do not push another source commit to the same qualification branch while run `47417682321` is active. Preserve the 21 mutation and 2 device paths.
+
+
+## 2026-12-04 20:24 UTC — observer review before promotion
+
+- Before promoting the observer borrow change in PR #99, address review comment `7423206552`: deduplicate shared TLS certificate paths before filesystem checks; compare read-lock hold/wait against the prior clone-based path; and confirm that Clash notification computation intentionally re-resolves against the latest store after the API await.
+- Do not reverse the established `data → live` lock order to fix isolated nested awaits. Keep the order consistent and move slow `CoreManager`/network/filesystem work outside both read guards.
