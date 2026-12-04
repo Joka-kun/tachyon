@@ -5093,7 +5093,10 @@ mod tests {
             .await
             .expect_err("stale REST candidate must be rejected");
         assert!(error.to_string().contains("Transaction conflict"));
-        assert_eq!(state.data.read().await.sections[0].label, "independent edit");
+        assert_eq!(
+            state.data.read().await.sections[0].label,
+            "independent edit"
+        );
         assert_eq!(std::fs::read(&state.path).ok(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
