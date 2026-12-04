@@ -1942,3 +1942,11 @@ Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: Shel
 - Current #99 head `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`: ShellCheck/Packager and Frontend/Locale pass; Rust unit tests are running; cross-target and package gates are pending.
 - Previous run `47408638981` was cancelled after the head advanced and cannot qualify the current commit.
 - #99 remains diverged from #91/#96/#90 (40/103, 45/120, 45/80 ahead/behind). No merge, release, package promotion, install, router/Core/service change or deployment.
+
+
+## 2026-12-04 — duplicate temporary integration branch
+
+- A parallel temporary branch `qualification/product-upstream-integration-telegram-ai-doctor-stack-20261204` was created at `8658105f896159f52a796eeed359d7c2d3ecc04a` while assembling #91 + #96.
+- Its merge commit `94c94edb85cf7c2d2183609f930c6aee283769e7` has the same source tree `a07899cf0d8d269846c2e8d1253721a15157c775` as the canonical combined stack now tracked by Draft PR #105; both have #91 and #96 as parents. The temporary branch differs only by a provenance manifest and a CI-trigger commit.
+- Canonical integration work is tracked by `qualification/product-upstream-snapshot-stack-20261204` / PR #105. The duplicate branch has no PR and is not the branch to rebase or promote.
+- It was left untouched rather than deleting a remote branch without explicit owner approval. If cleanup is approved, delete only the duplicate branch after confirming no workflow or collaborator depends on it.
