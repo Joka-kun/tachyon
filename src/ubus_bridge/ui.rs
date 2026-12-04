@@ -1235,11 +1235,9 @@ mod tests {
         std::fs::write(asset_dir.join("main.js"), "console.log('ok');").unwrap();
 
         let roots = [dir.clone()];
-        let resolved = resolve_static_asset_in_roots(
-            "resources/view/tachyon/main.js?v=123",
-            &roots,
-        )
-        .expect("asset must resolve inside the supplied root");
+        let resolved =
+            resolve_static_asset_in_roots("resources/view/tachyon/main.js?v=123", &roots)
+                .expect("asset must resolve inside the supplied root");
         assert_eq!(resolved.0, asset_dir.join("main.js"));
         assert_eq!(resolved.1, "application/javascript; charset=utf-8");
         assert!(resolved.2 > 0);
