@@ -152,7 +152,7 @@ Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyo
 
 ### 6.6 Background-worker snapshots (#91)
 
-[PR #91](https://github.com/Joka-kun/tachyon/pull/91), exact head `d8b39d2630b904fd040c40009e5ac28857b07588`, is based on the same #82 cleanup stack as #90. Run `47375390184`: Frontend/ShellCheck, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS atomics and musl cross-target checks SUCCESS; ARMv6/ARMv7 package build in progress.
+[PR #91](https://github.com/Joka-kun/tachyon/pull/91), exact head `d8b39d2630b904fd040c40009e5ac28857b07588`, is based on the same #82 cleanup stack as #90. Run `47375390184`: Frontend/ShellCheck, Rust formatting, Clippy, Full/Light tests, service-probe prerequisites, Pure-Rust audit, MIPS atomics, musl cross-target and ARMv6/ARMv7 package checks SUCCESS; qualified ARM64 package build in progress.
 
 - AdGuard host-list update and telemetry ingestion now capture only global `static_hosts` and enabled-section `dns_hosts` into `InlineRulesInputSnapshot`, rather than cloning the full `RouterStoreData`.
 - DNS-block-stat display clones only `device_registry` plus live LAN devices, not the complete store.
