@@ -2492,7 +2492,10 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&tmp);
 
-        let error = result.err().expect("invalid snapshot must be rejected");
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => panic!("invalid snapshot must be rejected"),
+        };
         assert!(error.to_string().contains("disable_quic_mode"));
         assert!(disk_unchanged);
         assert_eq!(live_mode, "off");
