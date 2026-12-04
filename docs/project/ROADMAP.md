@@ -931,3 +931,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Exact-head run `47423523291`: Frontend/Locale IN PROGRESS; ShellCheck/Packager PASS; Rust and target/package gates pending.
 - #99 is 78 ahead / 0 behind its base, and 78 ahead / 144 behind PR #105.
 - Only remaining read-only full-store clone sites in menus: `render_section_view_no_core`, `render_section_view`, `render_section_nodes`. These feed `compile_core_config` and telemetry tag resolution; audit dependencies before designing a smaller config projection. Keep the 21 checked mutation and 2 device snapshots.
+
+
+## 2026-12-04 20:58 UTC — subscription projection test formatting
+
+- Current #99 head: `222353b77f2d6c59fe236aec786f78d1273b9975`; exact-head push run `47423746260`.
+- Latest source change is formatting-only in the source-tag regression assertion; no behavior or clone inventory changed.
+- Current inventory remains 26 full-store clones = 3 read-only section screens, 21 checked mutation candidates, 2 device-view snapshots. Full LiveTelemetry clones remain zero in menus.
+- Exact-head run `47423746260`: Frontend/Locale and ShellCheck/Packager are running; Rust and target/package gates are pending. Previous run `47423523291` was cancelled after the formatting commit.
+- PR #99 is 80 ahead / 0 behind its base, and 80 ahead / 144 behind PR #105.
