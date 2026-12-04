@@ -179,6 +179,12 @@ A source scan of the current PR #90 branch found several remaining full `RouterS
 
 No additional full-store clone was removed in this inventory pass. The goal is to select projections by consumer contract, not to maximize a raw clone count.
 
+### Branch DAG review: CLI extraction and duplicate geo boundary (#93/#94)
+
+- **#93 CLI extraction:** head `9283f9a19860dbc0642f0d511814c88f07eb48b2`, based on #84; run `47378354695` active. Approximately 3.6k lines are moved from `ubus_bridge.rs` into four private modules (`cli_components`, `cli_dns_fuzzer`, `cli_early`, `cli_routes`). This can improve file navigation, but the new modules currently use `use super::*`; that preserves broad implicit coupling. Treat it as a behavior-preserving organizational split, not a runtime optimization or a true dependency boundary. Review explicit imports, Full/Light build coverage and command-result parity before promotion. It overlaps `ubus_bridge.rs` edits in #90 and must be reconciled on one combined head.
+- **#94 geo extraction:** head `57e0c0a52968476b40d9986d0d59144378c87a49`, based on #82; run `47378623008` active. Its `src/geo.rs` blob SHA is exactly the same as #39's `e1bc52e2c5f1673adc409b293d024a326f6c7cad`. The intended geo extraction already exists in #39, and #89 is based on #48 → #39 while carrying the allocation-optimized `geo.rs`. #94 is a duplicate promotion line; do not merge it separately or let its older implementation overwrite #89's optimized scanner.
+- Repository coordination load is now 47 open PRs and 148 branches. Freeze new branch creation until the active stacks are reconciled. A green run on a duplicate branch does not add a unique capability.
+
 ### 6.9 Not justified now
 
 - SQLite/embedded DB: current JSON store and UCI compatibility do not establish a database requirement.
