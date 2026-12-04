@@ -1,8 +1,18 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-05
+Last updated: 2026-12-04 (UTC checkpoint; exact live status is in PROJECT_STATUS.md)
 
 > This is the current execution plan, not an append-only activity log. Live branch heads and CI belong in [PROJECT_STATUS.md](PROJECT_STATUS.md); technical evidence and decisions belong in [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md); deletion provenance belongs in [CLEANUP_AUDIT.md](CLEANUP_AUDIT.md). Recheck exact refs before every rebase, merge or promotion.
+
+## Current execution checkpoint — 2026-12-04
+
+This block is the live plan checkpoint; older timestamped entries below are retained as history and must not override these current refs.
+
+- **Parent PR #99:** head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, base `d38745b49600e9b88c718caaaae4d6425ba86c6a`, exact-head run `47427285511`. Frontend/Locale, ShellCheck/Packager, rustfmt, Full/Light Clippy and tests, service-probe prerequisites, Pure-Rust/musl audit, MIPS32 atomic check and musl cross-targets have passed. The real ARMv6/ARMv7 package job was still running at the last live check. GitHub reports the PR as Draft and not mergeable; do not promote it yet.
+- **Child PR #138:** head `b87645a3fa73eec425446de133386d70f4d93a3f`, based on #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, exact-head run `47429563614`. Frontend/Locale and ShellCheck/Packager passed; the Rust job was running unit tests and the package gate had not yet reported. Keep Draft and do not commit to this branch while CI is running. The earlier run `47427541248` failed rustfmt on superseded head `43c9957`; it does not qualify or invalidate the current head.
+- **Architecture child PR #137:** head `7914893e994a650a86d9fbc041d4fcf270469a5a`, still based on old #99 head `30b46bf`; run `47426566459` failed Clippy/compilation because the branch references parent APIs and test shapes absent from that stale base. Do not rebase or merge until #99/#138 stabilize; preserve its geo/synchronization changes for later reconciliation.
+- **Documentation source:** PR #42, branch `docs/project-source-of-truth-20261204`, head `76c621b1c7af390155b1f53001c3e03d23f70474`, remains open and unmerged. Continue updating this canonical documentation branch rather than maintaining parallel Library copies.
+- Freeze new product/optimization branches and avoid commits to branches with active CI. No merge, package promotion, release, router configuration change, install, service restart or deployment is authorized by this work session.
 
 ## Product and architecture target
 
@@ -102,3 +112,12 @@ No additional file deletion is justified by this pass. No Tachyon Core, router, 
 - This is exact-head qualification only. PR #99 remains Draft and GitHub reports `mergeable=false / dirty` because its base is still `d38745b49600e9b88c718caaaae4d6425ba86c6a`. Do not merge or infer that the parent DAG is reconciled.
 - PR #138 remains at `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: formatting, Clippy, tests, service-probe, Pure-Rust/musl audit, MIPS32 and musl cross-targets PASS; ARMv6/ARMv7 package build is running. Keep Draft until the final package gate and artifact evidence finish.
 - Next: reconcile #99 parent-first with the qualified #91/#96 combined stack, then rebase/port #138 onto the reconciled parent and run combined exact-head CI. No force-push, merge, package promotion, install or deployment.
+
+
+## 2026-12-04 — current Tachyon device projection and diagnostics audit
+
+- Parent #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`; run `47427285511` passed the Rust, Full/Light, service-probe, Pure-Rust/musl, MIPS32 and cross-target gates. ARMv6/ARMv7 package build was still in progress at the last live check.
+- Child #138 head `b87645a3fa73eec425446de133386d70f4d93a3f`; run `47429563614`: Frontend/Locale and ShellCheck/Packager passed; Rust unit tests were in progress. Earlier rustfmt failure was on superseded head `43c9957`.
+- The current source narrows the Core-config projection to `telegram.bot_proxy_section` only. Device collection uses one `DeviceCollectionSnapshot` and preserves route precedence, registry overlays, sorting, exclusions and the six-section display limit.
+- Static audit found next bounded clone-reduction candidates in `run_ai_doctor_with_core`, `run_fakeip_probe` and `run_leak_check`; the larger `build_doctor_report` snapshot requires a separate field/side-effect audit.
+- No new tracked deletion candidate was proven. No file was deleted, moved or archived; no runtime benchmark, merge, package promotion or deployment was performed.
