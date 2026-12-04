@@ -2726,7 +2726,7 @@ fn bot_event_observer_snapshot_excludes_credentials_and_delivery_policy() {
     store.telegram.admin_ids = vec![1001];
     store.telegram.webhook_secret = "do-not-copy-webhook".to_string();
     store.telegram.language = "en".to_string();
-    store.telegram.notify_server_switch = true;
+    store.telegram.notify_server_switch = false;
     store.telegram.quiet_hours_enabled = true;
     store.telegram.quiet_hours_start = "22:00".to_string();
     store.telegram.quiet_hours_end = "07:00".to_string();
@@ -2847,7 +2847,14 @@ fn bot_event_observer_snapshot_excludes_credentials_and_delivery_policy() {
     ));
     assert_eq!(is_ru(&snapshot.data), is_ru(&store));
     assert!(!snapshot.data.telegram.enabled);
-    assert!(!snapshot.data.telegram.notify_server_switch);
+    assert_eq!(
+        snapshot.data.telegram.notify_server_switch,
+        crate::store::TgBotConfig::default().notify_server_switch
+    );
+    assert_ne!(
+        snapshot.data.telegram.notify_server_switch,
+        store.telegram.notify_server_switch
+    );
     assert!(!snapshot.data.telegram.quiet_hours_enabled);
     let policy = BotNotificationPolicy::from_config(&store.telegram);
     assert_eq!(

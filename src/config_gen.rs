@@ -39063,5 +39063,12 @@ mod core_config_projection_parity_tests {
         let full_config = compile_core_config(&store).expect("compile full store");
         let projected_config = compile_core_config(&projection).expect("compile projected store");
         assert_eq!(projected_config, full_config);
+
+        let full_plan = crate::transaction::analyze_config_plan(&store);
+        let projected_plan = crate::transaction::analyze_config_plan(&projection);
+        assert_eq!(projected_plan.valid, full_plan.valid);
+        assert_eq!(projected_plan.errors, full_plan.errors);
+        assert_eq!(projected_plan.warnings, full_plan.warnings);
+        assert_eq!(projected_plan.summary, full_plan.summary);
     }
 }

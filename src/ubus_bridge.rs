@@ -12435,7 +12435,9 @@ async fn handle_reload_with_disk_sync(state: &Arc<AppState>, core: &Arc<CoreMana
 fn validate_and_compile_store_sync(
     d: &crate::store::RouterStoreData,
 ) -> (Vec<String>, Vec<String>, Option<Value>) {
-    let plan = transaction::analyze_config_plan(d);
+    // The planner already compiles the Core config. Reuse that exact result instead
+    // of compiling the same store a second time for config_validate.
+    let (plan, compiled) = transaction::analyze_config_plan_with_compiled(d);
     let mut errors = plan.errors;
     let warnings = plan.warnings;
     for cond in &d.conditions {
@@ -12449,13 +12451,6 @@ fn validate_and_compile_store_sync(
             ));
         }
     }
-    let compiled = match config_gen::compile_core_config(d) {
-        Ok(cfg) => Some(cfg),
-        Err(e) => {
-            errors.push(format!("compile_core_config: {e:#}"));
-            None
-        }
-    };
     (errors, warnings, compiled)
 }
 
@@ -12477,13 +12472,55 @@ fn count_generated_balancer_outbounds(cfg: &Value) -> usize {
         .unwrap_or(0)
 }
 
+#[cfg(test)]
+mod config_validate_projection_tests {
+    use super::*;
+
+    #[test]
+    fn config_validation_projection_matches_full_store_and_keeps_time_window_errors() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.sections.push(crate::store::RoutingSection {
+            id: "validation-section".to_owned(),
+            label: "Validation section".to_owned(),
+            connection_type: "direct".to_owned(),
+            condition_refs: vec!["validation-condition".to_owned()],
+            ..Default::default()
+        });
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "validation-condition".to_owned(),
+            time_window: "not-a-time-window".to_owned(),
+            ..Default::default()
+        });
+        store.device_registry.insert(
+            "192.0.2.10".to_owned(),
+            crate::store::DeviceMeta {
+                custom_name: "UI-only".to_owned(),
+                ..Default::default()
+            },
+        );
+        store.applied_migrations.push("ui-only-marker".to_owned());
+
+        let full = validate_and_compile_store_sync(&store);
+        let projected_store = store.core_config_projection();
+        let projected = validate_and_compile_store_sync(&projected_store);
+
+        assert_eq!(projected.0, full.0);
+        assert_eq!(projected.1, full.1);
+        assert_eq!(projected.2, full.2);
+        assert!(full.0.iter().any(|error| error.contains("invalid time_window")));
+    }
+}
+
 async fn handle_config_validate(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
-    let d = Box::new(state.data.read().await.clone());
-    let (sections_len, outbounds_len, conditions_len) = (
-        d.sections.len(),
-        d.outbound_sources.len(),
-        d.conditions.len(),
-    );
+    let (d, sections_len, outbounds_len, conditions_len) = {
+        let store = state.data.read().await;
+        (
+            Box::new(store.core_config_projection()),
+            store.sections.len(),
+            store.outbound_sources.len(),
+            store.conditions.len(),
+        )
+    };
     let (mut errors, mut warnings, compiled) =
         tokio::task::spawn_blocking(move || validate_and_compile_store_sync(&d))
             .await
