@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 18:20 UTC
+Last updated: 2026-12-04 18:19 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -19,30 +19,30 @@ Last updated: 2026-12-04 18:20 UTC
 
 - #48 is the MASQUE extraction parent. Current head: `c0cdf9043e2e9a23fead40bf3171898608cdf684`. Its last code-bearing run `47383046180` passed 4/4, but the ARM64 artifact is not accepted as deployment evidence until source/artifact provenance is independently verified.
 - #87, #89 and #92 contain the current #48 head in their ancestry (compare current #48 to their heads: 32/0, 17/0 and 10/0 ahead/behind). Their latest commits are `[skip ci]` PO/POT timestamp-only changes; prior code-bearing CI runs are recorded in PROJECT_STATUS. Do not rebase them repeatedly for timestamp-only churn.
-- #95 extracts `parse_proxy_uri` into `src/config_gen/proxy_uri.rs` and keeps the existing public entry point. It is still based on an older #87 head; current #87 to #95 is diverged 15/4. Rebase after #87's code-bearing CI is qualified.
+- #95 extracts `parse_proxy_uri` into `src/config_gen/proxy_uri.rs` and keeps the existing public entry point. Code-bearing run `47386479775` passed on `2f9186000c51417aaa5e28dd2e7eddc88052509b`; current head `4ced63b0b4260cf7ad05aad452e4a9076df88c9f` differs only in four generated PO/POT timestamp files. Current #87 to #95 remains diverged 15/4; reconcile after the parser parent is stable.
 
 ### 2. Cleanup and CLI stack
 
 - #80 removes the proven obsolete compiled LuCI `.lmo`. #82 removes the proven orphan divider SVG and stale SFTP `.env.example`.
 - Keep the inert projection builder with its first production consumer rather than adding an unused helper to cleanup-only #82. The parent retains its existing `RouterStoreData::empty_base()` behavior; #90 introduces `GlobalSettings::projection_base()` and makes its projection path credential- and platform-probe-free while preserving full `Default` semantics.
-- #84 is based on an older #82 head; current #82 to #84 is diverged 7/6. Rebase #84 onto the current #82 only after #82's queued CI passes.
-- #93 extracts UBUS CLI handlers into four modules with explicit imports. It overlaps #90 in `src/ubus_bridge.rs`; rebase and resolve the combined module boundary after #84 and #90 stabilize.
+- #84 now includes current #82 head (8/0 ahead/behind); qualify its exact head before rebasing #93.
+- #93 extracts UBUS CLI handlers into four modules with explicit feature gates. Current head `39250a24a3bead909c7d07fa14b829a194213504`; run `47395048572` has ShellCheck/Frontend PASS and Rust Clippy in progress. It remains diverged 52/13 from current #84 and overlaps #90 in `src/ubus_bridge.rs`.
 
 ### 3. Store/telemetry performance stack
 
-- #90, #91 and #96 are siblings based on an older #82 head. Current comparisons against #82 head `08bd4145664e8329786c709434af3ec4a9731b42`: #90 60/0, #91 27/0, #96 38/11 ahead/behind. Reconcile histories after current exact-head CI, then run combined CI.
-- #90 defers store/telemetry snapshots until a selected CLI branch needs them, uses narrow snapshots for status-only commands, and uses an inert store base for read-only projections. The core-health payload now accepts only `core_running` and `core_version`, so early CLI snapshots do not need a full `LiveTelemetry`. Preserve `Default` semantics: normal store creation must still generate credentials and platform paths.
-- #91 narrows AdGuard/Smart Detect projections. Its recurring Smart Detect worker now uses `GlobalSettings::projection_base()` rather than `Default`, avoiding the 10,000-round SHA-256 password-hash loop and random credential generation on each worker snapshot.
-- #96 narrows Telegram observer and AI Doctor snapshots. It must not copy admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs or webhook secrets. Its tests seed sentinel credentials and assert the projection excludes them.
-- #97 and #98 are children of older #90 heads; current #90 comparisons are diverged 24/43 and 20/42. #100 is also based on an older #90 head (3/43). Rebase these only after #90 is stable.
-- #99 is based on an older #91 head; current #91 to #99 is diverged 24/33. Rebase after #91 is stable.
-- #99's balancer projection retains identity/display fields and a parallel ordered member-count vector; nested balancer configuration vectors are not cloned. A parity test checks that failover telemetry remains unchanged.
+- #90, #91 and #96 now all include current #82 head `08bd4145664e8329786c709434af3ec4a9731b42` (60/0, 27/0 and 39/0 ahead/behind). Finish their exact-head CI, then qualify the combined head.
+- #90 defers store/telemetry snapshots until a selected CLI branch needs them, uses narrow snapshots for status-only commands, and uses an inert store base for read-only projections. The core-health payload accepts only `core_running` and `core_version`, avoiding a full `LiveTelemetry` clone for early CLI commands. Current head `5f053de447b6190d7de0873aa7346baa51234f2a`; run `47395217062` is in Rust cross-compilation. Preserve credential-generating `Default` semantics for real store creation.
+- #91 narrows AdGuard/Smart Detect projections. Its recurring Smart Detect worker uses `GlobalSettings::projection_base()` rather than `Default`, avoiding the 10,000-round SHA-256 password-hash loop and random credential generation on each worker snapshot. Current head `05f3590fb8f88445e0eea8f3a4bb176268eaf92e`; run `47395344882` is in Rust cross-compilation.
+- #96 narrows Telegram observer and AI Doctor snapshots. It excludes admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs and webhook secrets. Current head `0ab91d78578ffc4b1df38445f972a9e508140c76` now includes current #82 (39/0); run `47395592676` is in Rust unit tests.
+- #97 and #98 are children of older #90 heads; current #90 comparisons are diverged 24/43 and 20/42. #100 is also based on older #90 ancestry (3/43). Rebase only after #90 is stable. #97/#98 now share the `src/store.rs` projection constructor blob `26a612f03e3fb13d74c7854a53083a9706af947a` with #90/#91/#96/#99.
+- #99 is based on older #91 ancestry; current #91 to #99 is diverged 26/33. Rebase after #91 is stable. Its typed `TelemetryStoreSnapshot` separates tag-display-only snapshots from the full AdGuard inline-rule snapshot.
+- #99's typed telemetry projection retains only identity/display/association fields and a scalar balancer member count; custom-source JSON is parsed into a tag-only structure. Tag-display-only paths do not copy AdGuard inline rules; regression tests cover balancer and inline-rule parity.
 
 ### 4. Integration order
 
 1. Finish #82 exact-head CI; rebase and qualify #84.
-2. Reconcile #90, #91 and #96 with current #82 in dependency order. Keep `projection_base()` with the first production consumer, and preserve credential-generating `Default` for real configurations.
-3. Rebase #93 onto current #84 and integrate its UBUS changes with #90. Run exact combined-head CI.
+2. #90/#91/#96 now include current #82; finish their exact-head CI and run combined-head CI.
+3. After #84 and #90 qualify, rebase #93 onto current #84 and integrate its UBUS split with #90. Run exact combined-head CI.
 4. Qualify #90/#91/#96 combined on the current cleanup base.
 5. Rebase #97/#98/#100 onto #90 and #99 onto #91; resolve same-file changes and run combined CI.
 6. Rebase #95 onto current #87. Qualify #87/#89/#92/#95 on exact current code heads.
@@ -223,7 +223,7 @@ Generated LuCI bundles, locale mirrors, contract files and UI assets are large b
 - #97/#98 retain the older `src/store.rs` blob (`f05288a4aaaf60c31eeefa027b85e5a2231732b0`); #90/#91/#96/#99 share the newer blob (`26a612f03e3fb13d74c7854a53083a9706af947a`).
 - #90's full `src/ubus_bridge.rs` was restored in commit `255dd444fd2c55d2616b7b3515fa439f14f487d2`; current merged head still has the full 913,019-byte file. The recovery commit remains in its ancestry.
 - #93 keeps explicit feature-gated imports; its CLI module extraction is structural, not a measured runtime speedup.
-- #99's balancer projection copies only display/identity fields and computes member counts separately; it does not clone nested member vectors. The previous review suggestion for a second snapshot type was corrected.
+- #99's typed telemetry projection retains only identity/display/association fields and a scalar balancer member count; custom-source JSON is parsed into a tag-only structure. Tag-display-only paths do not copy AdGuard inline rules; regression tests cover balancer and inline-rule parity.
 - #99's previous rustfmt failure was on an older head; current head `842bcc4` has a new exact-head run `47396036028`.
 
 ### Next gates
