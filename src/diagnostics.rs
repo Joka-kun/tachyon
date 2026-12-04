@@ -3594,17 +3594,6 @@ fn qf_capture_blackbox<'a>(
 }
 
 #[inline(never)]
-fn qf_commit_tx(
-    state: &Arc<AppState>,
-    data: Box<RouterStoreData>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>> {
-    Box::pin(async move {
-        transaction::commit_transaction(state, *data).await?;
-        Ok(())
-    })
-}
-
-#[inline(never)]
 fn qf_sync_flow_offload(
     snap: &RouterStoreData,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
@@ -4009,9 +3998,14 @@ async fn apply_quick_fix_single(
         }
         "rollback_known_good" | "fix_uci_config" | "restore_lkg" => {
             let base_revision = state.data.revision();
-            let mut lkg = Box::new(transaction::load_known_good(&state.lkg_path)?);
-            lkg.base_revision = base_revision;
-            qf_commit_tx(state, lkg).await?;
+            let lkg = Box::new(transaction::load_known_good(&state.lkg_path)?);
+            transaction::commit_transaction_boxed_replacement(
+                state,
+                lkg,
+                base_revision,
+                "rollback",
+            )
+            .await?;
             let _ = qf_core_reload(core).await;
             Ok("Выполнен откат к снимку Last Known Good".to_string())
         }
