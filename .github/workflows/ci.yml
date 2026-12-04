@@ -164,8 +164,14 @@ jobs:
             luci-app-tachyon/po/ru/tachyon.po \
             luci-app-tachyon/po/templates/tachyon.pot \
             luci-app-tachyon/htdocs/luci-static/resources/view/tachyon
-          if git diff --cached --quiet; then
-            echo "Generated frontend assets already match source."
+          if git diff --cached -I "POT-Creation-Date" -I "PO-Revision-Date" --quiet; then
+            git restore --staged --worktree -- \
+              fe-app-tachyon/locales/tachyon.pot \
+              fe-app-tachyon/locales/tachyon.ru.po \
+              luci-app-tachyon/po/ru/tachyon.po \
+              luci-app-tachyon/po/templates/tachyon.pot \
+              luci-app-tachyon/htdocs/luci-static/resources/view/tachyon
+            echo "Generated frontend assets already match source (timestamp-only locale changes ignored)."
             exit 0
           fi
           git commit -m "[skip ci] chore: sync generated frontend assets"
