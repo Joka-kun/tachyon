@@ -873,13 +873,16 @@ async fn dispatch_api(
         ("GET", "/api/telemetry") => {
             state.touch_telemetry_access();
             let sys = sys_info::collect_host_info();
-            let live = state.live.read().await;
+            let live = {
+                let live = state.live.read().await;
+                json!(&*live)
+            };
             send_json(
                 stream,
                 200,
                 &json!({
                     "system": sys,
-                    "live": *live,
+                    "live": live,
                 }),
             )
             .await
