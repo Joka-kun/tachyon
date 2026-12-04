@@ -52,6 +52,9 @@ Source scan of the integration baseline `qualification/product-upstream-20261204
 | #87 WDTT/CSQTT extraction | Current code-bearing HEAD `d8189620e44f8c11c110059b5f19e995d6a251a8`; run 47375622076 active on exact head; ShellCheck SUCCESS, Rust Clippy and Frontend in progress. `wdtt.rs` imports URI/base64 helpers directly from `uri_common` |
 | #88 manual rollback receipts | Code-bearing SHA `2ce53732463564c163570483ec02c67694a2f383`; run 47370522160 — all 4 jobs SUCCESS. ARM64 artifact `product-openwrt-aarch64-2.0.0-ci-2ce53732463564c163570483ec02c67694a2f383.zip` (artifact ID `15859443278`) includes exact source SHA, static AArch64 ELF, package SHA and toolchain evidence. Not installed or deployed |
 | #89 geo allocation reduction | Current code-bearing HEAD `69125cc733b66961688ef13dc5901f332e897b4c`; run 47375669760 active on exact head; ShellCheck SUCCESS, Rust Clippy and Frontend in progress. Regression-test import fix included; no qualification or runtime benchmark yet |
+| #90 JSON/MCP/route snapshot performance | Exact HEAD `839afdc461c5f73ea65751d906f2475c6a788ba8`; run 47375748880: ShellCheck/Packager SUCCESS, Frontend in progress, Rust job not yet reported. Earlier exact head 72fb passed fmt/Clippy and entered unit tests but was cancelled after a later push. No qualification or router benchmark yet. |
+| #91 AdGuard/Smart Detect snapshot narrowing | Exact HEAD `d8b39d2630b904fd040c40009e5ac28857b07588`; run 47375390184: Frontend and ShellCheck SUCCESS; Rust formatting and Clippy SUCCESS, unit tests/cross-checks still running. |
+| #92 incremental HTTP header scan | Code-bearing SHA `017ece9864194d4ad9e06b47ab8c6c4ad08574c0`; run 47373755811: fmt, Clippy, unit tests, service-probe prerequisites, pure-Rust dependency and MIPS atomic checks SUCCESS; ARMv6/ARMv7 package job cancelled. Current HEAD `f16ecdd50fc78f16d4bdee9f1202ac90a81d00df` is generated locale-only `[skip ci]` child. Not fully qualified. |
 | #74 service-probe boundary | Draft; no exact-head workflow run observed |
 
 Generated PO/POT timestamp-only commits can make the branch HEAD differ from the code-bearing SHA. Always record both and inspect the exact workflow run. None of these PRs is merged or deployed.
@@ -61,7 +64,8 @@ Generated PO/POT timestamp-only commits can make the branch HEAD differ from the
 - #78 → #80 → #82 → #84 is now one explicit stack. #84's diff relative to #82 is only `src/main.rs`.
 - #39 → #48 → #87 is the parser/geo architecture stack; #89 is a separate child of #48.
 - #88 is stacked on the updater ownership/backup sequence ending at #75.
-- 43 open PRs and 142 branches were observed. Keep the existing branch DAG; do not create parallel promotion lines.
+- #90 and #91 are sibling performance PRs based on #82; #92 is based on #48 and changes a separate part of `api.rs`. Reconcile the branch DAG and run combined-head CI before merge; do not infer combined qualification from individual PR runs.
+- 46 open PRs and 142 branches were observed. Keep the existing branch DAG; do not create parallel promotion lines.
 - PR #42 is the open, unmerged documentation source-of-truth PR on `docs/project-source-of-truth-20261204`.
 
 ## Constraints
