@@ -1948,6 +1948,11 @@ fn sha256_file_streaming(path: &Path) -> anyhow::Result<(String, u64)> {
     Ok((crypto_gen::bytes_to_hex(&hasher.finalize()), total))
 }
 
+fn binary_matches(path: &Path, expected_sha: &str, expected_size: u64) -> anyhow::Result<bool> {
+    let (actual_sha, actual_size) = sha256_file_streaming(path)?;
+    Ok(actual_size == expected_size && actual_sha == expected_sha)
+}
+
 fn stream_copy_executable(src: &Path, dst: &Path) -> anyhow::Result<()> {
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
@@ -2012,8 +2017,10 @@ pub fn backup_binary(
     let dst_bin = comp_dir.join("binary");
     let meta_path = comp_dir.join("meta.json");
 
+    // Metadata alone cannot prove that a previously saved binary is intact.
     let existing_matches = read_backup_meta(data_dir, norm)
-        .is_some_and(|m| m.sha256 == sha256 && m.size == size && dst_bin.is_file());
+        .is_some_and(|m| m.sha256 == sha256 && m.size == size)
+        && binary_matches(&dst_bin, &sha256, size).unwrap_or(false);
 
     if !existing_matches {
         stream_copy_executable(src_bin_path, &dst_bin)?;
@@ -2044,8 +2051,7 @@ pub fn rollback_binary(
     let meta = read_backup_meta(data_dir, norm)
         .ok_or_else(|| anyhow::anyhow!("Резервная копия для '{norm}' не найдена"))?;
     let src_bin = backups_dir(data_dir).join(norm).join("binary");
-    let (actual_sha, actual_size) = sha256_file_streaming(&src_bin)?;
-    if actual_sha != meta.sha256 || actual_size != meta.size {
+    if !binary_matches(&src_bin, &meta.sha256, meta.size)? {
         anyhow::bail!("Контрольная сумма резервной копии '{norm}' повреждена");
     }
     stream_copy_executable(&src_bin, target_bin_path)?;
@@ -2623,6 +2629,18 @@ mod tests {
             read_backup_meta(&tmp, "tachyon").unwrap().sha256,
             meta.sha256
         );
+
+        // Matching metadata and size must not hide a corrupted backup.
+        let saved_bin = backups_dir(&tmp).join("tachyon").join("binary");
+        let original = std::fs::read(&bin_path).expect("read source");
+        let mut corrupted = original.clone();
+        corrupted[0] ^= 1;
+        std::fs::write(&saved_bin, &corrupted).expect("corrupt backup");
+        assert!(rollback_binary(&tmp, "tachyon", &bin_path).is_err());
+        assert_eq!(std::fs::read(&bin_path).unwrap(), original);
+        let repaired = backup_binary(&tmp, "tachyon", &bin_path, "2.0.0").expect("repair");
+        assert_eq!(repaired.sha256, meta.sha256);
+        assert_eq!(std::fs::read(&saved_bin).unwrap(), original);
 
         // Simulate upgrade to broken v2.0.1 and rollback to v2.0.0
         std::fs::write(&bin_path, b"ELF-tachyon-v2.0.1-broken").expect("write v2");
