@@ -821,3 +821,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #107 geo/synchronization boundary extraction head `9464646`, base `fe626d8`, run `47422261029`: ShellCheck PASS, Frontend/Locale in progress, Rust pending.
 - PR #117 full CI including ARM package build is PASS; #114/#116/#117 duplicate child branches will be closed after parent #99 passes.
 - No file deletion was retained; `copyToClipboard.ts` remains because it has two direct imports.
+
+ 
+## 2026-12-04 20:51 UTC — PR stack consolidation
+
+- Closed #114/#116 as server/guest duplicates already integrated in #99.
+- Closed #117 as superseded by the richer parent device snapshot; #117's own exact-head CI including ARM package build was PASS.
+- Active work: #99 parent qualification, #107 geo/sync module extraction, #133 section-node latency projection.
+- #110 is closed; its only unique code change is carried by #133.
