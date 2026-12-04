@@ -3724,3 +3724,11 @@ Exact-head run `47439516589` on `40221e149460671851e55feec0b5259332435cf4`: Fron
 - Source PR #138 run `47438524513`: ShellCheck/Packager and Frontend/Locale PASS; ARMv6/ARMv7 package build running.
 - #99 source changes are already incorporated into #119. Keep source PRs open until current parent/child exact-head CI completes, then close as superseded without merge.
 - PRs #137/#139/#140/#141/#142 are closed without merge; their branches remain for audit. No files or branches were deleted.
+
+## 2026-12-05 — UBUS config validation now reuses the projected compile result
+
+The new `validate_and_compile_store_sync` path calls `transaction::analyze_config_plan_with_compiled(d)` and reuses the returned compiled config. The previous path called `analyze_config_plan(d)` and then separately called `compile_core_config(d)`, duplicating Core config compilation.
+
+`handle_config_validate` now reads the store once to build `core_config_projection()` and capture the three response counts, then releases the read guard before moving the detached projection into `spawn_blocking`. The projection is now shared by UBUS and Telegram/Core config generation, so its helper no longer needs the Telegram feature gate or a dead-code allowance.
+
+Tests compare the projected and full-store validation tuple and explicitly preserve invalid time-window errors. The Core compiler parity fixture also compares planner validity, errors, warnings and summary. This is a structural reduction in full-store copying and duplicate compilation; measure on target hardware before publishing numerical latency/CPU claims.
