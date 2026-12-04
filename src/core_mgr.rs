@@ -7081,7 +7081,7 @@ fn lkg_rollback_response(
                 "component": component,
                 "action": "rollback",
                 "changed": true,
-                "config_committed": true,
+                "commit_succeeded": true,
                 "applied": true,
                 "message": "Выполнен откат к проверенной конфигурации (Last Known Good)"
             }),
@@ -7093,8 +7093,7 @@ fn lkg_rollback_response(
                     "ok": false,
                     "component": component,
                     "action": "rollback",
-                    "changed": true,
-                    "config_committed": true,
+                    "commit_succeeded": true,
                     "applied": false,
                     "stage": "apply",
                     "message": message,
@@ -7107,8 +7106,7 @@ fn lkg_rollback_response(
                     "ok": false,
                     "component": component,
                     "action": "rollback",
-                    "changed": true,
-                    "config_committed": true,
+                    "commit_succeeded": true,
                     "applied": false,
                     "stage": "apply",
                     "message": message,
@@ -9051,7 +9049,7 @@ mod core_mgr_tests {
         );
         assert_eq!(response["ok"], false);
         assert_eq!(response["changed"], true);
-        assert_eq!(response["config_committed"], true);
+        assert_eq!(response["commit_succeeded"], true);
         assert_eq!(response["applied"], false);
         assert_eq!(response["stage"], "apply");
         assert!(
@@ -9066,7 +9064,7 @@ mod core_mgr_tests {
         let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), Some(Ok(())));
         assert_eq!(response["ok"], true);
         assert_eq!(response["changed"], true);
-        assert_eq!(response["config_committed"], true);
+        assert_eq!(response["commit_succeeded"], true);
         assert_eq!(response["applied"], true);
     }
 
@@ -9074,7 +9072,7 @@ mod core_mgr_tests {
     fn lkg_rollback_response_rejects_missing_apply_receipt() {
         let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), None);
         assert_eq!(response["ok"], false);
-        assert_eq!(response["config_committed"], true);
+        assert_eq!(response["commit_succeeded"], true);
         assert_eq!(response["applied"], false);
     }
 
