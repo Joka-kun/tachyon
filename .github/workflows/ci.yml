@@ -117,6 +117,8 @@ jobs:
       contents: write
     name: Frontend CI & Locale Sync
     runs-on: ubuntu-latest
+    outputs:
+      package_source_sha: ${{ steps.package_source.outputs.sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -139,15 +141,18 @@ jobs:
           npm run ci
           npm run build:light
 
-      - name: Upload Full and Light frontend assets for package tests
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-edition-frontend-assets
-          path: |
-            luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/
-            luci-app-tachyon-light/htdocs/luci-static/resources/view/tachyon/
-          if-no-files-found: error
-          retention-days: 1
+      - name: Ignore timestamp-only locale churn
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff -I "POT-Creation-Date" -I "PO-Revision-Date" --quiet -- fe-app-tachyon/locales luci-app-tachyon/po; then
+            git restore -- \
+              fe-app-tachyon/locales/tachyon.pot \
+              fe-app-tachyon/locales/tachyon.ru.po \
+              luci-app-tachyon/po/ru/tachyon.po \
+              luci-app-tachyon/po/templates/tachyon.pot
+          fi
 
       - name: Capture generated product frontend candidate
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/product' || startsWith(github.ref, 'refs/heads/qualification/product-upstream-'))) || (github.event_name == 'pull_request' && github.base_ref == 'product')
@@ -173,6 +178,7 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add \
@@ -181,12 +187,38 @@ jobs:
             luci-app-tachyon/po/ru/tachyon.po \
             luci-app-tachyon/po/templates/tachyon.pot \
             luci-app-tachyon/htdocs/luci-static/resources/view/tachyon
+          # npm run ci runs prettier --write src. Ignore formatter-only whitespace churn,
+          # then restore the source tree so the generated-assets commit never includes it.
+          if ! git diff --ignore-space-change --quiet -- fe-app-tachyon/src; then
+            echo "Unexpected semantic source changes after frontend CI:" >&2
+            git diff -- fe-app-tachyon/src >&2
+            exit 1
+          fi
+          git restore -- fe-app-tachyon/src
+          if [ -n "$(git ls-files --others --exclude-standard)" ]; then
+            echo "Unexpected untracked files outside the generated frontend commit:" >&2
+            git status --short >&2
+            exit 1
+          fi
+          if ! git diff --quiet; then
+            echo "Unexpected changes outside the generated frontend commit:" >&2
+            git status --short >&2
+            exit 1
+          fi
           if git diff --cached --quiet; then
             echo "Generated frontend assets already match source."
             exit 0
           fi
           git commit -m "[skip ci] chore: sync generated frontend assets"
           git push origin "HEAD:${GITHUB_REF_NAME}"
+      - name: Export exact frontend-qualified source
+        id: package_source
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Ensure generated frontend and locale files are committed
         if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')) }}
         run: |
@@ -200,6 +232,16 @@ jobs:
             git diff --stat >&2
             exit 1
           fi
+
+      - name: Upload Full and Light frontend assets for package tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-edition-frontend-assets
+          path: |
+            luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/
+            luci-app-tachyon-light/htdocs/luci-static/resources/view/tachyon/
+          if-no-files-found: error
+          retention-days: 1
 
   shellcheck:
     name: ShellCheck & Packager Check
@@ -242,17 +284,22 @@ jobs:
       - name: Checkout exact qualified source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.ref_name }}
+          ref: ${{ needs.frontend.outputs.package_source_sha }}
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Verify source identity and native architecture
         shell: bash
+        env:
+          EXPECTED_SOURCE_SHA: ${{ needs.frontend.outputs.package_source_sha }}
         run: |
           set -euo pipefail
-          branch_ref="refs/heads/${GITHUB_REF_NAME}"
-          remote_sha="$(git ls-remote origin "$branch_ref" | cut -f1)"
-          test -n "$remote_sha"
-          test "$(git rev-parse HEAD)" = "$remote_sha"
+          [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
+          if [ "$EXPECTED_SOURCE_SHA" != "$GITHUB_SHA" ]; then
+            test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+            test "$(git rev-list --count "$GITHUB_SHA..HEAD")" = 1
+          fi
           test "$(uname -m)" = aarch64
           git diff --exit-code
 
@@ -322,6 +369,7 @@ jobs:
           binary_sha256="$(sha256sum "$apk_bin" | cut -d' ' -f1)"
           printf 'status=QUALIFIED_FOR_OWNER_DEPLOYMENT\nversion=2.0.0-ci\nedition=full\napk_filename=tachyon-aarch64-v2.0.0-ci.apk\nipk_filename=tachyon-aarch64-v2.0.0-ci.ipk\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
           printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$binary_sha256" >> "$out/build-info.txt"
+          printf 'tested_source_commit=%s\n' "$GITHUB_SHA" >> "$out/build-info.txt"
           rustc -Vv > "$out/toolchain.txt"
           cd "$out"
           sha256sum tachyon-*.apk tachyon-*.ipk build-info.txt elf.txt program-headers.txt toolchain.txt > SHA256SUMS
