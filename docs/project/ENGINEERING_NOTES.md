@@ -939,3 +939,14 @@ Artifact `15849572187` was downloaded and independently inspected:
 - CI run `47351639659`: ShellCheck/Packager PASS; Rust and Frontend jobs in progress; ARM64 job awaits dependencies.
 
 The tar extraction pipeline was tested against the existing artifact and produced identical APK/IPK payload binaries. PR #47 must now pass its own ARM64 build and produce a new artifact whose `build-info.binary_sha256` matches the payload. PR #43's old artifact is held. No runtime, Core or router changes.
+
+
+## 2026-12-04 — следующий архитектурный checkpoint: неизменяемый CI source
+
+- PR #45 run [47348663102](https://github.com/Joka-kun/tachyon/actions/runs/47348663102) completed SUCCESS, все 4 jobs; source `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`. Это подтверждает workflow, но не заменяет проверку корректности payload metadata после обнаружения #47.
+- PR #44 run 47348826446 in_progress на последней проверке; #39 ready/unmerged; #43 artifact metadata требует повторной qualification после #47.
+- PR #47 / Beads `hl4252bdf-bgp`: fixes full/light payload hash and immutable package source. Canonical head на последней проверке `4c5e377e3ad0997e3a6b0aa1baccc57d21a8831f`. Frontend validates original GITHUB_SHA, stages explicit generated assets, exports exact commit as job output; ARM64 job checks out that SHA, not mutable branch HEAD. Full CI и независимая проверка APK/IPK evidence обязательны.
+- В этом проходе независимо реализован вариант PR #49 (`19df79026ee1deea03cfc5a877be0ce8fa0db5ae`) с дополнительной проверкой direct parent и allowlist. Локальный изолированный Git fixture 5/5 PASS: exact source, generated direct child, rejection of second generation, rejection of Rust source changes, pinned SHA unaffected by later branch commits. Параллельно #47 получил основное исправление; #49 CLOSED without merge как дубликат, не интегрировать. Дополнительный guard оценивать после #47 CI, не вводить лишнее.
+- PR #48 — отдельный draft MASQUE extraction на базе #39; не дублировать. Проверить Rust/API compatibility и отсутствие новых зависимостей по exact source.
+- Следующие gates: #47 полный CI, извлечь usr/bin/tachyon из обоих пакетов и сравнить с metadata и SHA имени artifact, затем перенести canonical fix на актуальные qualification ветки с повторным CI. Не считать старые artifact hashes пригодными для установки без проверки. После интеграции #39/#44/#45 вернуться к единственному UCI/JSON state owner и UI extraction; не создавать параллельный bridge diff.
+- Beads hl4252bdf-bgp обновлён. No merge, no deployment, no production router/Core changes.
