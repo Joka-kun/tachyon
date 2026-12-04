@@ -30,6 +30,7 @@ Last checked: 2026-12-05
 | [#119](https://github.com/Joka-kun/tachyon/pull/119) — geo/sync boundaries | 411f4d83271227398341a1663647505361e25280, based on #125 | [47421169815](https://github.com/Joka-kun/tachyon/actions/runs/47421169815): 4/4 PASS | Draft; canonical geo/sync candidate |
 | [#99](https://github.com/Joka-kun/tachyon/pull/99) — telemetry/read projections | 4c5cb822391f2ab53b2caef223ab16d98bc49372, targets #119 | [47427285511](https://github.com/Joka-kun/tachyon/actions/runs/47427285511): 4/4 PASS including ARMv6/ARMv7 and ARM64 | Draft; diverged/non-mergeable |
 | [#138](https://github.com/Joka-kun/tachyon/pull/138) — Telegram device projection | 1a2ba68751059175ce50a1cd9dbb81349d33be49, child of #99 | Previous source head b87645a, run [47429563614](https://github.com/Joka-kun/tachyon/actions/runs/47429563614): 4/4 PASS. Exact cleanup-head run [47432938522](https://github.com/Joka-kun/tachyon/actions/runs/47432938522): Frontend and ShellCheck PASS; Rust job still building ARMv6/ARMv7 packages at last poll | Draft; do not rebase before #99 |
+| [#139](https://github.com/Joka-kun/tachyon/pull/139) — Doctor/FakeIP/UBUS snapshots | d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9, child of #138 at 1a2ba68751059175ce50a1cd9dbb81349d33be49 | [47435244396](https://github.com/Joka-kun/tachyon/actions/runs/47435244396): ShellCheck/Packager PASS; Frontend running; Rust job pending at last poll | Draft; mergeable at creation; exact-head CI pending |
 | [#137](https://github.com/Joka-kun/tachyon/pull/137) — stale geo/sync candidate | 7914893e994a650a86d9fbc041d4fcf270469a5a | Superseded by #119 | Closed unmerged |
 | [#42](https://github.com/Joka-kun/tachyon/pull/42) — canonical docs | branch docs/project-source-of-truth-20261204 | Documentation-only migration and current project evidence | Open; mergeable |
 
@@ -64,3 +65,12 @@ Last checked: 2026-12-05
 ## Operational constraints
 
 No router writes, service restarts, package install, release, promotion, deployment, merge, force-push, destructive history rewrite or Tachyon Core change without separate explicit authorization. Preserve the historical SERVICE_RUNNING_HOLD and local workspace integrity hold.
+
+
+## 2026-12-05 — PR #139 snapshot integration
+
+- PR #99 exact head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: all 4 jobs PASS, including ARMv6/ARMv7 and ARM64 package qualification. GitHub still reports #99 non-mergeable against its base; qualification does not resolve the divergent branch graph.
+- PR #138 exact cleanup head `1a2ba68751059175ce50a1cd9dbb81349d33be49`, run `47432938522`: Frontend/Locale and ShellCheck/Packager PASS; Rust job still building ARMv6/ARMv7 release binaries at last poll. Earlier source head `b87645a` passed 4/4 but does not qualify the cleanup head.
+- PR #139 head `d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9`, base #138 head `1a2ba68751059175ce50a1cd9dbb81349d33be49`. Compare: 2 commits ahead, 0 behind; only `src/diagnostics.rs` and `src/ubus_bridge.rs` changed. Run `47435244396`: ShellCheck/Packager PASS; Frontend running; Rust job pending at last poll.
+- #139 reuses the already-present inert store projection helpers. It does not modify `src/store.rs`, add dependencies, alter serialized settings or change package/runtime contracts.
+- No merge, release, install, router configuration change, service restart, package promotion or deployment occurred.
