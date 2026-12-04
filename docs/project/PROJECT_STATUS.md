@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 20:06 UTC
+Last updated: 2026-12-04 20:08 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -433,3 +433,27 @@ PRs #106/#108/#109 are closed as superseded; parental-profile projection and foc
 - PR #99 exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust and ARM package jobs not yet reported.
 - Previous run `47414241455` failed only at rustfmt. Commits `41507eb` and `33e61a5` applied the reported formatting changes; no Clippy/test result was produced by the failed run.
 - PR #107 run `47414301496` failed the same formatting gate against older base `6e42d8a`; it must be requalified after rebasing to the latest #99 head.
+
+
+## 2026-12-04 20:08 UTC — exact branch and CI snapshot
+
+### PR #105 — combined #91 + #96 parent
+- Head: `253032fbdacc70ab12dbe6ed0c033445e6a90250`.
+- Run `47411287623`: 4/4 SUCCESS, including ShellCheck/Packager, Frontend/Locale, Rust Full/Light, unit tests, service-probe prerequisites, Pure-Rust/MIPS/musl, ARMv6/ARMv7 and qualified ARM64 package provenance.
+- Remains Draft and unmerged. Artifact not promoted or installed.
+
+### PR #99 — Pure-Rust telemetry and Telegram read paths
+- Exact head: `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`.
+- Run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust job is running Clippy. Unit tests, cross-target and package gates have not completed on this head.
+- Previous run `47414241455` failed only at rustfmt; commits `41507eb` and `33e61a5` apply the reported formatting changes.
+- Branch divergence from parents (ahead/behind): #91→#99 51/103; #96→#99 56/120; #90→#99 56/80. #99 is 49/144 against the combined #105 head from common base `d38745b`; explicit integration/reconciliation remains mandatory.
+
+### PR #107 — geo and portable synchronization boundaries
+- Current head: `8ba3e828738c57c55a919a41366c243086016fa3`.
+- Last base: #99 head `6e42d8ace13ec452731fe065724dcb588e6eca5d`; current #99 head is `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, so rebase is pending.
+- Run `47414301496` failed at rustfmt in parent `src/tg_bot/menus.rs`; Clippy, tests and target gates were skipped. This is not a semantic failure of `geo.rs` or `sync_primitives.rs`.
+- The source change removes `store -> config_gen` and `platform -> store` dependencies, preserves compatibility re-exports and adds no dependencies. Keep Draft until rebased exact-head CI is green.
+
+### Cleanup and safety
+- PR #82 head `08bd414`, run `47390790507`: 4/4 SUCCESS including ARM64. Its two verified orphan/stale deletions are present in the #90/#105 stack, not yet in the integration baseline.
+- No additional file deletion this cycle. No merge, package promotion, install, release, router/Core/service change or deployment.
