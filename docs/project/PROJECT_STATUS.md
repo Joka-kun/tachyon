@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 18:02 UTC
+Last updated: 2026-12-04 18:06 UTC 18:02 UTC
 
 > Snapshot of the GitHub project at the time of this update. Generated PO/POT timestamp commits can move branch heads without changing source behavior; use the exact current PR head before any action.
 
@@ -239,3 +239,40 @@ All listed CI states are point-in-time observations and apply only to the exact 
 | #99 | 74a88945669fd5434b55782158455ef6934d781a | 47393320060 | ShellCheck/frontend PASS; musl cross-target checks running |
 
 PR #90's truncated UBUS test tail is restored; its current diff is small and the latest run is active. PR #93 imports are now feature-exact (MCP + disabled feature) and a fresh run has been triggered. No new source deletion. No merge, release, package promotion, install or deployment. Runtime performance is not yet benchmarked.
+
+
+## 2026-12-04 18:06 UTC — latest execution state
+
+| PR | Head | Run | Current state |
+|---|---|---|---|
+| #90 | `255dd444fd2c55d2616b7b3515fa439f14f487d2` | `47394118859` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #91 | `cafabf175b8149fa95de490e403d4f4988c127a7` | `47392537075` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
+| #93 | `f80364be84b40b2a5d7f09bd161aa92b2f01a9ad` | `47394203652` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | ShellCheck/Frontend PASS; Rust unit tests in progress |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | ShellCheck/Frontend PASS; Rust unit tests in progress |
+| #99 | `74a88945669fd5434b55782158455ef6934d781a` | `47393320060` | ShellCheck/Frontend PASS; musl cross-compilation in progress |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
+
+### Exact-head corrections and caveats
+
+- #90's earlier failed run was tied to a truncated test tail in `ubus_bridge.rs`; the current branch restores the missing `);` formatting and final newline. The current head has a new exact-head run; do not transfer the older failure or any older pass to it.
+- #91's earlier formatting failure was one extra blank line at EOF in `smart_detect.rs`; the current head removes it. Exact-head Rust/package qualification remains in progress.
+- #93's earlier rustfmt failure was the placement of the MCP-only import. The current branch now gates that import with `all(feature = "mcp", not(feature = "fuzzer"))`; exact-head CI is in progress.
+- #97/#98 each simplify the normal store constructors by using `base_with_settings(GlobalSettings::default())` directly. The inert projection constructor remains separate and does not generate runtime credentials or probe platform paths.
+- #100 adds a telemetry endpoint change that serializes a live snapshot before releasing the read guard and before HTTP send. The prior 4/4 run belongs to the previous head; current head must be independently qualified.
+
+### Current DAG comparisons
+
+- Current #82 head `08bd4145664e8329786c709434af3ec4a9731b42`; current #84 head `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`.
+- #82→#90 58/7; #82→#91 26/6; #82→#96 38/11; #90→#97 24/34; #90→#98 20/33; #91→#99 20/26; #90→#100 3/34; #84→#93 45/3 (ahead/behind).
+- Parent-first reconciliation remains mandatory. All these PRs remain Draft; no merge or promotion is implied by component CI.
+
+### Work performed in this request
+
+- Fixed the final-newline formatting in #91 `src/smart_detect.rs`.
+- Corrected rustfmt import ordering in #93 `src/ubus_bridge/cli_dns_fuzzer.rs`; follow-up commits further constrained the MCP import by feature combination.
+- Audited remaining full-store clone sites in API, UBUS, diagnostics, watchdog and Core manager. Mutation candidate clones are intentionally retained until checked-transaction semantics are proven. Two API read-only candidates are documented for follow-up, with lock-duration trade-offs and route-projection gaps.
+- No additional source files were deleted: the current reference audit did not establish another safe orphan.
+
+No merge, release, package promotion, install, router/Core/service change or deployment.
