@@ -244,3 +244,21 @@ Cleanup evidence:
 - PR #83: standalone root-note deletion; do not duplicate it in the current stacked branch.
 - README showcase SVGs are referenced and retained.
 - Local archival inspection returned `CURRENT_MANIFEST_HOLD`; registered source root remains `CANDIDATE_ROOT_REVIEW_REQUIRED`. No local cleanup or destructive Git operation was performed.
+
+ 
+## 2026-12-04 19:50 UTC — Current continuation receipt
+
+### PR #99
+- Exact head `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`.
+- PASS: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomic compatibility, musl cross-compilation and frontend artifact download.
+- In progress: real ARMv6/ARMv7 release package build. Do not mark the branch fully qualified until this gate completes.
+
+### PR #106
+- Draft PR: `https://github.com/Joka-kun/tachyon/pull/106`; head `a8240012d43b52f8d4465fd48c4faf32c369ebdb`; base is PR #99 head `3c3077310a57fc2d571273f340f3863244c788b1`.
+- One-file change: `src/tg_bot/menus.rs`. Replaces the full-store clone in `render_parental_list` with a page-sized projection and adds an async regression test.
+- CI has not yet been observed for this exact head. PR remains Draft and stacked on #99.
+
+### Cleanup and integration
+- PR #82 cleanup exact-head CI is 4/4 PASS; PR #83 deletion remains coordinated with #103. No extra files deleted.
+- #99 remains divergent from current #91/#96 parents: #91→#99 = 40/103, #96→#99 = 45/120, #90→#99 = 45/80 (ahead/behind).
+- No merge, release, package promotion, install, router/Core/service change or deployment. No numeric speedup claim without matched-device benchmarks.
