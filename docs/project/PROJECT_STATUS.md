@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:46 UTC
+Last updated: 2026-12-04 19:50 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -100,10 +100,10 @@ Current comparisons are ahead / behind:
 
 ## Cleanup evidence
 
-- Audited PR #90 source snapshot: 632 tracked blobs / 29,345,251 bytes; no tracked temp, backup, log, .DS_Store, .env or compiled .lmo artifacts found.
-- The 36 EN/RU documentation screenshots and README illustrations are referenced.
-- PO/POT mirrors share identical Git blobs but are consumed from separate frontend/LuCI paths. Timestamp-only metadata commits create branch churn without source behavior changes.
-- platform_keenetic.rs is referenced by sys_info.rs. #80 removes the proven obsolete .lmo; #82 removes the proven orphan divider SVG and stale SFTP .env.example. No additional deletion is justified.
+- Current integration baseline `3820165767c77011d4fcd39957b8ed8322f09f80`: 634 blobs / 29,675,522 bytes. The compiled `.lmo`, orphan divider SVG and stale SFTP `.env.example` are still present on this baseline; `tmp_msg.txt` is absent.
+- PR #80 and #82 are open Draft cleanup branches with previously recorded green exact-head CI; their deletions are not yet integrated into this baseline. PR #83 is open Draft against legacy `main`; do not transplant its `tmp_msg.txt` deletion into Rust 2.0.
+- The 36 EN/RU documentation screenshots and README illustrations are referenced. PO/POT mirrors share blobs but are consumed by separate frontend/LuCI packaging paths. `platform_keenetic.rs` is referenced by `sys_info.rs`.
+- No additional safe orphan deletion is established. Do not delete files from the integration baseline until the cleanup stack is reconciled on the correct product base and exact-head package CI passes.
 
 ## Local workspace hold
 
@@ -262,3 +262,11 @@ Cleanup evidence:
 - PR #82 cleanup exact-head CI is 4/4 PASS; PR #83 deletion remains coordinated with #103. No extra files deleted.
 - #99 remains divergent from current #91/#96 parents: #91→#99 = 40/103, #96→#99 = 45/120, #90→#99 = 45/80 (ahead/behind).
 - No merge, release, package promotion, install, router/Core/service change or deployment. No numeric speedup claim without matched-device benchmarks.
+
+## 2026-12-04 19:50 UTC — current CI and cleanup reconciliation
+
+- PR #99 exact head `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl audit, MIPS32 atomics, musl cross-compilation and frontend artifact download PASS; ARMv6/ARMv7 package build is running. ARM64 package gate pending.
+- Combined #91+#96 branch `qualification/product-upstream-snapshot-stack-20261204` head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, PR #105, run `47411287623`: ShellCheck/Packager, Frontend/Locale, rustfmt and Clippy PASS; unit tests are running; cross-target and package gates pending.
+- PR #105 synthetic merge SHA `a44839c1afaa51a0371f8edbf9d1fba16b136bf6` has the same Git tree `a07899cf0d8d269846c2e8d1253721a15157c775` as tested branch head `253032f`; the push CI therefore tests the same source tree as the PR merge result.
+- PR #104 is closed as superseded, not merged. PR #99 remains Draft and stale against current parents; no merge or promotion.
+- Cleanup baseline is explicitly reconciled: #80/#82 deletions are not yet in the integration branch; `tmp_msg.txt` is absent. No file was deleted in this continuation.
