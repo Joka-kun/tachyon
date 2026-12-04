@@ -1098,6 +1098,45 @@ tmpfs /tmp tmpfs rw 0 0
     }
 
     #[test]
+    fn test_durable_writer_preserves_destination_on_callback_error() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-platform-failed-write-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("config.json");
+        std::fs::write(&target, b"previous").unwrap();
+
+        let result = write_file_durable_with(&target, |file| {
+            file.write_all(b"partial")?;
+            Err(std::io::Error::other("injected write failure"))
+        });
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Other);
+        assert_eq!(std::fs::read(&target).unwrap(), b"previous");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        let missing = dir.join("missing.json");
+        assert!(
+            write_file_durable_with(&missing, |file| {
+                file.write_all(b"partial")?;
+                Err(std::io::Error::other("injected write failure"))
+            })
+            .is_err()
+        );
+        assert!(!missing.exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        write_file_durable_with(&target, |file| file.write_all(b"complete")).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"complete");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn test_bug007_write_durable_retries_on_stale_tmp_collision() {
         let dir = std::env::temp_dir().join(format!("tachyon_bug007_pf_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
