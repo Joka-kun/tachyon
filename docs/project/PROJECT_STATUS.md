@@ -1,5 +1,46 @@
 ## Live snapshot — 2026-12-04 15:55 UTC
 
+## Актуальный снимок — 2026-12-04
+
+### Репозиторий и upstream
+
+- Репозиторий: [Joka-kun/tachyon](https://github.com/Joka-kun/tachyon), права Admin/Push подтверждены.
+- `main` (default) — отдельная старая ucode-история, HEAD `dc2f08a1e26bd716f75df4baad090f338a276c05`; не использовать её как базу актуального Rust-форка.
+- `2.0` — зеркало upstream Tachyon, HEAD `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Квалификационная база `qualification/product-upstream-20261204`, HEAD `3820165767c77011d4fcd39957b8ed8322f09f80`: **90 коммитов впереди, 0 позади** upstream `2.0`; сравнение показывает 12 изменённых файлов в CI, frontend, packaging и тестах, без изменений Rust source.
+- `Cargo.toml` и `Cargo.lock` полностью совпадают с upstream `2.0`: 9 прямых зависимостей, 56 пакетов в lockfile. Новые зависимости не требуются по текущим данным.
+
+### Архитектурный снимок
+
+Метрики получены из полного Git tree и точных исходников квалификационной базы; число функций включает тестовые функции и служит только ориентиром для выбора зон аудита.
+
+| Файл | Строки | Функции | Тесты |
+|---|---:|---:|---:|
+| `src/config_gen.rs` | 38 910 | 550 | 161 |
+| `src/ubus_bridge.rs` | 23 542 | 420 | 90 |
+| `src/store.rs` | 16 531 | 318 | 64 |
+| `src/diagnostics.rs` | 13 246 | 206 | 49 |
+| `src/core_mgr.rs` | 12 133 | 295 | 54 |
+| `src/net_stack.rs` | 10 770 | 272 | 60 |
+| `src/updater.rs` | 7 416 | 214 | 42 |
+| `src/api.rs` | 6 203 | 105 | 27 |
+
+Главный обнаруженный архитектурный риск — концентрация обязанностей в крупных Rust-модулях, а не разрастание зависимостей. Массовое разбиение без карты вызовов не выполнять.
+
+### PR и CI
+
+- Открыто 42 PR; многие изменения организованы в цепочки. Не объединять цепочки автоматически.
+- [#42 — инженерная документация](https://github.com/Joka-kun/tachyon/pull/42): open, non-draft, mergeable; текущая рабочая ветка документации `docs/project-source-of-truth-20261204`. Не merged.
+- [#78 — единый build candidate](https://github.com/Joka-kun/tachyon/pull/78): Draft/open; run 47363207451 SUCCESS на exact SHA `0d6221e95f59684df4cc1efeb8fafbc35589a487`. Это CI-квалификация кандидата, не разрешение на promotion.
+- [#84 — DNS selftest dedup](https://github.com/Joka-kun/tachyon/pull/84): Draft/open; run 47366985635 SUCCESS на exact SHA `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b`.
+- [#87 — WDTT/CSQTT parser module](https://github.com/Joka-kun/tachyon/pull/87): Draft/open; code-bearing SHA `021969f5cb3c34bfd0da33eb6d300b2fbd2cd661`, run 47369259449 IN PROGRESS. Current head `d2e719273fcca6a105f17e17a30f6b3ec9fe7164` adds only generated PO/POT timestamp changes and is marked `[skip ci]`; source behavior is unchanged by that child commit.
+- [#88 — truthful manual rollback result](https://github.com/Joka-kun/tachyon/pull/88): Draft/open; current SHA `2ce53732463564c163570483ec02c67694a2f383`, run 47370522160 IN PROGRESS.
+- #85 is closed without merge. Its CI success does not mean the cleanup is in the product branch.
+
+### Ограничения
+
+Tachyon Core source, production router and live VPN configuration не изменялись. Не выполнять merge, release, deployment, product promotion или изменения роутера/Core без отдельного разрешения и полного набора проверок.
+
 - Рабочий форк: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
 - Каноническая инженерная документация находится в ветке `docs/project-source-of-truth-20261204`, PR #42 открыт и не merged.
 - Все сведения ниже относятся к точным SHA, указанным в таблице; результат CI нельзя переносить на другой HEAD.
