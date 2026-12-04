@@ -633,8 +633,8 @@ No router write, service restart, firmware operation, reboot, Tachyon Core modif
 
 ### Beads
 - `hl4252bdf-yfv`: PortableAtomicU64 / PR #39; in progress pending review/integration.
-- `hl4252bdf-gxe`: diagnostics dependency cleanup / PR #44; in progress, depends on `yfv`.
-- `hl4252bdf-vd2`: exit-country rebase / PR #45; open, depends on `yfv`.
+- `hl4252bdf-gxe`: diagnostics dependency cleanup / PR #44; in progress, depends on `gxe`.
+- `hl4252bdf-vd2`: exit-country rebase / PR #45; open, depends on `gxe`.
 - `hl4252bdf-mee`: UI/static assets extraction; open, blocked by `gxe` and `vd2`.
 
 ### Home Lab source boundary
@@ -664,3 +664,6 @@ No router write, service restart, firmware operation, reboot, Tachyon Core modif
 ## 2026-12-04 — проверка архитектурной ревизии
 
 #39 ready, CI SUCCESS; #44/#45 CI in_progress; #43 CI 47346915545 completed SUCCESS; #46 closed without merge; #41 superseded. Upstream/2.0 exact match 0d310934; fork main dc2f08a1 has no common ancestor with upstream main. VPN index HOLD_INVALID_INDEX_RECEIPT. См. ROADMAP.md для exact refs, решений и следующего прохода. Production и исходный Core не менялись.
+
+
+2026-12-04 14:13 UTC: Beads canonical-task reconciliation: `hl4252bdf-vd2` is the canonical task for PR #45 and depends on `hl4252bdf-gxe`; `hl4252bdf-hot` is closed as its duplicate. UI task `hl4252bdf-mee` remains blocked by `vd2` (transitively by `gxe` and `yfv`).
