@@ -893,3 +893,56 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - Current compare results: #48→#87 32/0, #48→#89 17/0, #48→#92 10/0; #87→#95 15/4; #82→#84 7/6; #82→#90 47/4; #82→#91 17/3; #82→#96 32/8; #84→#93 37/3; #90→#97 19/23; #90→#98 16/22; #90→#100 2/23; #91→#99 13/17.
 - #82 current run `47389569899` is queued after removing unused production projection constructors from the cleanup parent. #90/#91/#93/#96/#97/#98/#99/#100 current exact-head runs are recorded in PROJECT_STATUS.
 - Keep PRs Draft and do not infer combined qualification from a green sibling. Rebase in dependency order and run CI on the exact combined HEAD.
+
+
+## 21. Projection-base hardening and exact-head refresh — 2026-12-04 17:45 UTC
+
+### Root cause and corrected constructor boundary
+
+Earlier snapshot work used `RouterStoreData::empty_base()`, but that helper delegated to `GlobalSettings::default()`. The default path generated a bootstrap password hash/salt, session secret, Clash API secret, agent token and subscription token; it also resolved platform paths and detected the default LAN interface. These operations are unnecessary in read-only snapshots and can run on recurring observer/worker paths.
+
+The shared implementation now uses:
+
+- `GlobalSettings::projection_base() -> build_default(false, false)`: deterministic default-shaped settings with no runtime credentials and no platform path/interface discovery.
+- `GlobalSettings::default() -> build_default(true, true)`: retains the real bootstrap credentials, generated API/session secrets, platform paths and default source interface.
+- `RouterStoreData::empty_base() -> base_with_settings(GlobalSettings::projection_base())`.
+- `RouterStoreData::default()` and `factory_defaults()` use `base_with_settings(GlobalSettings::default())`; they do not accidentally inherit the projection-only empty settings.
+- `base_with_settings` avoids constructing one full settings object and then immediately replacing it.
+
+The common `src/store.rs` blob is `3b248ac0a56a926c72c060febc6c73f507b774cf` across #90/#91/#96/#97/#98/#99. Tests cover both sides of the boundary: projection settings have empty credentials and platform paths; `Default` retains admin identity, generated credentials, paths and source interfaces.
+
+### Call-site migration
+
+- #90: route-explain settings projection uses `GlobalSettings::projection_base()`; regression test asserts all generated credential fields and source interfaces are absent.
+- #91: 30-second Smart Detect worker uses `projection_base()` rather than `Default::default()`; test checks omitted secrets and interface defaults while preserving routing/exclusion output.
+- #96: Telegram observer uses `RouterStoreData::empty_base()`; redundant per-field credential clearing was removed. Its snapshot test checks credentials, bot token, admin IDs and webhook secret remain absent.
+- #97: Doctor, Leak Check and FakeIP projections use the same settings base; selective-TProxy inputs and referenced-condition semantics remain covered.
+- #98: UBUS Leak Check route projection uses the same base and preserves route output.
+- #99: Pure-Rust telemetry projection uses `RouterStoreData::empty_base()`; test asserts credentials, subscription URLs, passwords and unrelated store state are omitted.
+
+This is a defensible reduction in avoidable CPU/randomness/path-probe work. It is not yet a measured latency improvement. Benchmark the snapshot builders on the same target device and workload before making quantitative claims.
+
+### UBUS CLI module boundary
+
+- #93 keeps explicit imports across `cli_components`, `cli_dns_fuzzer`, `cli_early` and `cli_routes`; no wildcard import was added.
+- Fuzzer helpers and the UCI mutex are imported only under `feature = "fuzzer"`; inbound and Telegram helpers are gated under `server-inbounds` and `tg-bot`.
+- Parent-only helpers used by child modules have `pub(super)` visibility, keeping their API narrower than `pub(crate)`.
+- The preceding Clippy failure was one unused `requires_full_json` import in `cli_routes.rs`; it was removed. The current head's CI is running.
+
+### Current exact-head queue
+
+- #90 `8ef92bf` / run `47390061834`: ShellCheck PASS, Frontend/Locale running, Rust pending.
+- #91 `983cc10` / run `47390174369`: ShellCheck PASS, Frontend/Locale running, Rust pending; preceding rustfmt-only failure corrected.
+- #93 `6dfc66f` / run `47389937763`: ShellCheck PASS, Frontend/Locale running, Rust pending; preceding unused-import failure corrected.
+- #96 `2b1b5e4` / run `47390090561`: ShellCheck PASS, Frontend/Locale running, Rust pending; preceding EOF-formatting failure corrected.
+- #97 `2e0bf67` / run `47390104463`: ShellCheck PASS, Frontend/Locale running, Rust pending.
+- #98 `b0f70d6` / run `47390121578`: ShellCheck PASS, Frontend/Locale running, Rust pending.
+- #99 `cc4194e` / run `47390134536`: ShellCheck PASS, Frontend/Locale running, Rust pending.
+- #100 `ed32099` / run `47387932191`: Frontend, ShellCheck and Rust PASS; ARM64 package build still in progress.
+
+### Branch graph and safety
+
+- Inventory: 54 open PRs / 155 branches. No new branches created.
+- Current comparisons (ahead/behind): #90 vs #82 50/6; #91 vs #82 21/5; #96 vs #82 33/10; #97 vs #90 20/26; #98 vs #90 17/25; #99 vs #91 14/21; #93 vs #84 38/3. #87/#89/#92 are 32/17/10 ahead and 0 behind #48; #95 diverges 15/4 from #87.
+- GitHub `mergeable=true` is not proof of a clean conceptual stack. Do not merge or promote before parent-first reconciliation and combined-head CI.
+- No merge, release, package promotion, installation, router write, service interruption, Tachyon Core change or additional file deletion was performed.
