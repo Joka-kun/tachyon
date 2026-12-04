@@ -319,3 +319,32 @@ Cleanup evidence:
 - Remaining direct full-store clones: 41 = 18 read-only + 21 checked mutation candidates + 2 device snapshots.
 - `render_sections_list` now uses page DTOs and borrowed HashSet count helpers, with parity tests.
 - Blocking source review: `render_section_nodes` references `tag_snapshot` and `tag_map` after their declarations were removed. PR comment added; current head is not yet compile-qualified.
+
+## 2026-12-04 — continued Telegram read-path projection audit
+
+### Source changes now present on PR #99
+
+- `d07f715`: narrows main-menu and system-status reads to displayed scalar fields; narrows section mode/desync/condition/list views and source-delete confirmation; uses current locale lookup after ping instead of cloning the full store.
+- `52e8594`: moves missing-section fallback awaits outside the `state.data` read-lock scopes in four renderers.
+- `1454427`: replaces the parental-profile list full-store clone with a six-row `ParentalProfileListEntry` projection; adds regression tests for server/source/parental display projections.
+- `f4136ce`: replaces the schedule list full-store clone with a six-row `ScheduleListEntry` projection; preserves blank-label/action/time defaults and comma-joined days; adds a regression test.
+- `a3bc7f1`: projects the routing-section list and computes list/domain counts with borrowed `HashSet<&str>` values instead of allocating complete `Vec<String>` results for counts; adds parity tests against the existing ordered collectors.
+- `84d54b3`, `83fe722`, `791fe8f`: reconcile stale snapshot references and retain the telemetry tag map required by section-node rendering.
+- `6e42d8a`: applies rustfmt to the changed menu code.
+
+### Current inventory and qualification
+
+On source head `6e42d8ace13ec452731fe065724dcb588e6eca5d`, `src/tg_bot/menus.rs` contains 41 explicit full `state.data.read().await.clone()` sites: 18 read-only, 21 mutable candidate/transaction paths and 2 device transaction snapshots. There are 10 full `LiveTelemetry` clone sites. These counts are structural inventories, not measured performance gains. Do not remove the 21 checked transaction candidates or 2 device snapshots without a concurrency-preserving redesign.
+
+Exact-head push run `47414241455` is active. ShellCheck/Packager and Frontend/Locale are still running at last inspection; Rust, cross-target and package qualification are not yet confirmed for this head. Earlier exact-head runs were cancelled when the branch advanced. Only a completed run on the final head qualifies it.
+
+### Next safe candidates
+
+1. `render_guest_view`: it currently clones the full store to read locale and a handful of guest-mode scalar settings plus two collection lengths. Replace with a narrow detached scalar snapshot.
+2. `render_server_clients`: copy only the server label/ID and the visible page of client display fields, not the complete inbound server configuration and credentials.
+3. `render_section_nodes`: separate the routing data needed for outbound resolution from the latency map needed for display; preserve live Core status and current-node selection semantics.
+4. Continue reviewing read-only snapshots, then measure allocations/RSS/lock hold time and latency on the same target hardware.
+
+### Cleanup boundary
+
+PR #82 still contains only the two verified orphan/stale files and its exact-head run `47390790507` passed 4/4 including qualified ARM64 package. It remains Draft/stacked. Keep `tmp_msg.txt` removal coordinated with PR #103's transferred implementation/tests. No additional file deletion without reference/build/runtime evidence.
