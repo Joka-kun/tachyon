@@ -13551,7 +13551,14 @@ IP address       HW type     Flags       HW address            Mask     Device
 
         assert_eq!(snapshot.settings.lang, "en");
         assert_eq!(snapshot.settings.routing_strategy, "full_tunnel");
-        assert_ne!(snapshot.settings.admin_pass_hash, "must-not-be-copied");
+        assert!(snapshot.settings.admin_user.is_empty());
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.admin_pass_salt.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
         let vpn_section = snapshot
             .sections
             .iter()
