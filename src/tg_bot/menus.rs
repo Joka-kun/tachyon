@@ -6023,7 +6023,7 @@ mod list_projection_tests {
             vec![
                 "node-a".to_owned(),
                 "node-b".to_owned(),
-                "node-c".to_owned()
+                "node-c".to_owned(),
             ]
         );
     }
