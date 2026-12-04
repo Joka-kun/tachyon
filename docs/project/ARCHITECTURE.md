@@ -1,6 +1,6 @@
 # Architecture — Tachyon Fork
 
-Last inspected: 2026-12-04 (UTC)
+Last inspected: 2026-12-05 (UTC)
 
 ## Scope and evidence
 
@@ -312,3 +312,20 @@ The global transaction mutex serializes commit attempts but is not optimistic co
 `store_generation` already exists and is advanced by persisted writes and disk reloads, but the transaction API currently does not use it as a compare-and-swap guard. Treat this as a pre-existing correctness risk. Preserve the current checked candidates until a versioned candidate contract covers every writer and explicitly separates normal conditional mutations from intentional import/restore/reset overwrites. Required regression: two candidates cloned from the same generation; first commit succeeds, second conflicts and leaves the first change intact.
 
 The Core-config input projection is narrower for top-level Telegram/UI state, but `GlobalSettings` is still cloned wholesale. It contains 229 fields; the main compiler body directly references 58 plus helper-mediated settings. Do not describe this as a minimal settings projection or claim a measurable performance gain until transitive dependencies and parity are established.
+
+
+## Diagnostics snapshot overlay — PR #139 (2026-12-05)
+
+PR #139 is a child of device projection PR #138 and changes only `src/diagnostics.rs` and `src/ubus_bridge.rs`.
+
+- Local Doctor now receives an inert, field-limited store projection and a typed live summary instead of cloning the full store and telemetry collections.
+- AI Doctor captures provider/model/proxy mode, enabled section labels and required live counters only.
+- Leak Check captures selected DNS/FakeIP/IPv6/WebRTC settings, a single enabled outbound IPv6 candidate, Telegram notification policy and two live flags.
+- FakeIP probe captures only relevant settings and routing-section action/matcher flags.
+- UBUS Leak Check uses a small settings snapshot and borrows the first DNS address rather than cloning a full DNS address array.
+
+The Local Doctor and Leak Check projections intentionally retain a `RouterStoreData`-shaped compatibility object while helper contracts remain broad. Sentinel list entries are used only where consumers test emptiness. This should be treated as an intermediate boundary, not a reason to expand the projection indefinitely; a typed DTO is preferable after helpers are narrowed and parity tests exist.
+
+The snapshots are not an atomic Store+LiveTelemetry transaction. Read guards are released before network, filesystem and blocking operations. Eventual consistency is the current trade-off. No runtime speedup percentage is asserted without matched target measurements.
+
+The code was ported from older CI-qualified #97/#98 branches by exact hunks. The superseded Route Explain changes from #97 were omitted. PR #139 exact-head CI is pending; historical branch CI is not combined-head qualification.
