@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 17:55 UTC
+Last updated: 2026-12-04 18:02 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -200,3 +200,27 @@ A recursive Git tree audit of the qualification baseline branch (tracked source 
 | src/core_mgr.rs | 486,394 B | Candidate for a focused lifecycle/telemetry boundary audit after current branches qualify. |
 
 Generated LuCI bundles, locale mirrors, contract files and UI assets are large by design and remain build/runtime inputs; size alone is not deletion evidence. Do not create another decomposition branch while the current stacked snapshot/parser branches are still being qualified. Prefer finishing/reconciling current work, then take the smallest cohesive extraction with regression tests.
+## 2026-12-04 18:02 UTC — source integrity and current qualification
+
+### Source-integrity recovery
+
+- PR #90's earlier exact-head CI run `47392150661` failed at `cargo fmt --all --check` because `src/ubus_bridge.rs` ended mid-call at line 20,004. The root cause was a full-file replacement built from an incomplete 20,000-line fetch range, not an intended code change.
+- Restored the missing 3,565-line tail from the PR's base branch `qualification/product-upstream-readme-cleanup-stacked-20261204`, beginning at the corresponding base-file line 19,977. The latest file tail contains the complete tests and module closing braces.
+- PR #90 current head: `72e1010d44420bcfb491330e36703924fd37d7d8`; exact-head CI run `47393350714` is in progress. Current comparison to its base is diverged 57/7 (ahead/behind). The `src/ubus_bridge.rs` diff is now 52 additions / 24 deletions, not a multi-thousand-line deletion.
+- Process guard: never replace a large source file from a partial fetch. Fetch and assemble all ranges, verify the expected tail and final newline, then inspect the exact PR diff for unexpected deletion counts before committing.
+
+### Current architecture work
+
+- PR #93 current head: `73ca15adbdc2d101c3d33f016873d97acb547bad`; run `47393371690` is in progress. Its UBUS split is an intentional extraction: four child modules add 3,676 lines while the parent removes 3,663 lines. The parent file's tail and closing braces are present. Current base comparison is diverged 43/3.
+- PR #93 keeps explicit feature boundaries: `mcp` for `requires_full_json`, `fuzzer` for desync helpers and UCI lock, `server-inbounds` for inbound inspection, and `tg-bot` for Telegram sync. Do not replace these with wildcard imports.
+- PR #99 current head: `74a88945669fd5434b55782158455ef6934d781a`; run `47393320060` is in progress. Its telemetry projection now deserializes custom-source JSON into a tag-only struct instead of materializing a general `serde_json::Value`; it trims and rejects empty tags while retaining the same compact projection output. Current comparison to its parent branch is diverged 20/26.
+- PR #90/#91/#96 retain the credential-free projection base; real `Default` constructors still generate runtime credentials and platform defaults. Keep the existing regression tests that assert this boundary.
+
+### Next gates
+
+1. Finish exact-head CI for #90, #91, #93, #96, #97, #98 and #99; fix failures on the current head only.
+2. Reconcile the stacked branch DAG parent-first and run combined-head CI before any promotion.
+3. Benchmark snapshot and telemetry changes on the same target device/config/workload before claiming quantitative speedups.
+4. Continue deletion only when tracked references, generators, tests, packaging and runtime consumers prove a file is orphaned.
+
+No PR was merged or promoted. No release, installation, router write, service interruption or Tachyon Core change was performed.
