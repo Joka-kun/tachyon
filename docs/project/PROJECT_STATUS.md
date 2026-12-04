@@ -49,7 +49,7 @@ Code SHA e0934b322cae8a1c6066866c717e6bbb4aa7f636, [Draft PR #51](https://github
 - P0 next: finish #47 exact-head CI and inspect final artifact bytes, source lineage and package metadata. Then port proven CI to current architecture branches before qualification/promotion. Do not start overlapping UCI/UI refactors until consolidated base. Continue source-only review of UCI cache ownership and universal cards. No router/Core/runtime writes, merge or deployment; local Home Lab source admission HOLD unchanged.
 
 
-## Live status — 2026-12-04 14:20 UTC
+## Live status — 2026-12-04 14:26 UTC
 
 This is the authoritative current state. Older checkpoint blocks below are retained as history and may describe earlier CI states.
 
@@ -68,7 +68,7 @@ This is the authoritative current state. Older checkpoint blocks below are retai
 | #45 | Draft; not merged | `47348663102` — 4/4 SUCCESS | Exit-country extraction; sibling of #44 |
 | #43 | Draft; not merged | `47346915545` — 4/4 SUCCESS | Router-local UI references; do not package reference-only backend |
 | #42 | Open; not merged | Documentation-only | Canonical docs and ROADMAP |
-| #48 | Draft; not merged | `47352624272` — in progress | MASQUE module extraction; first run failed only formatting, corrected and rerun |
+| #48 | Draft; not merged | `47352624272` — in progress | Rustfmt, Clippy, unit tests, service-probe, Pure-Rust, MIPS32 and musl PASS; ARMv6/ARMv7 release build running; ARM64 awaits it |
 
 PR #48 current source commit: `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`. Base branch: `qualification/product-upstream-portable-atomic-20261204`. The first run `47352239237` identified a rustfmt-only signature-wrap difference in `src/config_gen/masque.rs`; corrected without behavior change. Second run `47352624272` must complete all four jobs before review-ready status.
 
