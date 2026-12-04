@@ -14226,6 +14226,41 @@ async fn commit_telegram_cli_edit(
     Ok(true)
 }
 
+async fn commit_client_bypass_edit(
+    state: &Arc<AppState>,
+    ip: &str,
+    mode: &str,
+) -> anyhow::Result<bool> {
+    let (expected, mut cand) = {
+        let current = state.data.read().await;
+        (
+            transaction::ExpectedStore::capture(state, &current)?,
+            Box::new(current.clone()),
+        )
+    };
+    let bypassed = if !ip.is_empty()
+        && let Some(cond) = cand.conditions.first_mut()
+    {
+        if let Some(pos) = cond.exclude_client_ips.iter().position(|x| x == ip) {
+            if mode == "enable" {
+                true
+            } else {
+                cond.exclude_client_ips.remove(pos);
+                false
+            }
+        } else if mode == "disable" {
+            false
+        } else {
+            cond.exclude_client_ips.push(ip.to_string());
+            true
+        }
+    } else {
+        false
+    };
+    transaction::commit_transaction_checked(state, cand, "save", None, Some(expected)).await?;
+    Ok(bypassed)
+}
+
 async fn execute_cli_part_routes_state(
     method: &str,
     rest: &[String],
@@ -14400,55 +14435,34 @@ async fn execute_cli_part_routes_state(
         "toggle_client_bypass" => {
             let ip = rest.first().map(String::as_str).unwrap_or("");
             let mode = rest.get(1).map(String::as_str).unwrap_or("toggle");
-            let mut cand = Box::new(d.clone());
-            let bypassed = if !ip.is_empty()
-                && let Some(cond) = cand.conditions.first_mut()
-            {
-                if let Some(pos) = cond.exclude_client_ips.iter().position(|x| x == ip) {
-                    if mode == "enable" {
-                        true
-                    } else {
-                        cond.exclude_client_ips.remove(pos);
-                        false
-                    }
-                } else if mode == "disable" {
-                    false
-                } else {
-                    cond.exclude_client_ips.push(ip.to_string());
-                    true
-                }
-            } else {
-                false
-            };
-            if let Err(e) =
-                Box::pin(transaction::commit_transaction_boxed(state, cand, "save")).await
-            {
-                json!({
+            match Box::pin(commit_client_bypass_edit(state, ip, mode)).await {
+                Err(e) => json!({
                     "success": false,
                     "ip": ip,
                     "error": format!("{e:#}")
-                })
-            } else {
-                {
-                    let saved = state.data.read().await;
-                    sync_from_store_to_json_and_cache(&saved);
-                }
-                let core_c = Arc::clone(core);
-                tokio::spawn(async move {
-                    let _ = Box::pin(core_c.apply_or_reload()).await;
-                });
-                let mode_str = if bypassed { "direct" } else { "proxied" };
-                json!({
-                    "success": true,
-                    "ip": ip,
-                    "bypassed": bypassed,
-                    "mode": mode_str,
-                    "message": if bypassed {
-                        format!("Клиент {ip} переведен в режим прямого соединения")
-                    } else {
-                        format!("Клиент {ip} переведен в режим маршрутизации через Tachyon")
+                }),
+                Ok(bypassed) => {
+                    {
+                        let saved = state.data.read().await;
+                        sync_from_store_to_json_and_cache(&saved);
                     }
-                })
+                    let core_c = Arc::clone(core);
+                    tokio::spawn(async move {
+                        let _ = Box::pin(core_c.apply_or_reload()).await;
+                    });
+                    let mode_str = if bypassed { "direct" } else { "proxied" };
+                    json!({
+                        "success": true,
+                        "ip": ip,
+                        "bypassed": bypassed,
+                        "mode": mode_str,
+                        "message": if bypassed {
+                            format!("Клиент {ip} переведен в режим прямого соединения")
+                        } else {
+                            format!("Клиент {ip} переведен в режим маршрутизации через Tachyon")
+                        }
+                    })
+                }
             }
         }
         "watchdog" | "watchdog_start" | "watchdog_stop" => {
@@ -18951,6 +18965,39 @@ mod tests {
             Ok("dpi_src".to_string())
         );
         assert_eq!(store["mod_dpi_sec"]["desync_mode"], "tlsrec");
+    }
+
+    #[tokio::test]
+    async fn test_client_bypass_edit_validation_failure_keeps_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-client-bypass-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let ip = "192.0.2.10";
+        let original = {
+            let mut current = state.data.write().await;
+            current.settings.disable_quic_mode = "banana".into();
+            current.settings.core_config_path = dir.join("core.json").to_string_lossy().into_owned();
+            if current.conditions.is_empty() {
+                current.conditions.push(crate::store::TrafficCondition::default());
+            }
+            current.conditions[0].exclude_client_ips = vec!["192.0.2.20".to_string()];
+            current.conditions[0].exclude_client_ips.clone()
+        };
+        let before = std::fs::read(&state.path).unwrap();
+        let generation = state.store_generation();
+        let err = commit_client_bypass_edit(&state, ip, "enable")
+            .await
+            .expect_err("invalid config must reject client bypass edit");
+        assert!(err.to_string().contains("disable_quic_mode"));
+        assert_eq!(state.data.read().await.conditions[0].exclude_client_ips, original);
+        assert_eq!(state.store_generation(), generation);
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+        assert!(!state.lkg_path.exists());
+        assert!(!dir.join("core.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(feature = "tg-bot")]
