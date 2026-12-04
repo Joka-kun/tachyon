@@ -781,7 +781,7 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
         ipv6_leak_guard: store.settings.ipv6_leak_guard,
         enable_ipv6: store.settings.enable_ipv6,
         tun_interface: store.settings.tun_interface.clone(),
-        ..crate::store::GlobalSettings::empty_base()
+        ..crate::store::GlobalSettings::projection_base()
     };
 
     let needs_fakeip_matchers = |section: &crate::store::RoutingSection| {
@@ -4928,7 +4928,7 @@ fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
         fakeip_inet4_range: store.settings.fakeip_inet4_range.clone(),
         fakeip_inet6_range: store.settings.fakeip_inet6_range.clone(),
         emergency_direct_bypass: store.settings.emergency_direct_bypass,
-        ..crate::store::GlobalSettings::empty_base()
+        ..crate::store::GlobalSettings::projection_base()
     };
 
     let sections = store
@@ -8944,7 +8944,7 @@ fn build_leak_check_store_snapshot(store: &RouterStoreData) -> (RouterStoreData,
         ipv6_mode: store.settings.ipv6_mode.clone(),
         ipv6_leak_guard: store.settings.ipv6_leak_guard,
         enable_ipv6: store.settings.enable_ipv6,
-        ..crate::store::GlobalSettings::empty_base()
+        ..crate::store::GlobalSettings::projection_base()
     };
     let proxy_ipv6 = store
         .outbound_sources
@@ -10300,7 +10300,7 @@ fn build_fakeip_probe_store_snapshot(store: &RouterStoreData) -> RouterStoreData
         selective_tproxy: store.settings.selective_tproxy,
         proxy_mode: store.settings.proxy_mode.clone(),
         routing_strategy: store.settings.routing_strategy.clone(),
-        ..crate::store::GlobalSettings::empty_base()
+        ..crate::store::GlobalSettings::projection_base()
     };
     let sections = store
         .sections
@@ -14405,4 +14405,3 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert!(snapshot.device_registry.is_empty());
     }
 }
-
