@@ -1900,3 +1900,45 @@ Current #99 head remains `3c3077310a57fc2d571273f340f3863244c788b1`, run `474105
 ## 2026-12-04 — ARM package gate progress
 
 Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomic check, musl cross-target check and frontend artifact download have all passed. Real ARMv6/ARMv7 release package build is running. Do not mark the exact head fully qualified until this final package step and the overall Rust job complete successfully.
+
+
+## 2026-12-04 19:43 UTC — read-only Telegram menu optimization candidates
+
+### Exact source and inventory
+
+- Audited `src/tg_bot/menus.rs` at #99 head `3c3077310a57fc2d571273f340f3863244c788b1` (blob `1a37aa381b4a718aed1b8d1ba0c137c3a2dc81ef`).
+- Remaining direct full-store clone sites: 52 total — 29 read-only snapshots, 21 mutable checked-transaction candidates, and 2 device-view snapshots.
+- The previous coarse 16/21/17 split was a function-family heuristic; the current 29/21/2 classification is based on the actual clone expression shape (`let d = ...clone()`, `let mut candidate = ...clone()`, and `d_snap = Box::new(...clone())`). It is still an inventory, not proof every read-only clone is wasteful.
+
+### Confirmed change in commit 3c30773
+
+- `render_sources_list` now copies only the current page into `OutboundSourceListEntry`, plus locale/count scalars.
+- `render_servers_list` now copies only the current page into `InboundServerListEntry`, plus locale/count scalars.
+- Both functions release the store read guard before formatting Telegram output. The copied fields are the ones consumed by list rows and callback data.
+- The change reduces full-store clone count by two (54 → 52). It does not establish a numeric runtime speedup.
+
+### Further candidates and safe implementation constraints
+
+- `render_main_menu`: needs locale, enabled/total counts for sections/sources/servers, and four live fields. Project scalars under short read guards; keep host-info and CPU probes outside locks.
+- `render_system_status`: needs locale, three settings flags, and a bounded set of scalar LiveTelemetry fields. Do not clone the full telemetry rings/maps/devices.
+- `render_guest_view`: needs a few booleans/scalars, mode string and two vector lengths; project those fields and release the guard before formatting.
+- `render_schedules_list` and `render_parental_list`: copy only current-page row fields into small DTOs, not the full store.
+- `render_section_modes` and `render_section_desyncs`: copy the selected section ID/name/mode or preset, and release the guard before the missing-section fallback `.await`.
+- `render_section_conditions`: resolve linked conditions and copy only current-page row fields while holding a short read guard; preserve missing-reference filtering and reference order.
+- `render_section_lists`: copy locale, section ID/name and the existing ordered/deduplicated active-list result; keep the catalog behavior unchanged.
+- `render_sections_list`: build the tag-display-only snapshot and display map from a borrowed store reference; project page rows while the guard is held. Replace count-only `collect_section_domains(...).len()` / `collect_section_lists(...).len()` with borrowed-set counting so the count path avoids temporary `Vec<String>` allocations and retains trimmed, case-sensitive uniqueness.
+- Never hold a store read guard across Telegram/Core/network awaits. Preserve the 21 checked mutation candidates and their transaction/conflict semantics. Keep the two device-view paths separate until `collect_devices` dependencies are mapped.
+- Do not introduce a generic menu snapshot mirroring most of `RouterStoreData`; each projection should be local to the consumer and copy only fields used.
+
+### Cleanup evidence and safety
+
+- PR #82 deletes the orphan `assets/readme/divider_stream.svg` and stale `fe-app-tachyon/.env.example`; its exact-head run `47390790507` passed all four jobs including ARM64.
+- The remaining `assets/readme/*.svg` files are referenced from the English and/or Russian README; generated frontend/LuCI files and mirrored locale catalogs are build/package inputs and must not be deleted as apparent duplicates.
+- PR #83 deletes `tmp_msg.txt` from `main`; that file is absent from the current cleanup/optimization stack, so do not re-add or duplicate its deletion there.
+- Local VPN archival inspection is blocked by `CURRENT_MANIFEST_HOLD`; the registered source root is still `CANDIDATE_ROOT_REVIEW_REQUIRED`. No local files were deleted, reset or cleaned.
+
+### Current qualification
+
+- Current #99 head `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`: ShellCheck/Packager and Frontend/Locale pass; Rust unit tests are running; cross-target and package gates are pending.
+- Previous run `47408638981` was cancelled after the head advanced and cannot qualify the current commit.
+- #99 remains diverged from #91/#96/#90 (40/103, 45/120, 45/80 ahead/behind). No merge, release, package promotion, install, router/Core/service change or deployment.
