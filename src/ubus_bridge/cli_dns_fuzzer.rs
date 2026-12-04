@@ -1,6 +1,8 @@
 //! execute cli part dns fuzzer command handler extracted from the ubus bridge.
 
-use super::*;
+use super::{AppState, CliExecOutput, CoreManager, crypto_gen};
+use serde_json::{Value, json};
+use std::sync::Arc;
 
 pub(super) async fn execute_cli_part_dns_fuzzer(
     method: &str,
