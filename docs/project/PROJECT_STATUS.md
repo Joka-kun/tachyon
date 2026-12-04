@@ -1050,3 +1050,11 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - The Core-config projection remains in `store.rs`; all three read-only section screens use it. Menu full-store clone count remains 23, all mutation/transaction paths; full LiveTelemetry clone count remains zero.
 - PR #137 (Geo + synchronization extraction) is based on earlier #99 head `30b46bf`; defer rebase/integration until the current parent passes exact-head CI.
 
+
+
+## 2026-12-04 21:12 UTC — current #99 and integration graph
+
+- #99 head `52309579f8c78833e1e26296cd632dc64ec63079`; run `47425900652`.
+- ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
+- Clone inventory remains 23 (0 read-only, 21 checked mutations, 2 device snapshots); full LiveTelemetry clones zero.
+- PR #111 is closed. PR #119 remains open but its head is 39 ahead / 153 behind current #99, so it is an older, diverged integration candidate, not an exact stack of the current branch.
