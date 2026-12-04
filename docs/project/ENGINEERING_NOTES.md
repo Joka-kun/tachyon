@@ -137,7 +137,7 @@ References: [Hyper](https://docs.rs/hyper/latest/hyper/), [Axum](https://docs.rs
 
 ### 6.5 Request-path allocation and lock-duration optimization (#90)
 
-Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyon/pull/90), branch `qualification/product-upstream-mcp-borrowed-params-20261204`, exact head `72fb046418233ccd7c4d08849beb884ba55adcb9`. CI run `47375182062` is active on that exact head; ShellCheck/Packager is SUCCESS, Frontend is running, and the Rust job has not yet reported. Earlier runs were cancelled by subsequent pushes or failed only at rustfmt; do not treat them as qualification.
+Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyon/pull/90), branch `qualification/product-upstream-mcp-borrowed-params-20261204`, exact head `839afdc461c5f73ea65751d906f2475c6a788ba8`. CI run `47375748880` is active on that exact head; ShellCheck/Packager is SUCCESS, Frontend is in progress, and the Rust job has not yet reported. Earlier head `72fb046418233ccd7c4d08849beb884ba55adcb9` passed rustfmt/Clippy and entered unit tests but was cancelled after a later push.
 
 - `crypto_gen::redact_json_value_in_place` walks and mutates an owned JSON value rather than constructing a second object/array tree. `redact_string` now delegates to the same in-place string redactor. An equivalence test compares the in-place JSON result with the established clone-based redactor. This reduces tree-copy allocations; it does not mean every string allocation is eliminated.
 - `api.rs` config-plan and agent-config handlers now release the state read guard before redaction and HTTP response serialization/send. `diagnostics.rs`, `mcp.rs` and `ubus_bridge.rs` use the in-place redactor for owned response values.
@@ -146,7 +146,24 @@ Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyo
 - This is a structural allocation/lock-duration improvement, not yet a measured router performance claim. Required gates: rustfmt, Full/Light Clippy and tests, exact-head CI, redaction equivalence regressions, MCP route-result regression, and same-device before/after measurements for peak memory, route-explain latency and concurrent configuration writes.
 - Follow-up profiling candidates, not yet adopted: per-request caching of repeated rule-set file reads and an ID index for repeated linear condition lookups. Implement only after #90 passes and a benchmark shows those operations are material.
 
-### 6.6 Not justified now
+### 6.6 Background-worker snapshots (#91)
+
+[PR #91](https://github.com/Joka-kun/tachyon/pull/91), exact head `d8b39d2630b904fd040c40009e5ac28857b07588`, is based on the same #82 cleanup stack as #90. Run `47375390184`: Frontend and ShellCheck/Packager SUCCESS; Rust formatting and Clippy SUCCESS; unit tests and subsequent cross-checks still running.
+
+- AdGuard host-list update and telemetry ingestion now capture only global `static_hosts` and enabled-section `dns_hosts` into `InlineRulesInputSnapshot`, rather than cloning the full `RouterStoreData`.
+- DNS-block-stat display clones only `device_registry` plus live LAN devices, not the complete store.
+- Smart Detect status builds its configuration payload from a borrowed store guard, then reads runtime state separately. The periodic worker builds a reduced store projection containing only the settings, section/condition fields and outbound-source IDs/types required by target resolution and exclusion logic; cached proxy nodes and unrelated history are omitted.
+- Tests compare inline-rule snapshot output with the original parser, and Smart Detect target/exclusion results with the full store. No same-device benchmark yet; do not claim measured runtime gain.
+
+### 6.7 Incremental HTTP header scan (#92)
+
+[PR #92](https://github.com/Joka-kun/tachyon/pull/92) is based on #48 rather than #82. Code-bearing SHA `017ece9864194d4ad9e06b47ab8c6c4ad08574c0`; run `47373755811`: rustfmt, Clippy, unit tests, service-probe prerequisites, pure-Rust dependency and MIPS atomic checks SUCCESS, but the ARMv6/ARMv7 package job was cancelled. Current branch HEAD `f16ecdd50fc78f16d4bdee9f1202ac90a81d00df` is a generated locale-only `[skip ci]` child; it is not an independent code qualification.
+
+- `find_header_end_incremental` scans only from the three-byte overlap before the previous buffer end, sufficient to detect `\r\n\r\n` split across TCP reads. A regression test covers every possible split point of a representative request.
+- Initial per-connection header buffer drops from 16 KiB to 8 KiB; the existing on-demand growth and 2 MiB request cap remain. With 256 connection slots, the eager initial-buffer budget is theoretically 4 MiB → 2 MiB; this is arithmetic, not measured process RSS.
+- No new dependency or protocol behavior change. Because #90 also edits `api.rs` on a different base, the combined branch must be reconciled and tested before merge.
+
+### 6.8 Not justified now
 
 - SQLite/embedded DB: current JSON store and UCI compatibility do not establish a database requirement.
 - A second service supervisor: OpenWrt already uses procd; Entware has its own init hooks.
@@ -164,7 +181,7 @@ Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyo
 
 ## 8. Branch and integration hygiene
 
-- 43 open PRs and 142 branches were observed. Do not add a new branch for every small step.
+- 46 open PRs and 142 branches were observed. Do not add a new branch for every small step.
 - #78 → #80 → #82 → #84 is now an explicit stack. #84's merge commit `4bd6a88800eab6c7be5c60465a629decd08e1d06` has #82 as a parent; its PR remains Draft and CI run `47373433526` is in progress.
 - #39 → #48 → #87 is the geo/sync and parser stack; #89 is a sibling child of #48.
 - #88 is stacked on the updater ownership/backup sequence ending at #75.
