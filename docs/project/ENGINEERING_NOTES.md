@@ -1,5 +1,57 @@
 ## Source-backed architecture audit — 2026-12-04 15:55 UTC
 
+## First-principles architecture review — source-backed findings and ready-made alternatives (2026-12-04)
+
+### Baseline and ownership
+
+- Reviewed `Joka-kun/tachyon` on `qualification/product-upstream-20261204` (`3820165767c77011d4fcd39957b8ed8322f09f80`), not the default branch. GitHub compare confirms `2.0` → qualification is 90 commits ahead, 0 behind, and changes exactly 12 paths: CI workflow; frontend dashboard render/test and update controller; generated locale files and built UI assets; Python package builder and two packaging/service-state tests. No Rust `src/*.rs` path differs from upstream in this comparison.
+- `main` has no common ancestor with `2.0`. `product` is diverged from `2.0` (79 ahead / 143 behind). The current qualification branch is therefore the only sound baseline for this reassessment. Keep the upstream mirror and historical product branch intact until a deliberate release/default-branch decision.
+- Observed repository coordination load: 42 open PRs and 142 branches (100 on page 1, 42 on page 2). Current exact-head CI: #88 run 47370522160 in progress; #84 run 47366985635 success; #82 run 47365236027 success; no run returned for #87's inspected head. Do not infer success from a parent or sibling commit.
+- The source hotspot counts below describe code shared with upstream, not fork-owned divergence. They are evidence for upstream-level investigation only; no fork-only refactor is justified by file length.
+
+### Actual system shape
+
+- One Rust executable, with `src/main.rs` declaring 24 private modules and starting the Tokio HTTP listener. `Cargo.toml` has 9 direct Rust dependencies, `full`/`light` feature sets, and a size-oriented release profile; the inspected `Cargo.lock` has 56 packages.
+- Frontend is a TypeScript/LuCI SPA. `fe-app-tachyon/package.json` has no runtime dependencies, 12 direct development dependencies and 2 optional platform bindings; the lockfile resolves 319 packages.
+- Largest shared Rust files on the qualification ref: `config_gen.rs` 38,910 lines; `ubus_bridge.rs` 23,542; `store.rs` 16,531; `diagnostics.rs` 13,246; `core_mgr.rs` 12,133; `net_stack.rs` 10,770; `updater.rs` 7,416; `api.rs` 6,203. The 13 largest inspected Rust modules together account for 136,294 lines. This is not a reason to fork and reformat upstream code.
+- `api.rs` is the actual HTTP listener/handler: raw Tokio TCP, request/header/body parsing, authentication, CORS, REST routes and the MCP POST endpoint. It delegates LuCI/ubus/UCI/CGI compatibility operations to `ubus_bridge.rs`; that module is a handler/compatibility layer, not a second HTTP listener. The bridge also serves LuCI shell/assets/translations and CLI operations.
+- `mcp.rs` is 617 lines with 2 tests; it implements custom JSON-RPC handling for tools/resources and stdio, while `api.rs` routes POST requests to `/mcp` and `/api/agent/v1/mcp`. The current HTTP path is not evidence of full Streamable HTTP conformance; verify against the exact MCP specification before claiming compatibility.
+- Platform service integration is already differentiated: `openwrt/tachyon.init` (60 lines) uses `procd` for respawn, logging and reload triggers; Entware uses `entware/S99tachyon` (367 lines) plus Keenetic NDM and Merlin hooks. Keep these native boundaries; do not add another service supervisor.
+
+### Ready-made alternatives — initial comparison, no adoption decision
+
+| Area | Existing implementation | Mature/native alternative | Assessment and required proof |
+|---|---|---|---|
+| OpenWrt service supervision | OpenWrt init script + Entware init script | OpenWrt `procd` | Already adopted for OpenWrt. It provides process respawn, triggers and service watchdog hooks. Retain the Entware fallback because those firmware families do not share the OpenWrt service manager. |
+| OpenWrt HTTP/ubus/UCI | Embedded Tokio HTTP + custom ubus/UCI compatibility bridge | `uhttpd`, `uhttpd-mod-ubus`, `rpcd`, `uci` | Native OpenWrt stack offers HTTP-to-ubus, session/ACL and UCI services. It could remove duplicated compatibility code on OpenWrt, but it does not cover Keenetic/Merlin/Padavan/generic Entware. Evaluate only as an optional adapter if it does not create two divergent product implementations. |
+| HTTP protocol | Hand-written HTTP/1 framing and routing in `api.rs` | Hyper (low-level HTTP); Axum (routing/extractors/Tower middleware) | Hyper is the closer minimal replacement for protocol parsing; Axum provides more structure but brings Tower and more abstraction. Keep the current server until target binary/RSS and endpoint/auth regression benchmarks prove a net benefit. |
+| MCP | Custom JSON-RPC 2.0 tools/resources + stdio | Official Rust `rmcp` SDK | Strong candidate: official SDK offers server, stdio and Streamable HTTP transport behind feature flags. Prototype only required features; verify current protocol version, notification/session behavior, tool/resource schemas, HTTP transport, target compilation and dependency footprint. Keep business tool handlers independent from the SDK. |
+| Generic JSON-RPC | Custom ubus-compatible dispatcher | `jsonrpsee` | Not a drop-in replacement: ubus uses its own `call` envelope, session token, object/method dispatch and ACL contract. On OpenWrt prefer native rpcd where feasible; preserve the compatibility bridge for portable Entware mode unless a measured alternative exists. |
+| Package archive creation | `tools/build_openwrt_pkg.py` (1,095 lines, Python stdlib) | OpenWrt `ipkg-build` for IPK and `apk mkpkg` for APK | High-value prototype. OpenWrt's own package rules use these native builders. The Python script also contains package-specific migration/install scripts, sysupgrade keep paths, metadata and reproducibility behavior; replace archive assembly only after byte/content/permission/script parity tests. |
+
+Primary external references: [official RMCP SDK](https://rust.sdk.modelcontextprotocol.io/), [Hyper](https://docs.rs/hyper/latest/hyper/), [Axum](https://docs.rs/axum/latest/axum/), [jsonrpsee](https://github.com/paritytech/jsonrpsee), [OpenWrt package packing rules](https://github.com/openwrt/openwrt/blob/main/include/package-pack.mk), [OpenWrt uHTTPd package](https://git.openwrt.org/openwrt/openwrt/tree/?path=package%2Fnetwork%2Fservices%2Fuhttpd%2FMakefile), [rpcd package](https://github.com/openwrt/openwrt/blob/main/package/system/rpcd/Makefile), [procd service manager](https://git.openwrt.org/project/procd/tree/README.md), [UCI reference](https://openwrt.org/docs/guide-user/base-system/uci), [LuCI JSON-RPC guide](https://git.openwrt.org/project/luci/tree/docs/JsonRpcHowTo.md).
+
+### Preliminary target direction
+
+- Preserve upstream Rust core as the stable base; keep the fork's product delta small and reviewable.
+- Retain one deployable binary and one frontend. Do not split into microservices or add a new framework merely to make diagrams look cleaner.
+- Keep platform-specific service hooks thin: `procd` on OpenWrt, existing Entware/firmware hooks elsewhere.
+- Investigate native package builders first because the boundary is host-side and well specified. Next prototype RMCP. Defer HTTP-server replacement until the endpoint and auth contract is mapped. Treat native OpenWrt HTTP/RPC as a capability-specific option, not a universal target.
+- Do not add a crate, package, service, compatibility layer or new documentation file until a measurable benefit is established. Use this existing engineering record rather than creating a parallel architecture report.
+
+### Verification still required
+
+1. Produce a complete 12-path overlay map with callers, runtime side effects, package inclusion and upstream ownership.
+2. Compare native IPK/APK builders against current artifacts: file list, ownership/mode, symlinks, control metadata, pre/post scripts, conffiles/keep paths, checksums, timestamps, reproducibility and upgrade/rollback behavior.
+3. Run MCP protocol conformance tests against the current implementation and a minimal RMCP prototype; compare target build size and peak/idle memory.
+4. Benchmark current Tokio HTTP versus Hyper/Axum on the smallest supported router, while replaying auth, CORS, static assets, LuCI ubus, UCI, REST, MCP, streaming/download and graceful-shutdown tests.
+5. Validate installation, upgrade, rollback and service recovery on OpenWrt plus each supported Entware family. Measure real device RAM/flash and cold-start behavior; do not substitute desktop measurements.
+6. Reconcile active PR stacks on one qualification base before branch cleanup. Never delete an open-PR branch or a branch with unreviewed work.
+
+No source code, package artifact, release, router, firmware or Tachyon Core state was changed in this review.
+
+
+
 ## Source-backed architecture inventory — 2026-12-04
 
 ### Evidence boundary
