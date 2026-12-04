@@ -605,5 +605,3 @@ pub(super) async fn execute_cli_part_components(
     let s = serde_json::to_string(&out_val).unwrap_or_else(|_| "{}".to_string());
     Some((0, format!("{s}\n"), String::new()))
 }
-
-#[cfg(feature = "fuzzer")]
