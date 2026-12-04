@@ -416,3 +416,13 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - **Cleanup:** PR #82's exact head `08bd414` passed 4/4 including ARM64; its two deletions are inherited by the #90/#105 qualification stack. No additional safe orphan file has been identified; do not duplicate deletions.
 - **Execution order:** finish #99 exact-head CI; rebase/requalify #107; then qualify #99 on top of #105 and run a combined exact-head workflow. Do not merge or promote any PR during qualification.
 - No router/Core/service change, package install, release, promotion or deployment. No numeric speedup claim without matched-device benchmarks.
+
+## 2026-12-04 20:08 UTC — cleanup and frontend performance audit
+
+- Exact PR #99 source tree scan at `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`: 632 tracked blobs, complete (not truncated), zero empty files, no tracked `target/`, `node_modules/`, `dist/`, `build/`, `coverage/`, backup, temp, editor-swap or log artifacts. No safe deletion candidate was found.
+- The only identical-blob groups are intentional locale mirrors: `fe-app-tachyon/locales/tachyon.pot` ↔ `luci-app-tachyon/po/templates/tachyon.pot`, and `fe-app-tachyon/locales/tachyon.ru.po` ↔ `luci-app-tachyon/po/ru/tachyon.po`. `distribute-locales.js` and the Node locale-sync check maintain them; do not delete either package copy.
+- Generated LuCI `main.js` is 2,188,676 bytes. `build-views.js` currently enables whitespace minification but disables syntax and identifier minification. Add a controlled build experiment only after #99 CI: compare output bytes and actual LuCI load/parse behavior; do not enable identifier minification blindly because the generated-view validation checks the `_tr` helper.
+- Largest source modules: `config_gen.rs` 1,473,417 bytes, `ubus_bridge.rs` 920,110 bytes, `store.rs` 655,146 bytes and `fe-app-tachyon/src/views/section.ts` 684,974 bytes. Treat these as focused boundary/refactor candidates, not a reason for broad mechanical file splitting.
+- PR #105 (combined #91+#96 on #90) was re-verified at head `253032fbdacc70ab12dbe6ed0c033445e6a90250`: exact run `47411287623`, 4/4 PASS including native ARM64 package qualification. It remains Draft/unmerged and its artifact is not promoted or installed.
+- PR #99 remains Draft at head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`; exact run `47414967746`: ShellCheck/Packager and Frontend/Locale PASS, Rust qualification running. Comparison with #105: 51 ahead / 144 behind from common base `d38745b49600e9b88c718caaaae4d6425ba86c6a`. Wait for #99 exact-head package gates, then rebase onto #105, resolve only overlapping hunks and run combined exact-head CI.
+- No tracked files were deleted. No runtime, router, Core, package promotion or deployment action.
