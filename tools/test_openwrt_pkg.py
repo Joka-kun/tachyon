@@ -250,7 +250,7 @@ class OpenWrtPackageTest(unittest.TestCase):
             views.mkdir()
             ipk, apk = directory / "test.ipk", directory / "test.apk"
 
-            def run(arch, target_triple):
+            def run(arch, target_triple, epoch="1700000000"):
                 return subprocess.run(
                     [
                         sys.executable, ROOT / "tools/build_openwrt_pkg.py",
@@ -260,7 +260,7 @@ class OpenWrtPackageTest(unittest.TestCase):
                         "--views-dir", views, "--out-ipk", ipk, "--out-apk", apk,
                     ],
                     cwd=ROOT,
-                    env={**os.environ, "SOURCE_DATE_EPOCH": "1700000000"},
+                    env={**os.environ, "SOURCE_DATE_EPOCH": epoch},
                     capture_output=True, text=True, timeout=30,
                 )
 
@@ -272,6 +272,29 @@ class OpenWrtPackageTest(unittest.TestCase):
 
             good = run("aarch64", "aarch64-unknown-linux-musl")
             self.assertEqual(good.returncode, 0, good.stderr)
+
+            # Fixed source epoch, not filesystem timestamps, owns metadata.
+            first_ipk, first_apk = ipk.read_bytes(), apk.read_bytes()
+            os.utime(binary, (1700000123, 1700000123))
+            again = run("aarch64", "aarch64-unknown-linux-musl")
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertEqual(ipk.read_bytes(), first_ipk)
+            self.assertEqual(apk.read_bytes(), first_apk)
+
+            later = run("aarch64", "aarch64-unknown-linux-musl", "1700000001")
+            self.assertEqual(later.returncode, 0, later.stderr)
+            self.assertNotEqual(ipk.read_bytes(), first_ipk)
+            self.assertNotEqual(apk.read_bytes(), first_apk)
+            with tarfile.open(fileobj=io.BytesIO(gzip.decompress(apk.read_bytes())),
+                              mode="r:", ignore_zeros=True) as archive:
+                pkginfo = archive.extractfile(".PKGINFO").read().decode()
+                self.assertIn("builddate = 1700000001\n", pkginfo)
+
+            # Restore the original epoch for the existing package contract checks.
+            restored = run("aarch64", "aarch64-unknown-linux-musl")
+            self.assertEqual(restored.returncode, 0, restored.stderr)
+            self.assertEqual(ipk.read_bytes(), first_ipk)
+            self.assertEqual(apk.read_bytes(), first_apk)
 
             expected_keep = (
                 "/etc/tachyon/\n"
@@ -308,6 +331,7 @@ class OpenWrtPackageTest(unittest.TestCase):
                               mode="r:", ignore_zeros=True) as archive:
                 pkginfo = archive.extractfile(".PKGINFO").read().decode()
                 self.assertIn("arch = aarch64\n", pkginfo)
+                self.assertIn("builddate = 1700000000\n", pkginfo)
                 assert_payload(archive, "")
 
 
