@@ -751,3 +751,10 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Previous run `47420168252` failed at rustfmt only. The reported formatting diffs were corrected in menus and Telegram tests.
 - Current run: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and package checks pending.
 - Clone inventory unchanged at 35 (12 read-only, 21 checked mutation candidates, 2 device snapshots).
+
+ 
+## 2026-12-04 20:40 UTC — parental handler regression fixed
+
+- Device snapshot commit `c22b548` removed `render_parental_list` despite remaining dispatch/toggle call sites. Restored it in `7128941` using the existing page projection DTO, not the old full-store clone.
+- New parent CI run `47421209947` is pending on `7128941`; prior run had not reached Rust before the correction.
+- PR #128's base is now stale; rebase to latest parent after it settles.
