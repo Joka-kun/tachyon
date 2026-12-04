@@ -51,3 +51,11 @@ Last updated: 2026-12-05
 ## Safety boundary
 
 No upstream Core changes, production router writes, service restarts, package installation, release, promotion, deployment, force-push or destructive history rewrite without explicit authorization. Never bypass a service-running or workspace-integrity hold to make a test pass.
+
+
+## 2026-12-05 — parent advance and next safe UBUS candidate
+
+- PR #138 advanced from `1a2ba68751059175ce50a1cd9dbb81349d33be49` to `586d07f9085d6aeddc127638e5ef47409c5796fd`. The two-commit advance only changes `src/tg_bot/menus.rs` to mark a test-only helper `#[cfg(test)]`; it does not overlap #139's diagnostics/UBUS files.
+- PR #139 remains mergeable against the same parent branch, with a two-commit divergence from the new branch tip and no overlapping paths. Do not force-push or rewrite its history while CI is running; after exact-head CI, verify the current merge diff and rerun if GitHub requires an updated merge ref.
+- New bounded candidate from source audit: UBUS `handle_config_validate` clones all of `RouterStoreData`, while `transaction::analyze_config_plan_with_compiled` consumes settings, sections, conditions, sources, balancers, outbound groups, servers, profiles and schedules; `compile_core_config` consumes the same configuration inputs. Existing `core_config_projection()` copies those fields and omits UI/device registry/applied migration state. Consider making the helper available in Light builds and using it for validation, with Full/Light validation-report + compiled-JSON parity tests.
+- Do not conflate this with a proven optimization yet: the projection helper is currently gated to `tg-bot`/tests, and the transitive validation/helper field contract must be verified before implementation.
