@@ -19,6 +19,14 @@
 - Обновлена проверка CI для MIPS32: прямой 64-битный atomic разрешён только в `sync_primitives.rs`.
 - Изменения собраны в отдельный квалификационный кандидат; проверка CI выполняется на этой ветке.
 
+## Архитектурная декомпозиция UBUS Bridge
+
+- Подготовлен отдельный модуль `src/ubus_bridge/exit_country.rs`: определение активного exit-node, Clash probe, Cloudflare/IPWhois fallback и bounded per-node cache.
+- Внешняя точка входа `ubus_bridge::get_exit_country` сохранена через re-export; маршрут `GET /api/exit-country` и JSON-контракт не меняются.
+- Внутренние helper-функции и существующие регрессионные тесты сохранены; тестовый модуль получает их через test-only import.
+- Изменение изолировано в отдельном stacked PR поверх PR #38; оно не трогает Tachyon Core, router runtime, DNS, WireGuard или настройки роутера.
+- Следующие естественные границы для отдельной декомпозиции: LuCI static/UI delivery, UBUS RPC/file operations, CLI dispatch, Clash API/telemetry, firewall/DNS diagnostics, UCI sync и service probes. Переносить их по одной границе после проверки call graph.
+
 ## Следующие этапы
 
 1. Дождаться полного CI: Rust fmt/clippy/tests, cross-target checks, frontend, packaging и ARM64 candidate.
