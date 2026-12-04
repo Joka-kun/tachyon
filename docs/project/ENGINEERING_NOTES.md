@@ -3092,3 +3092,40 @@ Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
 - Exact-head run `47427285511` passed all musl cross-compilation targets and completed frontend asset download.
 - ARMv6/ARMv7 real release binary build/package is the remaining active step in this run.
 - Keep the qualification state provisional until package payload, ELF architecture/static checks and checksums are reported; verify separate ARM64 package provenance before integration.
+
+
+## 2026-12-04 — Telegram device projection and qualification DAG review
+
+### PR #138 — narrow device read model
+
+Source diff on `qualification/product-upstream-telegram-device-projection-r6-20261204`:
+
+- Replaces the overlapping `DeviceCollectionSnapshot` and `DeviceViewContextSnapshot` structures with one store-derived projection.
+- Builds first-match IP-to-route mapping, excluded-IP membership, section labels and the first six section buttons in one pass over sections.
+- Restricts registry projection to the four fields consumed by these menu paths; unrelated bandwidth-limit state is not copied.
+- Copies `LiveTelemetry.lan_devices` separately from the store snapshot. The live guard is released before registry reconciliation, sorting, host discovery and rendering.
+- Preserves empty-live-list discovery fallback, registry-only devices, custom-name overlay, live-MAC precedence, static-lease behavior, first-match route precedence and sorted IP order.
+- Device route/block handlers retain full checked store candidates because they mutate and commit a candidate through `commit_and_reload`. These are transaction snapshots, not read-only display clones.
+- Core config projection copies only `telegram.bot_proxy_section` under the Telegram feature gate. Test fixtures now populate the retained config collections and verify full-store/projected-store compiler parity; sensitive Telegram fields are deliberately not copied.
+
+### Exact-head CI feedback
+
+- PR #138 head `047332055c74433fa94e019fb825f1e372db2805`, run `47428938178`: ShellCheck/Packager and Frontend/Locale passed; Clippy failed on `field_reassign_with_default` in the parity test fixture at `src/config_gen.rs:39190`. No package gate ran.
+- Fixed with a struct initializer in commit `b87645a3fa73eec425446de133386d70f4d93a3f`. New exact-head run `47429563614`: ShellCheck/Packager passed; Frontend/Locale was running at the last observation; Rust/package gates were pending.
+- Do not mark PR #138 qualified until this new exact-head run completes and the required ARM package provenance is verified.
+
+### Parent and branch graph
+
+- PR #99 current head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: formatting, Clippy, tests, service-probe, Pure-Rust, MIPS32 and musl cross-target checks passed; ARMv6/ARMv7 release packaging remained active.
+- PR #99 remains based on stale parent `d38745b49600e9b88c718caaaae4d6425ba86c6a` and is reported non-mergeable.
+- Qualified PR #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` (run `47418416011`) contains earlier #99 head `33e61a5`; it does not contain current #99 head `4c5cb82`.
+- Comparison #125 → current #99 is diverged: 41 commits ahead / 149 behind. Parent reconciliation requires commit range-diff, overlap review and selective porting; do not blindly merge or copy whole files.
+- PR #137 head `7914893e994a650a86d9fbc041d4fcf270469a5a` is based on older #99 head `30b46bf`. Run `47426566459` failed compilation on stale APIs and test fixture shapes. PR #119 already contains an earlier geo/sync extraction and passed exact-head run `47421169815`; compare the implementations and select one canonical path after the parent is stable.
+- The repository has 59 open PRs and at least 100 listed branches. Freeze new optimization branches until the active DAG is consolidated.
+
+### Performance and cleanup conclusions
+
+- The current change is a structural reduction in duplicated projections and unrelated telemetry copying. No runtime speedup percentage is supported without same-device measurements.
+- Required A/B metrics: CPU, allocations, RSS, lock wait/hold and p50/p95 latency with identical target, binary, Core, config, workload and warm-up.
+- PR #138 changes existing Rust and documentation files only; it adds no new runtime dependency, schema, process or tracked artifact. No new file deletion is justified.
+- Keep all checked transaction candidates, active localization mirrors, generated UI assets, fixtures and package inputs until a separate proof-based audit establishes otherwise.
