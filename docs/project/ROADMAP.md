@@ -76,3 +76,11 @@ No upstream Core changes, production router writes, service restarts, package in
 - PR #82 deletes `assets/readme/divider_stream.svg` and `fe-app-tachyon/.env.example`. The root README does not reference the SVG; the env example contains a private LAN IP and root SFTP username and is not referenced by the frontend package scripts. Exact old-parent run `47390790507` passed. Recheck markdown/build/deploy references on the current stack before porting.
 - PR #83 deletes `tmp_msg.txt`, but that file is already absent from `integration/product-upstream-20261204`; no change is needed on the Rust integration line.
 - No cleanup PR was merged or ported during this continuation; preserve the active parent-first qualification freeze.
+
+## 2026-12-05 — exact-head qualification update: 40221e14
+
+- PR #119 current head is `40221e149460671851e55feec0b5259332435cf4`; run `47439516589` is active on this exact SHA.
+- PASS so far: Frontend/Locale, ShellCheck/Packager, rustfmt and Clippy. Rust unit tests are running; service-probe, Pure-Rust/musl, MIPS32, cross-target and ARM package gates have not yet completed.
+- Follow-up commit `40221e14` removes delivery toggles and quiet-hours from `BotEventObserverStoreSnapshot`; the projection now retains only domain language and required store fields. `BotNotificationPolicy` owns delivery configuration, and the Clash notification collector receives `notify_server_switch` explicitly. A focused test verifies that credentials and delivery policy do not leak into the projection.
+- Latest #138 compact device code is already included on #119. The latest exact source tree audit is complete/non-truncated: 634 blobs, 29,506,095 bytes; no temporary, backup, cache, build-output, log, swap, orig or reject paths.
+- No further safe source deletion is supported by this audit. Preserve generated frontend assets, locale files, test fixtures and package inputs.
