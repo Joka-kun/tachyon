@@ -3284,3 +3284,9 @@ The CI workflow difference was one comment; the #137 Telegram menu diff was form
 - #42 remains the canonical docs branch. #138 still carries duplicate ROADMAP/STATUS/ENGINEERING_NOTES files; remove them only after the current CI run is terminal and preserve the canonical content on #42.
 
 Integrate parent-first: port the 41 #99 commits onto the qualified #125 parent; reconcile #119's four commits with the overlapping Rust files; then port #138's device/config projection after its package qualification. Run combined exact-head CI after integration. Do not force-push or merge production branches as part of this audit.
+
+## 2026-12-04 21:54 UTC — PR #138 documentation-scope cleanup
+
+PR #138's previous exact head `b87645a3fa73eec425446de133386d70f4d93a3f` completed run `47429563614` with 4/4 PASS, including the separate ARM64 package. Only after that run reached terminal success, the three duplicate project docs (`ROADMAP.md`, `PROJECT_STATUS.md`, `ENGINEERING_NOTES.md`) were deleted from the feature branch. Canonical copies remain on PR #42.
+
+Current PR #138 head is `1a2ba68751059175ce50a1cd9dbb81349d33be49`, 14 commits ahead / 0 behind its #99 base. Its current diff is code-only and limited to `src/config_gen.rs` (+177), `src/store.rs` (+6/-1) and `src/tg_bot/menus.rs` (+195/-178). Exact-head run `47432938522` is in progress; the earlier 4/4 result does not qualify this new head. No further branch edits should be made until this run is terminal.
