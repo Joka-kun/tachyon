@@ -81,3 +81,41 @@ Last updated: 2026-12-04
 ## Safety boundary
 
 No Tachyon Core changes, router configuration changes, service interruption, merge, release, install, production deployment or package promotion without explicit authorization. Do not stop services to bypass `SERVICE_RUNNING_HOLD`. A green parent/sibling CI does not qualify a combined branch.
+
+
+## 2026-12-04 17:45 UTC — projection-base hardening and branch refresh
+
+### Shared projection constructor
+
+- The common `src/store.rs` implementation is now synchronized across snapshot branches #90, #91, #96, #97, #98 and #99 (blob `3b248ac0a56a926c72c060febc6c73f507b774cf`).
+- `GlobalSettings::projection_base()` calls `build_default(false, false)`: no password hashing, random auth/API token generation, platform-path probing or LAN-interface discovery.
+- `GlobalSettings::default()` calls `build_default(true, true)`; `RouterStoreData::default()` and `factory_defaults()` use that full constructor. `RouterStoreData::empty_base()` uses `base_with_settings(projection_base())`, avoiding duplicate settings construction.
+- Tests assert that projection stores contain no generated credentials, no platform paths and no source-interface defaults, while `GlobalSettings::default()` still creates the administrator, secrets, paths and interface defaults.
+- Snapshot call sites now use the shared base: #90 route explain; #91 Smart Detect; #96 Telegram/AI Doctor; #97 Doctor/Leak/FakeIP; #98 UBUS Leak Check; #99 Pure-Rust telemetry.
+- This removes repeated PBKDF2/password hashing, random-token generation and platform discovery from read-only snapshots. It is a structural/CPU-work reduction; no numerical speedup is claimed until same-device benchmarks are run.
+
+### Latest exact-head CI
+
+| PR | Current head | Exact-head run | State |
+|---|---|---|---|
+| #90 | `8ef92bf36d326710a1a5f83431d185dd890c2e13` | `47390061834` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #91 | `983cc10dca48791a4dc67a79ac8928ee974fc569` | `47390174369` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #93 | `6dfc66fd3ede9e2386a1259b1516956622dcfc48` | `47389937763` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #96 | `2b1b5e4a503c247c5d8cf01ba9ee11a65ca87ff4` | `47390090561` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #97 | `2e0bf6766272fc1c3867da5644851eb06070b87c` | `47390104463` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #98 | `b0f70d68b227243eb506e027779c4d2ef7a6bf1c` | `47390121578` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #99 | `cc4194e0908666c41478ab0c72617fadfce6f7d9` | `47390134536` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #100 | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | `47387932191` | Frontend, ShellCheck and Rust PASS; ARM64 package build in progress |
+
+- #91's preceding run failed formatting only because `smart_detect.rs` lacked a final newline; corrected in the current head.
+- #93's preceding Clippy run failed on one unused `requires_full_json` import; removed from `cli_routes.rs`. Feature-specific helpers are gated by `fuzzer`, `server-inbounds` and `tg-bot`; parent helpers used by child modules have the narrow `pub(super)` visibility.
+- #96's preceding formatting failure was limited to final-newline formatting in `store.rs` and `tg_bot.rs`; corrected in the current head.
+
+### Branch graph and repository hygiene
+
+- Inventory: **54 open PRs / 155 branches**. Freeze new branch creation; do not delete branches without explicit approval.
+- Current DAG comparisons remain divergent despite some GitHub `mergeable=true` flags: #90 vs current #82 = 50 ahead / 6 behind; #91 = 21/5; #96 = 33/10; #97 vs #90 = 20/26; #98 vs #90 = 17/25; #99 vs #91 = 14/21; #93 vs #84 = 38/3.
+- Parser stack: #87/#89/#92 are now 32/17/10 commits ahead of current #48 with 0 behind. #95 remains diverged 15/4 from current #87.
+- Do not infer branch integration from a green component CI or GitHub's mergeable flag. Reconcile parent/child histories and rerun combined-head CI before promotion.
+- #100 continues credential redaction for YACD/GitHub bootstrap paths; its ARM64 package job is still running.
+- No merge, release, package promotion, install, router/Core/service change or additional deletion was performed. No further orphan file is proven safe to remove.
