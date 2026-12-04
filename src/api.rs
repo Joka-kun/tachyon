@@ -2499,6 +2499,7 @@ async fn dispatch_api(
             send_json(stream, 200, &json!(prof)).await
         }
         ("POST", "/api/restore") => {
+            let base_revision = state.data.revision();
             let cur_secs = ubus_bridge::get_json_sections_snapshot();
             let _ = snapshots::snapshot_save(state, &cur_secs, "pre-restore").await;
 
@@ -2506,13 +2507,14 @@ async fn dispatch_api(
                 && prof.format == snapshots::PROFILE_FORMAT
             {
                 let mut candidate = prof.store_data;
+                candidate.base_revision = base_revision;
                 if !prof.config_sections.is_empty() {
                     candidate.import_from_json_sections(&prof.config_sections);
                     ubus_bridge::set_json_sections_snapshot(prof.config_sections);
                 }
-                let _ = snapshots::restore_certs(state, &prof.certs);
                 return match commit_and_sync(state, candidate).await {
                     Ok(plan) => {
+                        let _ = snapshots::restore_certs(state, &prof.certs);
                         let _ = core.apply_or_reload().await;
                         send_json(
                             stream,
@@ -2527,9 +2529,10 @@ async fn dispatch_api(
                 };
             }
 
-            let Ok(candidate) = serde_json::from_slice::<RouterStoreData>(body) else {
+            let Ok(mut candidate) = serde_json::from_slice::<RouterStoreData>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid backup JSON"})).await;
             };
+            candidate.base_revision = base_revision;
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
