@@ -3374,3 +3374,38 @@ The sequential store/live reads also permit a configuration update between the t
 - Add a repeat-build byte-identity test for both IPK and APK, preserving the existing Entware determinism test. Verify `Installed-Size` semantics against upstream `ipkg-build` before changing the current payload-size calculation.
 - Build-vs-adopt: OpenWrt upstream uses `scripts/ipkg-build` and host `apk mkpkg`. The current Python packager also stages product-specific payloads/hooks and validates ELF ABI; replacing it wholesale would add SDK/host-tool requirements while removing only the archive-writing portion. First add pinned official-tool compatibility validation, then measure host-tool cost on the ARM64 runner.
 - No packaging code was changed in this audit. This is a verified follow-up, not a claimed fix.
+
+
+## 2026-12-04 — reusable diagnostic/API projection source audit
+
+All three existing PRs passed their own old-parent exact-head CI (4/4), but none qualifies a #119-based combined head:
+- #97 head `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0`, run `47393619910`.
+- #98 head `8e71835dc22eb2db7c793b5a215704ef00f2db05`, run `47393635533`.
+- #100 head `ab107d3fbc969070fc43e66385296146f1a6720d`, run `47392969543`.
+
+### #97 diagnostics is the stronger reusable implementation
+
+- Its `src/diagnostics.rs` adds `DoctorLiveSnapshot`, `AiDoctorSnapshot`, `LeakCheckSnapshot` and `SpeedtestStatusSnapshot`.
+- `run_local_doctor_with_core` builds the detached store projection with `build_doctor_store_snapshot`, copies only the required live telemetry through `DoctorLiveSnapshot`, then performs platform/file/Core work after releasing the read guards.
+- `run_leak_check` uses `build_leak_check_snapshot`; `run_fakeip_probe` uses `build_fakeip_probe_store_snapshot`. Both build owned settings/input snapshots before network, Core and filesystem work.
+- Static scan of the complete #97 diagnostics file: 7 full-store clone expressions and zero full-live clone expressions. The remaining store clones are in other paths and must be reviewed individually.
+
+### #98 contributes one UBUS-only snapshot
+
+- #98's `src/diagnostics.rs` is older than #97's: it lacks the Doctor/AI Doctor/Leak Check snapshot types and has 11 full-store plus 3 full-live clone expressions. Do not copy it over #97.
+- #98's `src/ubus_bridge.rs` adds `LeakCheckSettingsSnapshot`, a five-field DTO (`fakeip_inet4_range`, `fakeip_enabled`, `lang`, `dns_type`, first `dns_server`). It is captured under the store read guard, then used after release while DNS/Core/network probes run. The UBUS bridge scan falls from 17 full-store / 3 full-live clone expressions in #97 to 16 / 2 in #98.
+- #119's current UBUS bridge lacks this exact DTO and has 16 full-store / 3 full-live clone expressions. Port the UBUS snapshot/finalizer by symbol, with payload parity tests, rather than taking the full #98 bridge file.
+
+### Reuse #119's existing store base; do not duplicate it
+
+- #97 and #98 `src/store.rs` are byte-identical (`26a612f03e3fb13d74c7854a53083a9706af947a`).
+- #119's `src/store.rs` has a different overall blob, but `GlobalSettings::projection_base()` and `RouterStoreData::empty_base()` are byte-identical to #97/#98. No second projection-base implementation is needed.
+
+### #100 API bootstrap is a lock-scope trade-off
+
+- #100 changes only `src/api.rs`. Its bootstrap handler replaces a full `state.data.read().await.clone()` with a borrowed read guard passed to `redact_store_for_bootstrap`.
+- This removes the Rust Store deep clone, but JSON construction/redaction now runs while the read guard is held. There is no await or external I/O inside that scope; measure writer wait/hold time before treating it as an unconditional performance win. A small bootstrap DTO is an alternative only if the measured lock duration justifies it.
+
+### Port order after the parent stack is stable
+
+Use #119 as the base; reuse #97 diagnostics projections, add only #98's UBUS snapshot, then evaluate #100's API borrow path. Preserve the #119 store helpers. Do not cherry-pick whole diagnostics/UBUS/API files, and rerun all exact-head Full/Light, integration and target-package checks after reconciliation.
