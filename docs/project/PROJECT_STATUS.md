@@ -29,20 +29,20 @@ Last updated: 2026-12-04 18:26 UTC
 | #48 | MASQUE module | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | `0c3c692ccdfecd57941c09895a49e2955e0d82de` | Ready for review. Code-bearing run `47383046180` passed 4/4; latest head is PO/POT timestamp-only. ARM64 artifact provenance is not accepted. |
 | #80 | Remove stale `.lmo` | `0779925a6abcdf5900e64699ad1b2927b3097468` | `0d6221e95f59684df4cc1efeb8fafbc35589a487` | Draft. Run `47375805717` passed 4/4. |
 | #82 | Safe file cleanup | `08bd4145664e8329786c709434af3ec4a9731b42` | `0779925a6abcdf5900e64699ad1b2927b3097468` | Draft. Run `47390790507` passed 4/4, including ARM64 package. |
-| #84 | DNS CLI parser | `7badeca9f72532febdb6f10fec7b0721d190be5b` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft; synchronized to current #82 (8/0). Run `47394511412`: Frontend/ShellCheck/Rust PASS; ARM64 package queued. |
+| #84 | DNS CLI parser | `7badeca9f72532febdb6f10fec7b0721d190be5b` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft; synchronized to current #82 (8/0). Run `47394511412` passed 4/4 including ARM64 package. |
 | #87 | WDTT/CSQTT parser | `78aad7cced35eed4a287b866cde4dc190d229ad4` | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | Draft. Current #48 is an ancestor (32/0); latest commit is PO/POT-only. Code-bearing run `47386666727` passed 4/4 before timestamp-only commits; exact current-head CI still required. |
 | #88 | Rollback receipts | `a5d8cda3aa373a8b1377f3f687f0c84d67998b74` | `ac373f98776ecded4a16c8befa4e73af9176455c` | Draft; exact current-head CI and full failure-path qualification required. |
 | #89 | Geo allocation | `642e206b746e32834ab3239e346b2038c5b45d7a` | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | Draft. Current #48 is an ancestor (17/0); latest commit is PO/POT-only. Code-bearing run `47386686685` passed 4/4 before timestamp-only commits; exact current-head CI still required. |
 | #90 | Lazy/narrow CLI snapshots | `5f053de447b6190d7de0873aa7346baa51234f2a` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft; synchronized to current #82 (60/0). Run `47395217062`: Frontend/ShellCheck PASS; Rust ARMv6/ARMv7 packaging in progress. |
 | #91 | AdGuard/Smart Detect snapshots | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft; synchronized to current #82 (27/0). Run `47395344882`: Frontend/ShellCheck PASS; Rust ARMv6/ARMv7 packaging in progress. |
 | #92 | Incremental HTTP header scan | `27c67d53dfac9fe21003acc64e3298cebb12a1b9` | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | Draft. Current #48 is an ancestor (10/0); latest commit is PO/POT-only. Code-bearing run `47386836135` passed 4/4 before timestamp-only commits; exact current-head CI still required. |
-| #93 | UBUS CLI extraction | `39250a24a3bead909c7d07fa14b829a194213504` | `7badeca9f72532febdb6f10fec7b0721d190be5b` | Draft; still diverged 52/13 from current #84. Feature fallback helper/import gates corrected. Run `47395048572`: Frontend/ShellCheck PASS; Rust ARMv6/ARMv7 packaging in progress. |
+| #93 | UBUS CLI extraction | `39250a24a3bead909c7d07fa14b829a194213504` | `7badeca9f72532febdb6f10fec7b0721d190be5b` | Draft; #84→#93 diverged 52/13. Run `47395048572`: Frontend/ShellCheck/Rust PASS; ARM64 package qualification in progress. |
 | #94 | Duplicate geo extraction | `57e0c0a52968476b40d9986d0d59144378c87a49` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft duplicate of geo extraction already present in #39/#89; do not merge separately. |
 | #95 | URI dispatcher | `4ced63b0b4260cf7ad05aad452e4a9076df88c9f` | `78aad7cced35eed4a287b866cde4dc190d229ad4` | Draft. Current #87 to #95 is diverged 15/4. Code-bearing run `47386479775` passed 4/4 before later commits; exact current-head CI still required. |
 | #96 | Telegram/AI Doctor snapshots | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft; synchronized to current #82 (39/0). Run `47395592676`: Frontend/ShellCheck PASS; Rust ARMv6/ARMv7 packaging in progress. |
-| #97 | Doctor/Leak/FakeIP snapshots | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `5f053de447b6190d7de0873aa7346baa51234f2a` | Draft; based on older #90 ancestry (24/43 diverged). Run `47393619910`: Frontend/ShellCheck/Rust PASS; ARM64 package in progress. |
-| #98 | UBUS leak-check snapshot | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `5f053de447b6190d7de0873aa7346baa51234f2a` | Draft; based on older #90 ancestry (20/42 diverged). Run `47393635533`: Frontend/ShellCheck PASS; Rust ARMv6/ARMv7 packaging in progress. |
-| #99 | Pure-Rust telemetry snapshot | `68e5e55cedbcf64ab06436b79174a245dcca2408` | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | Draft; based on older #91 ancestry (27/33 diverged). Typed tag-only projection and AdGuard-copy avoidance implemented. Run `47396673342`: ShellCheck PASS; Frontend/Locale in progress; Rust pending. |
+| #97 | Doctor/Leak/FakeIP snapshots | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `5f053de447b6190d7de0873aa7346baa51234f2a` | Draft; #90→#97 diverged 24/43. Run `47393619910` passed 4/4 including ARM64 package; exact older-parent head only. |
+| #98 | UBUS leak-check snapshot | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `5f053de447b6190d7de0873aa7346baa51234f2a` | Draft; #90→#98 diverged 20/42. Run `47393635533` passed 4/4 including ARM64 package; exact older-parent head only. |
+| #99 | Pure-Rust telemetry snapshot | `71294131774f33e499f62b8ef7f7cce769222047` | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | Draft; #91→#99 diverged 30/33. Run `47398191864`: ShellCheck/Frontend PASS; Rust Clippy in progress. Production ingest now requires detached inline-rule inputs; store adapters are test-only. |
 | #100 | API bootstrap snapshot | `ab107d3fbc969070fc43e66385296146f1a6720d` | `5f053de447b6190d7de0873aa7346baa51234f2a` | Draft; based on older #90 ancestry (3/43 diverged). Run `47392969543` passed 4/4, including ARM64 package. |
 | #101 | Duplicate inert settings constructor | `d71a5275a5cc429fab60e9fbd324732a2df6abeb` | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Closed; superseded by the shared inert projection base in #90/#91/#96/#99. Do not reopen. |
 
@@ -54,7 +54,7 @@ All PRs remain unmerged. A successful parent/sibling run is not evidence for a n
 - Cleanup: #80 → #82 → #84. #84 is stale relative to current #82.
 - Performance: #82 → #90/#91/#96. All three now include current #82 (60/0, 27/0 and 39/0 ahead/behind); qualify their combined head before promotion.
 - CLI: #84 → #93 (52/13 diverged from current #84), with overlap in `src/ubus_bridge.rs` against #90.
-- Children of performance branches: #90 → #97/#98/#100 (24/43, 20/42, 3/43 ahead/behind); #91 → #99 (26/33). Reconcile only after each parent qualifies.
+- Children of performance branches: #90 → #97/#98/#100 (24/43, 20/42, 3/43 ahead/behind); #91 → #99 (30/33). Reconcile only after each parent qualifies.
 - Freeze new promotion branches. Rebase in dependency order, then run combined exact-head CI.
 
 ## Router snapshot — read-only
@@ -328,9 +328,9 @@ No merge, release, package promotion, install, router/Core/service write or depl
 | #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `47395344882` | Frontend/ShellCheck SUCCESS; Rust ARM package qualification running |
 | #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | Rust checks SUCCESS; qualified ARM64 package build running |
 | #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `47395592676` | Frontend/ShellCheck SUCCESS; Rust ARM package qualification running |
-| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | 4/4 SUCCESS; still based on older #90 ancestry |
-| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | 4/4 SUCCESS; still based on older #90 ancestry |
-| #99 | `7da0cb4fb2611ae34bbe309086cee85fcd759bf6` | `47397849078` | Frontend/ShellCheck SUCCESS; Rust checks running |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | 4/4 SUCCESS; still based on older #90 ancestry (24/43) |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | 4/4 SUCCESS; still based on older #90 ancestry (20/42) |
+| #99 | `71294131774f33e499f62b8ef7f7cce769222047` | `47398191864` | ShellCheck/Frontend PASS; Rust Clippy running; #91→#99 diverged 30/33 |
 | #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | 4/4 SUCCESS; still based on older #90 ancestry |
 | #103 | `6fa4699bbe57ac9b2cf1c56d587b509445638451` | `47398290924` | ShellCheck SUCCESS; Frontend/Locale running; Rust/package jobs not yet started |
 
