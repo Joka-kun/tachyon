@@ -20053,13 +20053,8 @@ mod tests {
         assert_eq!(snapshot.balancers[0].member_count, 2);
 
         let mut tag_cache = std::collections::HashMap::new();
-        let (any_on_backup, failover_groups) = collect_failover_and_balancer_groups(
-            None,
-            None,
-            &snapshot,
-            &map,
-            &mut tag_cache,
-        );
+        let (any_on_backup, failover_groups) =
+            collect_failover_and_balancer_groups(None, None, &snapshot, &map, &mut tag_cache);
         assert!(!any_on_backup);
         assert_eq!(failover_groups.len(), 1);
         assert_eq!(failover_groups[0]["member_count"], 2);
