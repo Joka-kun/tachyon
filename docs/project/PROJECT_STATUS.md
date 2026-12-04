@@ -796,3 +796,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Added first-seen-order/deduplication test.
 - Current direct menu clone inventory: 29 = 6 read-only + 21 checked mutation + 2 device snapshots.
 - ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending. PR remains Draft.
+
+ 
+## 2026-12-04 20:46 UTC — latest source and node snapshot state
+
+- Parent #99 head `5a285179`, run `47421696612`: ShellCheck PASS; Frontend running; Rust/package pending.
+- Parent source view now uses `SourceTagInputSnapshot` and ordered HashSet deduplication; importer parser restored; source-tag regression test added.
+- PR #131 head `716cabe`, run `47421851103`: ShellCheck PASS; Frontend running; Rust/package pending. It narrows the remaining section-node LiveTelemetry copy to visible-page latencies.
+- PR #128 closed; PR #131 supersedes it on the latest parent.
