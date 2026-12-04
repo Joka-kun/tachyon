@@ -114,6 +114,17 @@ impl OutboundSourceListEntry {
     }
 }
 
+struct RoutingSectionListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    connection_type: String,
+    active_selected_tag: String,
+    desync_preset: String,
+    list_count: usize,
+    domain_count: usize,
+}
+
 struct ParentalProfileListEntry {
     id: String,
     enabled: bool,
@@ -1328,6 +1339,48 @@ fn collect_section_lists(d: &RouterStoreData, sec: &RoutingSection) -> Vec<Strin
     lists
 }
 
+fn count_section_lists(d: &RouterStoreData, sec: &RoutingSection) -> usize {
+    let mut unique = HashSet::new();
+    for item in &sec.community_lists {
+        let clean = item.trim();
+        if !clean.is_empty() {
+            unique.insert(clean);
+        }
+    }
+    for condition_ref in &sec.condition_refs {
+        if let Some(condition) = d.conditions.iter().find(|condition| &condition.id == condition_ref) {
+            for item in &condition.community_lists {
+                let clean = item.trim();
+                if !clean.is_empty() {
+                    unique.insert(clean);
+                }
+            }
+        }
+    }
+    unique.len()
+}
+
+fn count_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> usize {
+    let mut unique = HashSet::new();
+    for item in sec.domains.iter().chain(sec.user_domains.iter()) {
+        let clean = item.trim();
+        if !clean.is_empty() {
+            unique.insert(clean);
+        }
+    }
+    for condition_ref in &sec.condition_refs {
+        if let Some(condition) = d.conditions.iter().find(|condition| &condition.id == condition_ref) {
+            for item in condition.domains.iter().chain(condition.user_domains.iter()) {
+                let clean = item.trim();
+                if !clean.is_empty() {
+                    unique.insert(clean);
+                }
+            }
+        }
+    }
+    unique.len()
+}
+
 fn collect_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> Vec<String> {
     let mut doms = Vec::new();
     for item in sec.domains.iter().chain(sec.user_domains.iter()) {
@@ -1354,10 +1407,46 @@ async fn render_sections_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-
-    let (safe_page, total_pages, start, end) = paginate(d.sections.len(), page, PER_PAGE);
+    let (
+        ru,
+        safe_page,
+        total_pages,
+        start,
+        enabled_count,
+        total_count,
+        entries,
+        tag_snapshot,
+    ) = {
+        let data = state.data.read().await;
+        let (safe_page, total_pages, start, end) =
+            paginate(data.sections.len(), page, PER_PAGE);
+        let entries = data.sections[start..end]
+            .iter()
+            .map(|section| RoutingSectionListEntry {
+                id: section.id.clone(),
+                enabled: section.enabled,
+                label: section_display_name(section).to_string(),
+                connection_type: section.connection_type.clone(),
+                active_selected_tag: section.active_selected_tag.clone(),
+                desync_preset: section.desync_preset.clone(),
+                list_count: count_section_lists(&data, section),
+                domain_count: count_section_domains(&data, section),
+            })
+            .collect::<Vec<_>>();
+        let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&data);
+        (
+            is_ru(&data),
+            safe_page,
+            total_pages,
+            start,
+            data.sections.iter().filter(|section| section.enabled).count(),
+            data.sections.len(),
+            entries,
+            tag_snapshot,
+        )
+    };
+    let tag_map =
+        crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -1366,51 +1455,49 @@ async fn render_sections_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Секции маршрутизации", "Routing Sections"),
-        d.sections.iter().filter(|s| s.enabled).count(),
-        d.sections.len()
+        enabled_count,
+        total_count
     ));
 
     let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&d);
     let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     let mut rows = Vec::new();
-    if d.sections.is_empty() {
+    if total_count == 0 {
         lines.push(tr(ru, "Секций пока нет.", "No routing sections configured.").to_string());
     } else {
-        for (offset, sec) in d.sections[start..end].iter().enumerate() {
+        for (offset, section) in entries.iter().enumerate() {
             let idx = start + offset + 1;
-            let dom_cnt = collect_section_domains(&d, sec).len();
-            let list_cnt = collect_section_lists(&d, sec).len();
-            let active = if !sec.active_selected_tag.is_empty() {
+            let active = if !section.active_selected_tag.is_empty() {
                 crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
-                    &sec.active_selected_tag,
+                    &section.active_selected_tag,
                     &tag_map,
                     &tag_snapshot,
                 )
-            } else if sec.connection_type == "desync" && !sec.desync_preset.is_empty() {
-                sec.desync_preset.clone()
+            } else if section.connection_type == "desync" && !section.desync_preset.is_empty() {
+                section.desync_preset.clone()
             } else {
                 "-".to_string()
             };
             lines.push(format!(
                 "#{idx} {} <b>{}</b> | <code>{}</code> | {} | L:{} D:{}",
-                status_badge(sec.enabled),
-                escape_html(section_display_name(sec)),
-                escape_html(&sec.connection_type),
+                status_badge(section.enabled),
+                escape_html(&section.label),
+                escape_html(&section.connection_type),
                 escape_html(&active),
-                list_cnt,
-                dom_cnt
+                section.list_count,
+                section.domain_count
             ));
             let btn_lbl = format!(
                 "#{} {} {}",
                 idx,
-                status_badge(sec.enabled),
-                truncate_label(section_display_name(sec), 20)
+                status_badge(section.enabled),
+                truncate_label(&section.label, 20)
             );
             rows.push(vec![
-                cb_btn(&btn_lbl, &format!("sec_view {}", sec.id)),
+                cb_btn(&btn_lbl, &format!("sec_view {}", section.id)),
                 cb_btn(
-                    if sec.enabled { "OFF" } else { "ON" },
-                    &format!("sec_tog {}", sec.id),
+                    if section.enabled { "OFF" } else { "ON" },
+                    &format!("sec_tog {}", section.id),
                 ),
             ]);
         }
@@ -5440,5 +5527,56 @@ mod list_projection_tests {
         });
         assert_eq!(no_quota.display_name(), "fallback-id");
         assert_eq!(no_quota.quota_label(), "-");
+    }
+}
+
+
+#[cfg(test)]
+mod section_count_projection_tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_section_counts_match_ordered_unique_collectors() {
+        let mut data = RouterStoreData::empty_base();
+        let mut section = RoutingSection {
+            id: "main".to_string(),
+            community_lists: vec![
+                " youtube ".to_string(),
+                "youtube".to_string(),
+                "GitHub".to_string(),
+                "github".to_string(),
+                " ".to_string(),
+            ],
+            domains: vec![
+                " example.com ".to_string(),
+                "example.com".to_string(),
+                "EXAMPLE.com".to_string(),
+            ],
+            user_domains: vec!["sub.example.com".to_string()],
+            condition_refs: vec!["cond-1".to_string()],
+            ..Default::default()
+        };
+        data.conditions.push(crate::store::TrafficCondition {
+            id: "cond-1".to_string(),
+            community_lists: vec!["youtube".to_string(), " discord ".to_string()],
+            domains: vec!["example.com".to_string(), "sub.example.com".to_string()],
+            user_domains: vec!["other.example.com".to_string()],
+            ..Default::default()
+        });
+
+        assert_eq!(
+            count_section_lists(&data, &section),
+            collect_section_lists(&data, &section).len()
+        );
+        assert_eq!(
+            count_section_domains(&data, &section),
+            collect_section_domains(&data, &section).len()
+        );
+
+        section.community_lists.push("Discord".to_string());
+        assert_eq!(
+            count_section_lists(&data, &section),
+            collect_section_lists(&data, &section).len()
+        );
     }
 }
