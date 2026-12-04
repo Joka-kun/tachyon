@@ -1,5 +1,14 @@
 # Tachyon — текущее состояние проекта
 
+## Checkpoint: воспроизведён stale candidate lost update — 2026-12-04
+
+- #57 diagnostic exact code 4f0c5935509ae970f3527ff5ca1d6ed3f951ff4f, run 47354593425, Rust job 145115643418: actual logs 780 PASS / 1 FAIL. test_stale_candidate_cannot_silently_erase_committed_edit failed at transaction.rs:1159, expected "first committed edit", actual "baseline label". This is a reproduced lost edit in memory, not a production-router incident. Persisted store / Core assertions after the failure were not reached. Frontend separately failed because existing dashboard/render.ts formatting drift; not related to Rust RED.
+- Diagnostic-only follow-up on existing #57: a2e9131a6e6863451b2bc1729ec40a59591e73ec, transaction.rs blob 7c9adc6c6301dc0742a8094cfad74f0c7169f8e6. STALE_CANDIDATE_EVIDENCE prints second transaction accepted bool, live and persisted synthetic label/QUIC and Core equality before intentional RED assertion. Readback verified; run 47357465368 queued. No production fix yet; do not merge diagnostic branch. Beads hl4252bdf-0fvm updated.
+- Minimal target architecture: existing commit_lock + data lock + generation, capture generation under same read lock as clone; verify again under write lock immediately before swap/LKG/persistence after spawn_blocking compilation. Explicit checked edits vs intentional whole-store replacements; audit every writer incl memory-only generation bump and direct changes; no new lock/DB/worker. Return conflict without changing store/Core/history; test explicit retry/rebuild, rejected stale edit and intentional restore. Keep UCI mirror errors separate. Do not blanket-enable generation checks on unclassified paths.
+- Fresh CI: #48 run 47352624272 all 4 jobs SUCCESS (source run, generated-only child needs exact comparison); #51 run 47353517308 Rust/frontend/packager SUCCESS, ARM64 in progress. #56 earlier test run 47354730455 cancelled by follow-ups; use consolidated current head 564da599c87c96dcc2870be4d8e2bf481f173c47, verify actual run. #47/#50/#45 recent workflow runs 47356893401/47356908805/47356921335 failure with zero jobs returned by jobs API; no conclusion of source/test failure, inspect workflow syntax/annotations, coordinate in existing PRs rather than duplicate. #54/#56 still overlapping, prefer one only.
+- P0: resolve workflow admission and package provenance, #51 ARM64, #53/#55 build contract. P1: use confirmed #57 evidence to implement minimal checked transaction on isolated production candidate only after writer/callsite inventory; #52→#56, #39/#44/#45/#48 coordinated integration. UCI extraction remains blocked. No Core/upstream/router edits, merge, deployment, or performance claim.
+
+
 ## PR #47 — latest exact-head CI correction (2026-12-04)
 
 - Current branch/PR head: `346afae3eba0182bdca6320629ff01f08a94805f`; PR remains Draft and mergeable.
