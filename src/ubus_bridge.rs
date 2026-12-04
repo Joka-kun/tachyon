@@ -450,6 +450,7 @@ fn serialize_json_sections_to_uci(map: &Map<String, Value>) -> String {
     out
 }
 
+/// Handle `POST /ubus*` and `POST /cgi-bin/luci/admin/ubus*` (single or bounded-batch JSON-RPC 2.0).
 pub async fn handle_ubus_post(
     body: &[u8],
     state: &Arc<AppState>,
