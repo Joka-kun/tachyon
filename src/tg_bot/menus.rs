@@ -3564,7 +3564,11 @@ async fn render_source_view(
         lines.push(format!("FPTN Token: {token_state}"));
     }
 
-    let mut src_nodes: Vec<String> = src.cached_nodes.iter().map(|n| n.tag.clone()).collect();
+    let mut src_nodes: Vec<String> = src
+        .cached_nodes
+        .iter()
+        .map(|node| node.tag.clone())
+        .collect();
     for (idx, link) in src.proxy_links.iter().enumerate() {
         if let Some(n) = parse_proxy_uri(link, idx)
             && !src_nodes.contains(&n.tag)
