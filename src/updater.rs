@@ -3568,6 +3568,21 @@ async fn stage_release_binary(
     })
 }
 
+// A configured backup must succeed before the installed binary is replaced.
+async fn create_required_backup(
+    data_dir: &Path,
+    component: &'static str,
+    binary: &Path,
+    current: &str,
+) -> anyhow::Result<()> {
+    let dir = data_dir.to_path_buf();
+    let src = binary.to_path_buf();
+    let version = current.to_owned();
+    tokio::task::spawn_blocking(move || snapshots::backup_binary(&dir, component, &src, &version))
+        .await??;
+    Ok(())
+}
+
 async fn install_core_binary_release(
     core: &Arc<CoreManager>,
     job_id: &str,
@@ -3646,13 +3661,18 @@ async fn install_core_binary_release(
             Some("backup"),
             &format!("[INFO] Создание резервной копии текущей версии ({current})..."),
         );
-        let dd = data_dir.clone();
-        let src = core_bin_path.clone();
-        let cv = current.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            snapshots::backup_binary(&dd, "tachyon-core", &src, &cv)
-        })
-        .await;
+        if let Err(e) =
+            create_required_backup(&data_dir, "tachyon-core", &core_bin_path, &current).await
+        {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            return component_error_payload(
+                canon,
+                action,
+                job_id,
+                &current,
+                format!("Не удалось создать резервную копию; обновление отменено: {e}"),
+            );
+        }
     }
 
     append_job_log(
@@ -3935,13 +3955,18 @@ async fn install_tachyon_release(
             Some("backup"),
             &format!("[INFO] Создание резервной копии текущей версии ({current})..."),
         );
-        let dd = data_dir.clone();
-        let src = self_bin_path.clone();
-        let cv = current.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            snapshots::backup_binary(&dd, "tachyon", &src, &cv)
-        })
-        .await;
+        if let Err(e) =
+            create_required_backup(&data_dir, "tachyon", &self_bin_path, &current).await
+        {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            return component_error_payload(
+                canon,
+                action,
+                job_id,
+                &current,
+                format!("Не удалось создать резервную копию; обновление отменено: {e}"),
+            );
+        }
     }
 
     append_job_log(
@@ -5715,6 +5740,36 @@ impl Drop for ResetBoolOnDrop<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_required_backup_propagates_storage_failure() {
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon-required-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let binary = tmp.join("binary");
+        let data_dir = tmp.join("data");
+        std::fs::write(&binary, b"installed").unwrap();
+        std::fs::write(&data_dir, b"not a directory").unwrap();
+
+        for component in ["tachyon", "tachyon-core"] {
+            assert!(
+                create_required_backup(&data_dir, component, &binary, "2.0.0")
+                    .await
+                    .is_err()
+            );
+            assert_eq!(std::fs::read(&binary).unwrap(), b"installed");
+        }
+
+        std::fs::remove_file(&data_dir).unwrap();
+        for component in ["tachyon", "tachyon-core"] {
+            create_required_backup(&data_dir, component, &binary, "2.0.0")
+                .await
+                .unwrap();
+            assert!(snapshots::read_backup_meta(&data_dir, component).is_some());
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn test_version_comparison_and_status() {
