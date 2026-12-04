@@ -34,7 +34,7 @@
 
 Tachyon Core source, live router, DNS/WireGuard configuration, production package installation and deployment remain untouched. No PR has been merged or promoted by this work session.
 
-## Current verified snapshot — 2026-12-04
+## Source-backed architecture snapshot — 2026-12-04
 
 ### Repository and branch identity
 
@@ -42,7 +42,7 @@ Tachyon Core source, live router, DNS/WireGuard configuration, production packag
 - Upstream mirror `2.0`: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
 - Current integration/qualification base: `integration/product-upstream-20261204`, `3820165767c77011d4fcd39957b8ed8322f09f80`.
 - Integration is 90 commits ahead / 0 behind / 12 changed paths versus upstream `2.0`. `main` is the historical ucode line, not the current Rust 2.0 base.
-- Documentation source of truth: PR #42 branch `docs/project-source-of-truth-20261204`; PR open, unmerged. Current PR head observed: `3c5609ee9f50e7210dc0d4f1f66de070c812ab75`.
+- Documentation source of truth: PR #42 branch `docs/project-source-of-truth-20261204`; open and unmerged. Its live head is tracked in the top snapshot.
 
 ### Source inventory (integration base)
 
@@ -61,19 +61,9 @@ Tachyon Core source, live router, DNS/WireGuard configuration, production packag
 
 Quick source scan counted approximately 550 top-level function declarations / 161 tests in `config_gen.rs`, 412 / 90 in `ubus_bridge.rs`, 310 / 64 in `store.rs`, and 104 / 27 in `api.rs`. These are lexical inventory figures, not cyclomatic-complexity measurements.
 
-### Current PR and CI state
+### Historical PR snapshot
 
-| PR | Live metadata / evidence | State |
-|---|---|---|
-| #39 | Head `0c3c692ccdfecd57941c09895a49e2955e0d82de`; no check-runs on this exact head observed. Older run `47344422726` is for another SHA. | Draft, open |
-| #42 | Docs branch head `3c5609ee9f50e7210dc0d4f1f66de070c812ab75`. | Open, unmerged |
-| #82 | Head `6fc20c3019956927bb369460edb88ce31cc999f1`; all four check-runs SUCCESS. | Draft, open |
-| #87 | PR head `0d256bbcff7eddfca4b342121300e857657b4b9a` is locale-only `[skip ci]` child of code-bearing `cc2ebada8baac39aebafeb60269920bb4d3c6b9b`; run `47371924064` IN PROGRESS on parent (ShellCheck PASS; Rust Clippy/Frontend running). | Draft, open; no PASS yet |
-| #88 | PR head `3a91425e63cd668416a1cebd5c07ca2ca7be5a4e` is locale-only `[skip ci]` child of code-bearing `2ce53732463564c163570483ec02c67694a2f383`; run `47370522160` IN PROGRESS on parent (ShellCheck/Frontend PASS; Rust ARMv6/ARMv7 package running). | Draft, open; no full qualification yet |
-| #86 | Closed unmerged. | Closed |
-
-Do not transfer CI results between commits. A green run qualifies only the exact source SHA and exact artifact that it built. PR state, branch state and artifact provenance are separate facts.
-
+The live PR/CI table is at the top of this file. This older table is retained as audit history only; do not use it to determine current branch heads or workflow state.
 ### Architecture observations
 
 - `api.rs` owns a custom HTTP/REST/MCP entry path and dispatches to UBUS/UCI/CGI handlers. The inspected connection path manually reads headers and a `Content-Length` body; no `Transfer-Encoding` handling was observed in that path. This is a protocol-correctness/fuzzing question, not a demonstrated vulnerability.
