@@ -2454,3 +2454,23 @@ Six device-related paths still clone all `LiveTelemetry`, while `collect_devices
 - Required correction before promotion: split the pure policy decision from the side effect. Add a helper that returns `Option<String>` after `should_emit_notification_at`; collect allowed messages under the read guard; release the guard; then call `queue_or_send_notification`. Apply this to event, Clash and certificate notices, preserving message order and deduplication.
 - The lock-order scan found data→live nested acquisitions in the observer and existing status paths; no reverse live→data simultaneous acquisition was found in the inspected files. Keep the order consistent and avoid adding awaits or filesystem work inside either guard.
 - Current exact-head run `47417682321` on `843db564`: ShellCheck and Frontend PASS; rustfmt PASS; Clippy is running. Do not interrupt this run for the notification refactor unless the owner explicitly prioritizes the lock-scope fix over preserving the current CI result.
+
+
+## 2026-12-04 20:24 UTC — PR #117: owned LAN device snapshots
+
+PR #117 is stacked on PR #114 and changes only the Telegram menu source.
+
+- `collect_devices` accepts `Vec<LanDevice>` by value. For a non-empty snapshot it moves the vector into its working set instead of cloning it again; for an empty snapshot it retains the existing host-discovery fallback.
+- Six call sites now take `state.live.read().await.lan_devices.clone()` and release the lock before registry overlay, route resolution, sorting, host discovery, formatting or Core actions.
+- The six paths are `render_devices_list`, `render_device_view`, `handle_dev_section`, `handle_dev_block`, `handle_dev_wol` and `handle_wol_command`.
+- The helper still merges registry-only devices, overlays custom names/MAC/static-lease flags, derives routed section IDs and sorts by IP. Regression coverage asserts these behaviors.
+- This replaces six whole-`LiveTelemetry` clones with one vector clone per flow and removes the second LAN-device vector clone that the old helper performed after receiving the full live snapshot.
+
+At PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a`, source inventory is 35 full-store clones (6 read-only/view, 29 mutation/transaction) and 3 full-live clones. The remaining full-live reads are in `render_section_view_no_core`, `render_section_view` and `render_source_view`. The two section wrappers need only node latency lookup (plus `core_running` in the Core-backed wrapper); source view needs only latencies for the visible node page. A follow-up should snapshot those exact values, not the entire telemetry struct.
+
+### Exact-head CI
+
+- PR #114 run `47417716239`: ShellCheck/Packager and Frontend/Locale PASS; rustfmt and Clippy PASS; unit tests are in progress. The previous run `47417097960` failed rustfmt only; its diff was fixed in commit `57d21da5f11592583ebcda968d0bb4c0bcb07b08`.
+- PR #117 run `47418085020`: ShellCheck/Packager PASS; Frontend/Locale is running; Rust job pending.
+- PR #110 run `47415741780` is still building real ARMv6/ARMv7 release packages. No completed package result is claimed.
+- PR #99 run `47414967746` was cancelled during package qualification. Earlier package-in-progress notes are superseded; no package pass is claimed.
