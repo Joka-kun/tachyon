@@ -2112,3 +2112,26 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - `prompt_source_fptn_input`: snapshot locale plus trimmed source name/ID fallback.
 - `render_section_nodes`: replace full `LiveTelemetry` clone with a scalar `core_running` read and a page-sized vector of optional node latencies after pagination. The full store clone is still needed by `resolve_section_outbounds`/ `compile_core_config`; do not change that boundary without profiling and a focused config projection.
 - Keep mutation candidate clones unchanged until concurrency-safe transaction handling is designed.
+
+
+## 2026-12-04 20:03 UTC — parent stack and read-lock follow-up
+
+### Exact-head qualification
+- PR #99 head `6e42d8ace13ec452731fe065724dcb588e6eca5d`, push run `47414241455`: ShellCheck/Packager PASS; Frontend/Locale in progress at inspection; Rust, cross-target and package jobs pending. This run must complete on this exact SHA.
+- PR #105 combined #91+#96 stack head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, run `47411287623`: ShellCheck/Packager, Frontend/Locale and Rust Check/Test/Pure-Rust Audit all PASS; native ARM64 package job is building the package. Do not mark the stack fully qualified until artifact/provenance checks finish.
+- #99 is 49 commits ahead / 144 behind #105 from common base `d38745b`. It must be reconciled onto the combined parent after package qualification; green sibling results do not qualify the combined head.
+
+### Current menu inventory
+- `src/tg_bot/menus.rs`: 41 explicit full `RouterStoreData` clone sites = 18 read-only, 21 checked mutation candidates and 2 device-view snapshots.
+- `src/tg_bot/menus.rs`: 10 full `LiveTelemetry` clone sites.
+- Preserve the 21 checked mutation candidates and two device transaction snapshots. They are not read-only copies.
+- Next safe projections: page-bounded `render_server_clients`, page-bounded `render_section_conditions`, scalar-only `render_guest_view`, then a careful routing/latency split for `render_section_nodes`.
+
+### Additional lock-lifetime review
+- `diagnose_bot_connection` in `src/tg_bot.rs` currently holds `state.data.read()` while awaiting `core.has_spawned_child()`. Move the live/core probe before acquiring the data guard, then capture Telegram settings under a short read lock.
+- `send_test_notification` and the Telegram polling loop currently acquire the live read lock while a data read guard is already held. Review and make lock acquisition order consistent (prefer separate short snapshots) to avoid nested lock-order coupling.
+- Do not commit this follow-up while exact-head CI is active. Re-fetch the branch head before editing.
+
+### Cleanup
+- Complete recursive Git tree scan at the current branch family: 632 tracked blobs, no obvious temporary/backup/swap/build-output candidates. Existing cleanup stack contains the only two verified file removals; no new file deletion is justified.
+- No merge, release, package promotion, install, router/Tachyon Core/service change or deployment. No numeric speedup claim without matched-device benchmarks.
