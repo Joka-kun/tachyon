@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 20:05 UTC
+Last updated: 2026-12-04 20:06 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -389,3 +389,12 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - All remaining `assets/readme/*.svg` files are referenced by README assets; generated LuCI frontend bundles and mirrored locale catalogs remain package/build inputs.
 - Architecture-wide follow-up task created: `hl4252bdf-ngoc` — audit full-store clone hot paths beyond Telegram menus. It depends on the current telemetry integration and Telegram clone audit tasks. Initial read-only candidates include API route tracing, Ubus diagnostic/config payloads, AI Doctor/leak probes, Telegram observer and Telegram ops menus. Transactional candidate clones are excluded until their invariants are traced.
 - No new file deletion or local cleanup was performed. Local archival remains blocked by `CURRENT_MANIFEST_HOLD` and canonical-root review.
+
+
+## 2026-12-04 20:06 UTC — combined parent qualification complete
+
+- PR #105 combined #91+#96 stack head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, exact push run `47411287623`: 4/4 jobs PASS, including Rust Full/Light, tests, Pure-Rust/MIPS/musl, ARMv6/ARMv7 and native ARM64 package qualification.
+- ARM64 artifact `15883471864` passed source-identity, APK/IPK binary equality, ELF AArch64/static checks, SHA256SUMS and exact package/source binding. PR #105 remains Draft/unmerged; no package was promoted or installed.
+- PR #99 current source head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale running; Rust and package gates pending. Previous run `47414241455` on `6e42d8a` failed only rustfmt; commits `41507eb` and `33e61a5` apply formatter output.
+- #99 remains 49 commits ahead / 144 behind #105 from common base `d38745b`. Wait for #99 exact-head package gates, then rebase onto #105 and resolve overlapping files with minimal hunks. Run combined exact-head CI after rebase.
+- No new file deletion. Preserve the verified cleanup stack; no unreferenced generated or translation file is to be removed.
