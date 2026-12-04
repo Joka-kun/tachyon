@@ -2736,6 +2736,29 @@ fn ingest_core_telemetry_payloads_tracked_with_inputs_in(
 
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
+fn ingest_core_telemetry_payloads_tracked_in(
+    rt_dir: &Path,
+    store: &RouterStoreData,
+    live_recent_logs: &[String],
+    logs_json: Option<&Value>,
+    flight_json: Option<&Value>,
+    conns_json: Option<&Value>,
+    now_unix: i64,
+) -> anyhow::Result<(usize, usize)> {
+    let inline_inputs = InlineRulesInputSnapshot::from_store(store);
+    ingest_core_telemetry_payloads_tracked_with_inputs_in(
+        rt_dir,
+        &inline_inputs,
+        live_recent_logs,
+        logs_json,
+        flight_json,
+        conns_json,
+        now_unix,
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn ingest_core_telemetry_payloads_with_sync_in(
     rt_dir: &Path,
     store: &RouterStoreData,
