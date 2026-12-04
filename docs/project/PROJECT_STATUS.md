@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04
+Last updated: 2026-12-04 18:02 UTC
 
 > Snapshot of the GitHub project at the time of this update. Generated PO/POT timestamp commits can move branch heads without changing source behavior; use the exact current PR head before any action.
 
@@ -204,3 +204,24 @@ No new source deletion was made: no additional orphan is proven safe. No merge, 
 #87/#89/#92/#95 have successful runs on their code-bearing SHAs; current heads add only generated PO/POT timestamp metadata. No runtime source changed in those follow-up commits. Keep exact source/artifact provenance explicit.
 
 No new source deletion. No merge, release, package promotion, install, router/Core/service change or deployment. Runtime performance remains unmeasured pending same-device A/B.
+## 2026-12-04 18:02 UTC — exact-head checkpoint
+
+| PR | Current head | CI run | Observed state |
+|---|---|---|---|
+| #90 | `72e1010d44420bcfb491330e36703924fd37d7d8` | `47393350714` | ShellCheck/packager PASS; frontend setup in progress; Rust pending |
+| #91 | `cafabf175b8149fa95de490e403d4f4988c127a7` | `47392537075` | Frontend/ShellCheck PASS; Rust unit tests running |
+| #93 | `73ca15adbdc2d101c3d33f016873d97acb547bad` | `47393371690` | ShellCheck PASS; frontend/locale running; Rust pending |
+| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | Frontend/ShellCheck PASS; ARMv6/ARMv7 package qualification running |
+| #97 | `6ad3d3b9f5ee27e637b0f28a156147c7841f59de` | `47391559915` | Frontend/ShellCheck PASS; ARMv6/ARMv7 package qualification running |
+| #98 | `4003163b87b5a43e9482090631c680d4c1fee855` | `47391307191` | Frontend/ShellCheck PASS; ARMv6/ARMv7 package qualification running |
+| #99 | `74a88945669fd5434b55782158455ef6934d781a` | `47393320060` | ShellCheck PASS; frontend/locale running; Rust pending |
+
+### Verified source changes and branch state
+
+- #90: restored the complete `src/ubus_bridge.rs` tail after the previous run exposed an incomplete file. The latest exact-head file ends with the test/module closers. The current PR diff for that file is 52 additions / 24 deletions; the prior 3,568-line deletion was accidental and is no longer present.
+- #93: four explicit CLI child modules contain the extracted handlers. The parent-file removal (3,663 lines) is matched by 3,676 lines added across the child modules; this is intentional code movement, not an orphan deletion. The parent file's final tests and braces are present.
+- #99: the telemetry projection reads only the custom-source `tag` field through a small deserialization struct, avoiding a general JSON value tree for that projection.
+- Current comparisons: #90 vs its base 57/7 ahead/behind; #93 vs its base 43/3; #99 vs its parent branch 20/26. These stacks remain diverged and require parent-first reconciliation plus combined-head CI.
+- Inventory remains 53 open PRs / 155 branches at the latest inventory check.
+
+All listed CI states are point-in-time observations and apply only to the exact SHAs above. No prior successful run or parent PR qualifies a newer head. No merge, release, package promotion, install, router/service write, deployment or Tachyon Core change was performed. No new file deletion was made.
