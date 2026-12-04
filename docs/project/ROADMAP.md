@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 18:32 UTC
+Last updated: 2026-12-04 18:35 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -263,8 +263,8 @@ No new source deletion, merge, release, package promotion, install, router/Core/
 - #84 head `7badeca9f72532febdb6f10fec7b0721d190be5b`, run `47394511412`: 4/4 SUCCESS, including ARM64 package.
 - #97 head `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0`, run `47393619910`: 4/4 SUCCESS, including ARM64 package. It remains 24/43 ahead/behind current #90, so the green run does not qualify a rebased child.
 - #98 head `8e71835dc22eb2db7c793b5a215704ef00f2db05`, run `47393635533`: 4/4 SUCCESS, including ARM64 package. It remains 20/42 ahead/behind current #90.
-- #99 current head `50ce05d5b73394408a80fe3027acb0199d556cd4`, run `47397367708`: ShellCheck and Frontend PASS; Rust Clippy is running. The preceding run `47396673342` failed Clippy because obsolete store-shaped AdGuard ingestion adapters were dead code. Commit `50ce05d` removes those adapters and makes the detached-input ingestion path the single production API.
-- #82, #84, #90, #91, #96 and #100 have current #82 ancestry. #93 remains 13 commits behind #84. #97/#98/#100 still descend from older #90; #99 still descends from older #91.
+- #99 current head `f2b44fc193e2a4d602561eb32d81fe6cf20f06de`, run `47399220566`: ShellCheck PASS; Frontend/Locale running; Rust pending. Earlier Clippy failures exposed test-only adapter and dead-code cleanup issues; current head removes unused display wrappers and keeps store-shaped AdGuard adapters under `#[cfg(test)]` only.
+- #90/#91/#96 are aligned with current #82; #84 is current and #93 remains 13 commits behind it. #97/#98/#100 still descend from older #90; #99 still descends from older #91.
 - #90 (`47395217062`), #91 (`47395344882`), #93 (`47395048572`) and #96 (`47395592676`) have Frontend/ShellCheck/Rust PASS and are at ARM package qualification. #97 (`47393619910`) and #98 (`47393635533`) are 4/4 SUCCESS on their exact older-parent heads. #99 (`71294131774` / `47398191864`) is at Clippy.
 - #100's 4/4 success and artifact `15873880853` remain verified for exact source SHA `ab107d3`; package checksums and APK/IPK binary equality pass. It is not promoted because it remains stale against current #90.
 
@@ -290,3 +290,17 @@ Next: finish #90/#91/#93/#96/#99 exact-head CI; only then reconcile #93 to #84, 
 - Avoid force-pushing active branches or making repeated commits while CI is running. Batch compatible edits, then run exact-head CI once.
 - Do not mark performance work complete from code inspection alone. Require same-device before/after measurements for CPU, allocations, RSS, lock wait/hold time, disk I/O and request latency where applicable.
 - No merge, release, package promotion, install, router/Core/service change or deployment until exact-head CI, ancestry reconciliation and review are complete.
+
+
+## 2026-12-04 18:35 UTC — exact-head qualification and telemetry cleanup
+
+- #90 `5f053de447b6190d7de0873aa7346baa51234f2a` / `47395217062`: 4/4 SUCCESS including ARM64 package; base is current #82.
+- #91 `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` / `47395344882`: 4/4 SUCCESS including ARM64 package; base is current #82.
+- #93 `39250a24a3bead909c7d07fa14b829a194213504` / `47395048572`: 4/4 SUCCESS including ARM64 package; still 13 commits behind current #84.
+- #96 `0ab91d78578ffc4b1df38445f972a9e508140c76` / `47395592676`: 4/4 SUCCESS including ARM64 package; aligned with current #82.
+- #97 `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0`, #98 `8e71835dc22eb2db7c793b5a215704ef00f2db05`, and #100 `ab107d3fbc969070fc43e66385296146f1a6720d` each have 4/4 CI on their exact heads, but remain based on older #90 ancestry.
+- #99 `f2b44fc193e2a4d602561eb32d81fe6cf20f06de` / `47399220566`: ShellCheck PASS; Frontend running; Rust pending. Its latest code removes dead display wrappers, replaces a feature-gated helper call with the direct tag-display snapshot constructor, and uses a cfg-safe struct update for inline rules.
+- #99 production AdGuard ingestion now accepts a detached `InlineRulesInputSnapshot`; store-shaped compatibility adapters remain only under `#[cfg(test)]`. No `allow(dead_code)` suppression was added.
+- #103 `78dd19baf37f24f6ba7e03fc9c9817c25d0dda90` is a new diagnostics-only draft against current #82; its initial CI run `47398290924` had ShellCheck PASS and Frontend running. It is not part of the backend snapshot stack.
+- Current ancestry comparisons: #82→#90 60/0, #82→#91 27/0, #82→#96 39/0, #84→#93 52/13, #90→#97 24/43, #90→#98 20/42, #91→#99 32/33, #90→#100 3/43 (ahead/behind).
+- No additional source files were deleted. No PR was merged, no package was promoted, and no router/Core/service change or deployment occurred.
