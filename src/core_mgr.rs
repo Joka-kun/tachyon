@@ -5058,6 +5058,68 @@ impl CoreManager {
         0
     }
 
+    /// Probe an explicit set of outbound tags against one URL using Core only.
+    ///
+    /// A positive delay is reachability evidence, not service/account eligibility.
+    /// No TCP endpoint fallback or telemetry mutation is performed here.
+    pub(crate) async fn probe_outbound_url_delays(
+        self: &Arc<Self>,
+        targets: &[String],
+        target_url: &str,
+        timeout_ms: u64,
+    ) -> HashMap<String, Option<u64>> {
+        let mut delays: HashMap<String, Option<u64>> = HashMap::new();
+        let eff_timeout = timeout_ms.clamp(1000, 10_000);
+        let encoded_url = crate::store::url_encode_component(target_url);
+
+        for chunk in targets.chunks(24) {
+            let body = json!({
+                "names": chunk,
+                "url": target_url,
+                "timeout": eff_timeout,
+            })
+            .to_string();
+            if let Ok(batch_resp) = self
+                .clash_request("POST", "/tachyon/delay-batch", Some(&body))
+                .await
+                && let Some(res_map) = batch_resp.get("results").and_then(Value::as_object)
+            {
+                for tag in chunk {
+                    let ms = res_map
+                        .get(tag)
+                        .and_then(|v| v.get("delay"))
+                        .and_then(Value::as_u64)
+                        .filter(|&d| d > 0);
+                    delays.insert(tag.clone(), ms);
+                }
+                continue;
+            }
+            // Fallback for cores without /tachyon/delay-batch
+            let mut set = tokio::task::JoinSet::new();
+            for tag in chunk {
+                let core_c = Arc::clone(self);
+                let tag_c = tag.clone();
+                let path = format!(
+                    "/proxies/{}/delay?url={encoded_url}&timeout={eff_timeout}",
+                    crate::store::url_encode_component(tag)
+                );
+                set.spawn(async move {
+                    let ms = core_c
+                        .clash_request("GET", &path, None)
+                        .await
+                        .ok()
+                        .and_then(|v| v.get("delay").and_then(Value::as_u64))
+                        .filter(|&d| d > 0);
+                    (tag_c, ms)
+                });
+            }
+            while let Some(Ok((tag_c, ms))) = set.join_next().await {
+                delays.insert(tag_c, ms);
+            }
+        }
+        delays
+    }
+
     /// Probe exit IP of a specific outbound node via `tachyon-core` `GET /proxies/:name/exit`.
     pub async fn probe_node_exit_ip(&self, tag: &str) -> Value {
         let encoded = crate::store::url_encode_component(tag);

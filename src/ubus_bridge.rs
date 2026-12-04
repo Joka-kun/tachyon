@@ -18314,56 +18314,9 @@ async fn handle_probe_outbound_url_batch(
     let prefixes_map = meta.get("prefixes").and_then(Value::as_object);
     let sources_map = meta.get("source_names").and_then(Value::as_object);
 
-    let mut delays: std::collections::HashMap<String, Option<u64>> =
-        std::collections::HashMap::new();
-    let eff_timeout = timeout_ms.clamp(1000, 10_000);
-    let encoded_url = url_encode_component(target_url);
-
-    for chunk in targets.chunks(24) {
-        let body = json!({
-            "names": chunk,
-            "url": target_url,
-            "timeout": eff_timeout,
-        })
-        .to_string();
-        if let Ok(batch_resp) = core
-            .clash_request("POST", "/tachyon/delay-batch", Some(&body))
-            .await
-            && let Some(res_map) = batch_resp.get("results").and_then(Value::as_object)
-        {
-            for tag in chunk {
-                let ms = res_map
-                    .get(tag)
-                    .and_then(|v| v.get("delay"))
-                    .and_then(Value::as_u64)
-                    .filter(|&d| d > 0);
-                delays.insert(tag.clone(), ms);
-            }
-            continue;
-        }
-        // Fallback for cores without /tachyon/delay-batch
-        let mut set = tokio::task::JoinSet::new();
-        for tag in chunk {
-            let core_c = Arc::clone(core);
-            let tag_c = tag.clone();
-            let path = format!(
-                "/proxies/{}/delay?url={encoded_url}&timeout={eff_timeout}",
-                url_encode_component(tag)
-            );
-            set.spawn(async move {
-                let ms = core_c
-                    .clash_request("GET", &path, None)
-                    .await
-                    .ok()
-                    .and_then(|v| v.get("delay").and_then(Value::as_u64))
-                    .filter(|&d| d > 0);
-                (tag_c, ms)
-            });
-        }
-        while let Some(Ok((tag_c, ms))) = set.join_next().await {
-            delays.insert(tag_c, ms);
-        }
-    }
+    let delays = core
+        .probe_outbound_url_delays(&targets, target_url, timeout_ms)
+        .await;
 
     let mut rows: Vec<(bool, u64, String, Value)> = Vec::with_capacity(targets.len());
     let mut reachable_count = 0usize;
