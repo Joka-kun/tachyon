@@ -1,80 +1,54 @@
-## Current checkpoint — 2026-12-04 15:55 UTC
+## Current architecture checkpoint — 2026-12-04
 
-## Update: architecture alternatives and platform boundaries — 2026-12-04
+### Verified repository baseline
 
-- Confirmed the product qualification ref is the correct reassessment baseline: `2.0` → `qualification/product-upstream-20261204` is **90 ahead / 0 behind**, with exactly **12 changed paths** and no Rust `src/*.rs` changes. The large Rust hotspots are upstream-shared code; do not refactor them only in this fork. Route any justified core changes upstream first.
-- Branch hygiene is now a first-order maintenance task: the repository has **42 open PRs** and **142 branches** across the two observed branch pages. `main` has no common ancestor with `2.0`; `product` is diverged (79 ahead / 143 behind). Do not use either as the working product baseline or change the default branch without a separate qualification decision.
-- OpenWrt already uses native `procd` in `openwrt/tachyon.init`; Entware uses its own `entware/S99tachyon` and firmware hooks. Do not introduce another supervisor. OpenWrt `uhttpd`/`rpcd`/`ubus`/`uci` are possible native substitutes for parts of the embedded compatibility layer, but they are not portable assumptions for Entware.
-- Alternatives to qualify before custom maintenance: official OpenWrt `ipkg-build` and `apk mkpkg` versus the 1,095-line Python package assembler; official Rust `rmcp` SDK versus the 617-line custom MCP implementation; Hyper/Axum versus the hand-written Tokio HTTP framing in `api.rs`. `jsonrpsee` is not a drop-in for ubus session/object/method semantics.
-- Do not replace code on paper. Build isolated parity prototypes and compare exact package contents, install/upgrade/rollback behavior, MCP conformance, HTTP/auth regressions, target binary size, peak/idle RSS and cross-platform installation.
-- Immediate sequence: (1) keep upstream Rust core unchanged and map the 12-path overlay; (2) qualify native package-builder parity; (3) compare MCP SDK integration; (4) compare HTTP transport options; (5) decide whether OpenWrt-native HTTP/RPC can be optional without creating an unmaintainable dual path; (6) consolidate only verified PR stacks and prune only proven stale branches.
-- No source, package, release, router, firmware or Tachyon Core changes were made in this assessment. Documentation only.
+- Fork: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
+- Upstream mirror `2.0`: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Product integration base: `integration/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`.
+- GitHub compare reports integration **90 commits ahead, 0 behind, 12 changed paths** versus upstream `2.0`. This is a narrow fork delta, not a justification to fork or rewrite upstream subsystems.
+- Historical `main` is the old ucode line. Do not use it as the Rust 2.0 base.
 
+### Current branch / PR gates
 
+- PR #42 documentation migration is open and unmerged; working branch: `docs/project-source-of-truth-20261204`. Keep this as the only live documentation source.
+- PR #39 portable geo/synchronization boundary is Draft/open at `0c3c692ccdfecd57941c09895a49e2955e0d82de`. No current-head check run was observed; older CI on a different SHA does not qualify this head.
+- PR #82 cleanup is Draft/open at `6fc20c3019956927bb369460edb88ce31cc999f1`; all four current check-runs report success. This is exact-head CI evidence, not merge or deployment approval.
+- PR #87 WDTT/CSQTT extraction is Draft/open; PR metadata reports head `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`, while the latest observed workflow run `47369259449` is running on `021969f5cb3c34bfd0da33eb6d300b2fbd2cd661`. Reconcile the ref mismatch before treating that run as evidence for the PR head.
+- PR #88 manual rollback receipts is Draft/open; PR metadata reports head `3a91425e63cd668416a1cebd5c07ca2ca7be5a4e`, while workflow run `47370522160` is running on earlier SHA `2ce53732463564c163570483ec02c67694a2f383`. The current PR head is not qualified by that run.
+- PR #86 UI/UBUS extraction is closed unmerged. Do not treat its branch as integrated work.
+- A separate `qualification/product-upstream-20261204-architecture-clean` branch is four commits ahead of integration and overlaps the geo/synchronization work in #39. Hold it for reconciliation; do not create a second promotion path.
 
-## Update: architecture baseline and qualification queue — 2026-12-04
+### Priorities
 
-- Qualification baseline: `qualification/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`; compare against upstream mirror `2.0` at `0d3109340aad4ccbbce6602b6c9bac3f1a555e13` is **90 ahead / 0 behind**. The 12-file delta is limited to CI, frontend, packaging and tests; no Rust source file is in that comparison.
-- `Cargo.toml` and `Cargo.lock` are byte-identical to upstream `2.0`: 9 direct dependencies and 56 locked packages. Current evidence does not justify replacing the Rust stack or adding a framework.
-- Source inventory at the exact qualification base: 634 tracked blobs / 29,675,522 bytes. Largest Rust modules: `config_gen.rs` 38,910 lines; `ubus_bridge.rs` 23,542; `store.rs` 16,531; `diagnostics.rs` 13,246; `core_mgr.rs` 12,133; `net_stack.rs` 10,770. Treat these as structural indicators, not performance measurements.
-- PR qualification snapshot: #78 CI run 47363207451 **SUCCESS** on exact candidate 0d6221e; #84 run 47366985635 **SUCCESS** on b28bed71; #87 previous run 47369259449 **CANCELLED** on 021969f. Current #87 head is `cc2ebada8baac39aebafeb60269920bb4d3c6b9b`: it includes a one-pass ASCII-lowercase optimization and three CSQTT parser tests, followed by a one-line rustfmt correction. Run 47371629764 on its parent 7b21a2 hit only a formatting failure; replacement run 47371924064 is **PENDING** on the exact corrected HEAD. #88 run 47370522160 **IN PROGRESS** on code-bearing parent 2ce5373; current branch head 3a91425 is a generated PO/POT timestamp-only `[skip ci]` child. #85 is closed without merge; #42 remains open, non-draft and mergeable.
-- There are 42 open PRs. Several are deliberately stacked (#39 → #48 → #87 and #75 → #88); do not merge them independently or create overlapping extraction branches. One cleanup PR targets old `main`, which is still the separate legacy ucode history.
-- Next priorities:
-  1. Finish exact CI for #87 and #88; inspect their complete parent chains and keep each result attached to its tested SHA.
-  2. Consolidate only qualified changes into one candidate; no automatic PR-chain merges.
-  3. Continue the `config_gen.rs` audit by mapping call dependencies and visibility before further extraction. Prefer cohesive protocol/import/routing modules over arbitrary line-count splitting; move tests with their owning module only when private-access and fixture behavior remain intact.
-  4. Audit `ubus_bridge.rs` / `store.rs` for one authoritative JSON/UCI writer and transaction owner; do not add another persistence framework.
-  5. Keep updating this ROADMAP and PROJECT_STATUS after every work session.
-  6. Compact the append-heavy engineering documents after preserving unique decisions and evidence: current ROADMAP / PROJECT_STATUS / ENGINEERING_NOTES are approximately 372k / 277k / 302k characters. Keep ROADMAP as a concise active plan, PROJECT_STATUS as a current snapshot, and link historical CI/session evidence to GitHub PRs and runs. Do not discard unique decisions or test receipts.
-- Safety gates unchanged: no merge, product promotion, release, deployment, router changes or Tachyon Core source changes without separate authorization and complete qualification.
+**P0 — reconcile before adding more parallel work**
 
-Этот блок — актуальная точка состояния. Более ранние checkpoints ниже сохраняются как история и не должны переопределять текущие статусы.
+1. Resolve exact-head/CI mismatches and branch ancestry for #39, #87 and #88.
+2. Keep one qualification stack; avoid overlapping changes to `config_gen.rs`, `ubus_bridge.rs`, CI workflows and generated locale files.
+3. Do not merge Draft PRs, promote packages, release, install or deploy as part of this architecture review.
 
-### Квалификация точных HEAD
+**P1 — complete the architecture reassessment**
 
-| PR | HEAD | CI | Состояние |
-|---|---|---|---|
-| #78 — consolidated build | `0d6221e95f59684df4cc1efeb8fafbc35589a487` | run `47363207451`, 4/4 jobs SUCCESS | Draft, open, не объединён |
-| #84 — DNS CLI dedup | `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b` | run `47366985635`, 4/4 jobs SUCCESS | Draft, open, не объединён |
-| #85 — unused SVG | `5634e37f837308be366bef167f8c36ca30543b1c` | run `47364931873`, 4/4 jobs SUCCESS | Closed, not merged; только квалификационное доказательство |
-| #87 — WDTT/CSQTT module | `cc2ebada8baac39aebafeb60269920bb4d3c6b9b` | run `47371924064` PENDING on exact HEAD; previous `47371629764` failed rustfmt on parent, corrected in this HEAD | Draft, open; no PASS claim |
-| #88 — manual rollback receipts | `3a91425e63cd668416a1cebd5c07ca2ca7be5a4e` | run `47370522160` IN PROGRESS on code-bearing parent `2ce5373`; current head is locale-only `[skip ci]` child | Draft, open |
+4. Build a source-backed component, call, state-ownership and side-effect map for `api`, `ubus_bridge`, `store`, `transaction`, `config_gen`, `core_mgr`, `updater`, `platform` and `watchdog`.
+5. Run isolated adoption experiments for Hyper as an HTTP parser and the official OpenWrt SDK/package tools as an alternative to the custom OpenWrt packager. Measure dependency delta, binary/package size, build time, memory and target compatibility before deciding.
+6. Review the existing JSON/UCI compatibility state and transaction ownership as one problem; do not add a competing store, lock or transaction layer.
 
-#78 и #84 имеют успешные четыре job каждый, включая Rust, Full/Light, ShellCheck/Packager и qualified ARM64 package job. Это не означает merge, promotion, release или install. #85 закрыт без merge.
+**P2 — independent acceptance**
 
-### Документация
+7. Verify clean install, upgrade, failure recovery and rollback on disposable OpenWrt/Entware environments.
+8. Keep Full/Light and supported architecture gates, including ARMv6/ARMv7, AArch64 and MIPS, tied to exact tested commits and artifacts.
+9. Consolidate repetitive checkpoint logs into concise current-state documentation once active PR stacks are reconciled.
 
-PR #42 остаётся открытым, не merged. Рабочая ветка инженерной документации: `docs/project-source-of-truth-20261204`. Обновлять её, а не создавать параллельные Library snapshots. После каждого рабочего сеанса синхронизировать ROADMAP и PROJECT_STATUS; ENGINEERING_NOTES обновлять только новыми source-backed фактами.
+### Provisional target
 
-### Следующие действия
+Keep one Rust daemon and one stable core. Preserve Tokio, the TypeScript/LuCI frontend, `tachyon-core` as an external engine, OpenWrt `procd` lifecycle integration and native package managers unless a measured experiment proves a simpler replacement. Keep platform-specific behavior behind existing adapters. Make the HTTP/UBUS layers thin protocol adapters, keep state and transaction ownership singular, and split large modules only along verified responsibility boundaries.
 
-1. Дождаться полного результата run `47370522160` для exact HEAD #88; при failure разбирать конкретный job/step, не перезапускать весь workflow без причины.
-2. Получить exact-head CI для #87; до этого держать PR Draft.
-3. Перед дальнейшим дроблением Rust-модулей построить карту символов, call graph и реальных зависимостей для `config_gen`, затем `ubus_bridge`.
-4. Выбирать границы по cohesion и направлению зависимостей, не по размеру файла. Один extraction за раз; без новых зависимостей и изменения поведения.
-5. Отдельно сократить дублирование инженерной документации, сохранив уникальные технические доказательства и историю.
+### Safety and evidence
 
-Ограничения сохраняются: без merge, product promotion, release, install/deployment, изменений роутера или отдельного Tachyon Core.
+- Tachyon Core, the live router, DNS, WireGuard, firewall, routing and production configuration remain out of scope.
+- No source/runtime code, package, release or router change was made in this checkpoint; this pass was repository/source inspection and external alternative research.
+- Older checkpoint entries below are historical evidence snapshots. Always re-check the exact PR head, CI run SHA and artifact before relying on them.
 
----
-
-# ROADMAP — Tachyon / Tachyon Core
-
-## Update: first-principles architecture reassessment baseline — 2026-12-04 15:55 UTC
-
-- Read-only baseline for the independent architectural reassessment of `Joka-kun/tachyon`; no source, package, release, router or Tachyon Core files were changed in this session.
-- Repository metadata confirms public fork `Joka-kun/tachyon`, default branch `main`. The current qualification line is separate from the default branch. Comparing `2.0` with `qualification/product-upstream-20261204` reports **90 commits ahead, 0 behind, 12 changed paths**. The 12-path diff is limited to CI, package build/test tooling, dashboard/update UI and locale assets; it is not a broad source-code fork divergence.
-- Baseline Rust manifest has **9 direct dependencies** and explicit `full`/`light` feature sets. The architecture is a single Rust binary with Tokio-native HTTP/network/process primitives and an existing TypeScript/LuCI frontend; this does not by itself prove the current subsystem boundaries are optimal.
-- Largest source hotspots on the inspected qualification ref: `src/config_gen.rs` 38,910 lines; `src/ubus_bridge.rs` 23,542; `src/store.rs` 16,531; `src/diagnostics.rs` 13,246; `src/core_mgr.rs` 12,133; `src/net_stack.rs` 10,770; `src/updater.rs` 7,416; `src/api.rs` 6,203. These are investigation priorities, not automatic extraction/deletion targets.
-- `src/ubus_bridge.rs` currently documents and implements several distinct responsibilities: LuCI HTML/static assets/translations, JSON-RPC ubus, UCI endpoints, CGI helpers and CLI bridge. `src/api.rs` separately provides HTTP/REST/MCP entry points. `config_gen.rs` combines protocol URI parsing with Core configuration compilation. The reassessment must trace actual callers, state ownership, side effects, feature gates and test boundaries before deciding whether to split, consolidate or adopt native platform services.
-- Recent candidate evidence: PR #78 remains Draft/open, but workflow run [47363207451](https://github.com/Joka-kun/tachyon/actions/runs/47363207451) completed all four jobs successfully, including formatting, Clippy, unit tests, musl checks, ARMv6/ARMv7 package build and exact-source ARM64 package/artifact binding. This is qualification evidence for that exact commit `0d6221e95f59684df4cc1efeb8fafbc35589a487`, not merge/release approval.
-- PR #85 workflow [47364931873](https://github.com/Joka-kun/tachyon/actions/runs/47364931873) also completed all four jobs successfully for its own candidate. PR #85 is closed unmerged; do not transfer its result to the distinct combined cleanup candidate PR #82.
-- Current review candidates include Draft/open PR #88 (manual rollback receipts; head `2086cda9bc10e05159e089de4c11902053b20a32`), #87 (WDTT/CSQTT parser extraction; head `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`), #82 (repository cleanup; head `6fc20c3019956927bb369460edb88ce31cc999f1`) and #84 (DNS self-test CLI deduplication). No workflow runs/status checks were returned for #87/#88/#82 at this observation; this is **unverified**, not a pass or failure.
-- Documentation migration PR #42 remains open and unmerged. This update is made on its designated working branch `docs/project-source-of-truth-20261204`; do not maintain parallel Library copies as live documents and do not merge automatically.
-- Next: build a source-backed component/call/dependency/side-effect map; inventory actual runtime and package contracts; then compare the current embedded services with OpenWrt-native `uhttpd`/`rpcd`/ubus/UCI/procd and the existing OpenWrt SDK/package system, while explicitly testing Entware portability, Full/Light behavior and the single-binary requirement. Do not extract code solely to reduce file length.
-
-
-## Current checkpoint — 2026-12-04 15:57 UTC
+## Historical checkpoint — 2026-12-04 15:57 UTC
 
 ### P0 — finish the active qualification work before opening another overlapping change
 
