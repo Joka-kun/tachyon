@@ -1380,7 +1380,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-
     #[test]
     fn redact_json_value_in_place_matches_borrowed_redaction() {
         let input = serde_json::json!({
