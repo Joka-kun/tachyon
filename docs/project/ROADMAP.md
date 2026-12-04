@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 20:18 UTC
+Last updated: 2026-12-04 20:19 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -544,3 +544,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 
 - PR #99 run 47414967746 and PR #110 run 47415741780 have both passed ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic compatibility, musl cross-compilation and frontend artifact download.
 - Both exact-head runs are now executing the real ARMv6/ARMv7 release package build. No package artifact or complete release qualification is claimed until each job reports success.
+
+
+## 2026-12-04 20:19 UTC — geo ownership and portable synchronization decision
+
+- PR #107's `src/geo.rs` is byte-identical to internal fork PR #89's file (blob `2839bd11be225ce3c354ee17babe9c3da2abeba2`). This is internal project reuse, not an external upstream adoption: `Dushnilin/tachyon` main has no `src/geo.rs`, and its PR #89 is unrelated.
+- Internal PR #89 remains Draft on a separate `masque-module` parent, has no CI checks, and diverges from #107 (common base `3820165767c77011d4fcd39957b8ed8322f09f80`; #107 is 96 ahead / 39 behind #89). It also carries a generated-frontend rerun guard in `.github/workflows/ci.yml` that #107 does not yet include.
+- Keep one canonical owner for `geo.rs`. Preferred route: retain #107 as the architecture owner (shared geo module + store/platform boundary), evaluate and port only the independent CI rerun guard from #89, then mark #89 superseded after exact-head combined CI. Do not merge the two divergent PRs blindly.
+- Current #107 `sync_primitives.rs` uses native atomics where available and a standard-library `Mutex<u64>` fallback on MIPS32; no new dependency is required. The MIPS32 source guard passed; actual musl cross-target and package gates are still running. Add a contention test for the fallback before promotion.
+- Do not claim a performance improvement from the mutex fallback or geo extraction without matched-device benchmarks. Preserve the existing compatibility re-export and country-detection behavior.
