@@ -1,6 +1,6 @@
 # Architecture — Tachyon Fork
 
-Last inspected: 2026-12-04 21:01 UTC
+Last inspected: 2026-12-04 21:05 UTC
 
 ## Scope and evidence
 
@@ -186,7 +186,7 @@ The menu layer should render detached, purpose-built projections rather than clo
 - Screens that display counts should copy counts, not the underlying device/address vectors.
 - Snapshot construction happens under a short read lock; formatting, keyboard construction, Core calls and host discovery happen after the lock is released.
 
-The current Telegram qualification stack applies this to routing sections, sources, servers, parental profiles, schedules, system status, server detail/client pages and guest mode. PR #114 is stacked on PR #110 and still requires exact-head CI. The current source inventory at #114 head is 35 full store clones (6 read-only, 29 transaction/mutation) and 9 full live telemetry clones; the remaining read-only paths are being reviewed individually.
+Historical PR #114 snapshot: 35 full-store clones (6 read-only, 29 transaction/mutation) and 9 full-live telemetry clones. This inventory is superseded by the current parent PR #99 read-model work described below; do not use the historical counts as current.
 
 Full candidate clones in checked mutation handlers are intentionally retained. They provide a stable candidate for validation, persistence and rollback; replacing them with field-level writes requires a separate concurrency and transaction design. Structural clone counts are diagnostic only. Runtime improvement must be established with same-device allocation, lock wait/hold, CPU/RSS and p50/p95 measurements.
 
@@ -198,7 +198,7 @@ Telegram device flows should consume an owned `Vec<LanDevice>`, not a clone of `
 
 ### Node latency projection boundary
 
-The remaining read-only Telegram views now avoid cloning the full `LiveTelemetry` struct. Section views copy only the node-latency map and, where needed, the `core_running` scalar. Source detail copies latency values only for the current page. The shared page helper preserves tag order and represents absent latency as `None`. This yields zero full `state.live.read().await.clone()` call sites in `menus.rs` at PR #120 head; it does not yet imply zero full-store snapshots, and no runtime benchmark is claimed.
+Read-only Telegram views now avoid full `LiveTelemetry` copies. Section detail copies only `core_running` and node latencies; section-node and source-detail views copy latency values only for the visible page. The three section screens use `RouterStoreData::core_config_projection()`, which retains all inputs consumed by `compile_core_config` but omits guest mode, device registry and applied migration markers. A parity test compares full-store and projected Core JSON. At parent PR #99 head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`, read-only Telegram screens contain zero full-store clones and zero full-`LiveTelemetry` clones. No runtime benchmark is claimed.
 
 
 ### Source and server export read models
@@ -210,14 +210,14 @@ Telegram export handlers no longer need a full `RouterStoreData` clone:
 - Source detail takes one source, Core binary path and source-tag inputs (cached tags, proxy links and FPTN expansion parameters). The global tag index is built after the read lock is released.
 - Exit-IP callbacks snapshot those tag inputs only for numeric global indices; direct tag callbacks skip the index build.
 
-At parent PR #99 head `4a9458ae960d1735992cd2c3fc52afe0c831986b`, the menu source has 26 full-store clone sites and zero full-live telemetry clones. Twenty-three are checked mutation/transaction candidates; three are complex read-only section views whose outbound resolution calls `compile_core_config`. Keep those three until a minimal configuration projection is proven equivalent with tests. The transaction candidates remain intentional until a separate concurrency and persistence design replaces them.
+At parent PR #99 head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`, the menu source has 23 full-store clone sites and zero full-live telemetry clones. All 23 are checked mutation/transaction candidates; read-only screens use purpose-built projections, including the Core-config input projection. The transaction candidates remain intentional until a separate concurrency and persistence design replaces them.
 
 
 ### Device registry and route projection
 
 LAN device menus no longer clone the entire router store. They snapshot the device registry and a first-match IP-to-section map. The detail screen additionally snapshots the excluded-IP set and section display labels/IDs, not complete section records. The live device vector is moved into the collector; registry overlay, sorting and discovery fallback remain unchanged.
 
-At parent PR #99 head `4a9458ae960d1735992cd2c3fc52afe0c831986b`, the Telegram menu has 26 full-store clone sites and zero full `LiveTelemetry` clone sites. The 23 mutation/transaction candidates include the device route/block transactions; the three complex section views still require a broader configuration path through `compile_core_config`. No further narrowing is justified until a smaller configuration input is proven equivalent and measured.
+At parent PR #99 head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`, the Telegram menu has 23 full-store clone sites and zero full `LiveTelemetry` clone sites. All 23 are mutation/transaction candidates, including device route/block transactions. The three section screens use the detached Core-config projection and have no full-store clone expressions.
 
 
 ### Detached export and page telemetry update — 2026-12-04
@@ -226,7 +226,7 @@ At parent PR #99 head `4a9458ae960d1735992cd2c3fc52afe0c831986b`, the Telegram m
 - Server URI/WireGuard exports copy one selected inbound server plus locale and the configured public-host override.
 - Subscription export copies enabled inbound servers, subscription host and format. The REST-facing store-based function remains as a wrapper around the same detached-input payload builder used by Telegram.
 - Section detail copies only `core_running` and the node-latency map. Section-node and source-detail views copy only the current page's latency values after pagination.
-- The current exact parent head is PR #99 `4a9458ae960d1735992cd2c3fc52afe0c831986b`; exact-head CI run `47423523291` was in progress at the last status inspection. ShellCheck/Packager passed; frontend and Rust/package qualification remained incomplete.
+- The current exact parent head is PR #99 `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`; exact-head CI run `47425049361` is in progress. ShellCheck/Packager passed; Frontend/Locale is running; Rust and ARM package qualification remain unconfirmed.
 
 
 ### Ordered collection membership update — 2026-12-04
@@ -239,4 +239,13 @@ The section/read-model path now uses ordered-set construction where the old code
 - Device registry reconciliation uses an IP HashSet to avoid a live-device scan for every registry record; existing live duplicates are not removed.
 - The tests explicitly pin ordering and case-sensitive equality. This is an algorithmic complexity improvement; no runtime benchmark is claimed.
 
-Current parent PR #99 head: `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`. Exact-head CI runs `47424264602` and `47424354331` were still in progress at last inspection; ShellCheck/Packager passed, while frontend and Rust/package gates remained unconfirmed.
+Historical 21:01 checkpoint: parent PR #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`; its formatting run was superseded by the Core-config projection work.
+
+
+### Core-config projection boundary — 2026-12-04 21:05 UTC
+
+`RouterStoreData::core_config_projection()` constructs a detached `RouterStoreData` containing the complete set of config-generator inputs: settings, sections, conditions, outbound sources, balancers, outbound groups, inbound servers, profiles, schedules and Telegram settings. It leaves out only `guest_mode`, `device_registry` and `applied_migrations`, which the production config compiler does not read.
+
+The three section views now use this projection before invoking `compile_core_config`; the canonical read lock is released before config generation and Core calls. A parity test asserts that full-store and projected-store compilation produce identical Core JSON with UI-only state populated.
+
+Current parent PR #99 head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`: 23 full-store clone sites remain, all in transaction/mutation handlers; zero full-store clone sites remain in read-only Telegram screens; zero full-live telemetry clone sites remain. Exact-head CI run `47425049361` is in progress.
