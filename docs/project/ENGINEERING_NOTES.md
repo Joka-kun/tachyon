@@ -1186,3 +1186,30 @@ Current #99 head is `74a88945669fd5434b55782158455ef6934d781a`; exact-head run `
 - This explicit import gating is required for the reduced-feature build matrix: unconditional imports can be unresolved when the parent helper is feature-gated, while overly broad imports trigger unused-import Clippy failures. Keep call-site and import predicates in sync.
 - #93 current head `39250a24` / run `47395048572`: ShellCheck PASS; Frontend/Locale in progress; Rust pending. The routes module final newline was restored in `17465da9`.
 - #90 current head `2232c180` / run `47394676099`: ShellCheck/Frontend PASS; Rust Clippy in progress. The previous head failed only formatting of the `version_ok` assignment; current head contains the formatter output.
+
+
+## 27. Source-integrity recovery and current branch refresh — 2026-12-04 18:09 UTC
+
+### PR #90: restore the complete UBUS bridge
+
+- The exact #90 head before recovery contained a truncated `src/ubus_bridge.rs`: the Git blob was 762,842 bytes and ended inside `conntrack_parser_skips_fakeip_marks_and_core_client_sockets`.
+- Reconstructed the file from the exact PR base blob `8fae52c7af83f43adfc7d92be3a7e309128ffd1f`, then reapplied the intended #90 changes: lazy CLI snapshot ordering, `CliEarlyLiveSnapshot`, the reduced Core-health payload inputs, and in-place JSON redaction.
+- Recovery commit: `255dd444fd2c55d2616b7b3515fa439f14f487d2`; resulting blob `9bc9509359a95caf7c667ac1732ff46035536945`, 913,027 bytes / 23,570 lines. Exact compare to base: 51 additions / 23 deletions, with the original test tail retained.
+- New exact-head run `47394118859`: ShellCheck and Frontend/Locale passed; Rust Check/Test/Pure-Rust Audit was still running at the last observation.
+- Permanent guard: do not round-trip a large source file through an incomplete fetch. Verify blob size, line count, final test/module delimiters, and compare-commit deletion statistics before any full-file write.
+
+### PR #99: balancer snapshot clarification
+
+- Rechecked the current telemetry projection and parity test. It maps each balancer into a narrow `BalancerConfig` containing only `id`, `enabled`, `name`, `balancer_type` and `mode`; member-vector lengths are stored separately in `balancer_member_counts`.
+- The nested balancer member vectors are therefore not copied. The earlier review suggestion to add another `TelemetryBalancerSnapshot` type was superseded and corrected in review comment `7419746415`.
+- Existing parity coverage compares tag display maps, failover telemetry and AdGuard inline-rule inputs. Do not add a second snapshot abstraction without a measured benefit.
+
+### Current exact-head qualification
+
+- #90 `255dd444fd2c55d2616b7b3515fa439f14f487d2` / run `47394118859`: ShellCheck/Frontend PASS; Rust running.
+- #91 `cafabf175b8149fa95de490e403d4f4988c127a7` / run `47392537075`: ShellCheck/Frontend PASS; Rust running.
+- #93 `c62121dfb775ff2f4b3eb58930c24e321affbfbd` / run `47394344802`: ShellCheck PASS; Frontend running; Rust pending.
+- #96 `9ff35dba93e486e789d1c0038784a4765a1f210e` / run `47392200837`: ShellCheck/Frontend PASS; Rust running.
+- #97 `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` / run `47393619910`, #98 `8e71835dc22eb2db7c793b5a215704ef00f2db05` / run `47393635533`, #99 `74a88945669fd5434b55782158455ef6934d781a` / run `47393320060`, and #100 `ab107d3fbc969070fc43e66385296146f1a6720d` / run `47392969543`: ShellCheck/Frontend PASS; Rust qualification running.
+- Current DAG comparisons: #82→#90 58/7, #82→#91 26/6, #82→#96 38/11, #84→#93 47/3, #90→#97 24/34, #90→#98 20/33, #91→#99 20/26, #90→#100 3/34 (ahead/behind).
+- No new source file was deleted. No PR was merged or promoted; no package, install, router, service or Tachyon Core operation was performed.
