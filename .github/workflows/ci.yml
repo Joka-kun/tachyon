@@ -239,6 +239,13 @@ jobs:
           test "$(uname -m)" = aarch64
           git diff --exit-code
 
+      - name: Capture exact package source SHA
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -247,9 +254,10 @@ jobs:
       - name: Build package using existing packager
         env:
           TACHYON_TARGETS: "aarch64-unknown-linux-musl:aarch64"
+          TACHYON_EDITIONS: "full"
           TACHYON_BUILD_STD: "0"
           TACHYON_CARGO_EXTRA_ARGS: "--locked"
-          TACHYON_BUILD_COMMIT: ${{ github.sha }}
+          TACHYON_BUILD_COMMIT: ${{ steps.source.outputs.sha }}
           SKIP_FE_BUILD: "1"
         shell: bash
         run: |
@@ -267,17 +275,35 @@ jobs:
           out="$RUNNER_TEMP/product-arm64-candidate"
           mkdir -p "$out"
           bin=target/aarch64-unknown-linux-musl/release/tachyon
-          LC_ALL=C readelf -h "$bin" > "$out/elf.txt"
+          apk="$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.apk"
+          ipk="$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.ipk"
+          test -s "$bin"
+          test -s "$apk"
+          test -s "$ipk"
+
+          bind_tmp="$(mktemp -d "$RUNNER_TEMP/package-bind.XXXXXX")"
+          trap 'rm -rf "$bind_tmp"' EXIT
+          apk_bin="$bind_tmp/from-apk"
+          ipk_bin="$bind_tmp/from-ipk"
+          tar --warning=no-unknown-keyword -xOf "$apk" usr/bin/tachyon > "$apk_bin"
+          tar -xOf "$ipk" ./data.tar.gz | gzip -dc | tar -xOf - ./usr/bin/tachyon > "$ipk_bin"
+          test -s "$apk_bin"
+          test -s "$ipk_bin"
+          cmp -s "$apk_bin" "$ipk_bin" || { echo APK_IPK_BINARY_MISMATCH; exit 1; }
+          cmp -s "$apk_bin" "$bin" || { echo PACKAGE_SOURCE_BINARY_MISMATCH; exit 1; }
+
+          cp "$apk" "$out/"
+          cp "$ipk" "$out/"
+          LC_ALL=C readelf -h "$apk_bin" > "$out/elf.txt"
           grep -Eq 'Machine:.*AArch64' "$out/elf.txt"
-          LC_ALL=C readelf -l "$bin" > "$out/program-headers.txt"
+          LC_ALL=C readelf -l "$apk_bin" > "$out/program-headers.txt"
           if grep -q INTERP "$out/program-headers.txt"; then
             echo DYNAMIC_BINARY_HOLD
             exit 1
           fi
-          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.apk" "$out/"
-          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.ipk" "$out/"
-          printf 'status=QUALIFIED_FOR_OWNER_DEPLOYMENT\nversion=2.0.0-ci\napk_filename=tachyon-aarch64-v2.0.0-ci.apk\nipk_filename=tachyon-aarch64-v2.0.0-ci.ipk\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
-          printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$(sha256sum "$bin" | cut -d' ' -f1)" >> "$out/build-info.txt"
+          binary_sha256="$(sha256sum "$apk_bin" | cut -d' ' -f1)"
+          printf 'status=QUALIFIED_FOR_OWNER_DEPLOYMENT\nversion=2.0.0-ci\nedition=full\napk_filename=tachyon-aarch64-v2.0.0-ci.apk\nipk_filename=tachyon-aarch64-v2.0.0-ci.ipk\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
+          printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$binary_sha256" >> "$out/build-info.txt"
           rustc -Vv > "$out/toolchain.txt"
           cd "$out"
           sha256sum tachyon-*.apk tachyon-*.ipk build-info.txt elf.txt program-headers.txt toolchain.txt > SHA256SUMS
@@ -286,7 +312,7 @@ jobs:
       - name: Upload qualified ARM64 package artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: product-openwrt-aarch64-2.0.0-ci-${{ github.sha }}
+          name: product-openwrt-aarch64-2.0.0-ci-${{ steps.source.outputs.sha }}
           path: ${{ runner.temp }}/product-arm64-candidate
           if-no-files-found: error
           retention-days: 14
