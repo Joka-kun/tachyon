@@ -979,7 +979,7 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #137 head `de404fa2411debc096a74c449373e1a486719721`, run `47424449899` pending. It extracts geo helpers and portable 64-bit atomic compatibility into dedicated modules, retains the `config_gen` and `store` compatibility re-exports, and updates the MIPS32 audit. Eight files changed including one rustfmt-only test adjustment.
 - Parent #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`; runs `47424354331` and `47424264602` are in progress. Do not mark the parent qualified yet.
 - Current canonical open work: parent #99 and PR #137. All duplicate Telegram projection PRs (#110, #114, #116, #117, #133, #136) are closed; their accepted code is integrated into #99.
-- Next performance candidates after parent stabilization: page-only latency and compact metadata for `render_source_view`, then HashSet-backed device registry merge. Avoid more branches until #99/#137 CI settles.
+- The page-only latency/compact `render_source_view` projection and HashSet-backed device registry merge were completed in the 21:04 update below. Avoid more branches until #99/#137 CI settles.
 
 ## 2026-12-04 — consolidated device projection and qualification checkpoint
 
@@ -1008,3 +1008,14 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 3. Evaluate the three remaining section-view configuration snapshots without moving `compile_core_config` under a long-lived read lock.
 4. Add allocation/lock-duration/latency measurements on target hardware before reporting numerical performance gains.
 5. Continue cleanup only with import, build and runtime evidence; do not delete files based on names or size.
+
+## 2026-12-04 21:04 UTC — latest Telegram projection pass
+
+- Parent PR #99 current head: `c9f1304585d00e7517f4d0b5b88821758ee3c01b`. This includes the compact source-detail projection, visible-page node latency snapshots, O(1)-average exit-tag indexing, FPTN-only credential snapshots, LAN registry IP-set merge, and ordered HashSet deduplication for section lists/domains, balancer candidates and resolved outbound tags.
+- The source-detail refactor replaces the full selected `OutboundSource` clone with display-only fields plus the existing tag-input projection. It no longer clones the complete node-latency map; only the current page is sampled. Cached-node duplicate/order behavior is covered by tests.
+- The device registry merge now builds one IP set from live devices, then appends registry-only devices in expected linear time rather than repeatedly scanning the growing vector.
+- Section projection collectors now preserve first-seen ordering while using HashSet membership. The configured balancer order remains first; discovered Clash groups remain sorted. Tests assert order and case-sensitive distinctions.
+- The previous exact-head run `47424264602` passed ShellCheck/Packager and Frontend/Locale but stopped at one rustfmt line in `resolve_section_outbounds`. That line was formatted in `c9f1304`; exact-head run `47424795752` is in progress. Rust tests and package qualification are not yet confirmed.
+- Current static inventory: 26 full `RouterStoreData` clone sites remain in `src/tg_bot/menus.rs`; no full `LiveTelemetry` clone sites remain. The remaining three read-only full-store clones are complex section views that still call `compile_core_config`; the rest are transactional mutation candidates. Do not trade shorter clones for long-lived read locks without measurement.
+- Cleanup qualification: #80 and #82 each previously passed all four CI gates but remain unmerged. #83's `tmp_msg.txt` deletion remains held while diagnostics PR #103 is open. Clipboard-helper deletion PRs #122/#124 were closed after confirming live imports. Duplicate node-latency and LAN-merge PRs #131/#135 were closed after their changes were ported into #99.
+- No merge, release, install, service restart, router change or deployment. Next: finish exact-head CI, then profile the remaining section-view compile/config path before considering a broader immutable/Arc-backed store snapshot redesign.
