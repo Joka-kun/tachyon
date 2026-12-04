@@ -1456,3 +1456,35 @@ Exact baseline 3820165767c77011d4fcd39957b8ed8322f09f80. This supersedes earlier
 
 
 - #63 CI follow-up: run 47358596312 ShellCheck & Packager Check SUCCESS; frontend and Rust still in progress at last inspection. Keep Draft; no package deployment qualification.
+
+
+
+## 2026-12-04 14:55 UTC — expanded ARM64 artifact audit and workflow recovery
+
+### Artifact qualification matrix
+- Independent extraction now covers PRs #39, #43, #44, #45, #51, #55 and #56. All seven artifacts have APK/IPK payload binaries equal to each other within the package, but their payload SHA-256 does not equal `build-info.binary_sha256`; all seven are quarantined.
+- PR #50 is the only additional passing artifact: run `47354065081`, artifact `15852233188`, source commit `add0773e450440c6f176b1e2e858d76fc9d2129f`. APK/IPK payload SHA-256 equals `build-info.binary_sha256` and artifact-name source SHA equals `build-info.source_commit`. This is valid for that exact run commit only; PR #50 has since advanced to `4f14ee0caaa5b6b26d175bc0f9e03f1592a7b47d` and its parent PR #47 has advanced, so it is not current-head qualification.
+- PR #47 has not yet produced a current-head ARM64 artifact.
+
+### Current PR #47 workflow state
+- Current PR #47 head: `22a14801cf7836d035084f6a327c310b3546d3f8` (generated frontend commit); source workflow commit: `93ae6a903bccde941fba9de3df57c5804c608438`.
+- Run `47357803615` on `93ae6a9`: Frontend/Locale and ShellCheck/Packager SUCCESS; Rust Check/Test/Pure-Rust Audit still in musl cross-compilation; ARM64 package job gated.
+- Runs `47356068643`, `473563...`, `47356455516` and `47356893401` failed before jobs were provisioned. The cause was duplicate YAML job blocks in the workflow; commit `b16c6ca86b41e18d3c86a385bef5dc4082a4b68c` removed the duplicate blocks. Current run `47357803615` has real jobs and is the first useful requalification after that repair.
+- Current workflow no longer uses `git diff -I` or restores locale files based on a broad hunk filter. Generated locale metadata changes remain explicit in the generated commit, avoiding the earlier translation-hiding risk.
+- The dashboard `render.ts` formatting change is isolated in source commit `f9863bf59ab208be86eb7689af210cd605fff397`; it is not part of generated assets.
+
+### Related packaging and integrity PRs
+- PR #50: full/light preflight rejects missing selected assets rather than falling back; Cargo gets `--locked` exactly once. Run `47354065081` package payload matched metadata for `add0773e`; branch now needs parent sync and a fresh run.
+- PR #51: exact locale-header normalization/idempotence; all CI jobs passed in run `47353517308`. Its artifact still fails payload-to-metadata binding because it used the old package workflow. It remains a useful churn-reduction improvement, not a prerequisite for the current PR #47 safety guard.
+- PR #55: fresh output-directory guard; all CI jobs passed in run `47354136039`. Reviewed against `.github/workflows/build.yml`: release matrix uses a fresh runner and invokes `build.sh` once per target into `dist/release-final`, so the guard is compatible with the existing release workflow. Its artifact used the old package workflow and is quarantined.
+- PR #56: shared durable atomic writer; all CI jobs passed in run `47354939688`. Reuses a unique sibling temp file, hashes while streaming, sets executable mode before sync, fsyncs, atomically renames and best-effort syncs the parent directory; no new dependencies. The earlier rustfmt failure was fixed in `7f9ed9d9`; the artifact still used the old package workflow and is quarantined.
+
+### Beads consistency
+Two open Beads IDs, `hl4252bdf-hot` and `hl4252bdf-vd2`, currently describe the same exit-country reapplication and both are dependencies of `hl4252bdf-mee`. Concurrent task edits have not stabilized a single canonical ID; do not close or reassign either again in this checkpoint. GitHub PR #45 is the source of truth for the code change; task deduplication remains administrative follow-up.
+
+### Next gates
+1. Complete run `47357803615` on PR #47 and inspect the newly generated ARM64 artifact from its exact frontend-qualified source SHA.
+2. Re-run all affected package candidates on the corrected workflow; keep the seven invalid artifacts quarantined.
+3. Rebase PR #50 only after PR #47 is stable, then rerun and inspect its exact current-head artifact.
+4. Keep PR #51 as an optional idempotence improvement; do not reintroduce broad diff-ignore or restore logic.
+5. No merge, release, install, deployment, router or Tachyon Core changes.
