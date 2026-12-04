@@ -5082,6 +5082,41 @@ impl DeviceDetailSnapshot {
     }
 }
 
+/// Capture store and live projections under the existing data -> live lock order.
+/// Discovery, registry merging and sorting happen only after both guards are released.
+async fn collect_device_snapshot(
+    state: &AppState,
+    include_details: bool,
+) -> (
+    DeviceCollectionSnapshot,
+    Option<DeviceDetailSnapshot>,
+    Vec<DeviceViewEntry>,
+) {
+    let (snapshot, detail_snapshot, live_entries) = {
+        let data = state.data.read().await;
+        let live = state.live.read().await;
+        let snapshot = DeviceCollectionSnapshot::from_store(&data);
+        let detail_snapshot =
+            include_details.then(|| DeviceDetailSnapshot::from_store(&data));
+        let live_entries = if live.lan_devices.is_empty() {
+            None
+        } else {
+            Some(snapshot.project_live_devices(&live.lan_devices))
+        };
+        (snapshot, detail_snapshot, live_entries)
+    };
+
+    let projected = match live_entries {
+        Some(entries) => entries,
+        None => {
+            let discovered = discover_lan_devices();
+            snapshot.project_live_devices(&discovered)
+        }
+    };
+    let devices = snapshot.finish_devices(projected);
+    (snapshot, detail_snapshot, devices)
+}
+
 /// Project the live vector while its guard is held, but do discovery, registry merging and
 /// sorting after releasing it. Empty telemetry never causes filesystem/process probes under lock.
 async fn collect_device_entries(
@@ -5126,12 +5161,8 @@ async fn render_devices_list(
     notice: Option<String>,
 ) -> BotReply {
     state.touch_telemetry_access();
-    let snapshot = {
-        let data = state.data.read().await;
-        DeviceCollectionSnapshot::from_store(&data)
-    };
+    let (snapshot, _, devices) = collect_device_snapshot(state, false).await;
     let ru = snapshot.ru;
-    let devices = collect_device_entries(state, &snapshot).await;
 
     let (safe_page, total_pages, start, end) = paginate(devices.len(), page, PER_PAGE);
     let mut lines = Vec::new();
@@ -5192,15 +5223,10 @@ async fn render_devices_list(
 
 async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<String>) -> BotReply {
     state.touch_telemetry_access();
-    let (snapshot, detail_snapshot) = {
-        let data = state.data.read().await;
-        (
-            DeviceCollectionSnapshot::from_store(&data),
-            DeviceDetailSnapshot::from_store(&data),
-        )
-    };
+    let (snapshot, detail_snapshot, devices) =
+        collect_device_snapshot(state, true).await;
+    let detail_snapshot = detail_snapshot.expect("device detail snapshot requested");
     let ru = snapshot.ru;
-    let devices = collect_device_entries(state, &snapshot).await;
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5434,12 +5460,8 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
 }
 
 async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
-    let snapshot = {
-        let data = state.data.read().await;
-        DeviceCollectionSnapshot::from_store(&data)
-    };
+    let (snapshot, _, devices) = collect_device_snapshot(state, false).await;
     let ru = snapshot.ru;
-    let devices = collect_device_entries(state, &snapshot).await;
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5482,12 +5504,8 @@ async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManage
 }
 
 async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
-    let snapshot = {
-        let data = state.data.read().await;
-        DeviceCollectionSnapshot::from_store(&data)
-    };
+    let (snapshot, _, devices) = collect_device_snapshot(state, false).await;
     let ru = snapshot.ru;
-    let devices = collect_device_entries(state, &snapshot).await;
 
     if !arg.is_empty() {
         if let Some((idx, _)) = devices.iter().enumerate().find(|(_, dev)| {
