@@ -51,6 +51,17 @@ struct OutboundSourceListEntry {
     total_bytes: u64,
 }
 
+struct ParentalListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    device_count: usize,
+    daily_quota_minutes: u32,
+    used_minutes_today: u32,
+    safe_search: bool,
+    block_doh: bool,
+}
+
 const COMMUNITY_LIST_CATALOG: &[&str] = &[
     "youtube",
     "discord",
@@ -4849,10 +4860,33 @@ async fn render_parental_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, profiles) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(d.profiles.len(), page, PER_PAGE);
+        let profiles = d.profiles[start..end]
+            .iter()
+            .map(|prof| ParentalListEntry {
+                id: prof.id.clone(),
+                enabled: prof.enabled,
+                label: prof.label.trim().to_owned(),
+                device_count: prof.device_ips.len(),
+                daily_quota_minutes: prof.daily_quota_minutes,
+                used_minutes_today: prof.used_minutes_today,
+                safe_search: prof.safe_search,
+                block_doh: prof.block_doh,
+            })
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.profiles.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.profiles.iter().filter(|prof| prof.enabled).count(),
+            d.profiles.len(),
+            profiles,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -4861,12 +4895,12 @@ async fn render_parental_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Родительский контроль", "Parental Control"),
-        d.profiles.iter().filter(|p| p.enabled).count(),
-        d.profiles.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.profiles.is_empty() {
+    if total_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -4876,11 +4910,11 @@ async fn render_parental_list(
             .to_string(),
         );
     } else {
-        for prof in &d.profiles[start..end] {
-            let pname = if prof.label.trim().is_empty() {
+        for prof in profiles {
+            let pname = if prof.label.is_empty() {
                 prof.id.as_str()
             } else {
-                prof.label.trim()
+                prof.label.as_str()
             };
             let quota = if prof.daily_quota_minutes > 0 {
                 format!("{}/{}m", prof.used_minutes_today, prof.daily_quota_minutes)
@@ -4891,7 +4925,7 @@ async fn render_parental_list(
                 "{} <b>{}</b> | IP:{} | {}: {} | SafeSearch:{} DoH:{}",
                 status_badge(prof.enabled),
                 escape_html(pname),
-                prof.device_ips.len(),
+                prof.device_count,
                 tr(ru, "Квота", "Quota"),
                 quota,
                 status_badge(prof.safe_search),
@@ -5189,5 +5223,77 @@ impl StrFallback for String {
         } else {
             self
         }
+    }
+}
+
+#[cfg(all(test, feature = "parental"))]
+mod parental_list_projection_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn parental_list_projection_preserves_display_and_pagination() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-parental-list-{}-{unique}",
+            std::process::id()
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon-state.json"))
+            .expect("create test AppState");
+
+        {
+            let mut data = state.data.write().await;
+            data.telegram.language = "en".to_string();
+            data.profiles = (0..8)
+                .map(|idx| crate::store::ParentalProfile {
+                    id: format!("profile-{idx}"),
+                    enabled: idx % 2 == 0,
+                    label: if idx == 0 {
+                        String::new()
+                    } else {
+                        format!("Child {idx}")
+                    },
+                    device_ips: vec!["192.0.2.1".to_string(); idx as usize],
+                    safe_search: idx % 2 == 0,
+                    block_doh: idx % 3 == 0,
+                    daily_quota_minutes: 60,
+                    used_minutes_today: idx,
+                    ..Default::default()
+                })
+                .collect();
+        }
+
+        let first_page = render_parental_list(&state, 0, None).await;
+        assert!(
+            first_page.text.contains("<b>Parental Control</b> (4/8)"),
+            "{}",
+            first_page.text
+        );
+        assert!(
+            first_page
+                .text
+                .contains("<b>profile-0</b> | IP:0 | Quota: 0/60m"),
+            "{}",
+            first_page.text
+        );
+        assert!(!first_page.text.contains("Child 6"));
+        assert!(
+            first_page
+                .keyboard
+                .as_ref()
+                .expect("parental keyboard")
+                .to_string()
+                .contains("par_tog profile-0")
+        );
+
+        let second_page = render_parental_list(&state, 1, None).await;
+        assert!(second_page.text.contains("Child 6"));
+        assert!(second_page.text.contains("Child 7"));
+        assert!(!second_page.text.contains("Child 1"));
+
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
