@@ -682,3 +682,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #99 current head `05e2a62`, run `47419277697`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust pending.
 - PR #116 head `9716560`, run `47419293046`: ShellCheck PASS; Frontend/Locale in progress; Rust pending. Earlier retry `47419215345` was cancelled.
 - PR #117 head `9430300`, run `47418773116`: ShellCheck and Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit in progress.
+
+
+## 2026-12-04 20:32 UTC — Telegram observer notification outbox refactor
+
+- #99 current head `05e2a62ca586731a0f6aaffe2d03c32cb8190e5e`; exact-head run `47419277697`.
+- Latest observer change removes full `RouterStoreData`/`LiveTelemetry` clones and collects notification payloads while borrowing the stores; outbox writes and wakeups occur after the read guards are released.
+- `BotNotificationPolicy` snapshots the notification flags and quiet-hours interval. A parity test was added against the existing `should_emit_notification_at`, covering representative critical/noncritical cases.
+- Review remains open: broaden parity cases to every supported notification kind, disabled bot/flag, empty text, quiet-hours-disabled and unknown kind. Also decide whether post-Clash/post-certificate awaits should recapture current locale/policy rather than reuse the poll-start snapshot; old code re-read current settings after those awaits.
+- Current menu clone inventory remains 39: 16 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- Exact-head run `47419277697`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and package gates pending. Earlier run `47418986875` was cancelled after the new test commit.
+- PR #99 remains Draft; 58 ahead / 0 behind its base, 58 ahead / 144 behind PR #105 head.
