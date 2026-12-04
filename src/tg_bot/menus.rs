@@ -3397,7 +3397,11 @@ fn source_tag_inputs_from_store(data: &RouterStoreData) -> Vec<SourceTagInputSna
         .iter()
         .map(|source| SourceTagInputSnapshot {
             id: source.id.clone(),
-            cached_tags: source.cached_nodes.iter().map(|node| node.tag.clone()).collect(),
+            cached_tags: source
+                .cached_nodes
+                .iter()
+                .map(|node| node.tag.clone())
+                .collect(),
             proxy_links: source.proxy_links.clone(),
             is_fptn: source.source_type == "fptn",
             fptn_access_token: source.fptn_access_token.clone(),
@@ -3548,10 +3552,9 @@ async fn render_source_view(
     if src.source_type == "fptn" {
         let token_state = if src.fptn_access_token.trim().is_empty() {
             tr(ru, "[не задан]", "[not set]").to_string()
-        } else if let Some(decoded) = decode_fptn_token_json_with_core_bin(
-            &src.fptn_access_token,
-            Some(&core_bin_path),
-        ) {
+        } else if let Some(decoded) =
+            decode_fptn_token_json_with_core_bin(&src.fptn_access_token, Some(&core_bin_path))
+        {
             let server_count = count_fptn_token_servers(&decoded);
             format!("[OK] ({server_count} {})", tr(ru, "серв.", "servers"))
         } else {
@@ -3560,7 +3563,11 @@ async fn render_source_view(
         lines.push(format!("FPTN Token: {token_state}"));
     }
 
-    let mut src_nodes: Vec<String> = src.cached_nodes.iter().map(|node| node.tag.clone()).collect();
+    let mut src_nodes: Vec<String> = src
+        .cached_nodes
+        .iter()
+        .map(|node| node.tag.clone())
+        .collect();
     for (idx, link) in src.proxy_links.iter().enumerate() {
         if let Some(node) = parse_proxy_uri(link, idx)
             && !src_nodes.contains(&node.tag)
@@ -3977,7 +3984,6 @@ fn parse_import_payload(trimmed: &str, core_bin: &str) -> ParsedImportPayload {
         fptn_tokens,
     }
 }
-
 
 async fn handle_import_subscription_or_uri(
     input: &str,
@@ -5892,9 +5898,9 @@ mod list_projection_tests {
             ..Default::default()
         };
 
-        let devices = collect_devices_from_snapshot(
-            DeviceCollectionSnapshot::from_store_and_live(&data, &live),
-        );
+        let devices = collect_devices_from_snapshot(DeviceCollectionSnapshot::from_store_and_live(
+            &data, &live,
+        ));
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].ip, "192.0.2.1");
         assert_eq!(devices[0].mac, "02:00:00:00:00:01");
