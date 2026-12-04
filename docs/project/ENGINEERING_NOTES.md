@@ -758,8 +758,8 @@ The next existing extraction is `ubus_bridge/exit_country.rs` from PR #41. Reapp
 ### Follow-up checkpoint — 2026-12-04 14:07 UTC
 
 - PR #44 latest CI run `47348826446`: formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit and MIPS32 checks have passed; ShellCheck/Packager and Frontend/Locale passed. ARMv6/ARMv7 package build is still in progress. ARM64 qualification/artifact for PR #44 is not yet confirmed. Keep Draft.
-- New Beads task `hl4252bdf-hot` tracks reapplication of exit-country extraction from PR #41 onto the current stack. It depends on `hl4252bdf-gxe` / PR #44.
-- Dependency chain is now `hl4252bdf-yfv` (consolidated PR #39) → `hl4252bdf-gxe` (CoreManager/Diagnostics boundary, PR #44) → `hl4252bdf-hot` (exit-country extraction reapplication) → `hl4252bdf-mee` (UBUS UI/static assets extraction).
+- Existing Beads task `hl4252bdf-vd2` tracks PR #45, an exit-country reapplication on the consolidated PR #39 base. PR #45 is a sibling of PR #44, not stacked on it.
+- Dependency graph: `hl4252bdf-yfv` (consolidated PR #39) is the parent for two sibling PRs: `hl4252bdf-gxe` (PR #44) and `hl4252bdf-vd2` (PR #45). UBUS UI/static assets task `hl4252bdf-mee` depends on both.
 - PR #41's old branch is based on closed #38; its earlier CI success is not a qualification of the reapplication. Reapply only the source module extraction and timestamp-only locale CI fix after PR #44 CI is green. Do not copy root ROADMAP.md or docs/ubus-bridge-architecture.md into the PR; keep engineering documentation under docs/project/.
 - No merges, release promotion, deployment, router or Tachyon Core runtime/config/network changes.
 
@@ -794,3 +794,11 @@ Beads tasks `hl4252bdf-olr`, `hl4252bdf-evi` and `hl4252bdf-3xk` are marked supe
 1. Finish PR #44 CI and PR #39 review/integration.
 2. Reapply exit-country extraction from PR #41 on the current qualification base; avoid a direct retarget from its obsolete #38 branch.
 3. Only then begin `uci_compat.rs` extraction under `hl4252bdf-eh3`.
+
+
+### Correction — PR #45 already exists (2026-12-04 14:10 UTC)
+
+- Canonical exit-country reapplication is Beads `hl4252bdf-vd2` / PR #45, not a new task. PR #45 is open Draft/mergeable, head `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`, based on PR #39 head `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- PR #45 diff: `.github/workflows/ci.yml`, `docs/ubus-bridge-architecture.md`, `src/ubus_bridge.rs`, `src/ubus_bridge/exit_country.rs`; +749/-638. CI run `47348663102`: ShellCheck/Packager and Frontend/Locale PASS; Rust job at ARMv6/ARMv7 packaging at last check; ARM64 pending.
+- PR #45 is a sibling of PR #44; both target PR #39. PR #41 remains the old-base predecessor and must not be merged.
+- `hl4252bdf-mee` depends on both `hl4252bdf-gxe` and `hl4252bdf-vd2`. Accidental duplicate `hl4252bdf-hot` was closed and removed from the dependency graph.
