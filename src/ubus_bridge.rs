@@ -15692,19 +15692,26 @@ async fn handle_uci_call_with_sync(
     handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
 }
 
-fn stamp_uci_rollback_store_revision(
+/// Advance the pending rollback baseline only when this UCI commit was built
+/// from the exact revision the baseline last observed. If another writer intervened,
+/// discard the rollback instead of rebasing it over and erasing that writer's changes.
+fn advance_uci_rollback_store_revision(
     saved: &mut Option<(String, Map<String, Value>, crate::store::RouterStoreData)>,
-    revision: u64,
+    candidate_revision: u64,
 ) {
     if let Some((_, _, store)) = saved.as_mut() {
-        store.base_revision = revision;
+        if store.base_revision == candidate_revision {
+            // A successful StoreDataWriteGuard publication advances the revision once.
+            store.base_revision = candidate_revision.wrapping_add(1);
+        } else {
+            *saved = None;
+        }
     }
 }
 
-fn refresh_uci_rollback_baseline_revision(state: &Arc<AppState>) {
-    let revision = state.data.revision();
+fn record_uci_rollback_commit(candidate_revision: u64) {
     if let Ok(mut saved) = uci_rollback_slot().lock() {
-        stamp_uci_rollback_store_revision(&mut saved, revision);
+        advance_uci_rollback_store_revision(&mut saved, candidate_revision);
     }
 }
 
@@ -15735,12 +15742,14 @@ fn clear_uci_rollback_baseline() {
 async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreManager>) -> bool {
     let saved = uci_rollback_slot().lock().ok().and_then(|mut guard| guard.take());
     if let Some((_token, pre_sections, pre_store)) = saved {
-        if let Err(error) = transaction::commit_transaction(state, pre_store.clone()).await {
+        if let Err(error) = transaction::commit_transaction(state, pre_store).await {
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
+        // Update the UCI view and runtime cache only after the guarded Store commit succeeds.
         set_json_sections_snapshot(pre_sections);
-        sync_section_cache(&pre_store);
+        let restored = state.data.read().await.clone();
+        sync_section_cache(&restored);
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -15755,15 +15764,41 @@ mod uci_rollback_revision_tests {
     use super::*;
 
     #[test]
-    fn expected_uci_sync_rebases_only_the_saved_rollback_candidate() {
+    fn sequential_uci_commits_advance_only_the_expected_rollback_revision() {
         let mut store = crate::store::RouterStoreData::empty_base();
         store.base_revision = 7;
         let mut saved = Some(("token".to_owned(), Map::new(), store));
 
-        stamp_uci_rollback_store_revision(&mut saved, 8);
+        advance_uci_rollback_store_revision(&mut saved, 7);
+        assert_eq!(
+            saved.as_ref().expect("baseline after first UCI commit").2.base_revision,
+            8
+        );
 
-        let (_, _, rollback_store) = saved.expect("rollback baseline remains present");
-        assert_eq!(rollback_store.base_revision, 8);
+        advance_uci_rollback_store_revision(&mut saved, 8);
+        assert_eq!(
+            saved.as_ref().expect("baseline after second UCI commit").2.base_revision,
+            9
+        );
+
+        // A later candidate based on revision 10 proves that an unrelated writer
+        // changed the Store between UCI commits. Do not let rollback erase that write.
+        advance_uci_rollback_store_revision(&mut saved, 10);
+        assert!(saved.is_none());
+    }
+
+    #[test]
+    fn unrelated_store_write_invalidates_pending_uci_rollback() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.base_revision = 41;
+        let mut saved = Some(("token".to_owned(), Map::new(), store));
+
+        advance_uci_rollback_store_revision(&mut saved, 42);
+
+        assert!(
+            saved.is_none(),
+            "a rollback must not be rebased over an unrelated Store revision"
+        );
     }
 }
 
@@ -16233,6 +16268,7 @@ async fn sync_uci_to_rust_store_inner(
                     && !s.subscription_urls.is_empty()
                     && s.cached_nodes.is_empty()
             });
+            let candidate_revision = candidate.base_revision;
             if let Err(e) = transaction::commit_transaction(state, candidate.clone()).await {
                 let msg = format!("{e:#}");
                 if log_on_err {
@@ -16246,9 +16282,9 @@ async fn sync_uci_to_rust_store_inner(
                 }
                 return Err(msg);
             }
-            // The successful UCI sync is the expected write covered by the pending rollback.
-            // Rebase only after this commit; subsequent unrelated writes remain conflicts.
-            refresh_uci_rollback_baseline_revision(state);
+            // Advance from the candidate's source revision, not a fresh global read:
+            // a concurrent writer between commit completion and this point must remain a conflict.
+            record_uci_rollback_commit(candidate_revision);
             let mut updated_active_tags: Vec<(&str, &str)> = Vec::new();
             for sec in &candidate.sections {
                 let next_sel = sec.active_selected_tag.trim();
