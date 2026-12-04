@@ -2,7 +2,7 @@
 //!
 //! Keep the command behavior here; shared bridge state and helper functions remain in the parent module.
 
-#[cfg(feature = "mcp")]
+#[cfg(all(feature = "mcp", not(feature = "adguard-hosts")))]
 use super::requires_full_json;
 #[cfg(feature = "tg-bot")]
 use super::sync_telegram_section_to_json;
