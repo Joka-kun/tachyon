@@ -857,3 +857,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #107 architecture boundary extraction is now based on parent `fe626d85`, head `946464641e5996ec70da504c364370549106a35e`; run `47422261029`: ShellCheck PASS; Frontend/Locale in progress; Rust pending.
 - PR #117 exact-head run `47418773116` completed all gates, including real ARM package build. Its device/server/guest work is now superseded by the richer parent implementation; close #114/#116/#117 without merge once parent #99 exact-head CI is green.
 - PR #110 is closed; its only unique optimization is now carried by #133. PR #113/#122/#124 remain closed without merge; #124's deletion was rejected after direct imports were found.
+
+ 
+## 2026-12-04 20:51 UTC — duplicate Telegram PRs closed
+
+- Closed PR #114 and #116 without merge: their server/guest projection changes are already present in parent #99.
+- Closed PR #117 without merge: parent #99 now contains a richer `DeviceCollectionSnapshot` / `DeviceViewContextSnapshot` with registry metadata, first-match route map, excluded-IP set and section display entries. PR #117 itself had full CI PASS, including ARM package build, but was superseded.
+- Canonical active stack is now parent #99, geo/sync boundary PR #107, and section-node latency PR #133. #110 was already closed; its unique latency projection is carried by #133.
+- Next device follow-up candidate: replace O(live×registry) duplicate-IP scans with one `HashSet`, capture live LAN devices separately rather than cloning `LiveTelemetry`, and avoid holding data/live read guards simultaneously. Wait for parent #99 CI before starting.
