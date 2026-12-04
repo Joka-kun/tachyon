@@ -13174,7 +13174,6 @@ config guest_mode 'guest'
         );
     }
 
-
     #[cfg(unix)]
     #[test]
     fn test_store_write_preserves_private_mode_and_skips_identical_bytes() {
