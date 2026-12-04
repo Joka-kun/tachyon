@@ -897,13 +897,13 @@ fn collect_inline_rules_from_inputs<'a>(
 }
 
 #[derive(Debug, Clone, Default)]
-struct InlineRulesInputSnapshot {
+pub(crate) struct InlineRulesInputSnapshot {
     global_static_hosts: Vec<String>,
     sections: Vec<(String, String)>,
 }
 
 impl InlineRulesInputSnapshot {
-    fn from_store(store: &RouterStoreData) -> Self {
+    pub(crate) fn from_store(store: &RouterStoreData) -> Self {
         let sections = store
             .sections
             .iter()
@@ -925,7 +925,7 @@ impl InlineRulesInputSnapshot {
         }
     }
 
-    fn parse(&self) -> ParsedInlineRules {
+    pub(crate) fn parse(&self) -> ParsedInlineRules {
         collect_inline_rules_from_inputs(
             &self.global_static_hosts,
             self.sections
@@ -2732,6 +2732,27 @@ fn ingest_core_telemetry_payloads_tracked_in(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(crate) fn ingest_core_telemetry_payloads_with_inputs_in(
+    rt_dir: &Path,
+    inline_inputs: &InlineRulesInputSnapshot,
+    live_recent_logs: &[String],
+    logs_json: Option<&Value>,
+    flight_json: Option<&Value>,
+    conns_json: Option<&Value>,
+    now_unix: i64,
+) -> anyhow::Result<usize> {
+    ingest_core_telemetry_payloads_tracked_with_inputs_in(
+        rt_dir,
+        inline_inputs,
+        live_recent_logs,
+        logs_json,
+        flight_json,
+        conns_json,
+        now_unix,
+    )
+    .map(|(added, _)| added)
+}
+
 fn ingest_core_telemetry_payloads_tracked_with_inputs_in(
     rt_dir: &Path,
     inline_inputs: &InlineRulesInputSnapshot,

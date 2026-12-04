@@ -6874,7 +6874,10 @@ async fn handle_clash_get_switch_history(
     let reason = rest.get(3).map(String::as_str).unwrap_or("");
     match crate::switch_history::recent(&crate::switch_history::path(), limit, group, reason) {
         Ok(events) => {
-            let store_snap = state.data.read().await;
+            let store_snap = {
+                let store = state.data.read().await;
+                telemetry_store_snapshot(&store)
+            };
             let tag_map = build_telemetry_tag_display_map(&store_snap);
             let mut tag_cache: std::collections::HashMap<String, String> =
                 std::collections::HashMap::new();
@@ -8071,7 +8074,7 @@ fn clean_balancer_display_id(section_id: &str, raw_bal_id: &str) -> String {
 }
 
 pub(crate) fn build_telemetry_tag_display_map(
-    d: &crate::store::RouterStoreData,
+    d: &TelemetryStoreSnapshot,
 ) -> std::collections::HashMap<String, String> {
     const SOURCE_PREFIXES: &[&str] = &[
         "awgconf-",
@@ -8196,14 +8199,7 @@ pub(crate) fn build_telemetry_tag_display_map(
             map.insert(format!("{pfx}{src_id}"), src_label.clone());
             map.insert(format!("{pfx}{src_id}-0"), src_label.clone());
         }
-        if src.source_type == "custom_json"
-            && let Ok(parsed) = serde_json::from_str::<Value>(&src.custom_json)
-            && let Some(custom_tag) = parsed
-                .get("tag")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-        {
+        if let Some(custom_tag) = src.custom_tag.as_deref() {
             map.insert(custom_tag.to_string(), src_label.clone());
         }
         map.entry(src_id.to_string()).or_insert(src_label);
@@ -8242,7 +8238,7 @@ fn clean_technical_source_stem(stem: &str) -> String {
 pub(crate) fn resolve_telemetry_tag_display_name(
     raw_tag: &str,
     display_map: &std::collections::HashMap<String, String>,
-    d: &crate::store::RouterStoreData,
+    d: &TelemetryStoreSnapshot,
 ) -> String {
     const INDEXED_SOURCE_PREFIXES: &[&str] = &[
         "awgconf-",
@@ -8336,7 +8332,7 @@ pub(crate) fn resolve_telemetry_tag_display_name(
         };
     }
     if let Some(rest) = tag.strip_prefix("bal-") {
-        let mut best_sec: Option<&crate::store::RoutingSection> = None;
+        let mut best_sec: Option<&TelemetrySectionSnapshot> = None;
         for sec in &d.sections {
             let sid = sec.id.trim();
             if !sid.is_empty()
@@ -8436,7 +8432,7 @@ fn truncate_telemetry_rule(raw_rule: &str) -> String {
 fn resolve_telemetry_tag_cached(
     tag: &str,
     display_map: &std::collections::HashMap<String, String>,
-    d: &crate::store::RouterStoreData,
+    d: &TelemetryStoreSnapshot,
     cache: &mut std::collections::HashMap<String, String>,
 ) -> String {
     if let Some(cached) = cache.get(tag) {
@@ -8452,7 +8448,7 @@ fn resolve_telemetry_tag_cached(
 pub(crate) fn resolve_telemetry_tags_batch(
     tags: &[String],
     display_map: &std::collections::HashMap<String, String>,
-    d: &crate::store::RouterStoreData,
+    d: &TelemetryStoreSnapshot,
 ) -> Vec<String> {
     let mut cache: std::collections::HashMap<String, String> =
         std::collections::HashMap::with_capacity(tags.len().min(64));
@@ -8579,7 +8575,7 @@ fn aggregate_connection_and_flight_stats(
     flight_val: Option<&Value>,
     mut active_connections: u64,
     tag_display_map: &std::collections::HashMap<String, String>,
-    store_snap: &crate::store::RouterStoreData,
+    store_snap: &TelemetryStoreSnapshot,
     tag_cache: &mut std::collections::HashMap<String, String>,
 ) -> ConnFlightStats {
     let mut outbound_map: std::collections::HashMap<&str, (u64, u64, u64, u64)> =
@@ -8708,8 +8704,7 @@ fn aggregate_connection_and_flight_stats(
 fn collect_failover_and_balancer_groups(
     fo_val: Option<&Value>,
     proxies_val: Option<&Value>,
-    store_snap: &crate::store::RouterStoreData,
-    balancer_member_counts: &[usize],
+    store_snap: &TelemetryStoreSnapshot,
     tag_display_map: &std::collections::HashMap<String, String>,
     tag_cache: &mut std::collections::HashMap<String, String>,
 ) -> (bool, Vec<Value>) {
@@ -8757,8 +8752,8 @@ fn collect_failover_and_balancer_groups(
     let proxies_map = proxies_val
         .and_then(|v| v.get("proxies"))
         .and_then(Value::as_object);
-    debug_assert_eq!(store_snap.balancers.len(), balancer_member_counts.len());
-    for (bal, &est_members) in store_snap.balancers.iter().zip(balancer_member_counts) {
+    for bal in &store_snap.balancers {
+        let est_members = bal.member_count;
         let bal_id = bal.id.trim();
         if !bal.enabled || bal_id.is_empty() {
             continue;
@@ -8878,7 +8873,7 @@ fn collect_failover_and_balancer_groups(
 fn enrich_leak_telemetry(
     leak_val: Option<Value>,
     tag_display_map: &std::collections::HashMap<String, String>,
-    store_snap: &crate::store::RouterStoreData,
+    store_snap: &TelemetryStoreSnapshot,
     tag_cache: &mut std::collections::HashMap<String, String>,
 ) -> Value {
     let mut leak = leak_val.unwrap_or_else(|| {
@@ -8916,87 +8911,126 @@ struct TelemetryCustomSourceTag {
     tag: Option<String>,
 }
 
-fn telemetry_store_snapshot(
-    store: &crate::store::RouterStoreData,
-) -> (crate::store::RouterStoreData, Vec<usize>) {
-    let mut snapshot = crate::store::RouterStoreData::empty_base();
-    snapshot.settings.static_hosts = store.settings.static_hosts.clone();
-    snapshot.sections = store
-        .sections
-        .iter()
-        .map(|section| crate::store::RoutingSection {
-            id: section.id.clone(),
-            enabled: section.enabled,
-            label: section.label.clone(),
-            dns_hosts: section.dns_hosts.clone(),
-            outbound_source_refs: section.outbound_source_refs.clone(),
-            balancer_refs: section.balancer_refs.clone(),
-            ..Default::default()
-        })
-        .collect();
-    snapshot.outbound_sources = store
-        .outbound_sources
-        .iter()
-        .map(|source| {
-            let custom_json = if source.source_type == "custom_json" {
-                serde_json::from_str::<TelemetryCustomSourceTag>(&source.custom_json)
-                    .ok()
-                    .and_then(|value| value.tag)
-                    .map(|tag| tag.trim().to_owned())
-                    .filter(|tag| !tag.is_empty())
-                    .map(|tag| json!({ "tag": tag }).to_string())
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
-            crate::store::OutboundSource {
-                id: source.id.clone(),
-                enabled: source.enabled,
-                name: source.name.clone(),
-                source_type: source.source_type.clone(),
-                custom_json,
-                ..Default::default()
-            }
-        })
-        .collect();
-    let mut balancer_member_counts = Vec::with_capacity(store.balancers.len());
-    snapshot.balancers = store
-        .balancers
-        .iter()
-        .map(|balancer| {
-            let member_count = balancer
-                .balancer_pool
-                .len()
-                .max(balancer.outbound_group_levels.len())
-                .max(balancer.priority_levels.len());
-            balancer_member_counts.push(member_count);
-            crate::store::BalancerConfig {
+#[derive(Default)]
+struct TelemetryStoreSnapshot {
+    sections: Vec<TelemetrySectionSnapshot>,
+    outbound_sources: Vec<TelemetryOutboundSourceSnapshot>,
+    balancers: Vec<TelemetryBalancerSnapshot>,
+    #[cfg(feature = "server-inbounds")]
+    servers: Vec<TelemetryServerSnapshot>,
+    #[cfg(feature = "adguard-hosts")]
+    inline_rules: crate::adguard_hosts::InlineRulesInputSnapshot,
+}
+
+struct TelemetrySectionSnapshot {
+    id: String,
+    enabled: bool,
+    label: String,
+    outbound_source_refs: Vec<String>,
+    balancer_refs: Vec<String>,
+}
+
+struct TelemetryOutboundSourceSnapshot {
+    id: String,
+    name: String,
+    source_type: String,
+    custom_tag: Option<String>,
+}
+
+struct TelemetryBalancerSnapshot {
+    id: String,
+    enabled: bool,
+    name: String,
+    balancer_type: String,
+    mode: String,
+    member_count: usize,
+}
+
+#[cfg(feature = "server-inbounds")]
+struct TelemetryServerSnapshot {
+    id: String,
+    label: String,
+}
+
+impl TelemetryStoreSnapshot {
+    fn from_store(store: &crate::store::RouterStoreData) -> Self {
+        let sections = store
+            .sections
+            .iter()
+            .map(|section| TelemetrySectionSnapshot {
+                id: section.id.clone(),
+                enabled: section.enabled,
+                label: section.label.clone(),
+                outbound_source_refs: section.outbound_source_refs.clone(),
+                balancer_refs: section.balancer_refs.clone(),
+            })
+            .collect();
+        let outbound_sources = store
+            .outbound_sources
+            .iter()
+            .map(|source| {
+                let custom_tag = if source.source_type == "custom_json" {
+                    serde_json::from_str::<TelemetryCustomSourceTag>(&source.custom_json)
+                        .ok()
+                        .and_then(|value| value.tag)
+                        .map(|tag| tag.trim().to_owned())
+                        .filter(|tag| !tag.is_empty())
+                } else {
+                    None
+                };
+                TelemetryOutboundSourceSnapshot {
+                    id: source.id.clone(),
+                    name: source.name.clone(),
+                    source_type: source.source_type.clone(),
+                    custom_tag,
+                }
+            })
+            .collect();
+        let balancers = store
+            .balancers
+            .iter()
+            .map(|balancer| TelemetryBalancerSnapshot {
                 id: balancer.id.clone(),
                 enabled: balancer.enabled,
                 name: balancer.name.clone(),
                 balancer_type: balancer.balancer_type.clone(),
                 mode: balancer.mode.clone(),
-                ..Default::default()
-            }
-        })
-        .collect();
-    #[cfg(feature = "server-inbounds")]
-    {
-        snapshot.servers = store
-            .servers
-            .iter()
-            .map(|server| crate::store::InboundServer {
-                id: server.id.clone(),
-                enabled: server.enabled,
-                label: server.label.clone(),
-                ..Default::default()
+                member_count: balancer
+                    .balancer_pool
+                    .len()
+                    .max(balancer.outbound_group_levels.len())
+                    .max(balancer.priority_levels.len()),
             })
             .collect();
+        #[cfg(feature = "server-inbounds")]
+        let servers = store
+            .servers
+            .iter()
+            .map(|server| TelemetryServerSnapshot {
+                id: server.id.clone(),
+                label: server.label.clone(),
+            })
+            .collect();
+        #[cfg(feature = "adguard-hosts")]
+        let inline_rules = crate::adguard_hosts::InlineRulesInputSnapshot::from_store(store);
+
+        Self {
+            sections,
+            outbound_sources,
+            balancers,
+            #[cfg(feature = "server-inbounds")]
+            servers,
+            #[cfg(feature = "adguard-hosts")]
+            inline_rules,
+        }
     }
-    (snapshot, balancer_member_counts)
+}
+
+fn telemetry_store_snapshot(store: &crate::store::RouterStoreData) -> TelemetryStoreSnapshot {
+    TelemetryStoreSnapshot::from_store(store)
 }
 async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
-    let (store_snap, balancer_member_counts) = {
+    let store_snap = {
         let store = state.data.read().await;
         telemetry_store_snapshot(&store)
     };
@@ -9026,9 +9060,9 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
     );
     let live_logs_snap = { state.live.read().await.recent_logs.clone() };
     #[cfg(feature = "adguard-hosts")]
-    let _ = crate::adguard_hosts::ingest_core_telemetry_payloads_in(
+    let _ = crate::adguard_hosts::ingest_core_telemetry_payloads_with_inputs_in(
         &crate::store::runtime_state_dir(),
-        &store_snap,
+        &store_snap.inline_rules,
         &live_logs_snap,
         None,
         flight_res.as_ref().ok(),
@@ -9073,7 +9107,6 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
         failover_res.as_ref().ok(),
         proxies_res.as_ref().ok(),
         &store_snap,
-        &balancer_member_counts,
         &tag_display_map,
         &mut tag_cache,
     );
@@ -19927,7 +19960,7 @@ mod tests {
 
     #[test]
     fn telemetry_tag_display_names_resolve_sections_balancers_and_sources() {
-        let mut d = crate::store::RouterStoreData {
+        let mut store = crate::store::RouterStoreData {
             sections: vec![
                 crate::store::RoutingSection {
                     id: "vpn".to_string(),
@@ -19977,141 +20010,96 @@ mod tests {
             ..Default::default()
         };
 
-        d.settings.static_hosts = vec!["||global-inline.example^".to_string()];
-        d.settings.github_token = "fixture-token-must-not-be-copied".to_string();
-        d.sections[1].dns_hosts = "||section-inline.example^".to_string();
-        d.outbound_sources[2].subscription_urls =
+        store.settings.static_hosts = vec!["||global-inline.example^".to_string()];
+        store.settings.github_token = "fixture-token-must-not-be-copied".to_string();
+        store.sections[1].dns_hosts = "||section-inline.example^".to_string();
+        store.outbound_sources[2].subscription_urls =
             vec!["https://example.invalid/private-subscription".to_string()];
-        d.outbound_sources[2].password = "fixture-password-must-not-be-copied".to_string();
-        d.outbound_sources[2].custom_json =
+        store.outbound_sources[2].password = "fixture-password-must-not-be-copied".to_string();
+        store.outbound_sources[2].custom_json =
             r#"{"type":"wireguard","tag":" custom-wg-leaf ","password":"fixture","unused":{"large":"payload"}}"#.to_string();
         #[cfg(feature = "server-inbounds")]
-        d.servers.push(crate::store::InboundServer {
+        store.servers.push(crate::store::InboundServer {
             id: "inbound-vless".to_string(),
             enabled: true,
             label: "VLESS inbound".to_string(),
             password: "fixture-server-password-must-not-be-copied".to_string(),
             ..Default::default()
         });
-        let map = build_telemetry_tag_display_map(&d);
-        let (snapshot, balancer_member_counts) = telemetry_store_snapshot(&d);
-        let snapshot_map = build_telemetry_tag_display_map(&snapshot);
-        assert_eq!(
-            snapshot_map, map,
-            "narrow snapshot must preserve tag labels"
-        );
-        assert_eq!(snapshot.settings.static_hosts, d.settings.static_hosts);
-        assert_eq!(snapshot.sections[1].dns_hosts, d.sections[1].dns_hosts);
-        assert!(snapshot.settings.admin_user.is_empty());
-        assert!(snapshot.settings.admin_pass_hash.is_empty());
-        assert!(snapshot.settings.admin_pass_salt.is_empty());
-        assert!(snapshot.settings.session_secret.is_empty());
-        assert!(snapshot.settings.clash_api_secret.is_empty());
-        assert!(snapshot.settings.agent_api_token.is_empty());
-        assert!(snapshot.settings.server_subscription_token.is_empty());
-        assert!(snapshot.settings.source_network_interfaces.is_empty());
-        assert!(snapshot.settings.github_token.is_empty());
-        assert!(snapshot.outbound_sources[2].subscription_urls.is_empty());
-        assert!(snapshot.outbound_sources[2].password.is_empty());
-        assert_eq!(
-            snapshot.outbound_sources[2].custom_json,
-            r#"{"tag":"custom-wg-leaf"}"#
-        );
-        assert!(snapshot.sections[1].description.is_empty());
-        assert!(snapshot.conditions.is_empty());
-        assert!(snapshot.outbound_groups.is_empty());
-        assert_eq!(snapshot.balancers.len(), 1);
-        assert!(snapshot.balancers[0].balancer_pool.is_empty());
-        assert!(snapshot.balancers[0].outbound_group_levels.is_empty());
-        assert!(snapshot.balancers[0].priority_levels.is_empty());
-        assert_eq!(snapshot.balancers[0].balancer_type, "priority");
-        assert_eq!(snapshot.balancers[0].mode, "sticky");
-        assert_eq!(balancer_member_counts, vec![2]);
 
-        let full_member_counts: Vec<usize> = d
-            .balancers
-            .iter()
-            .map(|balancer| {
-                balancer
-                    .balancer_pool
-                    .len()
-                    .max(balancer.outbound_group_levels.len())
-                    .max(balancer.priority_levels.len())
-            })
-            .collect();
-        let mut full_tag_cache = std::collections::HashMap::new();
-        let mut snapshot_tag_cache = std::collections::HashMap::new();
-        let full_failover = collect_failover_and_balancer_groups(
-            None,
-            None,
-            &d,
-            &full_member_counts,
-            &map,
-            &mut full_tag_cache,
+        let snapshot = telemetry_store_snapshot(&store);
+        let map = build_telemetry_tag_display_map(&snapshot);
+        assert_eq!(
+            snapshot.outbound_sources[2].custom_tag.as_deref(),
+            Some("custom-wg-leaf")
         );
-        let snapshot_failover = collect_failover_and_balancer_groups(
+        assert_eq!(snapshot.balancers.len(), 1);
+        assert_eq!(snapshot.balancers[0].member_count, 2);
+
+        let mut tag_cache = std::collections::HashMap::new();
+        let (any_on_backup, failover_groups) = collect_failover_and_balancer_groups(
             None,
             None,
             &snapshot,
-            &balancer_member_counts,
-            &snapshot_map,
-            &mut snapshot_tag_cache,
+            &map,
+            &mut tag_cache,
         );
-        assert_eq!(
-            snapshot_failover, full_failover,
-            "narrow balancer projection must preserve failover telemetry"
-        );
+        assert!(!any_on_backup);
+        assert_eq!(failover_groups.len(), 1);
+        assert_eq!(failover_groups[0]["member_count"], 2);
+        assert_eq!(failover_groups[0]["type"], "priority");
+
         #[cfg(feature = "adguard-hosts")]
         assert_eq!(
-            serde_json::to_value(crate::adguard_hosts::collect_inline_rules(&snapshot)).unwrap(),
-            serde_json::to_value(crate::adguard_hosts::collect_inline_rules(&d)).unwrap(),
-            "AdGuard inline rules must be identical for the narrow telemetry snapshot"
+            serde_json::to_value(snapshot.inline_rules.parse()).unwrap(),
+            serde_json::to_value(crate::adguard_hosts::collect_inline_rules(&store)).unwrap(),
+            "AdGuard inline rules must be identical for the detached input snapshot"
         );
+
         #[cfg(feature = "server-inbounds")]
         {
             assert_eq!(snapshot.servers[0].id, "inbound-vless");
-            assert!(snapshot.servers[0].password.is_empty());
             assert_eq!(
-                resolve_telemetry_tag_display_name("srv-inbound-vless", &snapshot_map, &snapshot),
+                resolve_telemetry_tag_display_name("srv-inbound-vless", &map, &snapshot),
                 "VLESS inbound"
             );
         }
         assert_eq!(
-            resolve_telemetry_tag_display_name("sel-vpn", &map, &d),
+            resolve_telemetry_tag_display_name("sel-vpn", &map, &snapshot),
             "VPN"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("bal-vpn-bal_vpn_Fast", &map, &d),
+            resolve_telemetry_tag_display_name("bal-vpn-bal_vpn_Fast", &map, &snapshot),
             "Fast"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("iface-src_iface_awg_de", &map, &d),
+            resolve_telemetry_tag_display_name("iface-src_iface_awg_de", &map, &snapshot),
             "AWG Germany"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("desync-src_dpi", &map, &d),
+            resolve_telemetry_tag_display_name("desync-src_dpi", &map, &snapshot),
             "Video"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("custom-wg-leaf", &map, &d),
+            resolve_telemetry_tag_display_name("custom-wg-leaf", &map, &snapshot),
             "Remote Router"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("🇫🇮 RU | FL | Helsinki", &map, &d),
+            resolve_telemetry_tag_display_name("🇫🇮 RU | FL | Helsinki", &map, &snapshot),
             "🇫🇮 RU | FL | Helsinki"
         );
-        // Dynamic fallback even when the balancer entry is absent from store
+        // Dynamic fallback even when the balancer entry is absent from store.
         assert_eq!(
-            resolve_telemetry_tag_display_name("bal-vpn-bal_vpn_Reserve", &map, &d),
+            resolve_telemetry_tag_display_name("bal-vpn-bal_vpn_Reserve", &map, &snapshot),
             "Reserve"
         );
-        // Indexed AWG config and fallback technical tag cleanup
+        // Indexed AWG config and fallback technical tag cleanup.
         assert_eq!(
-            resolve_telemetry_tag_display_name("awgconf-src_rtest-1", &map, &d),
+            resolve_telemetry_tag_display_name("awgconf-src_rtest-1", &map, &snapshot),
             "rtest #2"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("awgconf-src_rtest", &map, &d),
+            resolve_telemetry_tag_display_name("awgconf-src_rtest", &map, &snapshot),
             "rtest"
         );
     }
@@ -23222,7 +23210,8 @@ tls=TLSv1.3
             }],
             ..Default::default()
         };
-        let display_map = build_telemetry_tag_display_map(&store);
+        let snapshot = telemetry_store_snapshot(&store);
+        let display_map = build_telemetry_tag_display_map(&snapshot);
 
         // Varied tag distributions: skewed (hot repeat), uniform mixed, and all-unique
         let skewed: Vec<String> = (0..120)
@@ -23248,10 +23237,10 @@ tls=TLSv1.3
         let all_unique: Vec<String> = (0..50).map(|i| format!("awgconf-src_u-{i}")).collect();
 
         for batch_tags in [skewed, uniform, all_unique] {
-            let batch = resolve_telemetry_tags_batch(&batch_tags, &display_map, &store);
+            let batch = resolve_telemetry_tags_batch(&batch_tags, &display_map, &snapshot);
             let direct: Vec<String> = batch_tags
                 .iter()
-                .map(|t| resolve_telemetry_tag_display_name(t, &display_map, &store))
+                .map(|t| resolve_telemetry_tag_display_name(t, &display_map, &snapshot))
                 .collect();
             assert_eq!(batch, direct);
         }
