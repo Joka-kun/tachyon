@@ -379,3 +379,7 @@ The current architecture candidate uses a narrow read model for Telegram LAN-dev
 - Mutation paths preserve checked full-store candidates and use a separate live read to build the compact device list.
 
 The new design removes unnecessary full-record copies and detail-only indexes from list/WoL paths. It is structurally simpler, but target-side allocation/latency measurements remain required before claiming a measured performance gain.
+
+### Observer policy boundary refinement — 2026-12-05
+
+`BotEventObserverStoreSnapshot` no longer copies notification toggles or quiet-hours configuration. It retains only the language needed for domain message formatting and the store-derived fields used for event detection. `BotNotificationPolicy` is captured separately from the source Telegram config and owns delivery/quiet-hours decisions. The production Clash notification classifier receives `notify_server_switch` explicitly; the legacy direct-config wrapper is test-only.
