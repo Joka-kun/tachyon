@@ -683,3 +683,32 @@ No merge, product promotion, release, deployment, router or Tachyon Core changes
 ## CI update — PR #43, 2026-12-04 13:59 UTC
 
 Run `47346915545` advanced on source code commit `114c5bf8b911cc572961aed65faefb3728a33e49`; PR branch HEAD is `8902bb3e51350f11107d47da24e9086e2fe02248`. The latter is the workflow-generated `[skip ci]` locale timestamp sync commit. Rust Check/Test/Pure-Rust Audit, Frontend CI & Locale Sync and ShellCheck & Packager Check are now SUCCESS. The separate Qualified product ARM64 package job has started: exact source identity/native architecture verification PASS; `Build package using existing packager` is IN_PROGRESS; package/ELF evidence binding and artifact upload are pending. Keep PR #43 Draft until the ARM64 job completes and the exact diff is reviewed.
+
+
+---
+
+## 2026-12-04 14:05 UTC — architecture continuation / PR #44
+
+### Consolidated parent PR #39
+
+- PR #37 is closed, not merged; its geo-boundary work is consolidated into PR #39. PR #38 is also closed, not merged.
+- PR #39 remains open Draft and mergeable against `qualification/product-upstream-20261204`; current head `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- CI run `47344422726` completed SUCCESS across Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32, musl, ARMv6/ARMv7, Frontend/Locale, ShellCheck/Packager and the qualified ARM64 package job.
+- Qualified ARM64 artifact: `product-openwrt-aarch64-2.0.0-ci-a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`, artifact ID `15848391345`, 8,351,597 bytes. Its embedded source identity is the code commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; the current PR head `0c3c692` adds only the four generated PO/POT timestamp-header updates.
+- PR #39 is not merged and no package was deployed.
+
+### New architecture extraction — Beads `hl4252bdf-gxe`, PR #44
+
+- Branch: `qualification/product-upstream-diagnostics-boundary-20261204`.
+- PR: https://github.com/Joka-kun/tachyon/pull/44, open Draft, mergeable; base is the current PR #39 branch at `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- Current PR #44 head: `53a645bb5ef660abc680cc0b9676683fb37580c9`. The code-fix commit is `a7dd56fd2fcec7706262a60d407f662321284043`; the later head commit is generated locale timestamp metadata only.
+- Code diff: `src/core_mgr.rs`, `src/diagnostics.rs`, new `src/dns_packet.rs`, `src/main.rs`, `src/updater.rs`, `src/ubus_bridge.rs`. Four additional PO/POT files currently contain timestamp-only generated metadata changes.
+- Static checks: zero `crate::diagnostics` references in `core_mgr.rs`; zero `crate::diagnostics` references in `updater.rs`; DNS packet helpers are owned by `dns_packet.rs`; list path policy is owned by `updater.rs`; scheduler directly calls `updater::run_list_updates_if_due`.
+- CI history: `47347961706` failed formatting and was corrected; `47348428419` passed formatting but failed compilation on two missed `ubus_bridge.rs` call sites. Those call sites were corrected in `a7dd56f`. Latest run `47348826446`: ShellCheck/Packager PASS, Frontend/Locale PASS, Rust unit tests IN_PROGRESS at last check. Do not mark the PR ready until all jobs, including package qualification if scheduled, pass on the final code head.
+
+### PR #41 sequencing and next work
+
+- PR #41 (exit-country extraction) remains open Draft, but its base is the closed #38 branch. Its prior CI `47342819973` passed, but that result does not qualify a reapplication onto the current branch.
+- After PR #44 CI is green, reapply the exit-country extraction onto the current consolidated stack, preserving the #44 helper-owner changes. Keep the existing CI improvement from #41 that ignores timestamp-only POT/PO metadata differences.
+- The UI/static assets extraction task `hl4252bdf-mee` is now additionally blocked by `hl4252bdf-gxe`; do not start it before the exit-country rebase is reviewed.
+- No merge, promotion, release, deployment, router, Tachyon Core runtime, DNS policy, WireGuard, firewall, routing or production configuration changes.
