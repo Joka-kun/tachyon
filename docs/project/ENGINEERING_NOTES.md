@@ -2494,3 +2494,13 @@ At PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a`, source inventory is 
 - The observer now holds both `state.data` and `state.live` read guards during synchronous O(n) event/parental/subscription aggregation and notification formatting. Network/filesystem awaits are correctly outside the guards, but compare read-lock wait/hold against the prior clone-based implementation on a representative large store. If hold time regresses, replace borrowed full-store processing with a narrow owned observer snapshot.
 - After the asynchronous Clash API request, `collect_clash_node_switch_notifications_at()` uses a fresh store guard while `store_switched_sections` came from the earlier snapshot. Verify that mixing generations is intentional; otherwise carry the small section metadata required for notification rendering across the await.
 - Current exact-head run `47417682321` is on `843db564`; ShellCheck/Packager, Frontend/Locale and rustfmt have passed; Clippy is running, with tests and package gates pending. No promotion until this exact head completes.
+
+## 2026-12-04 20:27 UTC — guest and server-client view projections
+
+- Current #99 head `2fc11eedcfbb4da488370a25e4b27afbdcab9a77`.
+- `GuestModeViewSnapshot` captures only locale, enabled/mode, LAN/admin booleans, guest/trusted device counts and speed/time limits. `render_guest_view` no longer clones all of `RouterStoreData`.
+- `ServerClientsViewSnapshot` copies server ID/label/count, pagination metadata and only the visible client DTOs. `ServerClientListEntry` retains absolute indexes so callback payloads still target the original client index.
+- Added tests for requested-page-only projection, stable indexes, display-name fallback, enable state and traffic counters; guest projection fields also have a focused test.
+- Remaining direct full-store clones in menus: 39 (16 read-only, 21 checked mutation candidates, 2 device-view snapshots).
+- Exact-head run `47418526213`: ShellCheck/Packager passed; Frontend/Locale was running; Rust and target/package gates pending. Run `47417682321` was cancelled when this commit landed.
+- Next bounded optimization: `render_section_conditions` currently materializes all linked rows before pagination; retain ordered/missing-reference semantics but copy only current-page DTOs. Then inspect selected-server projection in `render_server_view`.
