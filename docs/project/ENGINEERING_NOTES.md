@@ -2485,3 +2485,12 @@ At PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a`, source inventory is 
 - Current direct full-store clone inventory remains 41: 18 read-only, 21 checked mutation candidates, 2 device-view snapshots.
 - Exact-head run `47417682321`: ShellCheck/Packager, Frontend/Locale and rustfmt passed; Clippy is running; tests and target/package gates pending.
 - No source commit was made during the active workflow. PR #99 remains Draft.
+
+
+## 2026-12-04 20:24 UTC — review gates for Telegram observer borrowing
+
+- Review comment `7423206552` was posted on PR #99 against observer commit `4a95c68` (format-only follow-up `843db564` does not change the reviewed logic).
+- Certificate path collection checks `obs.warned_cert_paths` before any candidate is inserted. When multiple enabled TLS servers share a path, the same path can be queued more than once; later `insert` suppresses duplicate notifications but `check_cert_expiring_soon()` still repeats filesystem/OpenSSL work. Deduplicate candidates in first-seen order before leaving the store snapshot.
+- The observer now holds both `state.data` and `state.live` read guards during synchronous O(n) event/parental/subscription aggregation and notification formatting. Network/filesystem awaits are correctly outside the guards, but compare read-lock wait/hold against the prior clone-based implementation on a representative large store. If hold time regresses, replace borrowed full-store processing with a narrow owned observer snapshot.
+- After the asynchronous Clash API request, `collect_clash_node_switch_notifications_at()` uses a fresh store guard while `store_switched_sections` came from the earlier snapshot. Verify that mixing generations is intentional; otherwise carry the small section metadata required for notification rendering across the await.
+- Current exact-head run `47417682321` is on `843db564`; ShellCheck/Packager, Frontend/Locale and rustfmt have passed; Clippy is running, with tests and package gates pending. No promotion until this exact head completes.
