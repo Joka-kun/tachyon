@@ -1,102 +1,83 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 17:45 UTC
+Last updated: 2026-12-04
 
-> This is the active execution plan. Exact branch heads and CI evidence live in `PROJECT_STATUS.md`; architectural decisions and investigation history live in `ENGINEERING_NOTES.md`. Do not keep parallel roadmaps.
+> This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
-## Goal
+## Product and architecture target
 
-Keep the fork close to upstream while reducing unnecessary code, dependencies, allocations, lock duration and maintenance cost. Prefer the smallest proven implementation over new frameworks or abstractions.
+- Keep one Tachyon control-plane daemon and a separate upstream Tachyon Core.
+- Reuse OpenWrt-native `procd`, UCI and ubus; retain the Entware init integration.
+- REST, UBUS, MCP and Telegram remain adapters over shared domain operations, not separate state owners.
+- Preserve config JSON, routing, DNS, WireGuard, firewall, transaction, backup/rollback and restart behavior.
+- Prefer mature existing implementations over custom replacements. Do not add microservices, another supervisor, a second store or speculative dependencies.
+- Keep Tachyon Core upstream-owned and unchanged.
 
-## Non-negotiable constraints
+## P0 — stabilize the branch graph before merging
 
-- Rust 2.0 integration base is `integration/product-upstream-20261204`; do not use historical `main` (ucode line) or the diverged `product` branch as the Rust integration base.
-- Keep one Rust control-plane daemon and the separate Tachyon Core data-plane process.
-- Preserve OpenWrt procd and Entware hooks as separate platform integrations; preserve nftables and iptables adapters.
-- No new dependencies, daemons, databases, wholesale framework replacement or mass rewrites without a measured benefit and compatibility proof.
-- No router writes, service restarts, Core changes, merge, release or deployment without separate authorization.
-- Do not delete assets, translations, fixtures, tests, package hooks, manifests or platform files based only on low apparent usage.
+### 1. Parser/config-generation stack
 
-## P0 — stabilize the branch graph before promotion
+- #48 is the MASQUE extraction parent. Current head: `c0cdf9043e2e9a23fead40bf3171898608cdf684`. Its last code-bearing run `47383046180` passed 4/4, but the ARM64 artifact is not accepted as deployment evidence until source/artifact provenance is independently verified.
+- #87, #89 and #92 contain the current #48 head in their ancestry (compare current #48 to their heads: 32/0, 17/0 and 10/0 ahead/behind). Their latest commits are `[skip ci]` PO/POT timestamp-only changes; prior code-bearing CI runs are recorded in PROJECT_STATUS. Do not rebase them repeatedly for timestamp-only churn.
+- #95 extracts `parse_proxy_uri` into `src/config_gen/proxy_uri.rs` and keeps the existing public entry point. It is still based on an older #87 head; current #87 to #95 is diverged 15/4. Rebase after #87's code-bearing CI is qualified.
 
-### 1. Canonicalize the empty projection base
+### 2. Cleanup and CLI stack
 
-- **#82 is the canonical owner** of the inert projection constructor: private `GlobalSettings::projection_base()`, `RouterStoreData::base_with_settings()` and `RouterStoreData::empty_base()`.
-- This path avoids bootstrap credential generation, password hashing, platform-path lookup, LAN-interface probing and duplicate settings initialization. Real `Default` and `factory_defaults()` retain their full runtime behavior.
-- PR #101 duplicates this functionality with a separate public constructor. It is Draft and superseded; do not merge it.
-- Reconcile #90, #91 and #96 onto current #82, then remove their duplicate public/branch-local settings constructors. Keep only the canonical projection API.
+- #80 removes the proven obsolete compiled LuCI `.lmo`. #82 removes the proven orphan divider SVG and stale SFTP `.env.example`.
+- #82's production build must not carry unused projection constructors. `RouterStoreData::empty_base` is test-only in #82; the production projection constructor belongs with its first runtime consumer in #90. This keeps the cleanup parent Clippy-clean without hiding dead code.
+- #84 is based on an older #82 head; current #82 to #84 is diverged 7/6. Rebase #84 onto the current #82 only after #82's queued CI passes.
+- #93 extracts UBUS CLI handlers into four modules with explicit imports. It overlaps #90 in `src/ubus_bridge.rs`; rebase and resolve the combined module boundary after #84 and #90 stabilize.
 
-### 2. Reconcile snapshot branches
+### 3. Store/telemetry performance stack
 
-- After #90/#91/#96 share the current #82 base, qualify each exact head.
-- Rebase #97, #98 and #100 onto the final #90 line; rebase #99 onto the final #91 line.
-- Resolve overlap in `diagnostics.rs`, `api.rs` and `ubus_bridge.rs` before combined CI. A green parent or sibling run does not qualify a combined head.
-- Keep snapshots typed and minimal. Preserve JSON/CLI output parity, and never hold a store read guard across network requests or filesystem matching.
+- #90, #91 and #96 are siblings based on an older #82 head. Current #82 comparisons: #90 47/4, #91 17/3, #96 32/8 ahead/behind. Rebase them onto current #82 in a controlled sequence and run combined CI.
+- #90 defers store/telemetry snapshots until a selected CLI branch needs them, uses narrow snapshots for status-only commands, and uses an inert store base for read-only projections. Preserve `Default` semantics: normal store creation must still generate credentials and platform paths.
+- #91 narrows AdGuard/Smart Detect projections.
+- #96 narrows Telegram observer and AI Doctor snapshots. It must not copy admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs or webhook secrets. Its tests seed sentinel credentials and assert the projection excludes them.
+- #97 and #98 are children of older #90 heads; current #90 comparisons are diverged 19/23 and 16/22. #100 is also based on an older #90 head (2/23). Rebase these only after #90 is stable.
+- #99 is based on an older #91 head; current #91 to #99 is diverged 13/17. Rebase after #91 is stable.
+- #99's balancer projection should retain only the fields needed for telemetry and member counts; do not clone nested balancer configuration wholesale.
 
-### 3. Finish the CLI extraction stack
+### 4. Integration order
 
-- Synchronize #84 with #82, then rebase #93 onto the current #84.
-- Keep the four extracted UBUS CLI modules on explicit imports. Optional imports must retain their matching `#[cfg]` feature gates.
-- Verify Full/Light builds and exact command-result parity. Treat the split as a maintainability improvement, not a measured runtime speedup.
+1. Finish #82 exact-head CI; rebase and qualify #84.
+2. Rebase #90, #91 and #96 onto current #82. Resolve the shared `empty_base`/default-settings boundary once; preserve credential-generating `Default`.
+3. Rebase #93 onto current #84 and integrate its UBUS changes with #90. Run exact combined-head CI.
+4. Qualify #90/#91/#96 combined on the current cleanup base.
+5. Rebase #97/#98/#100 onto #90 and #99 onto #91; resolve same-file changes and run combined CI.
+6. Rebase #95 onto current #87. Qualify #87/#89/#92/#95 on exact current code heads.
+7. Only then consider PR promotion. Keep every PR Draft until its own exact-head and combined-base gates pass.
 
-### 4. Finish the URI/parser stack
+### 5. Branch-churn control
 
-- Qualify #48, then run exact-head CI for #87, #89 and #92.
-- Rebase #95 onto the current #87. Keep the public `parse_proxy_uri` entry point/re-export stable.
-- Move protocol decoder families only in small, independently tested steps with golden tests.
+- Generated PO/POT commits currently update only `POT-Creation-Date` and `PO-Revision-Date`, often with `[skip ci]`. They create noisy child commits without changing translations or source behavior.
+- Avoid repeated rebases for timestamp-only changes. Prefer changing the generation workflow so unchanged catalogs do not produce timestamp-only commits; preserve real translation updates and separate frontend/LuCI packaging paths.
+- Freeze new qualification branches until the current DAG is reconciled. Extend an existing stack rather than opening another sibling branch.
 
-## P1 — measured performance work
+## P1 — measured optimization and adoption
 
-1. **Request and background snapshots:** benchmark clone/allocation reduction, p50/p95 latency, CPU, peak RSS and writer wait on the same device, workload, Core binary, config, edition and warm-up window.
-2. **Telemetry:** #99 now projects balancers to metadata plus member counts. Measure the remaining custom-JSON parse/serialize/parse round trip before replacing it with a typed deserializer.
-3. **API bootstrap:** #100 removes full Rust clones but serializes the redacted store while holding a read guard and samples live telemetry separately. Measure lock hold time, writer wait and peak RSS; explicitly decide whether mixed-time store/live sampling is acceptable.
-4. **Further clone reduction:** map every consumer and side effect before narrowing a store or telemetry object. Keep clones required by checked transactions and rollback semantics.
-5. **Architecture simplification:** prefer explicit module dependencies and existing project helpers; avoid extracting tiny abstractions that do not reduce coupling or runtime cost.
+- After branch reconciliation, profile remaining full-store and telemetry clones. Preserve candidate clones used by checked transactions; do not replace them with long-lived writer-blocking locks.
+- Keep route-explain snapshots complete. The engine path reads DNS/IPv6/firewall/TUN settings and outbound-source metadata; do not replace it with a matcher-only snapshot.
+- Keep protocol decoder extraction incremental, with explicit imports and golden tests per decoder family.
+- Evaluate existing solutions before custom code: official Rust `rmcp` for MCP only after adapter/feature/cross-target/RAM checks; `uhttpd-mod-ubus` only as an OpenWrt-specific adapter; native `ipkg-build` and `apk mkpkg` for package assembly. Retain the current Tokio HTTP host and regex implementation until alternatives pass compatibility and resource benchmarks.
+- Do not claim a performance improvement from fewer clones alone. Measure same-device p50/p95 latency, peak RSS and CPU under identical workload and configuration.
 
-## P2 — conservative cleanup
+## P2 — cleanup and maintainability
 
-- Confirmed cleanup scope: #80 removes a stale generated LMO; #82 removes an unused divider SVG and an obsolete SFTP `.env.example`.
-- No additional orphan file is currently proven. Preserve PO/POT mirrors, screenshots, generated Full/Light assets, test fixtures, lockfiles, scripts and platform adapters.
-- Every future deletion requires a tracked-tree reference audit, generator/build/package-input audit, test audit and runtime-consumer audit.
+- Continue deleting only files proven unused across source references, generators, tests, packaging and runtime consumers.
+- Preserve duplicate PO/POT paths because frontend and LuCI packaging consume separate paths; preserve referenced documentation screenshots, README images, generated Full/Light assets and `platform_keenetic.rs` (used by `sys_info.rs`).
+- No additional safe deletion candidate is currently established. Do not run broad cleanup or rewrite Git history.
+- Keep this roadmap concise; put detailed evidence and decision history in ENGINEERING_NOTES.
 
 ## Acceptance gates
 
-- `cargo fmt --all --check`, Clippy, Full and Light Rust tests, Pure-Rust audit and cross-target checks.
-- Frontend tests/build, locale synchronization, ShellCheck and packager checks.
-- Exact-head ARMv6/ARMv7 and ARM64 package qualification; verify artifact payload, SHA-256, modes and metadata.
-- Regression tests for REST/UBUS/MCP, URI parsing, generated Core JSON, route explanations, checked transactions, backup/rollback and recovery.
-- No numeric performance claim without reproducible before/after measurements.
+- Exact combined-head Full/Light Rust tests, `rustfmt`, Clippy, Pure-Rust dependency audit, MIPS atomic audit and required musl cross-compilation.
+- Frontend tests/build and locale sync, ShellCheck, package-builder/service-hook tests, OpenWrt and Entware package checks.
+- Exact-head ARMv6/ARMv7 and ARM64 package qualification; independent archive metadata, payload SHA-256, file mode and source-commit verification.
+- Regression/golden tests for URI parsing, generated Core JSON, REST/UBUS/MCP contracts, transactions, backup/rollback and restart recovery.
+- Same-device before/after measurements for any performance claim: same binary/Core, config, edition, workload, warm-up and measurement window.
+- Read-only device version/provenance, RAM and flash checks before any deployment decision.
 
-## Next execution order
+## Safety boundary
 
-1. Complete current #82 CI.
-2. Reconcile #90/#91/#96 onto #82 and qualify exact heads.
-3. Reconcile #84/#93; then #48/#87/#89/#92/#95.
-4. Rebase and qualify #97/#98/#100 on #90 and #99 on #91.
-5. Run combined-stack CI, then benchmark before further micro-optimization.
-
-
-
-## 2026-12-04 17:45 UTC — consolidated projection base and branch DAG
-
-### Shared inert projection base
-
-- #82 current head `11d53638ee9bb85cf8369fcb3d617b81768d210f`; exact-head run `47389660243` is in progress. It now owns the common private `GlobalSettings::projection_base()`, `RouterStoreData::base_with_settings()` and `RouterStoreData::empty_base()` path. `projection_base()` disables runtime credential generation and platform path/LAN discovery; `base_with_settings()` avoids constructing a default settings object and then replacing it.
-- #101 is closed as superseded. Its only changed file `src/store.rs` was byte-for-byte identical to the current #82 branch blob `2a719cecb4a40022e36a250d44649e678e0aa147`; #82 already contains the implementation and related tests.
-- #97 current head `2e0bf6766272fc1c3867da5644851eb06070b87c`; exact-head run `47390104463` queued. Verified four `GlobalSettings::projection_base()` uses in `diagnostics.rs` and no `GlobalSettings` snapshot fallback to `Default::default()`. It remains based on old #90 and compares 20 ahead / 25 behind current #90.
-
-### Current dependency drift
-
-- #82 → #90: current #90 head `8ef92bf36d326710a1a5f83431d185dd890c2e13`, run `47390061834` active; diverged 49/5.
-- #82 → #91: current #91 head `9cdef0ebcc40faebc7a6cd94226d84fb595cb1e1`, run `47390076285` active; diverged 19/4.
-- #82 → #96: current #96 head `2b1b5e4a503c247c5d8cf01ba9ee11a65ca87ff4`, run `47390090561` active; diverged 33/9.
-- #90 → #97/#98/#100: current heads `2e0bf676`, `b0f70d68` and `ed32099e`; comparisons are diverged 20/25, 17/24 and 2/25.
-- #91 → #99: current #99 head `cc4194e0908666c41478ab0c72617fadfce6f7d9`, run `47390134536` pending; diverged 14/19.
-- #84 → #93: current #93 head `6dfc66fd3ede9e2386a1259b1516956622dcfc48`, run `47389937763` active; diverged 38/3.
-- These are not cosmetic gaps: the branches are substantially diverged. Freeze new PRs and reconcile in dependency order; never infer compatibility from independent green CI.
-
-### Exact-head runs
-
-- #82 `47389660243` active; #90 `47390061834` active; #91 `47390076285` active; #93 `47389937763` active; #96 `47390090561` active; #97 `47390104463` queued; #98 `47390121578` active; #99 `47390134536` pending; #100 `47387932191` active.
-- #100 remains a memory-vs-lock-duration tradeoff; its predecessor passed 4/4, while the credential-redaction-enhanced head still needs exact-head completion.
-- No merges, package promotions, installs, router mutations or service interruptions. No additional safe file deletion has been proven.
+No Tachyon Core changes, router configuration changes, service interruption, merge, release, install, production deployment or package promotion without explicit authorization. Do not stop services to bypass `SERVICE_RUNNING_HOLD`. A green parent/sibling CI does not qualify a combined branch.
