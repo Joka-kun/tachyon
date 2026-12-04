@@ -27,6 +27,20 @@
 4. Продолжить source-backed карту вызовов и побочных эффектов `config_gen.rs`, `ubus_bridge.rs`, `store.rs`; выделять только реальные доменные границы.
 5. Продолжать очистку только после проверки ссылок, runtime consumers и package inputs; не удалять локали, screenshots, UI bundles или платформенные файлы по одному лишь совпадению содержимого.
 
+### P0 — state ownership and truthful operation receipts
+
+The source scan confirms this is a higher-priority risk than further file splitting:
+
+1. Reconcile the existing stale-snapshot work: #57 regression → #60 checked transaction API → #66 partial REST adoption → #73 async source snapshot. Keep full-store replacement, wizard apply, import and restore routes on explicit revision/overwrite semantics.
+2. Finish #79 compatibility write receipts, then trace every caller through UCI synchronization and mirror publication. Do not treat a successful write helper as proof that the canonical store or runtime was updated.
+3. Audit the 31 ignored `core.apply_or_reload()` results in `api.rs` and 13 ignored UCI-sync results in `ubus_bridge.rs`. Classify intentional best-effort calls separately; mutating API routes must not return success after failed apply/sync.
+4. Model `RouterStoreData`/`tachyon.json` as the candidate canonical state and UCI/JSON sections as a versioned compatibility/staging view. Preserve LuCI batch set/apply/confirm/revert and external UCI edits; do not delete the mirror until differential tests prove equivalence.
+5. Define one internal operation coordinator with explicit persisted/applied/verified/rolled-back/recovery-required receipts. It must not add another daemon, database or competing lock/store.
+6. Add failure-injection and restart-recovery tests at each stage. A committed configuration with failed runtime apply must be reported as committed-but-not-applied, with verified rollback or an explicit recovery-required state.
+7. Do not open a parallel transaction or UCI refactor while #57/#60/#66/#73/#79 remain stacked and unqualified. First reconcile their ancestry and exact-head CI.
+
+Static call-site counts are investigation signals, not proof that every discarded result is a user-visible defect. Replace them with explicit contracts and tests, not mechanical edits.
+
 ### Ограничения
 
 Не выполнять merge, product promotion, release, install или deployment. Не менять Tachyon Core, рабочий роутер, DNS/WireGuard и production-конфигурацию. Не заявлять runtime performance gain без сопоставимого benchmark.
