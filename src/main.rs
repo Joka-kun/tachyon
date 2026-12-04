@@ -18,6 +18,7 @@ mod crypto_gen;
 mod diagnostics;
 #[cfg(feature = "fuzzer")]
 mod fuzzer;
+mod geo;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod net_stack;
@@ -29,6 +30,7 @@ mod simple_regex;
 mod smart_detect;
 mod snapshots;
 mod store;
+mod sync_primitives;
 #[cfg(feature = "switch-history")]
 mod switch_history;
 mod sys_info;
