@@ -3431,7 +3431,7 @@ The merge base is 33e61a5d2216928c8a23617a5a1142f6dcdb5e55. #119 is a 153-commit
 ### Telegram event-observer overlap
 
 - #119 introduces BotEventObserverStoreSnapshot and changes collect_observed_event_notifications to accept an event slice. Keep that narrow projection and slice API; reverting to a full LiveTelemetry or RouterStoreData clone would undo qualified work.
-- #99 introduces BotNotificationPolicy and a larger observer/outbox refactor. Merge its notification policy and deferred-outbox behavior into the #119 snapshot path, adapting the observer to use snapshot.data, snapshot.subscription_state, snapshot.subscription_node_counts, snapshot.parental_blocked, snapshot.smart_detect_domain_count and the owned live event/honeypot inputs.
+- #99 introduces BotNotificationPolicy and a larger observer/outbox refactor. Inspection shows the policy duplicates should_emit_notification_at / notify_if_enabled semantics already used by #119; #119 snapshots only consumed Telegram flags and releases guards before notification/outbox work. Keep #119's observer implementation and skip #99's tg_bot.rs rewrite plus its BotNotificationPolicy-only parity test unless a concrete behavior difference is found.
 - Keep network/Core and filesystem/certificate probes after releasing store/live guards. Preserve notification ordering, quiet-hours behavior, event deduplication, restart rate limits, subscription counts and parental/Smart Detect notices.
 - This function is the main semantic conflict. A textual patch is not sufficient; add parity tests that compare the combined observer's notification decisions and event cursor behavior against the established helpers.
 
