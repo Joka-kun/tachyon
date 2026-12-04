@@ -2228,6 +2228,12 @@ fn resolve_section_outbounds(
     tags
 }
 
+fn snapshot_node_latencies(live: &LiveTelemetry, tags: &[String]) -> Vec<Option<u32>> {
+    tags.iter()
+        .map(|tag| live.node_latencies_ms.get(tag).copied())
+        .collect()
+}
+
 async fn render_section_nodes(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
@@ -2236,12 +2242,12 @@ async fn render_section_nodes(
     notice: Option<String>,
 ) -> BotReply {
     let d = Box::new(state.data.read().await.clone());
-    let live = state.live.read().await.clone();
+    let core_running = state.live.read().await.core_running;
     let ru = is_ru(&d);
     let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
         return Box::pin(render_sections_list(state, 0, None)).await;
     };
-    let clash_proxies = if live.core_running {
+    let clash_proxies = if core_running {
         Box::pin(core.clash_request("GET", "/proxies", None))
             .await
             .ok()
@@ -2272,6 +2278,10 @@ async fn render_section_nodes(
     let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
 
     let (safe_page, total_pages, start, end) = paginate(nodes.len(), page, PER_PAGE);
+    let page_latencies = {
+        let live = state.live.read().await;
+        snapshot_node_latencies(&live, &nodes[start..end])
+    };
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -2306,16 +2316,14 @@ async fn render_section_nodes(
             .to_string(),
         );
     } else {
-        for tag in &nodes[start..end] {
+        for (tag, latency_ms) in nodes[start..end].iter().zip(page_latencies) {
             let is_cur = active == *tag;
             let node_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
                 tag,
                 &tag_map,
                 &tag_snapshot,
             );
-            let lat = live
-                .node_latencies_ms
-                .get(tag)
+            let lat = latency_ms
                 .map(|ms| format!(" ({ms} ms)"))
                 .unwrap_or_default();
             let prefix = if is_cur { "[*] " } else { "" };
@@ -6042,6 +6050,42 @@ mod list_projection_tests {
         assert_eq!(snapshot.public_host, "vpn.example.test");
         assert_eq!(snapshot.routing_mode_label(), "rules");
         assert_eq!(snapshot.client_count, 2);
+    }
+}
+
+#[cfg(test)]
+mod section_node_latency_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn latency_snapshot_keeps_requested_order_and_missing_values() {
+        let live = LiveTelemetry {
+            node_latencies_ms: HashMap::from([
+                ("node-a".to_owned(), 18),
+                ("node-c".to_owned(), 42),
+            ]),
+            ..Default::default()
+        };
+        let tags = vec![
+            "node-c".to_owned(),
+            "node-missing".to_owned(),
+            "node-a".to_owned(),
+        ];
+
+        assert_eq!(
+            snapshot_node_latencies(&live, &tags),
+            vec![Some(42), None, Some(18)]
+        );
+    }
+
+    #[test]
+    fn empty_page_produces_an_empty_latency_snapshot() {
+        let live = LiveTelemetry {
+            node_latencies_ms: HashMap::from([("node-a".to_owned(), 18)]),
+            ..Default::default()
+        };
+
+        assert!(snapshot_node_latencies(&live, &[]).is_empty());
     }
 }
 
