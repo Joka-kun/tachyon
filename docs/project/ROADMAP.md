@@ -282,3 +282,19 @@ No PR was merged or promoted. No release, installation, router write, service in
 5. No numeric performance claim without same-device p50/p95, CPU, peak RSS and lock-duration measurements under identical workload/configuration.
 
 No merge, release, package promotion, install, router/Core/service change or deployment was performed.
+
+## 2026-12-04 18:10 UTC — latest branch refresh
+
+| PR | Current head | Run | State |
+|---|---|---|---|
+| #90 | 2232c180298492a1f652a7be4ea8a0c12a485354 | 47394676099 | ShellCheck/packager PASS; frontend/locale running; Rust pending. New head follows the prior rustfmt-only failure and source-tail repair. |
+| #91 | cafabf175b8149fa95de490e403d4f4988c127a7 | 47392537075 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step running. |
+| #93 | 0850ccb47b55a546ef0a6a31dc5fdf675aaba589 | 47394710460 | New exact-head run started; ShellCheck and frontend jobs running. |
+| #96 | 9ff35dba93e486e789d1c0038784a4765a1f210e | 47392200837 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step running. |
+| #97 | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | ShellCheck/frontend PASS; musl cross-target checks running. |
+| #98 | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | ShellCheck/frontend PASS; musl cross-target checks running. |
+| #99 | 159f44534efe891b7d30147858d7a16eaf77f060 | 47394631891 | ShellCheck PASS; frontend/locale running. |
+
+- Treat all above as in progress, not green. The only current evidence is the completed jobs listed in the State column.
+- The current PR #90 source diff has been restored to a small UBUS change after the earlier accidental tail truncation; the new head's Rust checks have not yet started.
+- No additional source deletion or integration action. No merge, release, package promotion, install, router/Core/service change or deployment.
