@@ -1174,3 +1174,35 @@ See ROADMAP.md. Design/test only; no deployment.
 
 
 - #63 CI follow-up: run 47358596312 ShellCheck & Packager Check SUCCESS; frontend and Rust still in progress at last inspection. Keep Draft; no package deployment qualification.
+
+
+
+## 2026-12-04 14:55 UTC — expanded package evidence and active branch state
+
+### ARM64 artifacts
+| PR | Artifact | Payload SHA-256 | build-info SHA-256 | Result |
+|---|---:|---|---|---|
+| #39 | 15848391345 | `da2956ad…00f2d17` | `8d5da8c9…85e6993` | HOLD |
+| #43 | 15849572187 | `40a84b30…a3cdfb` | `08e7ab90…094187` | HOLD |
+| #44 | 15850599819 | `085a232e…5740ea0` | `d3a2aa40…6747126` | HOLD |
+| #45 | 15850616830 | `c5bddb7d…70610d` | `69407e57…7d3c81` | HOLD |
+| #51 | 15853627056 | `138d61f5…d76fa4` | `e824e3d8…81dbcb` | HOLD |
+| #55 | 15853538184 | `bf99802f…ce642e` | `b591595e…9b90b89` | HOLD |
+| #56 | 15851709330 | `dd236f43…d4d59cf` | `fbc3633f…f0a5a28` | HOLD |
+| #50 | 15852233188 | `501e7a48…fb308e` | `501e7a48…fb308e` | PASS for run commit `add0773e` only; stale for current PR head |
+
+All package holds are about provenance, not necessarily source-code test failures. Do not install or distribute any HOLD artifact.
+
+### Active PR status
+| PR | Current state | Latest CI evidence |
+|---|---|---|
+| #47 | Draft; current branch head `22a14801` | Run `47357803615`: Frontend and ShellCheck PASS; Rust at musl cross-compilation; ARM64 pending |
+| #50 | Draft; current head `4f14ee0c`, parent #47 | Earlier run `47354065081` package hash matched for `add0773e`; current head requires resync/re-run |
+| #51 | Ready for review | Run `47353517308`: all jobs SUCCESS; artifact HOLD |
+| #55 | Draft | Run `47354136039`: all jobs SUCCESS; artifact HOLD |
+| #56 | Draft | Run `47354939688`: all jobs SUCCESS; artifact HOLD |
+| #42 | Documentation PR, open and mergeable | Updated by this checkpoint |
+| #41 | Closed | Superseded |
+
+### Release safety
+No artifact installation, release, promotion, merge, router write, service restart, firmware operation or Tachyon Core modification was performed.
