@@ -259,9 +259,10 @@ fn mcp_tools_call<'a>(
                     .get("protocol")
                     .and_then(Value::as_str)
                     .unwrap_or("tcp");
-                json!(diagnostics::explain_route_from_state(
-                    state, client_ip, target, port, proto
-                ).await)
+                json!(
+                    diagnostics::explain_route_from_state(state, client_ip, target, port, proto)
+                        .await
+                )
             }
             "config_plan" => {
                 let d = state.data.read().await;
