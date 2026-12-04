@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 20:56 UTC
+Last updated: 2026-12-04 21:01 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -907,3 +907,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Ordered deduplication for section lists/domains, balancer candidates and resolved outbound tags now uses HashSet membership.
 - Added order/case-sensitivity parity tests. Full-store clone inventory unchanged at 26 (3 read-only,21 checked mutations,2 device); full LiveTelemetry clones zero.
 - ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust pending.
+
+
+## 2026-12-04 21:01 UTC — latest parent and CI state
+
+- PR #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`, Draft/open.
+- Exact-head push runs `47424264602` and `47424354331` are both in progress on the same SHA. ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and ARM package gates pending. Run `47423746260` on prior head `222353b` failed at formatting; the subsequent style commit is now in the current head.
+- Static inventory: 26 full-store clone sites in `src/tg_bot/menus.rs`, zero full-`LiveTelemetry` clone sites. 23 store clones are retained mutation/transaction candidates; 3 are complex section views.
+- Section lists/domains and outbound/balancer tag resolution now use ordered HashSet membership. The result Vec preserves first-seen or sorted proxy-group order. Device registry reconciliation uses an IP membership set instead of repeated linear scans.
+- No merge, installation, service restart, router modification or deployment.
