@@ -4880,8 +4880,6 @@ async fn handle_srv_client_toggle(
 // 6. LAN Devices, WoL, Parental, Guest Wi-Fi & Schedules
 // =========================================================================
 
-
-
 fn device_display_name(dev: &LanDevice) -> &str {
     if !dev.custom_name.trim().is_empty() {
         dev.custom_name.trim()
@@ -5958,7 +5956,6 @@ mod detail_view_projection_tests {
         assert_eq!(default_mode.mode_label(), "selected");
     }
 }
-
 
 #[cfg(test)]
 mod device_collection_projection_tests {
