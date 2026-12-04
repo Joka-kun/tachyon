@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 19:25 UTC
+Last updated: 2026-12-04 19:27 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -29,12 +29,12 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### PR #99 — Pure-Rust telemetry snapshot
 
-- Current branch head: 5ed0ab88fccfab8834033b8f42725e22b6c0b204. Exact-head run 47407906612 is in progress; do not mark #99 qualified until Rust, tests, cross-target checks and the required package jobs complete.
+- Current branch head: `5ed0ab88fccfab8834033b8f42725e22b6c0b204`. Exact-head run `47407906612` is active: ShellCheck/Packager and Frontend/Locale passed; Rust Check/Test/Pure-Rust Audit is running `cargo clippy`. Do not mark #99 qualified until unit tests, cross-target checks and package jobs complete.
 - The typed TelemetryStoreSnapshot copies only identity, display and association data needed for telemetry. Tag-display-only paths do not copy AdGuard inline-rule inputs. Production AdGuard ingestion receives a detached InlineRulesInputSnapshot; store-shaped compatibility adapters remain test-only.
 - Telegram notification consumers now use the snapshot-based map and resolver APIs. Telegram node selection now builds its tag snapshot under a short read lock instead of cloning the full RouterStoreData.
 - Failure history: head 619fed failed Rust compilation because five Telegram call sites still used removed store-shaped helpers; 6c86535 migrated those call sites. Head 6c86535 then failed only rustfmt in src/tg_bot.rs; c3cc11f applied the formatter's output. Head 5ed0ab adds the remaining node-selection clone reduction.
 - Current PR diff spans src/adguard_hosts.rs, src/store.rs, src/tg_bot.rs, src/tg_bot/menus.rs and src/ubus_bridge.rs. The PR description's earlier one-file scope is stale and must be corrected before review.
-- #99 remains substantially behind its intended parents: #91→#99 36/103, #96→#99 41/120 and #90→#99 41/80 (ahead/behind). Standalone CI cannot qualify the combined branch. Reconcile #91 and #96 first, then rebase #99 and resolve the shared src/store.rs, src/adguard_hosts.rs and src/tg_bot.rs changes explicitly.
+- #99 remains substantially behind its intended parents: #91→#99 38/103, #96→#99 43/120 and #90→#99 43/80 (ahead/behind). Standalone CI cannot qualify the combined branch. Reconcile #91 and #96 first, then rebase #99 and resolve the shared `src/store.rs`, `src/adguard_hosts.rs` and `src/tg_bot.rs` changes explicitly.
 
 ### Other active branches
 
@@ -108,4 +108,3 @@ A source scan confirms the five old store-based telemetry helper references are 
 Current comparisons (ahead/behind): #91→#99 = 38/103; #96→#99 = 43/120; #90→#99 = 43/80. #99 remains substantially diverged from current #91/#96. After exact-head CI, reconcile parent-first and review overlap in `src/store.rs`, `src/adguard_hosts.rs`, `src/tg_bot.rs` and `src/tg_bot/menus.rs`; then run combined exact-head CI. Keep #99 Draft.
 
 No merge, release, package promotion, install, router/Tachyon Core/service change or deployment. Same-device A/B benchmarks remain outstanding; no numeric speedup is claimed.
-
