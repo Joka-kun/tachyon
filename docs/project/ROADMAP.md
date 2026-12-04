@@ -1056,3 +1056,17 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Static inventory is now 23 full-store clone sites in `menus.rs`; all 23 are checked mutation/transaction candidates. There are zero full-store clones in read-only screens and zero full-`LiveTelemetry` clone sites.
 - Exact-head CI run `47425049361` is in progress. ShellCheck/Packager PASS; Frontend/Locale is running; Rust formatting, Clippy, tests, cross-target and package gates are not yet confirmed.
 - Next: qualify the parity test in Full and Light builds, then retain the transaction snapshots unless a separate safe transaction API is designed. No merge, installation or deployment.
+
+
+## 2026-12-04 21:05 UTC — section screens use a Core-config-only projection
+
+- Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`; exact-head CI run `47425049361`.
+- Added `RouterStoreData::core_config_projection()`. It starts from inert `empty_base()` and copies the inputs used by `config_gen::compile_core_config`: settings, sections, conditions, outbound sources, balancers, outbound groups, servers, parental profiles/schedules and Telegram config.
+- It intentionally omits guest-mode state, LAN device registry and applied-migration markers. Source audit found no config-generator reads of those fields; the tag-display snapshot reads only sections, sources, balancers and servers, all retained by the projection.
+- `render_section_view_no_core`, `render_section_view` and `render_section_nodes` now use this projection instead of cloning the full `RouterStoreData`.
+- Added parity test comparing compiled Core config from the full store and the projection while populating UI-only fields. This is a behavior-parity test, not a numeric speedup claim.
+- Static scan of `src/tg_bot/menus.rs`: full-store clone sites reduced from 26 to 23. The three read-only section screens no longer clone the full store; all 23 remaining sites are state-changing/checked mutation candidates and remain untouched.
+- Full `LiveTelemetry` clone sites in menus remain zero.
+- Exact-head run `47425049361`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS at last inspection; Rust and target/package gates not yet confirmed.
+- Tree audit at the exact head: 632 tracked blobs / 29,419,341 bytes; only the two known PO/POT locale-mirror duplicate groups. No new safe orphan or generated artifact was found.
+- No file deletion, merge, package promotion, install, service restart, router change or deployment. Next: qualify exact-head CI, then inspect mutation candidate boundaries without weakening stale-state/transaction checks.
