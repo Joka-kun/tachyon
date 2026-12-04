@@ -2322,3 +2322,10 @@ These are planned source changes, not yet committed. Keep them out of active CI 
 - PR #99 is 51 ahead / 144 behind #105 from common base `d38745b`. Rebase/port #99 onto #105 only after its current exact-head package gates pass.
 - Rebase sibling PRs #107 and #110 onto the final #105+#99 head, then run combined Full/Light, cross-target and package CI. Do not treat their individual push runs as qualification of a later combined head.
 - PRs #104, #106 and #108 were closed as superseded; no source changes were lost. No additional file deletion is justified.
+
+ 
+## 2026-12-04 20:14 UTC — PR #99/#110 verification progress
+
+- #99 run `47414967746`: rustfmt, Clippy, unit tests, service-probe, Pure-Rust dependency, MIPS32, musl cross-compilation and frontend artifact steps all PASS. The only remaining reported gate is ARMv6/ARMv7 package construction.
+- #110 run `47415741780`: rustfmt and Clippy PASS; unit tests in progress. No target/package result yet.
+- GitHub reports both PRs mergeable against their current bases; they remain Draft and must not be merged before parent-first reconciliation and exact-head package qualification.
