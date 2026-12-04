@@ -838,3 +838,16 @@ Beads tasks `hl4252bdf-olr`, `hl4252bdf-evi` and `hl4252bdf-3xk` are marked supe
 
 
 2026-12-04 14:13 UTC: Beads canonical-task reconciliation: `hl4252bdf-vd2` is the canonical task for PR #45 and depends on `hl4252bdf-gxe`; `hl4252bdf-hot` is closed as its duplicate. UI task `hl4252bdf-mee` remains blocked by `vd2` (transitively by `gxe` and `yfv`).
+
+
+### Архитектурный checkpoint — 2026-12-04 14:13 UTC
+
+- Проверены GitHub refs: upstream main = fork 2.0 = 0d3109340aad4ccbbce6602b6c9bac3f1a555e13; integration/product-upstream-20261204 = 3820165767c77011d4fcd39957b8ed8322f09f80 (90 ahead / 0 behind, 12 изменённых файлов по compare). Fork main dc2f08a1e26bd716f75df4baad090f338a276c05 содержит legacy ucode; cross-fork compare вернул No common ancestor. Не использовать main как Rust baseline и не переписывать историю.
+- CI PR #43 run 47346915545, source head 114c5bf8b911cc572961aed65faefb3728a33e49: completed SUCCESS; все четыре jobs (Rust, Frontend, ShellCheck, Qualified product ARM64 package) SUCCESS. Проверка содержимого артефакта и привязка ELF/metadata ещё нужны. PR #44 run 47348826446 и PR #45 run 47348663102 всё ещё in_progress на момент проверки.
+- Новый Beads hl4252bdf-2is8: проверить Full/Light asset identity и locked builds. Координировать с hl4252bdf-bgp; не менять production. Основной архитектурный путь #39 → #44/#45 → hl4252bdf-mee остаётся прежним.
+
+#### Source-backed architecture reassessment
+
+Проверены Cargo.toml, src/main.rs:1–180, build.sh:1–130, tools/build_openwrt_pkg.py:1–160 на 3820165767c77011d4fcd39957b8ed8322f09f80. Cargo задаёт 9 прямых зависимостей и 11 feature flags Full; часть модулей уже исключается через cfg. Повторно изобретать plugin runtime, микросервисы или собственный менеджер зависимостей не требуется. Размер исходных blobs (не RAM и не размер бинарника): config_gen.rs 1473417 bytes, ubus_bridge.rs 912405, store.rs 651825, diagnostics.rs 488574, core_mgr.rs 486394. Размер сам по себе не доказывает лишнюю сложность. Приоритет — сокращать coupling и дублирование, а не количество строк. Варианты: A — существующий единый Rust-процесс + точечные границы (предпочтительно); B — штатный OpenWrt SDK/packaging вместо части custom packager (эксперимент, сравнить APK/IPK lifecycle и reproducibility); C — отдельные процессы для optional components (отложить: дополнительный IPC/RAM/service lifecycle без подтверждённой выгоды). Tachyon Core остаётся официальным неизменённым бинарником. Full — функциональная baseline, Light — опциональная редакция, не замена без тестов.
+
+build.sh допускает fallback Light на FULL_VIEWS_DIR при отсутствии LIGHT_VIEWS_DIR; риск несоответствия UI/feature contract, не доказанный дефект пакета. В показанной команде cargo build нет явного --locked; проверить CI/extra args до изменения. Использовать cargo tree -e features, cargo metadata --locked и cargo build --locked с точными Full/Light flags и чистыми target dirs. Сравнить payload, SHA, размер бинарника, PSS/RSS/CPU и API feature contract; native upgrade/rollback в изолированной среде. Источники: https://doc.rust-lang.org/cargo/commands/cargo-tree.html ; https://doc.rust-lang.org/cargo/commands/cargo-build.html ; https://git.openwrt.org/openwrt/openwrt/tree/package/Makefile . Не вводить SDK в обязательную сборку до проверки стоимости и parity.
