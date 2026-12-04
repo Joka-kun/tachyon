@@ -6876,7 +6876,7 @@ async fn handle_clash_get_switch_history(
         Ok(events) => {
             let store_snap = {
                 let store = state.data.read().await;
-                telemetry_tag_display_snapshot(&store)
+                TelemetryStoreSnapshot::from_store_for_tag_display(&store)
             };
             let tag_map = build_telemetry_tag_display_map_from_snapshot(&store_snap);
             let mut tag_cache: std::collections::HashMap<String, String> =
