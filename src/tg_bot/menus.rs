@@ -4718,9 +4718,9 @@ async fn handle_srv_client_toggle(
 // 6. LAN Devices, WoL, Parental, Guest Wi-Fi & Schedules
 // =========================================================================
 
-fn collect_devices(d: &RouterStoreData, live: &LiveTelemetry) -> Vec<LanDevice> {
-    let mut devices = if !live.lan_devices.is_empty() {
-        live.lan_devices.clone()
+fn collect_devices(d: &RouterStoreData, live_devices: &[LanDevice]) -> Vec<LanDevice> {
+    let mut devices = if !live_devices.is_empty() {
+        live_devices.to_vec()
     } else {
         discover_lan_devices()
     };
@@ -4780,9 +4780,9 @@ async fn render_devices_list(
 ) -> BotReply {
     state.touch_telemetry_access();
     let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
+    let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live);
+    let devices = collect_devices(&d, &live_devices);
 
     let (safe_page, total_pages, start, end) = paginate(devices.len(), page, PER_PAGE);
     let mut lines = Vec::new();
@@ -4844,9 +4844,9 @@ async fn render_devices_list(
 async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<String>) -> BotReply {
     state.touch_telemetry_access();
     let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
+    let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live);
+    let devices = collect_devices(&d, &live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -4962,9 +4962,9 @@ async fn handle_dev_section(
     core: &Arc<CoreManager>,
 ) -> BotReply {
     let d_snap = Box::new(state.data.read().await.clone());
-    let live_snap = state.live.read().await.clone();
+    let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d_snap);
-    let devices = collect_devices(&d_snap, &live_snap);
+    let devices = collect_devices(&d_snap, &live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5021,9 +5021,9 @@ async fn handle_dev_section(
 
 async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let d_snap = Box::new(state.data.read().await.clone());
-    let live_snap = state.live.read().await.clone();
+    let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d_snap);
-    let devices = collect_devices(&d_snap, &live_snap);
+    let devices = collect_devices(&d_snap, &live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5078,9 +5078,9 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
 
 async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
+    let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live);
+    let devices = collect_devices(&d, &live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5123,9 +5123,9 @@ async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManage
 
 async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
+    let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live);
+    let devices = collect_devices(&d, &live_devices);
 
     if !arg.is_empty() {
         if let Some((idx, _)) = devices.iter().enumerate().find(|(_, dev)| {
@@ -5806,5 +5806,59 @@ mod telegram_detail_projection_tests {
         assert_eq!(entry.trusted_device_count, 2);
         assert_eq!(entry.bandwidth_limit_mbps, 25);
         assert_eq!(entry.daily_time_limit, 90);
+    }
+}
+
+
+#[cfg(test)]
+mod device_collection_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn collect_devices_merges_borrowed_live_snapshot_with_registry_and_routes() {
+        let mut store = RouterStoreData::empty_base();
+        store.sections.push(RoutingSection {
+            id: "route-vpn".to_owned(),
+            label: "VPN".to_owned(),
+            fully_routed_ips: vec!["192.0.2.1".to_owned()],
+            ..Default::default()
+        });
+        store.device_registry.insert(
+            "192.0.2.2".to_owned(),
+            crate::store::DeviceMeta {
+                mac: "aa:bb:cc:dd:ee:02".to_owned(),
+                custom_name: "Registry device".to_owned(),
+                note: "managed".to_owned(),
+                static_lease: true,
+                ..Default::default()
+            },
+        );
+
+        let live_devices = vec![
+            LanDevice {
+                ip: "192.0.2.3".to_owned(),
+                mac: "aa:bb:cc:dd:ee:03".to_owned(),
+                interface: "br-lan".to_owned(),
+                ..Default::default()
+            },
+            LanDevice {
+                ip: "192.0.2.1".to_owned(),
+                mac: "aa:bb:cc:dd:ee:01".to_owned(),
+                custom_name: "Live device".to_owned(),
+                interface: "br-lan".to_owned(),
+                ..Default::default()
+            },
+        ];
+
+        let devices = collect_devices(&store, &live_devices);
+        assert_eq!(
+            devices.iter().map(|device| device.ip.as_str()).collect::<Vec<_>>(),
+            vec!["192.0.2.1", "192.0.2.2", "192.0.2.3"]
+        );
+        assert_eq!(devices[0].routed_section, "route-vpn");
+        assert_eq!(devices[1].custom_name, "Registry device");
+        assert_eq!(devices[1].note, "managed");
+        assert!(devices[1].static_lease);
+        assert_eq!(devices[1].mac, "aa:bb:cc:dd:ee:02");
     }
 }
