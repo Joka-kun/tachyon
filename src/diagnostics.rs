@@ -4910,8 +4910,7 @@ pub fn explain_route(
 /// Build a route-only snapshot so route explanation never holds the global state lock
 /// while reading rule-set files. Only fields consumed by the route matcher are copied; runtime
 /// telemetry, subscriptions, credentials, history and unrelated UI state are deliberately omitted.
-#[cfg(any(feature = "mcp", test))]
-fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
+pub(crate) fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
     let settings = crate::store::GlobalSettings {
         lang: store.settings.lang.clone(),
         routing_strategy: store.settings.routing_strategy.clone(),
@@ -5032,6 +5031,16 @@ fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
     }
 }
 
+
+/// Capture only route-matching inputs while holding the canonical store read lock.
+/// The returned projection is detached before rule-set, ARP, IPv6 or Core I/O begins.
+pub(crate) async fn route_explain_snapshot_from_state(
+    state: &crate::store::AppState,
+) -> RouterStoreData {
+    let store = state.data.read().await;
+    route_explain_snapshot(&store)
+}
+
 /// Explain a route from live state without cloning the full store.
 ///
 /// Read system ARP/lease inputs first, then copy only route-relevant fields under the
@@ -5048,10 +5057,7 @@ pub(crate) async fn explain_route_from_state(
     protocol: &str,
 ) -> RouteExplainResult {
     let mac_table = load_system_mac_ip_table_async().await;
-    let snapshot = {
-        let store = state.data.read().await;
-        route_explain_snapshot(&store)
-    };
+    let snapshot = route_explain_snapshot_from_state(state).await;
     explain_route_with_mac_table(&snapshot, client_ip, target, port, protocol, &mac_table)
 }
 
