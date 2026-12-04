@@ -603,3 +603,13 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #114 run `47417716239`: ShellCheck/Packager and Frontend/Locale PASS; unit tests are running after rustfmt and Clippy passed. The earlier exact-head run `47417097960` failed only rustfmt; formatting was corrected in commit `57d21da` and a fresh run was started.
 - Remaining full-live clone sites are the two section-view wrappers and source detail view. Next: narrow them to node-latency values and visible-page latency entries respectively, without changing the existing store snapshot boundaries.
 - No new cleanup deletion was justified. The changes above are in-memory read projections; no files were removed.
+
+
+## 2026-12-04 23:24 UTC — latest #99 head and next bounded menu pass
+
+- PR #99 head: `843db5642cf08cb5ac382603189f90434ea46dba`; exact-head push run `47417682321`.
+- PASS: ShellCheck/Packager, Frontend/Locale and rustfmt. Clippy is running; unit tests and target/package gates are pending. Keep PR Draft.
+- Current base: `d38745b49600e9b88c718caaaae4d6425ba86c6a`; #99 is 53 commits ahead / 0 behind. Relative to PR #105 head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, #99 is 53 ahead / 144 behind.
+- Static menu clone inventory remains 41 sites: 18 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- Next bounded candidates after this exact-head CI finishes: (1) `render_guest_view` scalar/length projection; (2) `render_section_conditions` should build DTOs only for the visible page, not every linked condition; (3) `render_server_view` and `render_server_clients` should snapshot only the selected server and current client page. Keep all fallback awaits outside the read guard.
+- Do not push another source commit to the same qualification branch while run `47417682321` is active. Preserve the 21 mutation and 2 device paths.
