@@ -1,5 +1,37 @@
 # Tachyon — текущее состояние проекта
 
+## Live status — 2026-12-04 14:20 UTC
+
+This is the authoritative current state. Older checkpoint blocks below are retained as history and may describe earlier CI states.
+
+### Source of truth
+
+- Upstream main = fork mirror `2.0` = `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Qualification base: `3820165767c77011d4fcd39957b8ed8322f09f80`, 90 ahead / 0 behind the mirror.
+- Architecture PR stack is based on PR #39 head `0c3c692ccdfecd57941c09895a49e2955e0d82de`; do not use the divergent fork `main` or stale `product` as a merge base.
+
+### Open PRs
+
+| PR | Status | CI | Notes |
+|---|---|---|---|
+| #39 | Ready for review; not merged | `47344422726` — 4/4 SUCCESS | Architecture foundation |
+| #44 | Draft; not merged | `47348826446` — 4/4 SUCCESS | DNS helpers and diagnostics ownership |
+| #45 | Draft; not merged | `47348663102` — 4/4 SUCCESS | Exit-country extraction; sibling of #44 |
+| #43 | Draft; not merged | `47346915545` — 4/4 SUCCESS | Router-local UI references; do not package reference-only backend |
+| #42 | Open; not merged | Documentation-only | Canonical docs and ROADMAP |
+| #48 | Draft; not merged | `47352624272` — in progress | MASQUE module extraction; first run failed only formatting, corrected and rerun |
+
+PR #48 current source commit: `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`. Base branch: `qualification/product-upstream-portable-atomic-20261204`. The first run `47352239237` identified a rustfmt-only signature-wrap difference in `src/config_gen/masque.rs`; corrected without behavior change. Second run `47352624272` must complete all four jobs before review-ready status.
+
+### Current work item
+
+Beads `hl4252bdf-wl68` is in progress. PR #48 moves MASQUE-specific Base64 normalization, DER/EC validation, CIDR validation and outbound construction into `src/config_gen/masque.rs`. Existing `parse_proxy_uri`, config generation call sites and MASQUE regression tests remain in the parent module. Only two source paths changed; no new dependencies or unsafe code.
+
+### Runtime and deployment boundary
+
+No source changes were deployed. Tachyon Core and the router were not modified. No service restart, router write, DNS/WireGuard/firewall/routing change, merge, product promotion, release or package installation occurred. No performance benchmark has been run; do not infer runtime improvements from source file size or module extraction.
+
+
 ## Дополнение к checkpoint — PR #44 Ready
 
 Проверен commit `53a645bb5ef660abc680cc0b9676683fb37580c9`: единственная разница относительно прошедшего CI `a7dd56fd2fcec7706262a60d407f662321284043` — POT-Creation-Date / PO-Revision-Date в четырёх PO/POT файлах, без изменения переводов/кода. Diff source callers просмотрен, inline review comments 0. PR #44 переведён в Ready for review (не слит). Сохраняются блокеры: последовательная интеграция #39 → #44 → #45, совместный CI и #47 package payload binding. 
