@@ -3770,13 +3770,17 @@ async fn install_core_binary_release(
                             restored_version.clone(),
                             false,
                             "binary_restored_started",
-                            format!("Новое ядро не запустилось ({e}); резервный бинарник {restored_version} восстановлен, запуск выполнен"),
+                            format!(
+                                "Новое ядро не запустилось ({e}); резервный бинарник {restored_version} восстановлен, запуск выполнен"
+                            ),
                         ),
                         Err(err) => (
                             restored_version.clone(),
                             false,
                             "binary_restored_restart_failed",
-                            format!("Новое ядро не запустилось ({e}); бинарник восстановлен, повторный запуск не удался: {err}"),
+                            format!(
+                                "Новое ядро не запустилось ({e}); бинарник восстановлен, повторный запуск не удался: {err}"
+                            ),
                         ),
                     }
                 }
@@ -3786,10 +3790,13 @@ async fn install_core_binary_release(
                 target_ver.clone(),
                 true,
                 "not_attempted",
-                format!("Новое ядро не запустилось ({e}); резервная копия для этого обновления отсутствует, откат не выполнялся"),
+                format!(
+                    "Новое ядро не запустилось ({e}); резервная копия для этого обновления отсутствует, откат не выполнялся"
+                ),
             )
         };
-        let mut result = component_error_payload(canon, action, job_id, &installed_version, message);
+        let mut result =
+            component_error_payload(canon, action, job_id, &installed_version, message);
         result["changed"] = json!(changed);
         result["latest_version"] = json!(target_ver);
         result["rollback_status"] = json!(rollback_status);
@@ -3999,8 +4006,7 @@ async fn install_tachyon_release(
             Some("backup"),
             &format!("[INFO] Создание резервной копии текущей версии ({current})..."),
         );
-        if let Err(e) =
-            create_required_backup(&data_dir, "tachyon", &self_bin_path, &current).await
+        if let Err(e) = create_required_backup(&data_dir, "tachyon", &self_bin_path, &current).await
         {
             let _ = std::fs::remove_dir_all(&stage_dir);
             return component_error_payload(
