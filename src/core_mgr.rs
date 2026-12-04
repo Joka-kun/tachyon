@@ -5058,6 +5058,68 @@ impl CoreManager {
         0
     }
 
+    /// Probe an explicit set of outbound tags against one URL using Core only.
+    ///
+    /// A positive delay is reachability evidence, not service/account eligibility.
+    /// No TCP endpoint fallback or telemetry mutation is performed here.
+    pub(crate) async fn probe_outbound_url_delays(
+        self: &Arc<Self>,
+        targets: &[String],
+        target_url: &str,
+        timeout_ms: u64,
+    ) -> HashMap<String, Option<u64>> {
+        let mut delays: HashMap<String, Option<u64>> = HashMap::new();
+        let eff_timeout = timeout_ms.clamp(1000, 10_000);
+        let encoded_url = crate::store::url_encode_component(target_url);
+
+        for chunk in targets.chunks(24) {
+            let body = json!({
+                "names": chunk,
+                "url": target_url,
+                "timeout": eff_timeout,
+            })
+            .to_string();
+            if let Ok(batch_resp) = self
+                .clash_request("POST", "/tachyon/delay-batch", Some(&body))
+                .await
+                && let Some(res_map) = batch_resp.get("results").and_then(Value::as_object)
+            {
+                for tag in chunk {
+                    let ms = res_map
+                        .get(tag)
+                        .and_then(|v| v.get("delay"))
+                        .and_then(Value::as_u64)
+                        .filter(|&d| d > 0);
+                    delays.insert(tag.clone(), ms);
+                }
+                continue;
+            }
+            // Fallback for cores without /tachyon/delay-batch
+            let mut set = tokio::task::JoinSet::new();
+            for tag in chunk {
+                let core_c = Arc::clone(self);
+                let tag_c = tag.clone();
+                let path = format!(
+                    "/proxies/{}/delay?url={encoded_url}&timeout={eff_timeout}",
+                    crate::store::url_encode_component(tag)
+                );
+                set.spawn(async move {
+                    let ms = core_c
+                        .clash_request("GET", &path, None)
+                        .await
+                        .ok()
+                        .and_then(|v| v.get("delay").and_then(Value::as_u64))
+                        .filter(|&d| d > 0);
+                    (tag_c, ms)
+                });
+            }
+            while let Some(Ok((tag_c, ms))) = set.join_next().await {
+                delays.insert(tag_c, ms);
+            }
+        }
+        delays
+    }
+
     /// Probe exit IP of a specific outbound node via `tachyon-core` `GET /proxies/:name/exit`.
     pub async fn probe_node_exit_ip(&self, tag: &str) -> Value {
         let encoded = crate::store::url_encode_component(tag);
@@ -9322,6 +9384,8 @@ mod core_mgr_tests {
         put_in_flight: std::sync::atomic::AtomicUsize,
         put_max_in_flight: std::sync::atomic::AtomicUsize,
         put_delay: Duration,
+        delay_batch_available: AtomicBool,
+        delay_single_hits: std::sync::atomic::AtomicUsize,
     }
 
     async fn spawn_test_mock_clash_server(
@@ -9377,6 +9441,26 @@ mod core_mgr_tests {
                             "connections": connections
                         })
                         .to_string()
+                    } else if method == "POST" && path == "/tachyon/delay-batch" {
+                        if mock.delay_batch_available.load(Ordering::SeqCst) {
+                            json!({
+                                "results": {
+                                    "NodeA": {"delay": 12},
+                                    "NodeB": {"delay": 0},
+                                    "Unexpected": {"delay": 5}
+                                }
+                            })
+                            .to_string()
+                        } else {
+                            "{}".to_string()
+                        }
+                    } else if method == "GET" && path.starts_with("/proxies/") {
+                        mock.delay_single_hits.fetch_add(1, Ordering::SeqCst);
+                        if path.starts_with("/proxies/NodeA/delay?") {
+                            json!({"delay": 34}).to_string()
+                        } else {
+                            "{}".to_string()
+                        }
                     } else if method == "GET" && path == "/tachyon/devices" {
                         mock.dev_hits
                             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -9427,6 +9511,71 @@ mod core_mgr_tests {
             .kill_on_drop(true)
             .spawn()
             .expect("spawn dummy long-lived child")
+    }
+
+    #[tokio::test]
+    async fn test_native_url_probe_preserves_missing_results_and_api_fallback() {
+        let mock = Arc::new(MockClashState::default());
+        mock.delay_batch_available.store(true, Ordering::SeqCst);
+        let (port, server) = spawn_test_mock_clash_server(Arc::clone(&mock)).await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_native_url_probe_{}_{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("core-cfg.json");
+        std::fs::write(
+            &cfg,
+            json!({
+                "experimental": {
+                    "clash_api": {
+                        "external_controller": format!("127.0.0.1:{port}"),
+                        "secret": ""
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        {
+            let mut d = state.data.write().await;
+            d.settings.clash_api_addr = format!("127.0.0.1:{port}");
+            d.settings.clash_api_secret.clear();
+            d.settings.core_config_path = cfg.to_string_lossy().to_string();
+        }
+        let mgr = CoreManager::new(Arc::clone(&state));
+        let targets = vec!["NodeA".into(), "NodeB".into(), "Missing".into()];
+        let delays = mgr
+            .probe_outbound_url_delays(&targets, "https://example.invalid/", 1000)
+            .await;
+        assert_eq!(
+            delays,
+            HashMap::from([
+                ("NodeA".to_string(), Some(12)),
+                ("NodeB".to_string(), None),
+                ("Missing".to_string(), None),
+            ])
+        );
+        assert_eq!(mock.delay_single_hits.load(Ordering::SeqCst), 0);
+
+        mock.delay_batch_available.store(false, Ordering::SeqCst);
+        let fallback = mgr
+            .probe_outbound_url_delays(&targets, "https://example.invalid/", 1000)
+            .await;
+        assert_eq!(
+            fallback,
+            HashMap::from([
+                ("NodeA".to_string(), Some(34)),
+                ("NodeB".to_string(), None),
+                ("Missing".to_string(), None),
+            ])
+        );
+        assert_eq!(mock.delay_single_hits.load(Ordering::SeqCst), 3);
+        assert!(state.live.read().await.node_latencies_ms.is_empty());
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
