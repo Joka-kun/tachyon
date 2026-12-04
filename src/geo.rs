@@ -222,6 +222,23 @@ mod tests {
     }
 
     #[test]
+    fn standalone_iso_country_code_covers_supported_codes_case_insensitively() {
+        let codes = [
+            "NL", "DE", "FI", "US", "GB", "UK", "FR", "SE", "PL", "TR", "SG", "JP", "KR",
+            "HK", "KZ", "RU", "AT", "CH", "EE", "LV", "LT", "IE", "BE", "NO", "DK", "IT",
+            "ES", "CZ", "AE", "CA", "BR", "IN", "AU", "UA", "MD", "RO", "BG", "GR", "PT",
+            "HU", "SK", "SI", "HR", "RS", "IL",
+        ];
+        for code in codes {
+            assert_eq!(standalone_iso_country_code(code), Some(code));
+            assert_eq!(
+                standalone_iso_country_code(&code.to_ascii_lowercase()),
+                Some(code)
+            );
+        }
+    }
+
+    #[test]
     fn flag_country_takes_precedence_over_other_label_tokens() {
         assert_eq!(detect_country_code("🇳🇱 Germany"), "NL");
     }
