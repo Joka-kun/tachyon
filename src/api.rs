@@ -3289,6 +3289,8 @@ fn redact_store_for_bootstrap(store: &RouterStoreData) -> Value {
             "agent_api_token",
             "ai_doctor_api_key",
             "server_subscription_token",
+            "yacd_secret_key",
+            "github_token",
         ] {
             mask_if_non_empty(settings, secret_key);
         }
@@ -5821,6 +5823,8 @@ mod tests {
         store.settings.agent_api_token = "agent123".to_string();
         store.settings.ai_doctor_api_key = "ai123".to_string();
         store.settings.server_subscription_token = "sub123".to_string();
+        store.settings.yacd_secret_key = "yacd123".to_string();
+        store.settings.github_token = "ghp_fixture123".to_string();
         #[cfg(feature = "tg-bot")]
         {
             store.telegram.bot_token = "123:ABC".to_string();
@@ -5853,6 +5857,8 @@ mod tests {
             redacted["settings"]["server_subscription_token"],
             "[REDACTED]"
         );
+        assert_eq!(redacted["settings"]["yacd_secret_key"], "[REDACTED]");
+        assert_eq!(redacted["settings"]["github_token"], "[REDACTED]");
         assert_eq!(redacted["telegram"]["bot_token"], "[REDACTED]");
         assert_eq!(redacted["telegram"]["webhook_secret"], "[REDACTED]");
         assert_eq!(
