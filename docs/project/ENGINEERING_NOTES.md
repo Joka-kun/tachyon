@@ -2589,3 +2589,11 @@ CI:
 - #114 run `47417716239`: all checks through musl cross-compilation passed; real ARMv6/ARMv7 package build is running.
 - #117 run `47418773116`: ShellCheck and Frontend passed; Rust job is in musl cross-compilation checks.
 - #120 run `47419354539`: ShellCheck passed; Frontend running; Rust pending.
+
+ 
+## 2026-12-04 20:35 UTC — isolated node latency projection
+
+- Parent #99 commit `14ed4b` already contains the FPTN shortcut/prompt narrow snapshots and `ServerDetailViewSnapshot`; do not reapply those.
+- PR #127 extracts only the remaining unique part: `snapshot_node_latencies(live, tags)` returns a vector aligned with the visible tag slice, preserving missing entries as `None`. `render_section_nodes` reads `core_running` before the Clash request, then acquires a short live read guard after pagination to copy visible-page latency values.
+- The full store snapshot remains necessary for `resolve_section_outbounds`/ `compile_core_config`; this PR does not change it.
+- Regression test verifies order and missing latency values. Exact-head run `47419891204`: ShellCheck PASS, Frontend in progress, Rust pending.
