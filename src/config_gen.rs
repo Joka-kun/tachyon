@@ -29,7 +29,7 @@ use self::masque::{
 #[cfg(test)]
 use self::masque::{is_valid_masque_private_key_b64, is_valid_masque_public_key_b64};
 use self::wdtt::parse_wdtt_uri;
-pub(super) use self::wdtt::{
+use self::wdtt::{
     WdttParams, WdttUriOverrides, apply_wdtt_uri_overrides, build_wdtt_outbound_value,
     parse_json_u16, strip_ipv6_brackets,
 };
