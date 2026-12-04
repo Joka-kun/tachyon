@@ -18723,7 +18723,7 @@ async fn run_full_ubus_leak_check(state: &Arc<AppState>, core: &Arc<CoreManager>
         &exit_ip,
         &exit_country,
         &exit_org,
-        &resolved_first,
+        resolved_first,
         core_running,
     )
 }
