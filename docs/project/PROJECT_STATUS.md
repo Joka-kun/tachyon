@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 18:26 UTC
+Last updated: 2026-12-04 18:32 UTC
 
 > Snapshot of the GitHub project at the time of this update. Generated PO/POT timestamp commits can move branch heads without changing source behavior; use the exact current PR head before any action.
 
@@ -95,7 +95,7 @@ All PRs remain unmerged. A successful parent/sibling run is not evidence for a n
 
 ### Shared settings/snapshot base
 
-The six snapshot branches #90/#91/#96/#97/#98/#99 now share `src/store.rs` blob `3b248ac0a56a926c72c060febc6c73f507b774cf`.
+The six snapshot branches #90/#91/#96/#97/#98/#99 now share `src/store.rs` blob `26a612f03e3fb13d74c7854a53083a9706af947a`.
 
 - `GlobalSettings::projection_base()` uses `build_default(false, false)`; it avoids runtime credentials, expensive password hashing and platform/interface discovery.
 - `GlobalSettings::default()` still uses `build_default(true, true)`; `RouterStoreData::default()` and `factory_defaults()` retain the real runtime defaults.
