@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 18:32 UTC
+Last updated: 2026-12-04 18:35 UTC
 
 > Snapshot of the GitHub project at the time of this update. Generated PO/POT timestamp commits can move branch heads without changing source behavior; use the exact current PR head before any action.
 
@@ -29,21 +29,21 @@ Last updated: 2026-12-04 18:32 UTC
 | #48 | MASQUE module | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | `0c3c692ccdfecd57941c09895a49e2955e0d82de` | Ready for review. Code-bearing run `47383046180` passed 4/4; latest head is PO/POT timestamp-only. ARM64 artifact provenance is not accepted. |
 | #80 | Remove stale `.lmo` | `0779925a6abcdf5900e64699ad1b2927b3097468` | `0d6221e95f59684df4cc1efeb8fafbc35589a487` | Draft. Run `47375805717` passed 4/4. |
 | #82 | Safe file cleanup | `08bd4145664e8329786c709434af3ec4a9731b42` | `0779925a6abcdf5900e64699ad1b2927b3097468` | Draft. Run `47390790507` passed 4/4, including ARM64 package. |
-| #84 | DNS CLI parser | `7badeca9f72532febdb6f10fec7b0721d190be5b` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft; synchronized to current #82 (8/0). Run `47394511412` passed 4/4 including ARM64 package. |
+| #84 | CLI DNS self-test dedup | `7badeca9f72532febdb6f10fec7b0721d190be5b` | `08bd4145664e8329786c709434af3ec4a9731b42` | 4/4 SUCCESS including ARM64 package. Current parent for #93; #93 remains 13 commits behind. |
 | #87 | WDTT/CSQTT parser | `78aad7cced35eed4a287b866cde4dc190d229ad4` | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | Draft. Current #48 is an ancestor (32/0); latest commit is PO/POT-only. Code-bearing run `47386666727` passed 4/4 before timestamp-only commits; exact current-head CI still required. |
 | #88 | Rollback receipts | `a5d8cda3aa373a8b1377f3f687f0c84d67998b74` | `ac373f98776ecded4a16c8befa4e73af9176455c` | Draft; exact current-head CI and full failure-path qualification required. |
 | #89 | Geo allocation | `642e206b746e32834ab3239e346b2038c5b45d7a` | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | Draft. Current #48 is an ancestor (17/0); latest commit is PO/POT-only. Code-bearing run `47386686685` passed 4/4 before timestamp-only commits; exact current-head CI still required. |
-| #90 | Lazy/narrow CLI snapshots | `5f053de447b6190d7de0873aa7346baa51234f2a` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft; synchronized to current #82 (60/0). Run `47395217062`: Frontend/ShellCheck PASS; Rust ARMv6/ARMv7 packaging in progress. |
-| #91 | AdGuard/Smart Detect snapshots | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft; synchronized to current #82 (27/0). Run `47395344882`: Frontend/ShellCheck PASS; Rust ARMv6/ARMv7 packaging in progress. |
+| #90 | Lazy/narrow CLI snapshots | `5f053de447b6190d7de0873aa7346baa51234f2a` | `08bd4145664e8329786c709434af3ec4a9731b42` | 4/4 SUCCESS including ARM64 package. Retargeted to current #82; 60/0 ahead/behind. Full UBUS source/test tail restored. |
+| #91 | AdGuard/Smart Detect snapshots | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `08bd4145664e8329786c709434af3ec4a9731b42` | 4/4 SUCCESS including ARM64 package. Retargeted to current #82; 27/0 ahead/behind. |
 | #92 | Incremental HTTP header scan | `27c67d53dfac9fe21003acc64e3298cebb12a1b9` | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | Draft. Current #48 is an ancestor (10/0); latest commit is PO/POT-only. Code-bearing run `47386836135` passed 4/4 before timestamp-only commits; exact current-head CI still required. |
-| #93 | UBUS CLI extraction | `39250a24a3bead909c7d07fa14b829a194213504` | `7badeca9f72532febdb6f10fec7b0721d190be5b` | Draft; #84→#93 diverged 52/13. Run `47395048572`: Frontend/ShellCheck/Rust PASS; ARM64 package qualification in progress. |
+| #93 | UBUS CLI extraction | `39250a24a3bead909c7d07fa14b829a194213504` | `4bd6a88800eab6c7be5c60465a629decd08e1d06` | 4/4 SUCCESS including ARM64 package. Still 13 commits behind current #84; rebase/combined-head CI required. |
 | #94 | Duplicate geo extraction | `57e0c0a52968476b40d9986d0d59144378c87a49` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft duplicate of geo extraction already present in #39/#89; do not merge separately. |
 | #95 | URI dispatcher | `4ced63b0b4260cf7ad05aad452e4a9076df88c9f` | `78aad7cced35eed4a287b866cde4dc190d229ad4` | Draft. Current #87 to #95 is diverged 15/4. Code-bearing run `47386479775` passed 4/4 before later commits; exact current-head CI still required. |
-| #96 | Telegram/AI Doctor snapshots | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft; synchronized to current #82 (39/0). Run `47395592676`: Frontend/ShellCheck PASS; Rust ARMv6/ARMv7 packaging in progress. |
-| #97 | Doctor/Leak/FakeIP snapshots | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `5f053de447b6190d7de0873aa7346baa51234f2a` | Draft; #90→#97 diverged 24/43. Run `47393619910` passed 4/4 including ARM64 package; exact older-parent head only. |
-| #98 | UBUS leak-check snapshot | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `5f053de447b6190d7de0873aa7346baa51234f2a` | Draft; #90→#98 diverged 20/42. Run `47393635533` passed 4/4 including ARM64 package; exact older-parent head only. |
-| #99 | Pure-Rust telemetry snapshot | `71294131774f33e499f62b8ef7f7cce769222047` | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | Draft; #91→#99 diverged 30/33. Run `47398191864`: ShellCheck/Frontend PASS; Rust Clippy in progress. Production ingest now requires detached inline-rule inputs; store adapters are test-only. |
-| #100 | API bootstrap snapshot | `ab107d3fbc969070fc43e66385296146f1a6720d` | `5f053de447b6190d7de0873aa7346baa51234f2a` | Draft; based on older #90 ancestry (3/43 diverged). Run `47392969543` passed 4/4, including ARM64 package. |
+| #96 | Telegram/AI Doctor snapshots | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `08bd4145664e8329786c709434af3ec4a9731b42` | 4/4 SUCCESS including ARM64 package. Aligned with current #82; 39/0 ahead/behind. |
+| #97 | Doctor/Leak/FakeIP snapshots | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `32f02512a21747563db645be098367ffec24384e` | 4/4 SUCCESS on exact head; still 24/43 diverged from current #90. Parent rebase and combined-head CI required. |
+| #98 | UBUS leak-check snapshot | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | 4/4 SUCCESS on exact head; still 20/42 diverged from current #90. Parent rebase and combined-head CI required. |
+| #99 | Pure-Rust telemetry snapshot | `f2b44fc193e2a4d602561eb32d81fe6cf20f06de` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Run `47399220566`: ShellCheck PASS; Frontend running; Rust pending. Still 32/33 diverged from current #91. |
+| #100 | API bootstrap snapshot | `ab107d3fbc969070fc43e66385296146f1a6720d` | `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | 4/4 SUCCESS; artifact provenance/checksums verified. Still 3/43 diverged from current #90; do not promote before reconciliation. |
 | #101 | Duplicate inert settings constructor | `d71a5275a5cc429fab60e9fbd324732a2df6abeb` | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Closed; superseded by the shared inert projection base in #90/#91/#96/#99. Do not reopen. |
 
 All PRs remain unmerged. A successful parent/sibling run is not evidence for a newer or combined HEAD.
@@ -332,6 +332,23 @@ No merge, release, package promotion, install, router/Core/service write or depl
 | #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | 4/4 SUCCESS; still based on older #90 ancestry (20/42) |
 | #99 | `71294131774f33e499f62b8ef7f7cce769222047` | `47398191864` | ShellCheck/Frontend PASS; Rust Clippy running; #91→#99 diverged 30/33 |
 | #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | 4/4 SUCCESS; still based on older #90 ancestry |
-| #103 | `6fa4699bbe57ac9b2cf1c56d587b509445638451` | `47398290924` | ShellCheck SUCCESS; Frontend/Locale running; Rust/package jobs not yet started |
+| #103 | Group/VPN latency failure reasons | `78dd19baf37f24f6ba7e03fc9c9817c25d0dda90` | `08bd4145664e8329786c709434af3ec4a9731b42` | Draft; ShellCheck PASS, Frontend/Locale running in run `47398290924`; Rust/package not started. Diagnostics-only UI/tests. |
 
 #97/#98/#100 green runs qualify only their exact older-parent heads; they still require parent-first rebase and combined-head CI. No PR was merged, no package promoted, and no router/Core/service was changed or deployed.
+
+
+## 2026-12-04 18:35 UTC — exact-head qualification refresh
+
+| PR | Current head | Run | Latest verified state |
+|---|---|---|---|
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | `47395217062` | 4/4 SUCCESS including ARM64 package |
+| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `47395344882` | 4/4 SUCCESS including ARM64 package |
+| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | 4/4 SUCCESS including ARM64 package; 13 commits behind #84 |
+| #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `47395592676` | 4/4 SUCCESS including ARM64 package |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | 4/4 SUCCESS on older-parent head |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | 4/4 SUCCESS on older-parent head |
+| #99 | `f2b44fc193e2a4d602561eb32d81fe6cf20f06de` | `47399220566` | ShellCheck PASS; Frontend running; Rust pending |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | 4/4 SUCCESS; artifact hashes verified |
+| #103 | `78dd19baf37f24f6ba7e03fc9c9817c25d0dda90` | `47398290924` | ShellCheck PASS; Frontend running; Rust/package pending |
+
+#97/#98/#100 remain based on older #90 ancestry; #99 remains based on older #91. Green exact-head CI does not qualify combined parent/child state. No PR merged, no package promoted, and no deployment.
