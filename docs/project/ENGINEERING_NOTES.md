@@ -2708,3 +2708,15 @@ CI: PR #130 run `47421371251` has ShellCheck/Packager PASS, Frontend/Locale runn
 - Remaining inefficiency: `collect_devices_from_snapshot` still checks whether each registry IP exists by scanning the growing device vector (`iter().any`), so merging N registry entries with M live devices is O(N×M). Build a `HashSet<String>` from live IPs once, then use `insert(ip.clone())` to preserve the same no-duplicate behavior in O(N+M).
 - The render paths currently acquire `data.read()` and then `live.read()` in one scope while building the compact snapshot. No reverse-order writer was found in the inspected store/main/Telegram lock paths, but a sequential data snapshot then live-device snapshot would further reduce simultaneous lock hold time and match the earlier snapshot contract.
 - Parent #99 latest head `4f0b472a24de9c22a730afdcff9baea0a917a068`; run `47421644379` pending. Do not apply more commits until this parent run settles.
+
+
+## 2026-12-04 20:46 UTC — source detail and Exit IP snapshot
+
+- `SourceTagInputSnapshot` contains source ID, cached tags, proxy links and only FPTN token/SNI/bypass/preferred-server fields needed to expand global node tags.
+- `source_tag_inputs_from_store` creates these detached inputs under a short read guard. `collect_all_source_node_tags_from_inputs` builds the global first-seen ordered tag vector with a `HashSet` instead of repeated `Vec::contains`.
+- `render_source_view` snapshots only the selected source, core binary path, node latency map and tag inputs; it no longer clones all `RouterStoreData` or `LiveTelemetry`.
+- `handle_src_exit` uses the same tag inputs and copies locale, then releases the store guard before Core probes.
+- Added `source_tag_snapshot_preserves_first_seen_order_and_deduplicates`.
+- A transient intermediate commit deleted `ParsedImportPayload` and `parse_import_payload` while call sites remained; current head restores both, and their references are present.
+- Clone inventory: 29 total (6 read-only, 21 checked mutation candidates, 2 device snapshots).
+- Exact-head run `47421696612`: ShellCheck/Packager passed; Frontend/Locale running; Rust and package checks pending.
