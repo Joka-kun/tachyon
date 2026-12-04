@@ -925,3 +925,31 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #107 closed without merge; PR #137 is the rebased replacement.
 - Duplicate Telegram projection PRs #110/#114/#116/#117/#133/#136 closed; parent #99 contains the accepted code.
 - No cleanup deletion retained: `copyToClipboard.ts` remains because it has direct imports.
+
+## 2026-12-04 — consolidated device projection and qualification checkpoint
+
+### Current qualified and pending branches
+
+- Parent PR #99 source head: `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`. Its source inventory is 26 full `RouterStoreData` clone sites (3 read-only views, 21 checked mutation/transaction candidates, 2 device transaction candidates) and zero full `LiveTelemetry` clone sites. These are structural counts, not measured speedups.
+- Exact-head parent runs `47424264602` and `47424354331` are active. ShellCheck/Packager passed; Frontend/Locale and Rust qualification are still running. Previous run `47423746260` failed at rustfmt; formatting corrections are on the current head and require fresh confirmation.
+- PR #119 (`411f4d83271227398341a1663647505361e25280`) passed Frontend/Locale, ShellCheck, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl audit, MIPS32 and ARM64 package qualification.
+- PR #120 (`90b27c1a5b68ea6103d5395bb07a73340f3e889d`) passed all checks including ARM64 package qualification.
+- PR #123 (`a460a4cd4f3949da2750983f44b30ec27ee06c5b`) passed all checks including ARM64 package qualification; it is a device projection alternative pending consolidation with the more complete PR #134 stack.
+- PR #130 (`17817e33837d400ae7b3d8ffdc3bab3020654583`) passed formatting, Clippy, unit tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks; ARMv6/ARMv7 release packaging is running.
+- PR #134 (`cc8cb355e1524da90c243189198089494ba28b78`) adds the device registry/routing projection on top of #130. It passed formatting, Clippy, unit tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks; ARMv6/ARMv7 release packaging is running.
+
+### Device projection design
+
+Keep data and live telemetry locks in separate scopes. Snapshot only registry display fields, first-match route indexes and exclusions; pass the owned LAN device vector into the collector. Use a HashSet for live/registry IP deduplication. Keep the full configuration candidate only in the two mutation handlers that must call `commit_and_reload`. Preserve the existing first-section route precedence, live metadata precedence, sorting and callback indices. Do not claim runtime speedup without measurements.
+
+### Cleanup decision
+
+The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rejected. It has live imports from `fe-app-tachyon/src/partials/modal/renderModal.ts` and `fe-app-tachyon/src/tachyon/tabs/dashboard/initController.ts`; the duplicate deletion attempt caused missing-module failures. PR #129 was closed without merge. Keep the helper until both consumers are migrated to a verified replacement. No file deletion was merged in this pass.
+
+### Next work
+
+1. Finish exact-head CI and ARM package gates on #99, #130 and #134.
+2. Reconcile the stacked branches and close redundant device implementations only after the selected stack is green.
+3. Evaluate the three remaining section-view configuration snapshots without moving `compile_core_config` under a long-lived read lock.
+4. Add allocation/lock-duration/latency measurements on target hardware before reporting numerical performance gains.
+5. Continue cleanup only with import, build and runtime evidence; do not delete files based on names or size.
