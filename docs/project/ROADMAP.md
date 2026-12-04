@@ -816,3 +816,16 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #114/#116 server/guest work and PR #117's simpler LAN live-vector snapshot are now superseded by parent #99's integrated richer implementation; keep child PRs open only until exact-head parent CI confirms the integration, then close without merge.
 - PR #110's FPTN shortcut and prompt projections are already present in parent #99. Its remaining unique optimization is `render_section_nodes`: replace full `LiveTelemetry` clone with `core_running` scalar plus page-sized node latency projection. Port this single remaining change onto the stabilized parent; do not merge the stale stack wholesale.
 - Review note for the new device snapshot: `DeviceCollectionSnapshot::collect_devices_from_snapshot` still checks registry IPs with `devices.iter().any`, giving O(live_devices × registry_entries) membership work. A follow-up can use a `HashSet` while preserving the existing live-first/registry-second order. Also avoid holding data and live read guards simultaneously if a sequential snapshot can preserve current semantics.
+
+
+## 2026-12-04 20:46 UTC — source-tag snapshot and global tag index
+
+- Current #99 head: `5a285179647412b3ed627ef8325f400f1ba18bd3`; exact-head push run `47421696612`.
+- `render_source_view` now copies the selected `OutboundSource`, core binary path, bounded node-latency map and a detached `SourceTagInputSnapshot` list containing only tag/index inputs.
+- `handle_src_exit` reuses the same narrow tag-input projection rather than cloning the entire store.
+- `collect_all_source_node_tags_from_inputs` now uses `HashSet` for expected O(n) duplicate checks while retaining first-seen output order. Added a test for order and duplicate suppression.
+- Direct full-store clone inventory: 29 = 6 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- An intermediate commit accidentally removed `ParsedImportPayload` / `parse_import_payload` while a handler still used them; review caught it, and current head restores both definitions.
+- Exact-head run `47421696612`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
+- #99 is 70 ahead / 0 behind its base, and 70 ahead / 144 behind PR #105.
+- Next menu targets: `handle_srv_uri` and `handle_srv_wg` (selected-server snapshot), then `handle_srv_sub` (enabled-server slice builder). Keep six remaining read-only clone paths and all mutation candidates individually audited.
