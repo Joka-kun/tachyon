@@ -426,3 +426,11 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - PR #105 (combined #91+#96 on #90) was re-verified at head `253032fbdacc70ab12dbe6ed0c033445e6a90250`: exact run `47411287623`, 4/4 PASS including native ARM64 package qualification. It remains Draft/unmerged and its artifact is not promoted or installed.
 - PR #99 remains Draft at head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`; exact run `47414967746`: ShellCheck/Packager and Frontend/Locale PASS, Rust qualification running. Comparison with #105: 51 ahead / 144 behind from common base `d38745b49600e9b88c718caaaae4d6425ba86c6a`. Wait for #99 exact-head package gates, then rebase onto #105, resolve only overlapping hunks and run combined exact-head CI.
 - No tracked files were deleted. No runtime, router, Core, package promotion or deployment action.
+
+
+## 2026-12-04 20:09 UTC — current #99 workflow progress
+
+- Exact current head remains `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`; run `47414967746`.
+- PASS: ShellCheck/Packager and Frontend/Locale. Rust job is in progress at Clippy; unit tests, service-probe, Pure-Rust/musl, MIPS and package steps have not yet completed.
+- The previous rustfmt failure is corrected on this head; the formatting step passed before Clippy started.
+- Keep #99 Draft until the entire exact-head workflow completes and the combined parent branch is reconciled.
