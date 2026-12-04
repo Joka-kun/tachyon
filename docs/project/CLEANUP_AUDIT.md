@@ -177,3 +177,10 @@ PR #138 removes only duplicate documentation copies from its feature branch; no 
 - The old diagnostics/UBUS projection branches were not merged wholesale. Only applicable source hunks were ported; current Route Explain code and existing store projection helpers were retained.
 - No additional unused-file candidate is proven. Preserve translations, generated frontend/LuCI assets, test fixtures, screenshots, package scripts, platform adapters and service hooks.
 - Exact-head PR #139 CI is still running; do not treat source-level patch application or historical CI as qualification.
+
+
+## 2026-12-05 — parent test-only advance and PR #139 recheck
+
+- PR #138 advanced to `586d07f9085d6aeddc127638e5ef47409c5796fd`; the only parent change from the previous head is a `#[cfg(test)]` annotation on a test-only device collection helper. No file was added or removed.
+- PR #139 changes only `src/diagnostics.rs` and `src/ubus_bridge.rs`; it adds no generated file, dependency, package artifact or temporary output.
+- No additional tracked deletion candidate was proven. No file was deleted, moved or archived.
