@@ -30,12 +30,12 @@ Last updated: 2026-12-04 18:12 UTC
 
 ### 3. Store/telemetry performance stack
 
-- #90, #91 and #96 are siblings based on an older #82 head. Current comparisons against #82 head `08bd4145664e8329786c709434af3ec4a9731b42`: #90 53/7, #91 24/6, #96 37/11 ahead/behind. Reconcile histories after current exact-head CI, then run combined CI.
+- #90, #91 and #96 are siblings based on an older #82 head. Current comparisons against #82 head `08bd4145664e8329786c709434af3ec4a9731b42`: #90 58/7, #91 26/6, #96 38/11 ahead/behind. Reconcile histories after current exact-head CI, then run combined CI.
 - #90 defers store/telemetry snapshots until a selected CLI branch needs them, uses narrow snapshots for status-only commands, and uses an inert store base for read-only projections. The core-health payload now accepts only `core_running` and `core_version`, so early CLI snapshots do not need a full `LiveTelemetry`. Preserve `Default` semantics: normal store creation must still generate credentials and platform paths.
 - #91 narrows AdGuard/Smart Detect projections. Its recurring Smart Detect worker now uses `GlobalSettings::projection_base()` rather than `Default`, avoiding the 10,000-round SHA-256 password-hash loop and random credential generation on each worker snapshot.
 - #96 narrows Telegram observer and AI Doctor snapshots. It must not copy admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs or webhook secrets. Its tests seed sentinel credentials and assert the projection excludes them.
-- #97 and #98 are children of older #90 heads; current #90 comparisons are diverged 19/23 and 16/22. #100 is also based on an older #90 head (2/23). Rebase these only after #90 is stable.
-- #99 is based on an older #91 head; current #91 to #99 is diverged 17/24. Rebase after #91 is stable.
+- #97 and #98 are children of older #90 heads; current #90 comparisons are diverged 24/34 and 20/33. #100 is also based on an older #90 head (3/34). Rebase these only after #90 is stable.
+- #99 is based on an older #91 head; current #91 to #99 is diverged 20/26. Rebase after #91 is stable.
 - #99's balancer projection retains identity/display fields and a parallel ordered member-count vector; nested balancer configuration vectors are not cloned. A parity test checks that failover telemetry remains unchanged.
 
 ### 4. Integration order
@@ -194,143 +194,48 @@ A recursive Git tree audit of the qualification baseline branch (tracked source 
 | File | Size | Direction |
 |---|---:|---|
 | src/config_gen.rs | 1,473,417 B | Active decomposition: WDTT/CSQTT, geo helpers and proxy URI dispatcher are being extracted into cohesive private modules. |
-| src/ubus_bridge.rs | 912,405 B | Active decomposition: CLI handler groups are being extracted; preserve feature-gated imports and test tail. |
+| src/ubus_bridge.rs | 913,027 B | Active decomposition: CLI handler groups are being extracted; preserve feature-gated imports and test tail. |
 | src/store.rs | 651,825 B | Shared projection/default constructor simplified; next audit should separate schema/default/persistence only where ownership is cohesive. |
 | src/diagnostics.rs | 488,574 B | Snapshot reductions underway; defer module split until route/doctor/leak/fakeip responsibilities and tests stabilize. |
 | src/core_mgr.rs | 486,394 B | Candidate for a focused lifecycle/telemetry boundary audit after current branches qualify. |
 
 Generated LuCI bundles, locale mirrors, contract files and UI assets are large by design and remain build/runtime inputs; size alone is not deletion evidence. Do not create another decomposition branch while the current stacked snapshot/parser branches are still being qualified. Prefer finishing/reconciling current work, then take the smallest cohesive extraction with regression tests.
-## 2026-12-04 18:02 UTC — source integrity and current qualification
+## 2026-12-04 18:09 UTC — exact-head qualification and source integrity
+
+### Current exact-head CI
+
+| PR | Head | Run | Latest verified state |
+|---|---|---|---|
+| #90 | `255dd444fd2c55d2616b7b3515fa439f14f487d2` | `47394118859` | ShellCheck/Frontend PASS; Rust Check, Test & Pure-Rust Audit running |
+| #91 | `cafabf175b8149fa95de490e403d4f4988c127a7` | `47392537075` | ShellCheck/Frontend PASS; Rust qualification running |
+| #93 | `c62121dfb775ff2f4b3eb58930c24e321affbfbd` | `47394344802` | ShellCheck PASS; Frontend/Locale running; Rust pending |
+| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | ShellCheck/Frontend PASS; Rust qualification running |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | ShellCheck/Frontend PASS; Rust qualification running |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | ShellCheck/Frontend PASS; Rust qualification running |
+| #99 | `74a88945669fd5434b55782158455ef6934d781a` | `47393320060` | ShellCheck/Frontend PASS; Rust qualification running |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | ShellCheck/Frontend PASS; Rust qualification running |
 
 ### Source-integrity recovery
 
-- PR #90's earlier exact-head CI run `47392150661` failed at `cargo fmt --all --check` because `src/ubus_bridge.rs` ended mid-call at line 20,004. The root cause was a full-file replacement built from an incomplete 20,000-line fetch range, not an intended code change.
-- Restored the missing 3,565-line tail from the PR's base branch `qualification/product-upstream-readme-cleanup-stacked-20261204`, beginning at the corresponding base-file line 19,977. The latest file tail contains the complete tests and module closing braces.
-- PR #90 current head: `72e1010d44420bcfb491330e36703924fd37d7d8`; exact-head CI run `47393350714` is in progress. Current comparison to its base is diverged 57/7 (ahead/behind). The `src/ubus_bridge.rs` diff is now 52 additions / 24 deletions, not a multi-thousand-line deletion.
-- Process guard: never replace a large source file from a partial fetch. Fetch and assemble all ranges, verify the expected tail and final newline, then inspect the exact PR diff for unexpected deletion counts before committing.
+- PR #90 `src/ubus_bridge.rs` was restored from the exact base file and the intended #90 changes were reapplied. The recovery commit is `255dd444fd2c55d2616b7b3515fa439f14f487d2`.
+- Current blob: `9bc9509359a95caf7c667ac1732ff46035536945`, 913,027 bytes / 23,570 lines. Exact comparison to the PR base is now 51 additions / 23 deletions in this file; the accidental multi-thousand-line truncation is gone.
+- The restored file retains the lazy CLI snapshot order, the small early Core-health live projection, in-place JSON redaction and the complete conntrack/telemetry test tail.
+- Large-file safety rule: never write a large source file from a partial retrieval. Verify the Git blob size, full line count, final test/module delimiters and compare-commit deletion count before updating.
 
-### Current architecture work
+### Branch graph and integration blockers
 
-- PR #93 current head: `73ca15adbdc2d101c3d33f016873d97acb547bad`; run `47393371690` is in progress. Its UBUS split is an intentional extraction: four child modules add 3,676 lines while the parent removes 3,663 lines. The parent file's tail and closing braces are present. Current base comparison is diverged 43/3.
-- PR #93 keeps explicit feature boundaries: `mcp` for `requires_full_json`, `fuzzer` for desync helpers and UCI lock, `server-inbounds` for inbound inspection, and `tg-bot` for Telegram sync. Do not replace these with wildcard imports.
-- PR #99 current head: `74a88945669fd5434b55782158455ef6934d781a`; run `47393320060` is in progress. Its telemetry projection now deserializes custom-source JSON into a tag-only struct instead of materializing a general `serde_json::Value`; it trims and rejects empty tags while retaining the same compact projection output. Current comparison to its parent branch is diverged 20/26.
-- PR #90/#91/#96 retain the credential-free projection base; real `Default` constructors still generate runtime credentials and platform defaults. Keep the existing regression tests that assert this boundary.
+- Current #82 head: `08bd4145664e8329786c709434af3ec4a9731b42`; current #84 head: `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`.
+- Ahead/behind comparisons: #82→#90 58/7; #82→#91 26/6; #82→#96 38/11; #84→#93 47/3; #90→#97 24/34; #90→#98 20/33; #91→#99 20/26; #90→#100 3/34.
+- #97/#98 still carry an older `src/store.rs` blob (`f05288a4aaaf60c31eeefa027b85e5a2231732b0`); #90/#91/#96/#99 share the newer blob (`26a612f03e3fb13d74c7854a53083a9706af947a`). Reconcile children only after parent qualification.
+- #93 keeps explicit feature-gated imports; its module extraction is structural and is not counted as a runtime speedup.
+- #99's balancer projection already copies only display/identity fields and calculates member counts separately. It does not clone nested balancer member vectors; no extra snapshot type is warranted without new benchmark/parity evidence.
+- #99 custom-source telemetry parsing uses a tag-only deserialization shape rather than constructing a general JSON value tree.
 
 ### Next gates
 
-1. Finish exact-head CI for #90, #91, #93, #96, #97, #98 and #99; fix failures on the current head only.
-2. Reconcile the stacked branch DAG parent-first and run combined-head CI before any promotion.
-3. Benchmark snapshot and telemetry changes on the same target device/config/workload before claiming quantitative speedups.
+1. Finish exact-head CI for #90/#91/#93/#96/#97/#98/#99/#100; fix only failures on the exact current head.
+2. Reconcile the branch DAG parent-first and rerun combined-head CI. Do not infer integration from a green sibling or GitHub mergeability.
+3. Benchmark the snapshot changes on the same target device/config/workload before claiming quantitative speedups.
 4. Continue deletion only when tracked references, generators, tests, packaging and runtime consumers prove a file is orphaned.
 
-No PR was merged or promoted. No release, installation, router write, service interruption or Tachyon Core change was performed.
-
-## 2026-12-04 18:06 UTC — latest CI and feature-gate fixes
-
-| PR | Exact head | Run | Latest verified state |
-|---|---|---|---|
-| #90 | 255dd444fd2c55d2616b7b3515fa439f14f487d2 | 47394118859 | ShellCheck/packager PASS; frontend/locale running; Rust pending |
-| #91 | cafabf175b8149fa95de490e403d4f4988c127a7 | 47392537075 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step running |
-| #93 | c62121dfb775ff2f4b3eb58930c24e321affbfbd | 47394344802 | New exact-head run queued/running; prior Clippy import warnings corrected with precise feature gates |
-| #96 | 9ff35dba93e486e789d1c0038784a4765a1f210e | 47392200837 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step running |
-| #97 | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | ShellCheck/frontend PASS; Rust unit tests running |
-| #98 | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | ShellCheck/frontend PASS; Rust unit tests running |
-| #99 | 74a88945669fd5434b55782158455ef6934d781a | 47393320060 | ShellCheck/frontend PASS; musl cross-target checks running |
-
-- #90's previously truncated ubus_bridge.rs tail was restored by e65ec78; compare against its base now shows only 52 additions/24 deletions in that file, not the earlier accidental 3,589-line deletion. Current exact-head CI is running.
-- #93's prior Clippy failures were unused requires_full_json imports. The fuzzer fallback import is now gated by mcp AND not(fuzzer); the routes fallback import by mcp AND not(adguard-hosts). This matches the cfg-gated call sites without lint suppression.
-- #97/#98 previous failing/cancelled runs are stale; current exact-head runs 47393619910/47393635533 are in progress. Do not mark either green until their Rust jobs finish.
-- No new source deletions, merge, release, package promotion, install, router/Core/service change or deployment.
-
-
-## 2026-12-04 18:06 UTC — exact-head checkpoint and next optimization sequence
-
-### Current qualification heads
-
-| PR | Current head | Latest exact-head run | State |
-|---|---|---|---|
-| #90 | `255dd444fd2c55d2616b7b3515fa439f14f487d2` | `47394118859` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
-| #91 | `cafabf175b8149fa95de490e403d4f4988c127a7` | `47392537075` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
-| #93 | `f80364be84b40b2a5d7f09bd161aa92b2f01a9ad` | `47394203652` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
-| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
-| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | ShellCheck/Frontend PASS; Rust unit tests in progress |
-| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | ShellCheck/Frontend PASS; Rust unit tests in progress |
-| #99 | `74a88945669fd5434b55782158455ef6934d781a` | `47393320060` | ShellCheck/Frontend PASS; musl cross-compilation in progress |
-| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
-
-### Branch graph: do not merge on green component CI
-
-- Current #82 head: `08bd4145664e8329786c709434af3ec4a9731b42`; current #84 head: `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`.
-- Ahead/behind comparisons: #82→#90 58/7; #82→#91 26/6; #82→#96 38/11; #90→#97 24/34; #90→#98 20/33; #91→#99 20/26; #90→#100 3/34; #84→#93 45/3.
-- #90/#91/#96 still target an older #82 base. #93 still targets an older #84 base. #97/#98/#100 and #99 are children of older #90/#91 heads. Reconcile one parent at a time after the parent's exact-head CI passes, then rerun combined-head CI.
-- Keep Draft status. Freeze new qualification branches until this DAG is reconciled; do not delete branches as part of file cleanup.
-
-### New source-backed changes
-
-- #91 removes the rustfmt-only EOF discrepancy in `smart_detect.rs`; its current exact-head run is still active.
-- #93 now gates the MCP helper import by the actual feature combination in `cli_dns_fuzzer.rs`; exact-head CI is active. The module extraction remains structural, not a claimed runtime speedup.
-- #97/#98 reuse `RouterStoreData::base_with_settings(GlobalSettings::default())` directly in normal constructors. This avoids constructing an inert projection base only to replace its settings, while retaining full runtime defaults.
-- #100 releases the live telemetry read guard before sending the HTTP response. JSON serialization still occurs while the guard is held; benchmark lock duration before claiming lower writer wait.
-- #100's earlier head `ed32099e94f5ccc510f579c9741e24cace7b95c4` passed 4/4, but current head `ab107d3` adds a telemetry change and must pass its own run.
-
-### Next work after this queue stabilizes
-
-1. Reconcile #82 → #90/#91/#96 and #84 → #93; then reconcile #90 → #97/#98/#100 and #91 → #99.
-2. Audit remaining full-store clones by semantics. Preserve candidate clones used by checked transactions; prioritize read-only paths only after confirming required fields and output parity.
-3. API follow-up candidates: `commit_and_sync` clones a committed store only to call a helper that accepts `&RouterStoreData`; removing the clone would hold the read guard during JSON/cache synchronization, so measure writer wait first. `run_route_trace` also clones the full store, but the current route projection omits `outbound_sources` and `settings.proxy_mode`, both read by engine reconciliation; extend the projection and parity tests before reuse.
-4. Keep cleanup evidence-based. The current audit establishes no additional safe orphan beyond the already documented candidates. No broad deletion, no history rewrite.
-5. No numeric performance claim without same-device p50/p95, CPU, peak RSS and lock-duration measurements under identical workload/configuration.
-
-No merge, release, package promotion, install, router/Core/service change or deployment was performed.
-
-## 2026-12-04 18:10 UTC — latest branch refresh
-
-| PR | Current head | Run | State |
-|---|---|---|---|
-| #90 | 2232c180298492a1f652a7be4ea8a0c12a485354 | 47394676099 | ShellCheck/packager PASS; frontend/locale running; Rust pending. New head follows the prior rustfmt-only failure and source-tail repair. |
-| #91 | cafabf175b8149fa95de490e403d4f4988c127a7 | 47392537075 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step running. |
-| #93 | 0850ccb47b55a546ef0a6a31dc5fdf675aaba589 | 47394710460 | New exact-head run started; ShellCheck and frontend jobs running. |
-| #96 | 9ff35dba93e486e789d1c0038784a4765a1f210e | 47392200837 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step running. |
-| #97 | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | ShellCheck/frontend PASS; musl cross-target checks running. |
-| #98 | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | ShellCheck/frontend PASS; musl cross-target checks running. |
-| #99 | 159f44534efe891b7d30147858d7a16eaf77f060 | 47394631891 | ShellCheck PASS; frontend/locale running. |
-
-- Treat all above as in progress, not green. The only current evidence is the completed jobs listed in the State column.
-- The current PR #90 source diff has been restored to a small UBUS change after the earlier accidental tail truncation; the new head's Rust checks have not yet started.
-- No additional source deletion or integration action. No merge, release, package promotion, install, router/Core/service change or deployment.
-
-
-## 2026-12-04 18:11 UTC — CLI feature-gate correction
-
-- #90 current head `2232c180298492a1f652a7be4ea8a0c12a485354`, run `47394676099`: ShellCheck/Frontend PASS; Rust Clippy in progress. The previous head `255dd44` failed only rustfmt on `version_ok`; current commit applies rustfmt's one-line form.
-- #93 current head `39250a24a3bead909c7d07fa14b829a194213504`, run `47395048572`: ShellCheck PASS; Frontend/Locale in progress; Rust pending. The routes module EOF newline was restored in `17465da`.
-- Correction to the earlier #93 note: `requires_full_json` is a parent fallback helper, not an MCP-only helper. Child imports are feature-gated to match the fallback call sites: `not(feature = "fuzzer")` in `cli_dns_fuzzer.rs`, and `any(not(feature = "adguard-hosts"), not(feature = "tg-bot"))` in `cli_routes.rs`. This avoids both unresolved imports and unused imports in reduced-feature builds.
-- The current exact-head runs supersede the cancelled intermediate runs; keep both PRs Draft until Rust/Full/Light/cross-target checks complete.
-
-## 2026-12-04 18:12 UTC — snapshot stack integrity and qualification checkpoint
-
-| PR | Exact head | Run | State |
-|---|---|---|---|
-| #82 | `08bd4145664e8329786c709434af3ec4a9731b42` | `47390790507` | 4/4 SUCCESS, including ARM64 package build |
-| #90 | `2232c180298492a1f652a7be4ea8a0c12a485354` | `47394676099` | ShellCheck PASS; frontend running; Rust pending |
-| #91 | `cafabf175b8149fa95de490e403d4f4988c127a7` | `47392537075` | Formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package build running |
-| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | Formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package build running |
-| #99 | `993c27aa63658eb9156e0435c61aa217f0c3f7b2` | `47394760432` | New run queued; no current-head qualification yet |
-
-### Integrity and architecture decisions
-
-- #90's src/ubus_bridge.rs was truncated by an earlier file-replacement operation at the end of a conntrack test. The complete file was restored; the current blob contains 23,570 lines. The current #90 head also carries the rustfmt correction for version_ok. Treat the new exact-head run as the only qualification evidence.
-- PR #101 is closed and superseded. Do not reopen or duplicate its settings constructor: the inert projection base is already shared in the active performance branches.
-- #90, #91 and #96 remain siblings against an older base; #99 is based on an older #91 head. Current ahead/behind comparisons: #82→#90 58/7; #82→#91 26/6; #82→#96 38/11; #91→#99 20/26; #90→#91 58/27; #90→#96 62/38. Parent-first reconciliation and combined-head CI remain mandatory.
-- REST run_route_trace and AI Doctor explain_route still clone the full store. The existing route projection is only used by the MCP route path and is not yet a safe replacement: engine reconciliation also reads settings.proxy_mode and outbound-source metadata. Extend only the proven required fields and add engine-output parity tests before reusing it.
-- Do not remove candidate clones from checked mutation/transaction paths based on a syntactic clone count. No additional file deletion is justified by the current audit.
-
-### Next sequence
-
-1. Finish exact-head CI for #90/#91/#96/#99.
-2. Reconcile the snapshot branches parent-first; run combined CI before promotion.
-3. Revisit the REST/AI Doctor route-trace snapshot only after proving which outbound-source fields are required by reconcile_route_trace_with_engine_check.
-4. Consider a small typed Serde projection for custom-source tag extraction only after current telemetry branches stabilize; do not introduce a raw JSON scanner or new dependency.
-5. Keep same-device p50/p95, CPU, peak RSS and lock-duration measurements as the performance acceptance gate.
-
-No merge, release, package promotion, install, router/Core/service change or deployment was performed.
+No new source deletion, merge, release, package promotion, install, router/Core/service change or deployment was performed.
