@@ -1291,3 +1291,32 @@ No new source deletion or runtime behavior change was introduced in this checkpo
 ## 2026-12-04 18:17 UTC — telemetry snapshot formatting follow-up
 
 PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The reported diffs were formatting of long telemetry snapshot test calls in src/ubus_bridge.rs; the production logic was not implicated. Those call sites were reformatted in commit 842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8, and exact-head run 47396036028 is pending. Do not mark the branch qualified until that run completes.
+
+## 29. Parent alignment after snapshot CI refresh — 2026-12-04 18:18 UTC
+
+### Current branch topology
+
+- #90, #91 and #96 now use current #82 head 08bd4145664e8329786c709434af3ec4a9731b42 as their base. Git comparisons show #90 60/0, #91 27/0 and #96 39/0 relative to #82; no behind commits remain.
+- #99 still targets old #91 base d38745b49600e9b88c718caaaae4d6425ba86c6a. Against current #91 head 05f3590fb8f88445e0eea8f3a4bb176268eaf92e it is diverged 26/33. Wait for #91 exact-head CI before rebuilding the child on top of current #91.
+- #97/#98/#100 still target earlier #90 ancestry; do not reconcile these children before #90 qualifies.
+- PR #101 remains closed and superseded by the shared inert projection base. Do not revive it.
+
+### Exact-head CI snapshot
+
+- #82 08bd4145664e8329786c709434af3ec4a9731b42 / 47390790507: 4/4 SUCCESS including ARM64 package.
+- #90 5f053de447b6190d7de0873aa7346baa51234f2a / 47395217062: Frontend and ShellCheck PASS; Rust checks in progress.
+- #91 05f3590fb8f88445e0eea8f3a4bb176268eaf92e / 47395344882: Frontend and ShellCheck PASS; Rust checks in progress.
+- #96 0ab91d78578ffc4b1df38445f972a9e508140c76 / 47395592676: Frontend and ShellCheck PASS; Rust checks in progress.
+- #99 842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8 / 47396036028: ShellCheck PASS; frontend in progress; Rust pending.
+
+### Route-trace follow-up remains gated
+
+- REST run_route_trace and AI Doctor explain_route still take full RouterStoreData snapshots. This is intentionally unchanged: the existing matcher-only projection is insufficient for Core reconciliation and reporting. Do not remove the full clone until a typed projection captures all required outbound-source and settings inputs and parity tests cover direct, block, proxy, desync, TUN and normal TProxy paths.
+- Do not hold the state read guard across Core network I/O or filesystem rule-set reads. Build the minimum owned snapshot under the guard, then perform I/O after releasing it.
+- Current low-risk allocation candidate: deserialize only the custom-source tag into a small Serde struct instead of materializing a generic serde_json::Value. Defer until #96/#99 stabilize and add tests for absent, null, non-string and valid string tags.
+
+### Cleanup and measurement
+
+- No additional orphan has been proven safe to delete. Keep package inputs, translations, generated assets, screenshots and referenced platform modules.
+- No performance percentage is claimed. Use matched-device p50/p95 latency, CPU, peak RSS and lock-wait/hold measurements before and after each material optimization.
+- No merge, release, package promotion, install, router/Core/service change or deployment.
