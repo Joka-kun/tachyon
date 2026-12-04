@@ -387,3 +387,8 @@ The latest #119 observer integration is not yet qualified. Static source review 
 The previous #119 head `7e68a8a` contained an undeclared notification queue and duplicate `return`; current head `538053a` fixes both. Its exact-head Rust job has started but is not yet qualified.
 
 The observer currently copies notification booleans and quiet-hours fields into its `RouterStoreData` projection and also builds a `BotNotificationPolicy` from the same configuration. A field-use audit found that the projected `notify_server_switch` is consumed by `collect_clash_node_switch_notifications_at`; the other notification flags and quiet-hours values are consumed through the policy snapshot. A clean boundary is to pass the single switch-notification boolean explicitly to that helper and retain only the language field in the observer projection. This is a proposed simplification, not yet implemented.
+
+
+## Device view lock scope — PR #138 head 55b1918
+
+Device rendering now captures the store projection under the store read guard, releases it, then captures/projects only `live.lan_devices` under the live guard. Discovery, registry reconciliation and sorting occur after the live guard is released. The previous nested store-then-live guard scope has been removed. The two snapshots are intentionally independent and may be slightly out of sync; this is a UI read-model trade-off only. Checked mutation handlers continue to use their own transaction snapshots.
