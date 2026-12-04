@@ -1,3 +1,36 @@
+## Current checkpoint — 2026-12-04
+
+### Подтверждённая база
+
+- Репозиторий: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
+- Зеркало `2.0`: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Интеграционная база `integration/product-upstream-20261204`: `3820165767c77011d4fcd39957b8ed8322f09f80`, 90 commits ahead / 0 behind upstream.
+- На точной интеграционной базе: 634 blobs, 29,675,522 bytes; крупнейшие зоны — `config_gen.rs`, `ubus_bridge.rs`, `store.rs`, `diagnostics.rs`, `core_mgr.rs`. Это приоритеты аудита, не доказательство медленной работы.
+- Upstream mirror и Tachyon Core не изменялись. Рабочий роутер и production-конфигурация не затрагивались.
+
+### Выполнено в этом продолжении
+
+- Создан Draft PR #89: [убрать временные аллокации при определении страны](https://github.com/Joka-kun/tachyon/pull/89), ветка `qualification/product-upstream-geo-allocation-20261204`, commit `2d0c58efc1852191d5f040cb3c950573f88ffc46`, база — PR #48 head `474badac6ce8da9f2d997a36170398a32a27931a`.
+- В `src/geo.rs` ASCII-метки проверяются без временной lowercase-копии; ISO-токены распознаются без временного uppercase String. Сохранены приоритеты распознавания и UK → GB; добавлены тесты смешанного регистра.
+- Это подтверждённое сокращение временных heap allocations по исходному коду, а не измеренный выигрыш CPU/RAM. Benchmark ещё не выполнен.
+- PR #89 CI run `47371848455`: ShellCheck/Packager SUCCESS; Rust и Frontend jobs на момент снимка выполняются.
+- PR #80 (legacy LMO) и #82 (неиспользуемый локальный SFTP .env.example и README divider) имеют SUCCESS 4/4 на своих точных HEAD. PR #84 (DNS selftest CLI dedup) также SUCCESS 4/4. Это не означает merge или deployment.
+- PR #87 WDTT/CSQTT extraction: run `47369259449` отменён; считать квалификацию незавершённой. Его текущий HEAD `d2e719273fcca6a105f17e17a30f6b3ec9fe7164` отличается от проверявшегося code-bearing SHA `021969f5cb3c34bfd0da33eb6d300b2fbd2cd661` только generated PO/POT timestamp commit.
+- PR #88 rollback receipt: run `47370522160` ещё выполняется; ShellCheck/Packager и Frontend/Locale SUCCESS, Rust package step выполняется.
+- PR #42 остаётся открытым, не merged; эта ветка `docs/project-source-of-truth-20261204` — единственная рабочая копия инженерной документации до принятия миграции.
+
+### Следующие действия
+
+1. Дождаться exact-head CI PR #89 и проверить все тесты, включая новые тесты geo.
+2. Проверить, не завершились ли #87 и #88; обновлять статусы только по exact SHA и workflow run.
+3. Проверить стек #39 → #48 → #87 и отдельный дочерний #89; не объединять PR автоматически.
+4. Продолжить source-backed карту вызовов и побочных эффектов `config_gen.rs`, `ubus_bridge.rs`, `store.rs`; выделять только реальные доменные границы.
+5. Продолжать очистку только после проверки ссылок, runtime consumers и package inputs; не удалять локали, screenshots, UI bundles или платформенные файлы по одному лишь совпадению содержимого.
+
+### Ограничения
+
+Не выполнять merge, product promotion, release, install или deployment. Не менять Tachyon Core, рабочий роутер, DNS/WireGuard и production-конфигурацию. Не заявлять runtime performance gain без сопоставимого benchmark.
+
 ## Current architecture checkpoint — 2026-12-04
 
 ### Verified repository baseline
