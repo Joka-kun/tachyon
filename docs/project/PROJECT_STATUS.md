@@ -670,3 +670,27 @@ No router write, service restart, firmware operation, reboot, Tachyon Core modif
 - Upstream main и fork 2.0 совпадают на 0d3109340aad4ccbbce6602b6c9bac3f1a555e13; integration/product-upstream-20261204 на 3820165767c77011d4fcd39957b8ed8322f09f80: 90 ahead / 0 behind, 12 изменённых файлов. Legacy main dc2f08a1e26bd716f75df4baad090f338a276c05 имеет ucode backend и не является Rust baseline.
 - CI PR #43 run 47346915545: SUCCESS всех четырёх jobs, включая Qualified product ARM64 package; отдельно требуется проверка payload/ELF identity. PR #44 run 47348826446 и PR #45 run 47348663102 на момент наблюдения in_progress.
 - Beads hl4252bdf-2is8 зарегистрирован для Full/Light asset identity и locked builds; source changes pending. No router/Core/production changes.
+
+
+---
+
+## Critical ARM64 artifact provenance update — 2026-12-04 14:14 UTC
+
+| Item | Result |
+|---|---|
+| PR #43 artifact | `15849572187`; package contents clean and AArch64 |
+| APK payload binary SHA256 | `40a84b3097896bce596db9aaec6234409ed97c8e007bc9698dde96ccf7a3cdfb` |
+| IPK payload binary SHA256 | Same as APK |
+| `build-info.binary_sha256` | `08e7ab9073ce8569cb75d440e7154aba46e1c3da8e53d580cd3c2fe0b7094187` — MISMATCH |
+| Artifact name source SHA | `114c5bf8...` |
+| `build-info.source_commit` | `8902bb3e...` — MISMATCH |
+
+Root cause: full+light builds share one target path; the light build overwrites the final target binary after the full packages have been created. The workflow also used the triggering `github.sha` for artifact naming instead of the exact checkout HEAD. Artifact #43 is not to be installed/distributed despite its original green CI run.
+
+### PR #47 — workflow correction
+- Open Draft, mergeable; base current qualification; HEAD `720f2648c7f9d13722ba48c46922a749d28fa7b7`.
+- Changes only `.github/workflows/ci.yml`: full-only edition, exact checkout SHA in artifact name, APK/IPK payload extraction and byte comparison, package-derived SHA256/ELF evidence.
+- Run `47351639659`: ShellCheck/Packager PASS; Rust and Frontend in progress; ARM64 package job pending its dependencies.
+- PR #47 must pass and produce a new artifact with matching `source_commit`, artifact name, package binary SHA and ELF evidence.
+
+PR #43 remains Draft. After PR #47 is integrated, rerun the ARM64 qualification on PR #43's branch so the artifact includes its UI changes. No installation or router changes.
