@@ -759,8 +759,34 @@ async fn commit_and_sync(
     candidate: RouterStoreData,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
     let plan = transaction::commit_transaction(state, candidate).await?;
+    sync_committed_store(state).await;
+    Ok(plan)
+}
+
+async fn sync_committed_store(state: &Arc<AppState>) {
     let committed = state.data.read().await.clone();
     ubus_bridge::sync_from_store_to_json_and_cache(&committed);
+}
+
+async fn capture_partial_edit(
+    state: &Arc<AppState>,
+) -> anyhow::Result<(transaction::ExpectedStore, Box<RouterStoreData>)> {
+    let current = state.data.read().await;
+    Ok((
+        transaction::ExpectedStore::capture(state, &current)?,
+        Box::new(current.clone()),
+    ))
+}
+
+async fn commit_and_sync_checked(
+    state: &Arc<AppState>,
+    candidate: Box<RouterStoreData>,
+    expected: transaction::ExpectedStore,
+) -> anyhow::Result<transaction::ConfigPlanReport> {
+    let plan =
+        transaction::commit_transaction_checked(state, candidate, "save", None, Some(expected))
+            .await?;
+    sync_committed_store(state).await;
     Ok(plan)
 }
 
@@ -1123,7 +1149,13 @@ async fn dispatch_api(
             let Ok(val) = serde_json::from_slice::<Value>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             match apply_settings_save_payload(&candidate.settings, &val) {
                 Ok(updated) => candidate.settings = updated,
                 Err(err) => {
@@ -1132,7 +1164,7 @@ async fn dispatch_api(
             }
             let new_port = candidate.settings.listen_port;
             let new_base = candidate.settings.web_base_path.clone();
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     if !crate::platform::is_entware() {
                         ubus_bridge::sync_router_luci_launcher(new_port, &new_base).await;
@@ -1146,7 +1178,13 @@ async fn dispatch_api(
             }
         }
         ("POST", "/api/sections/save") => {
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             let existing = serde_json::from_slice::<Value>(body)
                 .ok()
                 .and_then(|v| v.get("id").and_then(Value::as_str).map(String::from))
@@ -1162,7 +1200,7 @@ async fn dispatch_api(
             } else {
                 candidate.sections.push(sec);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1177,9 +1215,15 @@ async fn dispatch_api(
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
             let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             candidate.sections.retain(|s| s.id != id);
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -5028,6 +5072,31 @@ mod p5_api_contract_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_partial_api_edit_rejects_stale_store_before_sync() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-api-stale-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let (expected, mut candidate) = capture_partial_edit(&state).await.unwrap();
+        candidate.settings.disable_quic_mode = "all".into();
+        {
+            let mut current = state.data.write().await;
+            current.sections[0].label = "independent edit".into();
+            state.bump_generation();
+        }
+        let before = std::fs::read(&state.path).ok();
+        let error = commit_and_sync_checked(&state, candidate, expected)
+            .await
+            .expect_err("stale REST candidate must be rejected");
+        assert!(error.to_string().contains("Transaction conflict"));
+        assert_eq!(state.data.read().await.sections[0].label, "independent edit");
+        assert_eq!(std::fs::read(&state.path).ok(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn set_telegram_router_name(store: &mut RouterStoreData, name: &str) {
         #[cfg(feature = "tg-bot")]
