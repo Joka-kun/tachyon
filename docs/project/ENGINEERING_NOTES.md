@@ -772,3 +772,12 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - #99 reduces nested balancer clones to a compact member-count map, but the custom-JSON Value/serialize/parse path remains. Keep output-parity tests and measure before changing it.
 - #93's explicit imports are complete across all four modules; the remaining work is exact-head CI and parent rebase, not another module rewrite.
 - No further safe orphan files were found. No merge, release, deployment or router/Core change was performed.
+
+
+## 2026-12-04 17:40 UTC — latest branch heads and CI
+
+- Latest current PR heads and CI: #90 `9f30bdc` / `47389074838` active; #93 `09a5514` / `47389188695` queued after feature-gated imports; #96 `cf32847` / `47389105634` active after rustfmt fix; #97 `c3edc56` / `47388997095` active after inert-settings fix; #98 `bf3b141` / `47389010190` active; #99 `73d96ff` has no exact-head run after a formatting-only trailing-newline commit (code predecessor run `47388919514` was cancelled); #100 `ed32099` / `47387932191` active in ARMv6/ARMv7 packaging.
+- #99's latest commit `73d96ff` removes a single trailing blank line from `src/ubus_bridge.rs`; it does not change runtime logic. Still require a fresh exact-head CI rather than carrying forward the cancelled run on `f2bba959`.
+- #100 redaction coverage now includes `yacd_secret_key` and `github_token`, alongside existing admin/session, Clash, agent, AI Doctor, subscription and Telegram credentials. The new head is not yet fully qualified.
+- The #90/#96/#97 formatting and feature-gating fixes are present on newer branch heads; only the current HEAD's CI can qualify them.
+- Preserve no-delete policy beyond already proven orphan artifacts; no new cleanup candidate was validated.
