@@ -2776,3 +2776,13 @@ PR #134 is stacked on PR #130 and changes only `src/tg_bot/menus.rs`.
 At PR #134 head `c8b71b6d45503e3fba557f18890f71dc1f5fa141`, there are 26 full-store clone sites and zero full-live clone sites: 23 mutation/transaction candidates and 3 complex read-only section views. The three views are section detail, section-node list and section detail without Core; all use `resolve_section_outbounds`/ `compile_core_config` and remain intentionally unchanged until a safe config projection is proven.
 
 CI: PR #134 run `47422519204` has ShellCheck PASS, Frontend running, Rust pending. Parent #130 run `47422263081` has ShellCheck/Frontend PASS and is in Clippy. PR #120 run `47420628181` is at ARMv6/ARMv7 package build after source/test/cross-compile gates passed.
+
+
+## 2026-12-04 20:52 UTC — section telemetry projection
+
+- `SectionLiveSnapshot` owns only `core_running` and `node_latencies_ms`, the fields consumed by `render_section_view_no_core`, `render_section_view` and `render_section_nodes`.
+- Each screen now reads those fields under a short guard instead of cloning all `LiveTelemetry`. The map is bounded by the existing node-latency cap.
+- Regression test `section_live_snapshot_keeps_only_rendered_telemetry` sets unrelated throughput/log fields and verifies the projected snapshot contains only the required fields.
+- A fresh scan of `src/tg_bot/menus.rs` finds no remaining `state.live.read().await.clone()` or `live.read().await.clone()` expressions.
+- Full `RouterStoreData` clone inventory remains 27 (4 read-only, 21 checked mutation candidates, 2 device-view snapshots).
+- Current exact-head run `47422700547`: Frontend/Locale and ShellCheck/Packager running; Rust pending.
