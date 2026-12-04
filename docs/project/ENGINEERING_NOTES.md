@@ -3441,3 +3441,28 @@ The merge base is 33e61a5d2216928c8a23617a5a1142f6dcdb5e55. #119 is a 153-commit
 2. Keep the candidate isolated; do not force-update either source branch while the merge tree is unverified.
 3. Run rustfmt, Full/Light Clippy and tests, feature-gate checks, service-probe, Pure-Rust/musl, MIPS32 and ARMv6/ARMv7/ARM64 package qualification on the exact combined SHA.
 4. Only after the combined candidate is green should #138 be rebased/ported onto it and qualified again.
+
+
+## 2026-12-05 — full transaction publication audit and projection cost correction
+
+### Transaction publication race — confirmed from source
+
+- At #138 head `1a2ba68751059175ce50a1cd9dbb81349d33be49`, `src/transaction.rs` acquires `commit_lock` at line 799, then validates/compiles the already-owned candidate in `spawn_blocking` (803–819). It later acquires `state.data.write()` at line 824 and swaps the candidate into the live store at line 829.
+- Callers construct candidates before entering this function. Examples include API mutation helpers, UBUS imports and mutations, Telegram menu/fleet/ops handlers, Smart Detect, diagnostics, Core manager actions and snapshot import/reset/restore paths.
+- `AppState::store_generation()` reads the atomic generation; `save_locked()` bumps it only when the persisted bytes change, and disk reload also bumps it. The transaction path does not capture an expected generation when the candidate is cloned and does not compare a revision before the swap.
+- Therefore the mutex guarantees serialized publication, not freshness. Two candidates cloned from the same generation can be committed serially; the second may replace the first candidate's newer state. Validation and rollback do not prevent this lost-update race.
+- This is existing shared transaction behavior, not a regression from #138. No transaction code was changed. Do not remove the checked candidate clones or introduce delta writes until a versioned-candidate contract is implemented across all call sites.
+- Required fix: capture `store_generation` while holding the same data read guard used to clone; compare it under the data write guard immediately before publication; on mismatch return a conflict without touching persistent state, Core config or LKG. Add a deterministic two-candidate regression test. Explicit import, known-good restore, rollback and reset must declare whether they are conditional or intentional overwrite operations.
+- The audit is broad but not yet a complete writer inventory: all 31 production Rust source paths were enumerated; transaction call sites were found across API, UBUS, Telegram, Smart Detect, diagnostics, Core manager, snapshots and CLI. Test/transport modules and external UCI/SSH reload paths still need explicit treatment in the implementation design.
+
+### Core-config projection scope correction
+
+- `RouterStoreData::core_config_projection()` omits UI/runtime collections and copies only Telegram `bot_proxy_section`; it still clones the entire `GlobalSettings`.
+- `GlobalSettings` has 229 fields. A direct scan of `compile_core_config_with_wan6` found 58 settings fields referenced in the compiler body, with additional helper-mediated dependencies (effective DNS, IPv6/TUN and desync settings).
+- The current projection is not a minimal settings DTO and no speedup from reducing `GlobalSettings` cloning is claimed. A narrower type must be based on a transitive dependency audit and populated Full/Light parity tests, not only direct textual references.
+
+### #138 exact-head cleanup CI
+
+- Current code-only head: `1a2ba68751059175ce50a1cd9dbb81349d33be49`; exact-head run `47432938522`.
+- Frontend/Locale and ShellCheck/Packager jobs passed. The Rust qualification job was still building ARMv6/ARMv7 release binaries at the last successful poll; the prior code-bearing head `b87645a3fa73eec425446de133386d70f4d93a3f` passed 4/4 including ARM64 package provenance, but that result is not relabeled as exact-head evidence for the cleanup commit.
+- The feature diff is code-only: `src/config_gen.rs`, `src/store.rs`, `src/tg_bot/menus.rs`. Three temporary branch-local docs copies were removed; canonical docs remain in PR #42.
