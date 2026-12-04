@@ -1,5 +1,13 @@
 # Tachyon — текущее состояние проекта
 
+## Checkpoint: сквозная проверка локализации и CI drift — 2026-12-04
+
+- PR #51: параллельный commit 1e49080686bb24a1a1d888452bee1e0337f13b23 добавил copyLocaleIfChanged и тест зеркалирования. Новый commit 858a5979f745cf042b7e3ce555d1a9dc2c799b2d расширяет существующий Node test: реальный generate-pot.js / generate-po.js / distribute-locales.js на изолированном fixture calls.json; старые header dates и фиксированные mtime, затем повторная генерация, equality четырёх файлов, новый перевод, ENOENT negative cases. Не запускает extract-calls/Babel и не утверждает полный end-to-end UI build. GitHub read-back blob 52c79b690e024cbe369938a1d01803a547d7610b подтверждён. CI 47353517308 pending при проверке; новый тест локально не исполнялся. Предыдущий run 47353042421 frontend/shellcheck PASS, не покрывает новый тест. Beads hl4252bdf-vbl0.
+- PR #47 run 47352929806: frontend job 145110002997 failure именно в Commit generated frontend assets, после успешного frontend test/build. Лог: Unexpected changes outside the generated frontend commit: M fe-app-tachyon/src/tachyon/tabs/dashboard/render.ts. npm run ci вызывает prettier --write; не ослаблять fail-closed guard. Рекомендация: отдельно коммитить форматирование и проверить переход CI на prettier --check. Параллельный новый HEAD f9863bf59ab208be86eb7689af210cd605fff397: fix(frontend): нормализовать форматирование TorrServer dashboard slot; проверка нового CI обязательна. Beads hl4252bdf-bgp обновлён.
+- Параллельная работа #50 (full/light packaging, Cargo.lock), #48 (MASQUE), #52 (backup binary integrity) продолжается. Не дублировать и не начинать пересекающиеся извлечения. #39/#44/#45 historical 4/4 green, сейчас draft; combined CI и новая package evidence обязательны. Старые CI #51/#47 отменены новыми commits.
+- P0: завершить #47/#50 и проверить bytes/lineage артефактов, #51 exact-head test/CI. P1: review #48/#52, согласованная интеграция #39/#44/#45 и combined CI. P2: uci_compat после gate. No merge, promotion, deployment; Core, upstream и роутер не изменялись. Новых зависимостей нет.
+
+
 ## 2026-12-04 — latest observed qualification checkpoint
 
 - #39 and #45 currently open Draft (direct PR API); historical PASS runs remain provisional package evidence due to old payload mismatch. #44 run 47348826446 and #45 run 47348663102 4/4 SUCCESS previously checked.
