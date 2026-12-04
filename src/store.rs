@@ -1516,7 +1516,7 @@ impl GlobalSettings {
     /// implementation below adds fresh credentials for a real configuration.
     pub fn empty_base() -> Self {
         #[cfg(target_os = "linux")]
-        let (default_core_bin, default_core_cfg, default_rulesets, default_lan) = {
+        let (default_core_bin, default_core_cfg, default_rulesets) = {
             let p = crate::platform::paths();
             (
                 p.bin_dir
@@ -1528,15 +1528,13 @@ impl GlobalSettings {
                     .to_string_lossy()
                     .into_owned(),
                 p.rulesets_dir.to_string_lossy().into_owned(),
-                crate::platform::detect_default_lan_iface(),
             )
         };
         #[cfg(not(target_os = "linux"))]
-        let (default_core_bin, default_core_cfg, default_rulesets, default_lan) = (
+        let (default_core_bin, default_core_cfg, default_rulesets) = (
             "/usr/bin/tachyon-core".to_string(),
             "/etc/tachyon-core/config.json".to_string(),
             "/etc/tachyon/rulesets".to_string(),
-            "br-lan".to_string(),
         );
         Self {
             config_version: "2.0.0".to_string(),
@@ -1613,7 +1611,7 @@ impl GlobalSettings {
             tcp_profile: "default".to_string(),
             tcp_bbr: true,
             selector_auto_failover: true,
-            source_network_interfaces: vec![default_lan],
+            source_network_interfaces: Vec::new(),
             enable_output_network_interface: false,
             excluded_ips: Vec::new(),
             output_network_interface: String::new(),
@@ -1788,6 +1786,15 @@ impl GlobalSettings {
 impl Default for GlobalSettings {
     fn default() -> Self {
         let mut settings = Self::empty_base();
+        #[cfg(target_os = "linux")]
+        {
+            settings.source_network_interfaces =
+                vec![crate::platform::detect_default_lan_iface()];
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            settings.source_network_interfaces = vec!["br-lan".to_string()];
+        }
         let salt = crypto_gen::generate_hex(8);
         settings.admin_user = "admin".to_string();
         settings.admin_pass_hash = crypto_gen::hash_password("admin", &salt);
@@ -12270,6 +12277,7 @@ mod tests {
         assert!(empty.clash_api_secret.is_empty());
         assert!(empty.agent_api_token.is_empty());
         assert!(empty.server_subscription_token.is_empty());
+        assert!(empty.source_network_interfaces.is_empty());
 
         let configured = GlobalSettings::default();
         assert_eq!(configured.admin_user, "admin");
@@ -12279,6 +12287,7 @@ mod tests {
         assert!(!configured.clash_api_secret.is_empty());
         assert!(!configured.agent_api_token.is_empty());
         assert!(!configured.server_subscription_token.is_empty());
+        assert!(!configured.source_network_interfaces.is_empty());
     }
 
     #[test]
