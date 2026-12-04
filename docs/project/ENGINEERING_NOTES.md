@@ -1320,3 +1320,33 @@ PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The re
 - No additional orphan has been proven safe to delete. Keep package inputs, translations, generated assets, screenshots and referenced platform modules.
 - No performance percentage is claimed. Use matched-device p50/p95 latency, CPU, peak RSS and lock-wait/hold measurements before and after each material optimization.
 - No merge, release, package promotion, install, router/Core/service change or deployment.
+
+## 28. Parent synchronization and API-lock review — 2026-12-04 18:17 UTC
+
+### Parent synchronization
+
+- PR #90 current head `5f053de447b6190d7de0873aa7346baa51234f2a` is a merge commit that includes current #82 head `08bd4145664e8329786c709434af3ec4a9731b42`; compare is 60 ahead / 0 behind. Exact-head run `47395217062`: ShellCheck/Frontend PASS; Rust job queued at last check.
+- PR #91 current head `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` likewise merges current #82; compare is 27 ahead / 0 behind. Run `47395344882`: ShellCheck/Frontend PASS; Rust in progress.
+- #96 remains 38/11 diverged from current #82. #93 remains 52/3 diverged from current #84. Do not reconcile either during its active exact-head CI.
+- Child comparisons after parent sync: #90→#97 24/43; #90→#98 20/42; #91→#99 24/33; #90→#100 3/43. Rebase children only after parent CI qualifies.
+
+### PR #99 formatting and parity
+
+- The rustfmt failure in run `47395310835` belongs to older head `54359f4`; the current head is `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8`, with fresh run `47396036028`.
+- Current snapshot tests still compare tag-display maps, failover output and AdGuard inline-rule inputs. The earlier comment about cloning nested balancer vectors was corrected: only identity/display fields are projected, with member counts carried separately.
+- No quantitative speedup is claimed without same-device measurements.
+
+### PR #100 API bootstrap lock trade-off
+
+- Reviewed current `/api/bootstrap`: `redact_store_for_bootstrap(&store)` serializes the full store while the data read guard is held, and `json!(&*live)` serializes full live telemetry while the live read guard is held.
+- This removes the full object clones but can extend reader-lock hold time and writer wait. Posted non-blocking review comment `7420189977` requiring measurement of data/live guard duration and p95 write-lock wait before claiming lower contention.
+- If the lock penalty is material, evaluate an owned bootstrap DTO/projection that copies only required fields and serializes after releasing the guard. Do not simply restore full clones without measuring.
+
+### Current exact-head CI
+
+- #90 `5f053de447b6190d7de0873aa7346baa51234f2a` / `47395217062`: ShellCheck/Frontend PASS; Rust queued.
+- #91 `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` / `47395344882`: ShellCheck/Frontend PASS; Rust running.
+- #93 `39250a24a3bead909c7d07fa14b829a194213504` / `47395048572`: ShellCheck/Frontend PASS; Rust running.
+- #96 `9ff35dba93e486e789d1c0038784a4765a1f210e` / `47392200837`, #97 `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` / `47393619910`, #98 `8e71835dc22eb2db7c793b5a215704ef00f2db05` / `47393635533`, and #100 `ab107d3fbc969070fc43e66385296146f1a6720d` / `47392969543`: ShellCheck/Frontend PASS; Rust running.
+- #99 `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8` / `47396036028`: ShellCheck PASS; Frontend running; Rust pending.
+- No new source file was deleted, and no PR was merged or promoted.
