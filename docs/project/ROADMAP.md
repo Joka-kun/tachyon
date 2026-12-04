@@ -496,3 +496,10 @@ Run `47414967746` on exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` has n
 - Six device handlers still clone full LiveTelemetry for `collect_devices`, although it reads only `lan_devices`; this is the next narrow live snapshot candidate. Keep host discovery outside the read lock.
 - Cleanup stack #80→#82→#84 is already inherited by #90 and PR #105. No new file deletion is justified; no source file was deleted in this continuation.
 - No merge, release, package promotion, install, router/Core/service change or deployment.
+
+ 
+## 2026-12-04 20:14 UTC — current test and package gates
+
+- PR #99 run `47414967746`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 compatibility, musl cross-compilation and frontend artifact download PASS. ARMv6/ARMv7 release package build is in progress.
+- PR #110 run `47415741780`: ShellCheck/Packager, Frontend/Locale, rustfmt and Clippy PASS; unit tests are in progress. Service-probe, Pure-Rust, MIPS32, musl and package gates remain pending.
+- Both PRs are mergeable against their declared bases but remain Draft; mergeability is not qualification.
