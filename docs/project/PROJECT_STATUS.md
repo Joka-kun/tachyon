@@ -1,5 +1,14 @@
 # Tachyon — текущее состояние проекта
 
+## PR #47 — latest exact-head CI correction (2026-12-04)
+
+- Current branch/PR head: `346afae3eba0182bdca6320629ff01f08a94805f`; PR remains Draft and mergeable.
+- Latest exact-head run: [47355151541](https://github.com/Joka-kun/tachyon/actions/runs/47355151541). ShellCheck/Packager SUCCESS; Frontend CI & Locale Sync and Rust Check/Test are IN_PROGRESS; ARM64 package qualification remains gated. No new ARM64 artifact is available.
+- Earlier run `47354763600` on prior head `a411a83e6fb1cd7037729cc8ce23c02e14049f50` was cancelled after the branch advanced; do not use it as qualification evidence.
+- The current workflow checks Prettier before and after the existing frontend CI script. The `render.ts` delta is whitespace-only relative to qualification base and is not part of the generated-frontend auto-commit.
+- Keep #47 Draft until run `47355151541` (or a newer exact-head run) passes all jobs and a new artifact independently proves source identity, APK/IPK payload equality, package binary SHA and ELF metadata.
+
+
 
 ## Independent ARM64 artifact verification — 2026-12-04
 
