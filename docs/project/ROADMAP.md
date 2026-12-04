@@ -1174,3 +1174,12 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Exact-head run `47426558104`: ShellCheck/Packager PASS, Frontend/Locale PASS, rustfmt PASS; Clippy is running, unit tests and target/package gates are pending. Keep PR Draft until one exact head passes all checks.
 - Repo cleanup audit: 632 tracked blobs, no temporary/backup/cache/build-output artifacts. Identical PO/POT catalogs are consumed by Frontend and LuCI, so retain them.
 - Next bounded source follow-up after #99 qualifies: narrow `run_ai_doctor_with_core` to a small summary snapshot (settings provider/model/proxy mode, enabled section labels/types and required live scalars); separately project `run_fakeip_probe` settings. Keep rollback/transaction candidate clones until delta-transaction semantics are designed.
+
+
+## 2026-12-04 21:18 UTC — feature-gate Core projection for Light builds
+
+- Parent #99 Clippy run `47426558104` reached Clippy after rustfmt passed, then failed on `dead_code`: `core_config_projection` is used by Telegram menus and tests, but not by the Light production feature set. Unit tests and later gates were skipped.
+- Added `#[cfg(any(feature = "tg-bot", test))]` to the projection method. Telegram builds retain the method; test builds retain parity coverage; non-Telegram production builds no longer compile an unused helper.
+- Parent #99 exact head: `4c5cb822391f2ab53b2caef223ab16d98bc49372`; exact-head run `47427285511` is in progress.
+- PR #137 remains stale-base at `30b46bf`. Its prior compile errors include missing parent-added subscription helper and older test/guard code. Rebase it onto the qualified parent rather than applying parent fixes a second time.
+- The Core config projection semantics and 23 remaining mutation candidate clones are unchanged. No file deletion or deployment.
