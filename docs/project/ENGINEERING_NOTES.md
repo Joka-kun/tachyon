@@ -135,7 +135,18 @@ References: [official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk
 
 References: [Hyper](https://docs.rs/hyper/latest/hyper/), [Axum](https://docs.rs/axum/latest/axum/), [regex-lite](https://docs.rs/regex-lite/latest/regex_lite/).
 
-### 6.5 Not justified now
+### 6.5 Request-path allocation and lock-duration optimization (#90)
+
+Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyon/pull/90), branch `qualification/product-upstream-mcp-borrowed-params-20261204`, exact head `72fb046418233ccd7c4d08849beb884ba55adcb9`. CI run `47375182062` is active on that exact head; ShellCheck/Packager is SUCCESS, Frontend is running, and the Rust job has not yet reported. Earlier runs were cancelled by subsequent pushes or failed only at rustfmt; do not treat them as qualification.
+
+- `crypto_gen::redact_json_value_in_place` walks and mutates an owned JSON value rather than constructing a second object/array tree. `redact_string` now delegates to the same in-place string redactor. An equivalence test compares the in-place JSON result with the established clone-based redactor. This reduces tree-copy allocations; it does not mean every string allocation is eliminated.
+- `api.rs` config-plan and agent-config handlers now release the state read guard before redaction and HTTP response serialization/send. `diagnostics.rs`, `mcp.rs` and `ubus_bridge.rs` use the in-place redactor for owned response values.
+- MCP request parsing now borrows `params` and `arguments` from the incoming JSON request instead of cloning those subtrees. JSON-RPC response IDs still require owned values.
+- Route explanation must not borrow the global `RouterStoreData` guard through matching: `check_community_ip_match_in_dirs` and `check_rule_set_list_content` read rule-set files synchronously. The current `route_explain_snapshot` copies only route-consumed settings, section fields, condition fields, balancer IDs and (when enabled) parental-profile fields into a compact `RouterStoreData` projection, then drops the read guard before file I/O and matching. It deliberately omits unrelated credentials, UI metadata, runtime telemetry, subscriptions, outbound-source data and device registry. A unit test verifies representative routing inputs survive while unrelated fields remain default.
+- This is a structural allocation/lock-duration improvement, not yet a measured router performance claim. Required gates: rustfmt, Full/Light Clippy and tests, exact-head CI, redaction equivalence regressions, MCP route-result regression, and same-device before/after measurements for peak memory, route-explain latency and concurrent configuration writes.
+- Follow-up profiling candidates, not yet adopted: per-request caching of repeated rule-set file reads and an ID index for repeated linear condition lookups. Implement only after #90 passes and a benchmark shows those operations are material.
+
+### 6.6 Not justified now
 
 - SQLite/embedded DB: current JSON store and UCI compatibility do not establish a database requirement.
 - A second service supervisor: OpenWrt already uses procd; Entware has its own init hooks.
