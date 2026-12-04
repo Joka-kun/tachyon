@@ -1256,7 +1256,10 @@ mod tests {
         let serialized = serde_json::to_vec(&current).expect("serialize candidate");
         let json_candidate: RouterStoreData =
             serde_json::from_slice(&serialized).expect("deserialize candidate");
-        assert_eq!(json_candidate.base_revision, 0, "serde must not restore process-local revision");
+        assert_eq!(
+            json_candidate.base_revision, 0,
+            "serde must not restore process-local revision"
+        );
 
         let json_error = commit_transaction(&state, json_candidate.clone())
             .await
