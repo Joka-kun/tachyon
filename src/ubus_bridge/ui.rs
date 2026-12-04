@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
 use super::file_mtime_ns;
+use crate::crypto_gen;
 
 static TRANSLATIONS_RU_JS: OnceLock<String> = OnceLock::new();
 static TRANSLATIONS_RU_ETAG: OnceLock<String> = OnceLock::new();
@@ -17,7 +18,7 @@ pub const TACHYON_FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg
 
 /// Generate the LuCI HTML shell with the `tachyon-ui` design system and animated superluminal SVG background.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn sanitize_luci_subview(subview: Option<&str>) -> Option<&str> {
+fn sanitize_luci_subview(subview: Option<&str>) -> Option<&str> {
     subview.map(|s| s.trim_matches('/')).filter(|s| {
         !s.is_empty()
             && s.len() <= 64
@@ -1141,7 +1142,7 @@ fn unquote_po_into(s: &str, out: &mut String) {
 }
 
 /// Resolve a static asset under `/luci-static/<rel_path>` inside explicit root directories.
-pub(super) fn resolve_static_asset_in_roots(
+fn resolve_static_asset_in_roots(
     rel_path: &str,
     roots: &[PathBuf],
 ) -> Option<(PathBuf, &'static str, u64, String)> {
@@ -1208,5 +1209,43 @@ fn guess_mime_type(path: &str) -> &'static str {
         "application/json; charset=utf-8"
     } else {
         "application/octet-stream"
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_luci_subview_rejects_unsafe_paths() {
+        assert_eq!(sanitize_luci_subview(Some("sections")), Some("sections"));
+        assert_eq!(sanitize_luci_subview(Some("foo\\"];alert(1);//")), None);
+        assert_eq!(sanitize_luci_subview(Some("../etc/passwd")), None);
+    }
+
+    #[test]
+    fn static_asset_resolution_is_root_scoped_and_rejects_traversal() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_ui_asset_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let asset_dir = dir.join("resources/view/tachyon");
+        std::fs::create_dir_all(&asset_dir).unwrap();
+        std::fs::write(asset_dir.join("main.js"), "console.log('ok');").unwrap();
+
+        let roots = [dir.clone()];
+        let resolved = resolve_static_asset_in_roots(
+            "resources/view/tachyon/main.js?v=123",
+            &roots,
+        )
+        .expect("asset must resolve inside the supplied root");
+        assert_eq!(resolved.0, asset_dir.join("main.js"));
+        assert_eq!(resolved.1, "application/javascript; charset=utf-8");
+        assert!(resolved.2 > 0);
+        assert!(resolve_static_asset_in_roots("../etc/passwd", &roots).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
