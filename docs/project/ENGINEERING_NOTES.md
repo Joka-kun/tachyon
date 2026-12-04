@@ -1797,3 +1797,12 @@ This is meaningful exact-head evidence after the Light-only dead-code correction
 - The Telegram menu scan found 54 explicit full-store clone sites: 31 read-only snapshots, 21 mutable transaction candidates and 2 device-view snapshots. Preserve the 21 checked transaction candidates; classify read-only handlers by field use and await boundaries before proposing more projections.
 - Telegram currently reaches the pure display snapshot through `ubus_bridge.rs`. Keep this as an internal shared helper for the current fix; after branch reconciliation, review the dependency boundary against the existing module graph before deciding whether moving the pure helper to a domain boundary is genuinely simpler. Do not add a new module pre-emptively.
 - No same-device benchmark has been run; structural copy reduction is not a quantified speedup. No merge, release, package promotion, install, router/Tachyon Core/service change or deployment.
+
+
+## 2026-12-04 19:37 UTC — qualification-branch CI trigger semantics
+
+- Inspected `.github/workflows/ci.yml` at #99 head `32f1d759fb2146004c9e9447049aac54cb45f1a4`.
+- The workflow's `push` trigger includes `qualification/product-upstream-*` branches. Its `pull_request` trigger is restricted to base branches `main`, `master`, `product` and `2.0`.
+- PR #99 targets another qualification branch (#91), so absence of a `pull_request` event run is expected; it is not a missing CI trigger. Exact-head push run `47408638981` is the intended qualification workflow for this branch.
+- The `product_arm64` job is explicitly gated on a push to a `qualification/product-upstream-*` ref and `needs: [rust, frontend, shellcheck]`. It is scheduled only after those prerequisites complete. At this checkpoint, formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomics, musl cross-compilation and frontend artifact download have passed; the Rust job is building/packaging ARMv6/ARMv7 binaries. The ARM64 job is pending behind that dependency chain, not absent.
+- Do not require an artificial PR-event run for this branch. Require the exact-head push workflow to complete its dependent ARM64 package job and inspect its artifact/source provenance before calling the branch qualified.
