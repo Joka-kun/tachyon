@@ -888,3 +888,32 @@ Tachyon Core, router runtime, DNS policy, WireGuard, firewall, routing and produ
 
 ### Следующий шаг
 Сначала завершить квалификацию #44/#45 и review #43, затем согласовать интеграцию #39. Параллельное isolated build-vs-adopt исследование jtiy разрешено без production modifications; готовность к замене packager не установлена. Никаких merge, deployment, release, router/Core changes. Performance claims отсутствуют.
+
+
+---
+
+## Critical CI finding — ARM64 artifact provenance (2026-12-04 14:14 UTC)
+
+### Independent artifact check
+- Downloaded and unpacked PR #43 artifact `15849572187`.
+- Artifact ZIP `SHA256SUMS` verified. APK and IPK payloads are structurally valid, AArch64 ELF, and contain the four visibility toggles.
+- Both package payloads contain the same `usr/bin/tachyon` binary: SHA256 `40a84b3097896bce596db9aaec6234409ed97c8e007bc9698dde96ccf7a3cdfb`, size 5,140,216 bytes.
+- Artifact `build-info.txt` reported `binary_sha256=08e7ab9073ce8569cb75d440e7154aba46e1c3da8e53d580cd3c2fe0b7094187`, which does not match the binary inside either package.
+- Artifact name included source commit `114c5bf8...`, while `build-info.source_commit` reported `8902bb3e...`. Do not treat the artifact as deployment-qualified.
+
+### Root cause
+- `build.sh` defaults to `TACHYON_EDITIONS="full light"` and builds both editions for the same target path.
+- The package builder correctly copies the full binary into the full APK/IPK, then the light build overwrites `target/aarch64-unknown-linux-musl/release/tachyon`.
+- The workflow subsequently hashed/readelf'd that final target path, so metadata described the light binary while the artifact contained the full binary.
+- The workflow also named the artifact with event `github.sha`, while the ARM64 job checks out the latest exact branch HEAD after generated frontend sync.
+
+### Fix tracked in PR #47
+- PR: https://github.com/Joka-kun/tachyon/pull/47
+- Branch: `qualification/product-upstream-arm64-package-payload-binding-20261204`; base current qualification.
+- Current HEAD: `720f2648c7f9d13722ba48c46922a749d28fa7b7`; one workflow file changed; PR Draft, mergeable.
+- Run `47351639659`: ShellCheck/Packager PASS; Rust and Frontend jobs IN_PROGRESS; ARM64 qualification waits on these jobs.
+- Fix sets `TACHYON_EDITIONS=full`, captures the exact checkout SHA for the artifact name, extracts `usr/bin/tachyon` from APK and IPK, compares both payloads with each other and the source target binary, and derives hash/ELF evidence from the packaged binary.
+- Keep PR #47 Draft until the new artifact's source SHA, package SHA, ELF evidence and checksums all agree.
+
+### Consequence for PR #43
+PR #43 source changes and its CI checks passed, but artifact `15849572187` has incorrect binary provenance metadata. Do not install or distribute it. After PR #47's workflow fix is integrated, rerun ARM64 qualification on PR #43's exact branch HEAD so the artifact includes the four visibility toggles and correctly bound metadata.
