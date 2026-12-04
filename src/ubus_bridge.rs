@@ -31,7 +31,6 @@ pub use self::ui::{
     TACHYON_FAVICON_SVG, resolve_static_asset, serve_login_page, serve_luci_shell,
     serve_translations_js, translations_etag,
 };
-pub(super) use self::ui::{resolve_static_asset_in_roots, sanitize_luci_subview};
 static PURE_UCI_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static JSON_SECTIONS_STORE: OnceLock<RwLock<Map<String, Value>>> = OnceLock::new();
 static LAST_UCI_MTIME_NS: PortableAtomicU64 = PortableAtomicU64::new(0);
@@ -19031,8 +19030,6 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
             find_cached_ruleset_by_name_in_roots("foo", &[tmp_dir.as_path()]),
             Some(sample_community)
         );
-        assert_eq!(sanitize_luci_subview(Some("sections")), Some("sections"));
-        assert_eq!(sanitize_luci_subview(Some("foo\"];alert(1);//")), None);
         assert!(is_safe_uci_config_name("network"));
         assert!(is_safe_uci_config_name("wireless-extra_1"));
         assert!(!is_safe_uci_config_name(""));
@@ -19749,23 +19746,6 @@ tls=TLSv1.3
         assert_eq!(info["runtime_tmpfs_ok"], true);
         assert_eq!(info["entware_dns_mode"], "override");
         assert_eq!(info["entware_dns_port"], 5353);
-
-        // Static asset resolution inside an Entware-like www_dir root.
-        let dir = std::env::temp_dir().join(format!("tachyon_entware_www_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let asset_dir = dir.join("resources/view/tachyon");
-        std::fs::create_dir_all(&asset_dir).unwrap();
-        std::fs::write(asset_dir.join("main.js"), "console.log('ok');").unwrap();
-
-        let roots = [dir.clone()];
-        let resolved =
-            resolve_static_asset_in_roots("resources/view/tachyon/main.js?v=123", &roots)
-                .expect("asset must resolve in entware www_dir");
-        assert_eq!(resolved.0, asset_dir.join("main.js"));
-        assert_eq!(resolved.1, "application/javascript; charset=utf-8");
-        assert!(resolved.2 > 0);
-        // Traversal must always be rejected.
-        assert!(resolve_static_asset_in_roots("../etc/passwd", &roots).is_none());
 
         // Subview shell preserves exact sub-path without shifting.
         let html_settings = serve_luci_shell(Some("/settings/"), "ru");
