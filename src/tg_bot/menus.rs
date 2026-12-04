@@ -337,17 +337,7 @@ struct SectionConditionsPage {
 
 impl SectionConditionsPage {
     fn from_section(data: &RouterStoreData, section: &RoutingSection, page: usize) -> Self {
-        let total_count = section
-            .condition_refs
-            .iter()
-            .filter(|condition_id| {
-                data.conditions
-                    .iter()
-                    .any(|condition| &condition.id == *condition_id)
-            })
-            .count();
-        let (safe_page, total_pages, start, end) = paginate(total_count, page, PER_PAGE);
-        let entries = section
+        let linked = section
             .condition_refs
             .iter()
             .filter_map(|condition_id| {
@@ -355,9 +345,12 @@ impl SectionConditionsPage {
                     .iter()
                     .find(|condition| &condition.id == condition_id)
             })
-            .skip(start)
-            .take(end - start)
-            .map(SectionConditionListEntry::from)
+            .collect::<Vec<_>>();
+        let total_count = linked.len();
+        let (safe_page, total_pages, start, end) = paginate(total_count, page, PER_PAGE);
+        let entries = linked[start..end]
+            .iter()
+            .map(|condition| SectionConditionListEntry::from(*condition))
             .collect();
 
         Self {
