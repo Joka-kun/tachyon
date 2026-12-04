@@ -3846,3 +3846,10 @@ Static direct-call counts at #119 head `34c6637`:
 - #160: deserialize only snapshot-list metadata and use `IgnoredAny` for large payload fields; fallback to the full parser for legacy profiles. Verify native/wrapped/legacy fixtures and large-file memory behavior.
 - #157/#161: scoped panel-auth compare and subscription revision handling. Prefer #161's no-op early return before mutable guard dereference; avoid incrementing Store revision for a no-op edit.
 
+## 2026-12-05 — Clippy gate findings and resolution
+
+- Exact-head run `47445467565` reached Frontend PASS and ShellCheck/Packager PASS, then failed the Rust job on warnings-as-errors/Clippy, not on `cargo fmt`.
+- Findings: `src/api.rs` unnecessary `mut` on restored candidate; `src/store.rs` unused `blocking_read`/`blocking_write` methods; `src/transaction.rs` a one-item loop and three `field_reassign_with_default` cases; `src/tg_bot/menus.rs` an unnecessary two-item `Vec`.
+- Commits `741985f347b44b8ed5176d1eb8bf489b9c1d343d` and `9a6c2cdb2c98d74cfbd48e561ad90d4c75b9c2d9` remove those blockers. The synchronous wrappers had no call sites and were removed; all three test candidates now set `base_revision` in their struct initializers.
+- Duplicate PRs #162 and #164 were closed after confirming their diffs contained only the same fixes. The active source of truth is #119.
+- Current exact-head run `47446435514` is pending/in progress; no qualification is claimed until Full/Light, Clippy, tests, cross-target and ARM64 package provenance all pass.

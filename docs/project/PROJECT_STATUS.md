@@ -138,3 +138,11 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - The Telegram observer now captures Store and Live inputs under paired locks; derived maps and notification work happen after unlock. Full event/honeypot ring clones remain. The direct-borrow sibling implementation must be reviewed for Live-lock hold time before adoption.
 - Existing follow-up PRs #148, #156, #157, #159, #160 and #161 are not yet integrated or qualified against the current #119 head. Avoid creating another sibling branch; port the accepted changes after parent qualification.
 - No files or dependencies were deleted/added by the formatting repair. No router, Core, service, package or deployment operation was performed.
+
+## 2026-12-05 — Clippy cleanup checkpoint
+
+- Active integration: PR #119, Draft, head `9a6c2cdb2c98d74cfbd48e561ad90d4c75b9c2d9`.
+- Exact-head run [47446435514](https://github.com/Joka-kun/tachyon/actions/runs/47446435514): ShellCheck/Packager passed; Frontend/Locale running; Rust/Clippy and ARM64 pending at last observation.
+- Clippy blockers from run `47445467565` were fixed in commits `741985f` and `9a6c2cd`. The two unused synchronous StoreDataLock methods were removed after confirming there are no repository call sites; test fixtures were simplified without changing behavior.
+- PRs #162 and #164 were closed as duplicate Clippy-fix branches; the changes are already on #119. No PR was merged.
+- No product files or dependencies were deleted/added; no router/Core/service/package/deployment operation was performed.

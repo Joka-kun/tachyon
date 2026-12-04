@@ -128,3 +128,11 @@ This is structural allocation/CPU-work reduction and transaction correctness wor
 - Reconcile the existing sibling candidates only after #119 qualifies: #148 flow-offload settings projection; #159 lazy component-CLI store snapshot; #160 metadata-only snapshot listing; #156 bounded observer dedup; #157/#161 scoped subscription/panel-auth writes. Their current heads are based on earlier #119 commits and need parent-first rebase/port plus exact-head CI.
 - Remaining high-value read-only clone candidates: UBUS component CLI and route-state live projection, clash-group section lookup, service-action section-cache sync; diagnostics network-stack/dnsmasq inputs. Preserve full snapshots where a transaction, rollback or full config export requires them.
 - No new dependencies, runtime processes, API schema changes or product-file deletions in this checkpoint. No benchmark-backed CPU/RSS/latency claim.
+
+## 2026-12-05 — Clippy blocker cleanup and current exact-head run
+
+- Current #119 head: `9a6c2cdb2c98d74cfbd48e561ad90d4c75b9c2d9`; exact-head CI run [47446435514](https://github.com/Joka-kun/tachyon/actions/runs/47446435514) is in progress. ShellCheck/Packager PASS; Frontend/Locale is still running; Rust and ARM64 gates are pending.
+- The previous exact-head run `47445467565` passed Frontend and ShellCheck but failed Clippy. The observed blockers were: one unused `mut`, unused synchronous StoreDataLock wrappers, a single-element loop, three test fixture field-reassignments after `Default`, and one unnecessary `vec!`.
+- Commits `741985f` and `9a6c2cd` fix those reported blockers directly on #119. The unused `blocking_read`/`blocking_write` wrappers were removed because the repository has no call sites; test fixtures now initialize `base_revision` in struct literals.
+- Duplicate Clippy-only PRs #162 and #164 were closed as superseded; their fixes are already present in #119. No merge or force-push was performed.
+- Keep #119 frozen until run `47446435514` is terminal. Do not start another branch or transfer results from an earlier SHA.

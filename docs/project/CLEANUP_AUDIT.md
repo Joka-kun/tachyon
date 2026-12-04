@@ -273,3 +273,9 @@ The latest source changes modify existing Rust files only; no new dependencies o
 - Current #119 branch adds three `docs/project` files in its own PR history, while PR #42 carries the fuller five-document canonical set. Do not merge competing documentation copies independently; reconcile on one canonical docs branch before promotion.
 - No new product/runtime file is proven unused by this checkpoint. Preserve locale PO/POT sources, generated LuCI/frontend assets, platform adapters, fixtures, package inputs and screenshots unless a fresh reference/build/package audit proves otherwise.
 - No files or dependencies were added or deleted by the formatting repair. Existing cleanup candidates remain separate, parent-first PR work; no bulk cleanup is authorized.
+
+## 2026-12-05 — Clippy cleanup housekeeping
+
+- PRs #162 and #164 contained only the same Clippy fixes now committed directly to #119; both were closed as superseded. Their branches were not deleted.
+- The only source cleanup in this step was removal of unused `StoreDataLock::blocking_read` and `blocking_write` wrappers after confirming no repository call sites. No tracked files, dependencies, generated assets, locale catalogs, fixtures or package inputs were deleted.
+- Keep other cleanup candidates separate and evidence-based; no bulk deletion or broad ignore rule was added.
