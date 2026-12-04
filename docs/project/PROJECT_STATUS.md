@@ -192,3 +192,22 @@ Current head `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`:
 The run has not yet produced a qualified release package. PR #99 remains Draft and must still be reconciled with current #91/#96 before combined-head CI. Branch comparisons remain #91→#99 = 39/103, #96→#99 = 44/120, #90→#99 = 44/80 (ahead/behind).
 
 The PR description now reflects the five changed files and the current exact-head evidence. No PR merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred.
+
+## 2026-12-04 — latest source and cleanup checkpoint
+
+### PR #99
+
+Current head: `3c3077310a57fc2d571273f340f3863244c788b1`. Run `47410531338`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit running at last inspection; ARM package gate not yet reported.
+
+Commit `3c3077310a57fc2d571273f340f3863244c788b1` adds narrow page projections to Telegram server/source list renderers and removes two full-store clones. It copies only display fields for the six visible rows rather than cloning full server configurations, client lists, outbound subscription settings, proxy links and cached nodes. Read guard is released before formatting/keyboard construction.
+
+Menu full-store clone inventory: 52 remaining (29 read-only, 21 mutable candidate/transaction, 2 device snapshot), down from 54. No bulk deletion or transaction weakening.
+
+Branch ahead/behind: #91→#99 = 40/103; #96→#99 = 45/120; #90→#99 = 45/80. Parent-first reconciliation and combined-head CI are still mandatory. PR #99 remains Draft.
+
+### Cleanup
+
+PR #82 exact-head run `47390790507` passed 4/4 jobs, including ARM64 package. It removes only the orphan README divider SVG and stale SFTP `.env.example`, and remains Draft/stacked. PR #83 removes only `tmp_msg.txt`; its content is represented in PR #103 tests and implementation, so deletion remains coordinated. PR #103 head `78dd19b` passed exact-head run `47398290924` 4/4 and remains Draft/stacked.
+
+No PR merged, package promoted, release/install or router/Core/service deployment. No numeric performance gain claimed.
+
