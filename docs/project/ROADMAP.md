@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 20:06 UTC
+Last updated: 2026-12-04 20:08 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -406,3 +406,13 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - Commit `41507eb1037a75fd47a3829df2d2b1c1524ee735` applied the main rustfmt output; commit `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` finished the remaining `count_section_domains` wrapping and removed one extra blank line between test modules.
 - Latest exact head is `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust job not yet reported. Wait for the new exact-head formatting/Clippy/test/package results.
 - PR #107's earlier run `47414301496` failed at rustfmt on its base `6e42d8a`; it is not evidence of a semantic failure in the geo/sync extraction. Rebase/requalify it on the latest PR #99 head before integration.
+
+
+## 2026-12-04 20:08 UTC — current execution checkpoint
+
+- **PR #105 combined parent stack:** exact head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, run `47411287623` is 4/4 SUCCESS, including qualified ARM64 package and artifact provenance. It remains Draft/unmerged.
+- **PR #99 telemetry/read-path optimization:** exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager PASS, Frontend/Locale PASS, Rust Clippy in progress. Unit tests, cross-target and package gates are not yet confirmed on this head. Current menu inventory remains 41 full-store clones (18 read-only, 21 checked mutation candidates, 2 device-view snapshots).
+- **PR #107 dependency-boundary extraction:** branch head `8ba3e828738c57c55a919a41366c243086016fa3`, still based on old #99 head `6e42d8a`. Run `47414301496` failed only at rustfmt in parent `tg_bot/menus.rs`; it did not reach Clippy/tests. Parent #99 is now `33e61a5`; rebase #107 to that head and rerun before judging the extraction.
+- **Cleanup:** PR #82's exact head `08bd414` passed 4/4 including ARM64; its two deletions are inherited by the #90/#105 qualification stack. No additional safe orphan file has been identified; do not duplicate deletions.
+- **Execution order:** finish #99 exact-head CI; rebase/requalify #107; then qualify #99 on top of #105 and run a combined exact-head workflow. Do not merge or promote any PR during qualification.
+- No router/Core/service change, package install, release, promotion or deployment. No numeric speedup claim without matched-device benchmarks.
