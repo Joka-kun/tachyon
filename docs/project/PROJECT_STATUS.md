@@ -812,3 +812,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Per-source tag deduplication in `render_source_view` now uses a HashSet for cached, proxy-link and FPTN-expanded tags while preserving first-seen order.
 - Clone inventory unchanged: 29 = 6 read-only + 21 checked mutations + 2 device snapshots.
 - Frontend/Locale IN PROGRESS; ShellCheck/Packager QUEUED; Rust/package gates pending.
+
+ 
+## 2026-12-04 20:50 UTC — latest exact-head status
+
+- PR #99 head `fe626d8`, run `47422176923`: ShellCheck PASS, Frontend/Locale in progress, Rust pending.
+- PR #133 section-node latency snapshot head `20bad20`, base `fe626d8`, run `47422095260`: ShellCheck PASS, Frontend/Locale in progress, Rust pending.
+- PR #107 geo/synchronization boundary extraction head `9464646`, base `fe626d8`, run `47422261029`: ShellCheck PASS, Frontend/Locale in progress, Rust pending.
+- PR #117 full CI including ARM package build is PASS; #114/#116/#117 duplicate child branches will be closed after parent #99 passes.
+- No file deletion was retained; `copyToClipboard.ts` remains because it has two direct imports.
