@@ -6077,159 +6077,8 @@ fn url_decode(s: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn extract_flag_emoji_country_code(label: &str) -> String {
-    let chars: Vec<char> = label.chars().collect();
-    for pair in chars.windows(2) {
-        let c0 = pair[0] as u32;
-        let c1 = pair[1] as u32;
-        if (0x1F1E6..=0x1F1FF).contains(&c0) && (0x1F1E6..=0x1F1FF).contains(&c1) {
-            let a = (b'A' + (c0 - 0x1F1E6) as u8) as char;
-            let b = (b'A' + (c1 - 0x1F1E6) as u8) as char;
-            return format!("{a}{b}");
-        }
-    }
-    String::new()
-}
-
-/// Detect 2-letter ISO country code from Unicode flag emojis (`🇳🇱`, `🇫🇮`, `🇩🇪`, etc.),
-/// Russian/English country names (`Нидерланды`, `Финляндия`, `Germany`, etc.), or ISO codes.
-pub fn detect_country_code(label: &str) -> String {
-    // 1. Decode any Unicode regional indicator symbol pair (U+1F1E6..=U+1F1FF)
-    let flag_cc = extract_flag_emoji_country_code(label);
-    if !flag_cc.is_empty() {
-        return flag_cc;
-    }
-
-    // 2. Check Russian & English country names
-    let lower = label.to_lowercase();
-    for (kw, cc) in [
-        ("нидерланды", "NL"),
-        ("netherlands", "NL"),
-        ("holland", "NL"),
-        ("германия", "DE"),
-        ("germany", "DE"),
-        ("frankfurt", "DE"),
-        ("финляндия", "FI"),
-        ("finland", "FI"),
-        ("helsinki", "FI"),
-        ("швеция", "SE"),
-        ("sweden", "SE"),
-        ("stockholm", "SE"),
-        ("эстония", "EE"),
-        ("estonia", "EE"),
-        ("латвия", "LV"),
-        ("latvia", "LV"),
-        ("литва", "LT"),
-        ("lithuania", "LT"),
-        ("польша", "PL"),
-        ("poland", "PL"),
-        ("warsaw", "PL"),
-        ("франция", "FR"),
-        ("france", "FR"),
-        ("paris", "FR"),
-        ("великобритания", "GB"),
-        ("англия", "GB"),
-        ("united kingdom", "GB"),
-        ("london", "GB"),
-        ("сша", "US"),
-        ("usa", "US"),
-        ("united states", "US"),
-        ("турция", "TR"),
-        ("turkey", "TR"),
-        ("istanbul", "TR"),
-        ("казахстан", "KZ"),
-        ("kazakhstan", "KZ"),
-        ("россия", "RU"),
-        ("russia", "RU"),
-        ("moscow", "RU"),
-        ("австрия", "AT"),
-        ("austria", "AT"),
-        ("vienna", "AT"),
-        ("швейцария", "CH"),
-        ("switzerland", "CH"),
-        ("zurich", "CH"),
-        ("сингапур", "SG"),
-        ("singapore", "SG"),
-        ("япония", "JP"),
-        ("japan", "JP"),
-        ("tokyo", "JP"),
-        ("корея", "KR"),
-        ("korea", "KR"),
-        ("seoul", "KR"),
-        ("гонконг", "HK"),
-        ("hong kong", "HK"),
-        ("канада", "CA"),
-        ("canada", "CA"),
-        ("италия", "IT"),
-        ("italy", "IT"),
-        ("испания", "ES"),
-        ("spain", "ES"),
-        ("чехия", "CZ"),
-        ("czech", "CZ"),
-        ("оаэ", "AE"),
-        ("uae", "AE"),
-        ("dubai", "AE"),
-    ] {
-        if lower.contains(kw) {
-            return cc.to_string();
-        }
-    }
-
-    // 3. Check standalone uppercase 2-letter ISO codes
-    for token in label.split(|c: char| !c.is_ascii_alphabetic()) {
-        let up = token.to_ascii_uppercase();
-        if matches!(
-            up.as_str(),
-            "NL" | "DE"
-                | "FI"
-                | "US"
-                | "GB"
-                | "UK"
-                | "FR"
-                | "SE"
-                | "PL"
-                | "TR"
-                | "SG"
-                | "JP"
-                | "KR"
-                | "HK"
-                | "KZ"
-                | "RU"
-                | "AT"
-                | "CH"
-                | "EE"
-                | "LV"
-                | "LT"
-                | "IE"
-                | "BE"
-                | "NO"
-                | "DK"
-                | "IT"
-                | "ES"
-                | "CZ"
-                | "AE"
-                | "CA"
-                | "BR"
-                | "IN"
-                | "AU"
-                | "UA"
-                | "MD"
-                | "RO"
-                | "BG"
-                | "GR"
-                | "PT"
-                | "HU"
-                | "SK"
-                | "SI"
-                | "HR"
-                | "RS"
-                | "IL"
-        ) {
-            return if up == "UK" { "GB".to_string() } else { up };
-        }
-    }
-    String::new()
-}
+pub use crate::geo::detect_country_code;
+pub(crate) use crate::geo::extract_flag_emoji_country_code;
 
 struct DesyncParams<'a> {
     opts: &'a str,
@@ -26649,34 +26498,17 @@ pub fn build_router_subscription_payload(
     host_override: Option<&str>,
     format: &str,
 ) -> String {
-    build_router_subscription_payload_from_snapshot(
-        &store.servers,
-        &store.settings.server_subscription_host,
-        host_override,
-        format,
-    )
-}
-
-/// Build a router subscription from the detached server and host settings needed by the exporter.
-/// This keeps read-only adapters from cloning the complete router store.
-#[cfg(feature = "server-inbounds")]
-pub(crate) fn build_router_subscription_payload_from_snapshot(
-    servers: &[InboundServer],
-    subscription_host: &str,
-    host_override: Option<&str>,
-    format: &str,
-) -> String {
     let effective_host = host_override
         .map(str::trim)
         .filter(|h| is_usable_external_sub_host(h))
         .or_else(|| {
-            let sub_host = subscription_host.trim();
+            let sub_host = store.settings.server_subscription_host.trim();
             is_usable_external_sub_host(sub_host).then_some(sub_host)
         })
         .or_else(|| host_override.map(str::trim).filter(|h| !h.is_empty()));
 
     let fmt = format.trim().to_ascii_lowercase();
-    let enabled_servers: Vec<&InboundServer> = servers.iter().filter(|s| s.enabled).collect();
+    let enabled_servers: Vec<&InboundServer> = store.servers.iter().filter(|s| s.enabled).collect();
 
     if matches!(fmt.as_str(), "wireguard" | "amnezia" | "conf" | "wg")
         && let Some(wg_srv) = enabled_servers
@@ -38922,62 +38754,5 @@ proxies:
             relay_a.outbound_json.clone(),
         );
         assert_eq!(outbound_dedup_key(&relay_a), outbound_dedup_key(&exact_dup));
-    }
-}
-
-
-#[cfg(all(test, feature = "server-inbounds"))]
-mod router_subscription_snapshot_tests {
-    use super::*;
-
-    #[test]
-    fn detached_server_projection_matches_store_subscription_export() {
-        let mut store = RouterStoreData::empty_base();
-        store.settings.server_subscription_host = "subscription.example.com".to_string();
-        store.servers = vec![
-            InboundServer {
-                id: "vless-main".to_string(),
-                enabled: true,
-                protocol: "vless".to_string(),
-                public_host: "node.example.com".to_string(),
-                listen_port: 443,
-                server_uuid: "00000000-0000-4000-8000-000000000001".to_string(),
-                ..Default::default()
-            },
-            InboundServer {
-                id: "disabled".to_string(),
-                enabled: false,
-                protocol: "vless".to_string(),
-                ..Default::default()
-            },
-            InboundServer {
-                id: "wg-main".to_string(),
-                enabled: true,
-                protocol: "wireguard".to_string(),
-                public_host: "wg.example.com".to_string(),
-                listen_port: 51820,
-                ..Default::default()
-            },
-        ];
-
-        let enabled_servers = store
-            .servers
-            .iter()
-            .filter(|server| server.enabled)
-            .cloned()
-            .collect::<Vec<_>>();
-
-        for format in ["plain", "base64", "clash", "json", "wireguard"] {
-            assert_eq!(
-                build_router_subscription_payload(&store, None, format),
-                build_router_subscription_payload_from_snapshot(
-                    &enabled_servers,
-                    &store.settings.server_subscription_host,
-                    None,
-                    format,
-                ),
-                "format: {format}"
-            );
-        }
     }
 }
