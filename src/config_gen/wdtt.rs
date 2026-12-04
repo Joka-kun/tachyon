@@ -101,6 +101,10 @@ fn parse_csqtt_v2_pairs(query: &str) -> Vec<(String, String)> {
         "v=",
     ];
 
+    // ASCII lowercasing preserves UTF-8 byte length, so offsets remain valid.
+    // Normalize once: lowercasing every remaining suffix at each byte offset
+    // creates quadratic work and repeated temporary allocations on long links.
+    let query_lc = query.to_ascii_lowercase();
     let bytes = query.as_bytes();
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
@@ -109,7 +113,7 @@ fn parse_csqtt_v2_pairs(query: &str) -> Vec<(String, String)> {
             i += 1;
             continue;
         }
-        let rest_lc = query[i..].to_ascii_lowercase();
+        let rest_lc = &query_lc[i..];
         let matched = KNOWN_KEYS.iter().copied().find(|k| {
             if *k == "v=" && i > 0 {
                 return false;
@@ -980,4 +984,45 @@ pub(super) fn parse_wdtt_uri(
             wg_address: "",
         },
     )
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::parse_csqtt_v2_pairs;
+
+    #[test]
+    fn parses_ampersand_delimited_csqtt_v2_pairs() {
+        assert_eq!(
+            parse_csqtt_v2_pairs("host=example.org&password=secret&peer=127.0.0.1:46000"),
+            vec![
+                ("host".to_string(), "example.org".to_string()),
+                ("password".to_string(), "secret".to_string()),
+                ("peer".to_string(), "127.0.0.1:46000".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_concatenated_csqtt_v2_pairs_case_insensitively() {
+        assert_eq!(
+            parse_csqtt_v2_pairs("HOST=example.orgPASSWORD=secretPEER=127.0.0.1:46000"),
+            vec![
+                ("HOST".to_string(), "example.org".to_string()),
+                ("PASSWORD".to_string(), "secret".to_string()),
+                ("PEER".to_string(), "127.0.0.1:46000".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn scans_utf8_values_without_corrupting_byte_offsets() {
+        assert_eq!(
+            parse_csqtt_v2_pairs("host=例え.examplePASSWORD=secret"),
+            vec![
+                ("host".to_string(), "例え.example".to_string()),
+                ("PASSWORD".to_string(), "secret".to_string()),
+            ]
+        );
+    }
 }
