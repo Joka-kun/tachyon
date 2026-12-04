@@ -28,6 +28,17 @@
 
 Полное руководство пользователя и инженера для **Tachyon 2.0 (Full и Light)** со скриншотами веб-интерфейса доступно на сайте документации и в репозитории: **[Сайт документации (RU)](https://dushnilin.github.io/tachyon/)** · **[English Docs](https://dushnilin.github.io/tachyon/en/)** · **[Оглавление в GitHub](docs/ru/README.md)**.
 
+### Инженерная документация разработки форка
+
+Рабочая инженерная документация Tachyon Fork ведётся отдельно от пользовательского руководства:
+
+- [План развития](docs/project/ROADMAP.md)
+- [Текущее состояние](docs/project/PROJECT_STATUS.md)
+- [Инженерные заметки и архитектурные решения](docs/project/ENGINEERING_NOTES.md)
+- [Правила ведения документации](docs/project/README.md)
+
+GitHub — единственный рабочий источник этих документов; копии в ChatGPT Library сохранены как архивный снимок.
+
 <p align="center">
   <img src="./docs/images/ru/01-dashboard.webp" width="92%" alt="Веб-интерфейс Tachyon 2.0 — главный экран">
 </p>
