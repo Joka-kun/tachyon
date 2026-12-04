@@ -11378,8 +11378,16 @@ async fn execute_pure_rust_tachyon_cli(
         return res;
     }
 
+    // Component commands that do not depend on the detached store run before the full snapshot.
+    if !cli_component_requires_store(method)
+        && let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, None).await
+    {
+        return res;
+    }
+
     let d = Box::new(state.data.read().await.clone());
-    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, &d).await {
+    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, Some(&d)).await
+    {
         return res;
     }
 
@@ -11423,7 +11431,7 @@ fn execute_cli_part_components_boxed<'a>(
     rest: &'a [String],
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
-    d: &'a crate::store::RouterStoreData,
+    d: Option<&'a crate::store::RouterStoreData>,
 ) -> BoxedCliFuture<'a, Option<CliExecOutput>> {
     Box::pin(execute_cli_part_components(method, rest, state, core, d))
 }
@@ -12649,12 +12657,24 @@ async fn execute_cli_engine_commands(
     Some((0, format!("{s}\n"), String::new()))
 }
 
+/// Component CLI branches that read the detached store passed by the dispatcher.
+/// Other branches either use AppState directly or do not need persistent configuration.
+fn cli_component_requires_store(method: &str) -> bool {
+    matches!(
+        method,
+        "subscription_update"
+            | "subscription_update_async"
+            | "subscription_update_if_due"
+            | "service_health_check"
+    )
+}
+
 async fn execute_cli_part_components(
     method: &str,
     rest: &[String],
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
-    d: &crate::store::RouterStoreData,
+    d: Option<&crate::store::RouterStoreData>,
 ) -> Option<CliExecOutput> {
     let out_val = match method {
         "edition_preflight" => {
@@ -12842,6 +12862,7 @@ async fn execute_cli_part_components(
         }
         "list_update_status" => crate::updater::read_list_update_status(),
         "subscription_update" => {
+            let d = d?;
             let target = rest.first().map(String::as_str).unwrap_or("");
             let selector = rest.get(1).map(String::as_str).unwrap_or("");
             let eff_target = resolve_subscription_cli_target(d, target, selector);
@@ -12878,6 +12899,7 @@ async fn execute_cli_part_components(
             }
         }
         "subscription_update_async" => {
+            let d = d?;
             let target = rest.first().map(String::as_str).unwrap_or("").to_string();
             let selector = rest.get(1).map(String::as_str).unwrap_or("").to_string();
             let eff_target = resolve_subscription_cli_target(d, &target, &selector);
@@ -12962,6 +12984,7 @@ async fn execute_cli_part_components(
             }
         }
         "subscription_update_if_due" => {
+            let d = d?;
             let target = rest.first().map(String::as_str);
             let selector = rest.get(1).map(String::as_str).unwrap_or("");
             let eff_target = target.map(|t| resolve_subscription_cli_target(d, t, selector));
@@ -13088,6 +13111,7 @@ async fn execute_cli_part_components(
             Box::pin(build_ubus_ai_doctor_payload(state, core, method, rest)).await
         }
         "service_health_check" => {
+            let d = d?;
             let sub = rest.first().map(String::as_str).unwrap_or("get-targets");
             match sub {
                 "get-targets" => {
@@ -23928,5 +23952,60 @@ tls=TLSv1.3
         assert_eq!(sn_meta["nodeCount"], json!(2));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod cli_component_store_snapshot_tests {
+    use super::cli_component_requires_store;
+
+    #[test]
+    fn only_store_dependent_component_commands_request_a_detached_snapshot() {
+        for method in [
+            "subscription_update",
+            "subscription_update_async",
+            "subscription_update_if_due",
+            "service_health_check",
+        ] {
+            assert!(
+                cli_component_requires_store(method),
+                "{method} must receive the detached store snapshot"
+            );
+        }
+
+        for method in [
+            "edition_preflight",
+            "switch_edition",
+            "component_install_version",
+            "component_action",
+            "component_action_async",
+            "component_action_start",
+            "component_action_status",
+            "server_auto_configure",
+            "component_list_releases",
+            "list_update",
+            "list_update_async",
+            "list_update_if_due",
+            "list_update_status",
+            "component_updates_if_due",
+            "subscription_update_status",
+            "start",
+            "stop",
+            "restart",
+            "reload",
+            "enable",
+            "disable",
+            "apply_quick_fix",
+            "ai_doctor",
+            "ai_doctor_last",
+            "leak_check_async",
+            "leak_check_status",
+            "leak_check",
+        ] {
+            assert!(
+                !cli_component_requires_store(method),
+                "{method} should be dispatched before cloning the store"
+            );
+        }
     }
 }
