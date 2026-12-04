@@ -25,23 +25,24 @@ Last checked: 2026-12-05
 
 | PR | Head | Base / relationship | Latest exact-head evidence |
 |---|---|---|---|
-| #119 — architecture stack | `e851fc7d34c5d866aa8f9e1a67e93733d047e31d` | #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | Run `47435173331`: Frontend/Locale and ShellCheck/Packager PASS; Rust tests are running. Open Draft. |
-| #140 — unified read projections | `2cd25afbc4609966cc51cdee31129232015ffd7d` | #119 head `e851fc7` | Run `47436386416`: ShellCheck/Packager and Frontend/Locale PASS; Rust qualification is running. Open Draft; mergeable/clean; three source files. |
-| #138 — device projection source | `1a2ba68751059175ce50a1cd9dbb81349d33be49` | #99 head `4c5cb82` | Run `47432938522`: Frontend/Locale, ShellCheck/Packager and Rust checks including ARMv6/ARMv7 PASS; separate ARM64 package job is running. Open Draft; changes represented in #140. |
+| #119 — architecture stack | `7e68a8abbb34e144eee6403a5c0f33b453fc2f4f` | #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | Run `47437289690`: ShellCheck PASS; Frontend running; Rust pending. Observer source audit has two compile/Clippy blockers; review comment `7425909154`. Open Draft. |
+| #140 — unified read projections | `54cf7a4a5a18a848af7710c146361193569b48af` | Recorded base #119 `e851fc7`; current #119 `7e68a8a` | Run `47437403115`: ShellCheck PASS; Frontend running; Rust pending. 5 ahead / 1 behind current parent; mergeable=false. Open Draft; three source files. |
+| #138 — device projection source | `368c620db08f5265a211559b9f72da1bdfad1f3e` | #99 head `4c5cb82` | Run `47437228740`: ShellCheck PASS; Frontend running; Rust pending. Open Draft; changes represented in #140. |
 | #99 — telemetry/read projection source | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | Stale #119 head `411f4d8` | Run `47427285511`: all four jobs PASS, including ARM64 package. Open Draft; dirty against current parent; changes represented in #140 except superseded observer implementation. |
+| #139 — diagnostics/UBUS snapshots | `d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9` | Superseded by #119/#140 | Closed unmerged after byte-identical implementation/test verification against #140; branch retained for audit. |
 | #137 — geo/sync boundaries | `7914893e994a650a86d9fbc041d4fcf270469a5a` | Superseded | Closed without merge; branch retained for audit. |
 | #42 — engineering documentation | Live PR #42 head | Rust integration baseline `3820165` | Open, unmerged and mergeable; documentation-only migration. |
 
 ## Current integration line
 
-`#125 → #119 (e851fc7) → #140 (73a8aed merge + 2cd25af fix)`
+`#125 → #119 (e851fc7 → 7e68a8a) → #140 (73a8aed + 2cd25af + 490597d + 54cf7a4)`
 
-- #140's current head is `2cd25af`; its parent `73a8aed` is a two-parent merge commit with first parent #119 `e851fc7` and second parent initial candidate `285e97c`. The branch was advanced without force-push.
+- #140 current head is `54cf7a4`; parent merge commit `73a8aed` has first parent #119 `e851fc7` and second parent initial candidate `285e97c`. It has since received rustfmt and duplicate-test-attribute cleanup commits. Current #119 is `7e68a8a`, one commit beyond #140's recorded base.
 - #140 changes exactly `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`.
 - Three-way merge base: `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. The first combined CI found duplicated identical declarations/tests caused by hunk grouping; 140 exact duplicate lines were removed in `2cd25af`. No file deletion or unique feature removal.
 - #119's geo and portable-atomic boundaries are retained. The config compiler subscription projection, core-config projection and unified Telegram device/read projections are included.
 - #99's `src/tg_bot.rs` observer rewrite and `src/tg_bot/tests.rs` policy parity test were deliberately not ported: #119 already has a narrower `BotEventObserverStoreSnapshot` and projected live inputs, and the additional `BotNotificationPolicy` duplicates the existing projected notification flags/quiet-hours path.
-- #99 and #138 remain open until #140 passes exact-head CI. Do not merge or close them prematurely.
+- #99 and #138 remain open until #140 and current #119 pass exact-head CI. PR #139 is already closed unmerged because its diagnostic/UBUS snapshot code and tests are identical to the #119/#140 implementation.
 
 ## Performance and cleanup evidence
 
@@ -74,3 +75,11 @@ Last checked: 2026-12-05
 - #139 head remains `d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9`. Its run `47435244396`: ShellCheck/Packager and Frontend passed; Rust job was checking musl cross-compilation at last poll. Parent branch advanced two commits; compare is 2 ahead / 2 behind with merge base `1a2ba687`, changed paths disjoint, GitHub still reports mergeable.
 - Static exact-source scan: diagnostics full-state read-clone expressions reduced from 14 on #138 head `1a2ba687` to 7 on #139 head. Remaining seven are in quick-fix/rollback paths; preserve until separately audited. UBUS Leak Check removed its two full Store/LiveTelemetry copies; first DNS address is now borrowed.
 - Next bounded candidate: UBUS `handle_config_validate` full-store clone. The validation plan reads configuration settings, sections, conditions, outbound sources, balancers, outbound groups, servers, profiles and schedules. Existing `core_config_projection()` copies these but is feature-gated to `tg-bot`/tests; consider making it available in Light and adding Full/Light validation-plan + compiled JSON parity tests before replacing the clone.
+
+
+## 2026-12-05 — supersession and live CI refresh
+
+- PR #139 is closed unmerged. Function bodies for Local Doctor, AI Doctor, Leak Check, FakeIP and UBUS Leak Check were byte-identical to PR #140 head `490597d`; all snapshot-specific tests were present in #140. The current #140 head only adds later Telegram menu fixes; no snapshot implementation was removed.
+- #119 current head `7e68a8abbb34e144eee6403a5c0f33b453fc2f4f`, run `47437289690`: ShellCheck PASS, Frontend running, Rust pending. Source audit found `pending_notifications` used without a declaration and a duplicate `return` in `observe_and_notify_events`; review comment `7425909154` records the issue. No active branch was modified.
+- #140 current head `54cf7a4a5a18a848af7710c146361193569b48af`, run `47437403115`: ShellCheck PASS, Frontend running, Rust pending. Previous head `490597d` run `47436957561` failed Clippy; latest commit removed a duplicate test attribute. Current parent #119 advanced to `7e68a8a`; #140 is 5 ahead / 1 behind and currently non-mergeable until reconciled.
+- #138 current head `368c620db08f5265a211559b9f72da1bdfad1f3e`, run `47437228740`: ShellCheck PASS, Frontend running.
