@@ -25,6 +25,7 @@ Last updated: 2026-12-05
 - [x] Remove avoidable full-store clones from REST mirror synchronization and use the current committed snapshot for UBUS/CoreManager synchronization.
 - [ ] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
 - [x] Add a focused merge regression proving a stale supplied managed value is replaced by the current store while `ui_prefs_json` survives.
+- [x] Require live store guards in the canonical JSON/UCI publication API; migrate Telegram snapshot restore/import, quick-fix and settings updates away from detached Telegram/map copies.
 - [ ] Add end-to-end REST/UBUS concurrency tests that exercise the publication window, not only the pure merge helper.
 - [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
@@ -40,6 +41,7 @@ Last updated: 2026-12-05
 - [x] Keep mutation candidates as versioned full-store snapshots; do not weaken transaction checks to optimize read-only paths.
 - [ ] Continue auditing remaining full-store clones in API, UBUS, diagnostics, subscription and Telegram paths; distinguish required mutation snapshots from read-only projections.
 - [x] Remove redundant post-commit full-store clones from snapshot restore and ticket import; avoid cloning and serializing a detached factory-default store during reset.
+- [x] Remove redundant Telegram settings clones and duplicate partial-section writes after transactions that already publish the current store.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
 
