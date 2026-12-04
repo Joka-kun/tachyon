@@ -454,3 +454,35 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - Run `47380386891` completed with Frontend and ShellCheck SUCCESS but Rust test failure: 778 passed, 1 failed. `diagnostics::tests::route_explain_snapshot_copies_only_routing_inputs` observed a seeded default section (`sec_media_desync`) in the fixture because the test constructed the outer `RouterStoreData` with `Default::default()`.
 - Commit `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` changes the projection tail to `..RouterStoreData::empty_base()` and also makes the test fixture start from `RouterStoreData::empty_base()`. This fixes the side-effect path and isolates the test input from default seeding.
 - New exact-head run `47381539881` is active. ShellCheck passed; Frontend was still running and the Rust job had not yet been reported at the last check. Do not claim qualification until exact-head Full/Light and package gates finish.
+
+## 2026-12-04 — continuation audit: explicit boundaries and branch requalification
+
+### #95 — explicit URI dispatcher dependencies
+
+- `parse_proxy_uri` was moved from `src/config_gen.rs` to `src/config_gen/proxy_uri.rs` (approximately 1,028 lines). `config_gen.rs` retains `pub use self::proxy_uri::parse_proxy_uri`, preserving the existing entry point and parser API. This is structural isolation, not a runtime optimization.
+- Review identified `use super::*` as an overly broad dependency boundary. Replaced it with an explicit import list in commit `21f98b8125fd4a5b4172355118fd9d75c944b593`. Run `47380112087` failed `cargo fmt --check` only because rustfmt wanted a different line wrap; corrected in commit `50452c48c26e2d2c3639e6d8e97269e3693c66be`. Current branch head `5b84c2fded32477e29064376ed56e193a50ce4c9` is a generated PO/POT-only child. No CI run on the corrected code-bearing SHA was observed at this audit.
+- Keep the protocol-specific decoders in the parent for now. Split decoder families in separate small changes with explicit imports and golden/regression tests; do not widen #95 into a bulk parser rewrite.
+
+### #96 — upstream telemetry snapshot provenance and remaining copies
+
+- The fork base `6fc20c3019956927bb369460edb88ce31cc999f1` and upstream PR base `02d55d51a63f82f8c5e85c4fe54d2b9f7f4e6fc2` have identical blob SHAs for `src/tg_bot.rs` (`f4890371a0d6b47b4f88d25771d666c325e8f0ac`), `src/tg_bot/tests.rs` (`c1cd22fd6962da2e065481ce6803c18bf2ca1e90`) and `src/ai_doctor.rs` (`9b2b578380c211e36580cedfe6aa2fb8c9b9cfda`). This confirms the fork port starts from the same source blobs as upstream PRs #676/#677.
+- #96 narrows Telegram observer inputs to Core/WAN/DNS/event/honeypot fields and AI Doctor v4 to the fields used in its report. It preserves event sequence/deduplication and the AI Doctor context fields. Upstream PR #676 and #677 report full CI success; fork run `47378947452` has Frontend/ShellCheck PASS and ARMv6/ARMv7 package build in progress. Current fork head is `a64f2fcb034f0a68f93c8d4c642b97455a2a4609`; exact ARM64 and combined-base qualification remain pending.
+- Additional source audit of `execute_readonly_tool` found two remaining full `LiveTelemetry` clones outside the current #96 diff: `get_core_health` error fallback uses only `core_running`, `wan_healthy`, `dns_healthy` and `outbound_health`; `get_config_diff` uses only `config_drift`, `desired_config_digest` and `applied_config_digest`. Implement as a narrow follow-up after #96 is rebased and qualified; do not broaden the current PR while its exact-head CI is active.
+
+### #90 — route snapshot qualification correction
+
+- Run `47379120063` failed Clippy because `explain_route_from_state` was compiled into a test target where its only caller was not active. The helper is now gated by the MCP feature in commit `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a`. A later fixture correction selects the VPN section by ID instead of assuming it is the first section (commit `4b915dd685dfbf1057954263e71bf654ff3c69e8`).
+- Current run `47381329956`: ShellCheck PASS, Frontend running at the last observation; Rust/package jobs not yet complete. Preserve route-result parity tests and do not claim a performance gain without same-device measurement.
+
+### #91 — side-effect-free worker projection
+
+- The Smart Detect snapshot now starts from `RouterStoreData::empty_base()` instead of `Default::default()`. `Default` imports legacy files and runs migrations; a worker projection must not trigger those side effects. This is a correctness/ownership fix, not a performance benchmark result.
+- Current head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; run `47380505668` has Frontend/ShellCheck PASS and Rust cross-target checks in progress. Earlier head `d8b39d2630b904fd040c40009e5ac28857b07588` passed four jobs, but that result does not qualify the newer head.
+
+### Branch-DAG reconciliation — current comparison
+
+- #48 current head `2f6194e9fb687caed05e97c09a578e4256c9219a` vs #87/#89/#92 heads: diverged 26/2, 11/2 and 4/2 ahead/behind. The base-only commits include CI workflow hardening and generated frontend/locale changes. Rebase and resolve locale overlap before promotion.
+- #82 current head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` vs #90/#91/#96 heads: diverged 26/2, 5/2 and 3/2. Reconcile onto the current cleanup base and rerun combined CI.
+- #84 current head `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80` vs #93 head: diverged 9/3. Review its module imports and rerun combined CI after rebase.
+- Cleanup chain #80 → #82 → #84 is now aligned: #82 uses #80 head `0779925a6abcdf5900e64699ad1b2927b3097468`; #84 uses #82 head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`. Their latest exact-head runs are still active.
+- #94 is a duplicate geo extraction; `src/geo.rs` already exists on the #39 → #48 → #89 line. Do not promote the duplicate branch.
