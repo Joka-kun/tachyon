@@ -17,7 +17,7 @@ Last checked: 2026-12-05
 - One Rust control-plane daemon; separate upstream-owned `tachyon-core`.
 - OpenWrt uses procd/UCI/ubus; Entware and other firmware integrations remain supported.
 - REST, UBUS, MCP and Telegram are adapters over shared domain operations.
-- One canonical persistent state owner, checked mutation path and lifecycle owner.
+- One canonical persistent state owner and validated/rollback-capable transaction path; stale-candidate conflict protection for Telegram menu mutations remains an explicit audit item.
 - Preserve config JSON, routing, DNS, WireGuard, firewall, UCI/LuCI batch apply, backup/rollback, upgrade and restart semantics.
 - No Core changes, router writes or service restarts.
 
@@ -27,7 +27,7 @@ Last checked: 2026-12-05
 |---|---|---|---|
 | [#99](https://github.com/Joka-kun/tachyon/pull/99) — telemetry/read projections | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | [47427285511](https://github.com/Joka-kun/tachyon/actions/runs/47427285511): 4/4 PASS, including ARMv6/ARMv7 and ARM64 package | Draft; stale base; non-mergeable |
 | [#138](https://github.com/Joka-kun/tachyon/pull/138) — device projection | `b87645a3fa73eec425446de133386d70f4d93a3f` | [47429563614](https://github.com/Joka-kun/tachyon/actions/runs/47429563614): all checks through musl cross-targets PASS; ARMv6/ARMv7 package running | Draft; child of #99 |
-| [#137](https://github.com/Joka-kun/tachyon/pull/137) — geo/sync boundaries | `7914893e994a650a86d9fbc041d4fcf270469a5a` | [47426566459](https://github.com/Joka-kun/tachyon/actions/runs/47426566459): compile/test API mismatches on stale base | Draft; stale/non-mergeable |
+| [#137](https://github.com/Joka-kun/tachyon/pull/137) — geo/sync boundaries | `7914893e994a650a86d9fbc041d4fcf270469a5a` | [47426566459](https://github.com/Joka-kun/tachyon/actions/runs/47426566459): compile/test API mismatches on stale base | Closed unmerged; superseded by #119 |
 | [#119](https://github.com/Joka-kun/tachyon/pull/119) — integrated geo/sync | `411f4d83271227398341a1663647505361e25280` | [47421169815](https://github.com/Joka-kun/tachyon/actions/runs/47421169815): 4/4 PASS on this exact head | Draft; older #125/#99 parent |
 | [#125](https://github.com/Joka-kun/tachyon/pull/125) — telemetry integration | `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | [47418416011](https://github.com/Joka-kun/tachyon/actions/runs/47418416011): 4/4 PASS on this exact head | Draft; earlier #99 parent |
 | [#105](https://github.com/Joka-kun/tachyon/pull/105) — combined snapshot parent | `253032fbdacc70ab12dbe6ed0c033445e6a90250` | [47411287623](https://github.com/Joka-kun/tachyon/actions/runs/47411287623): 4/4 PASS; ARM64 provenance verified | Draft; qualified parent |
