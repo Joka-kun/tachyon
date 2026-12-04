@@ -1165,3 +1165,14 @@ Current #99 head is `74a88945669fd5434b55782158455ef6934d781a`; exact-head run `
 - Parent-first reconciliation and combined-head CI are mandatory. Do not merge a child just because its own branch CI is green.
 - No additional orphan was proven safe to delete in this pass. Keep platform modules, locale sources/mirrors, screenshots, package inputs and generated assets until reference/build evidence proves they are unused.
 - No merge, release, package promotion, install, router/Core/service change or deployment. No performance percentage is claimed; benchmark p50/p95, CPU, peak RSS and lock wait on the same target hardware/configuration.
+
+## 27. 18:10 UTC run refresh
+
+- #90 current head 2232c180298492a1f652a7be4ea8a0c12a485354 / run 47394676099: ShellCheck PASS; frontend/locale running; Rust pending. The prior 255dd head failed rustfmt on one line in src/ubus_bridge.rs; the current source now has the single-line rustfmt form and a fresh run is underway.
+- #91 cafabf175b8149fa95de490e403d4f4988c127a7 / 47392537075: ShellCheck/frontend PASS; ARMv6/ARMv7 package build running.
+- #93 current head 0850ccb47b55a546ef0a6a31dc5fdf675aaba589 / 47394710460: new run has started after the feature-exact requires_full_json import corrections; ShellCheck and frontend jobs are running.
+- #96 9ff35dba93e486e789d1c0038784a4765a1f210e / 47392200837: ShellCheck/frontend PASS; ARMv6/ARMv7 package build running.
+- #97 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 / 47393619910: ShellCheck/frontend PASS; musl cross-target checks running.
+- #98 8e71835dc22eb2db7c793b5a215704ef00f2db05 / 47393635533: ShellCheck/frontend PASS; musl cross-target checks running.
+- #99 159f44534efe891b7d30147858d7a16eaf77f060 / 47394631891: ShellCheck PASS; frontend/locale running.
+- Do not infer completion from an earlier head or parent branch. Reconcile stacked DAGs only after these exact-head runs finish; no merge or deployment.
