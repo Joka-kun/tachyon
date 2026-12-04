@@ -1548,3 +1548,24 @@ Commit `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` changes only `src/tg_bot.rs`:
 - #103 has 4/4 exact-head CI on `78dd19b` / `47398290924`; #93 has 4/4 on `39250a2` / `47395048572`, but its parent synchronization remains.
 - No same-device benchmark has been run; no numeric speedup is claimed. No merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred.
 
+## 2026-12-04 19:20 UTC — PR #99 Telegram telemetry API migration
+
+### Observed failure
+
+- Exact-head run `47402215434` on PR #99 head `619fed312c6cdd62a82f7503ccca2692e3d3053c` passed ShellCheck/Packager and Frontend/Locale, then failed the Rust Clippy compile step before unit tests.
+- The compiler reported five `E0425` unresolved-function errors in `src/tg_bot.rs`: two calls to `build_telemetry_tag_display_map` and three calls to `resolve_telemetry_tag_display_name`. PR #99 had converted the telemetry label API to typed snapshots and removed those old store-shaped wrappers, but the Telegram notification consumers still referenced them.
+
+### Corrective change present on current PR head
+
+- Commit `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` changes only `src/tg_bot.rs` and migrates both notification paths: `collect_section_store_switch_notifications` and `collect_clash_node_switch_notifications_at`.
+- Each path now creates one `TelemetryStoreSnapshot` via `telemetry_tag_display_snapshot`, builds its map with `build_telemetry_tag_display_map_from_snapshot`, and resolves labels with `resolve_telemetry_tag_display_name_from_snapshot`.
+- This is preferable to restoring compatibility wrappers that accept `&RouterStoreData`: consumers share the narrow projection boundary, no full-store clone is reintroduced, and the snapshot is created once per notification pass rather than once per tag.
+- Existing notification regression coverage remains in `src/tg_bot/tests.rs`; exact-head CI is still required to prove the changed call sites compile and the notification tests pass.
+
+### Qualification and integration boundary
+
+- New exact-head run `47407046163` on `6c86535` is in progress. ShellCheck/Packager passed; Frontend/Locale was still running when inspected; Rust and package results were not yet available. Do not record this as qualified until all required jobs complete.
+- The failed run is a source-compatibility regression, not evidence of a runtime defect. The fix is not yet independently verified by CI.
+- Current #91 head is `a94878361b84fc7bdbdaf034598db48d64acafb6`; #99 is 36 commits ahead / 103 behind it. #99 also overlaps #96 in `src/tg_bot.rs`. Reconcile #91/#96 before #99, resolve the shared file explicitly, and run combined-head Full/Light CI.
+- No benchmark was run. No speedup is claimed; measure same-device p50/p95 latency, CPU, peak RSS and lock wait/hold time under identical workloads before quantifying benefit.
+- No PR merge, release, package promotion, install, router/Core/service change or deployment occurred.
