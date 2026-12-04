@@ -6020,7 +6020,11 @@ mod list_projection_tests {
 
         assert_eq!(
             collect_all_source_node_tags_from_inputs(&inputs),
-            vec!["node-a".to_owned(), "node-b".to_owned(), "node-c".to_owned()]
+            vec![
+                "node-a".to_owned(),
+                "node-b".to_owned(),
+                "node-c".to_owned()
+            ]
         );
     }
 
