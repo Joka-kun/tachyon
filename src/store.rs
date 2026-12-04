@@ -4092,7 +4092,9 @@ impl RouterStoreData {
         projection.settings.clone_from(&self.settings);
         projection.sections.clone_from(&self.sections);
         projection.conditions.clone_from(&self.conditions);
-        projection.outbound_sources.clone_from(&self.outbound_sources);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
         projection.balancers.clone_from(&self.balancers);
         projection.outbound_groups.clone_from(&self.outbound_groups);
         projection.servers.clone_from(&self.servers);
