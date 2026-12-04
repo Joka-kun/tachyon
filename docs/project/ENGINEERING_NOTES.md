@@ -3363,7 +3363,7 @@ Current #138 head at the last observation: `1a2ba68751059175ce50a1cd9dbb81349d33
 
 The unified `DeviceCollectionSnapshot::from_store()` builds registry and route maps plus `excluded_ips`, `section_labels` and `visible_sections`. However, `render_devices_list`, `handle_dev_wol` and `handle_wol_command` consume only locale and device collection; the three detail-only collections are used by `render_device_view`. This is a concrete avoidable allocation cost on list/WoL paths. Keep the shared collection projection small and construct a detail context only for `render_device_view`, unless a matched-device benchmark shows the unified snapshot is cheaper.
 
-The sequential store/live reads also permit a configuration update between the two snapshots. State whether the UI is intentionally eventually consistent or add a revision/coherence check. Do not hold locks across discovery, formatting or Core calls.
+Preferred resolution: acquire both read guards in the established `data` → `live` order, clone minimal raw registry/section inputs plus `live.lan_devices`, and release both guards. Build route/exclusion/label indexes, merge/sort devices and render only afterward. Keep detail-only indexes out of list/WoL snapshots. Never hold guards across discovery, formatting or Core calls.
 
 
 ## Build-system correctness — SOURCE_DATE_EPOCH reproducibility audit
