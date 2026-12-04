@@ -23270,7 +23270,7 @@ tls=TLSv1.3
         let state = Arc::new(AppState {
             path: dir.join("tachyon.json"),
             lkg_path: dir.join("tachyon.known_good.json"),
-            data: tokio::sync::RwLock::new(crate::store::RouterStoreData::factory_defaults()),
+            data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::factory_defaults()),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -23321,7 +23321,7 @@ tls=TLSv1.3
             path: std::env::temp_dir().join(format!("tachyon-status-{}", std::process::id())),
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-status-lkg-{}", std::process::id())),
-            data: tokio::sync::RwLock::new(crate::store::RouterStoreData::default()),
+            data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -23358,7 +23358,7 @@ tls=TLSv1.3
                 .join(format!("tachyon-engine-status-{}", std::process::id())),
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-engine-status-lkg-{}", std::process::id())),
-            data: tokio::sync::RwLock::new(crate::store::RouterStoreData::default()),
+            data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
