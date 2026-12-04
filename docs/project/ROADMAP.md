@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 20:03 UTC
+Last updated: 2026-12-04 20:05 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -29,12 +29,12 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### PR #99 — Pure-Rust telemetry snapshot
 
-- Current PR #99 head: `3c3077310a57fc2d571273f340f3863244c788b1`. Push run `47410531338`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy and unit tests PASS; musl cross-compilation is in progress; ARMv6/ARMv7 and ARM64 package gates are pending. Previous run `47408638981` was cancelled after the branch advanced; it is not a failure or a complete pass.
+- Current PR #99 head: `6e42d8ace13ec452731fe065724dcb588e6eca5d`. Exact-head push run `47414241455`: ShellCheck/Packager PASS; Frontend/Locale running; Rust and package gates pending. Earlier runs were cancelled after branch advances; they do not qualify this head.
 - The typed TelemetryStoreSnapshot copies only identity, display and association data needed for telemetry. Tag-display-only paths do not copy AdGuard inline-rule inputs. Production AdGuard ingestion receives a detached InlineRulesInputSnapshot; store-shaped compatibility adapters remain test-only.
 - Telegram notification consumers now use the snapshot-based map and resolver APIs. Telegram node selection now builds its tag snapshot under a short read lock instead of cloning the full RouterStoreData.
 - Failure history: head 619fed failed Rust compilation because five Telegram call sites still used removed store-shaped helpers; 6c86535 migrated those call sites. Head 6c86535 then failed only rustfmt in src/tg_bot.rs; c3cc11f applied the formatter's output. Head 5ed0ab added the remaining node-selection clone reduction, then its Light Clippy run found the Telegram-only snapshot wrapper dead when `tg-bot` is disabled; `32f1d75` gates the wrapper to the feature that consumes it.
 - Current PR diff spans src/adguard_hosts.rs, src/store.rs, src/tg_bot.rs, src/tg_bot/menus.rs and src/ubus_bridge.rs. The PR description's earlier one-file scope is stale and must be corrected before review.
-- #99 remains based on stale parent SHA `d38745b49600e9b88c718caaaae4d6425ba86c6a`; current #91 head is `a94878361b84fc7bdbdaf034598db48d64acafb6`. Current comparisons: #91→#99 39/103, #96→#99 44/120, #90→#99 44/80 (ahead/behind). Reconcile #99 onto the combined #91+#96 stack only after its own exact-head package CI passes.
+- #99 remains based on stale parent SHA `d38745b49600e9b88c718caaaae4d6425ba86c6a`; current #91 head is `a94878361b84fc7bdbdaf034598db48d64acafb6`. Current comparisons: #91→#99 49/103, #96→#99 54/120, #90→#99 54/80 (ahead/behind). Reconcile #99 onto the combined #91+#96 stack only after its own exact-head package CI passes.
 
 ### Other active branches
 
@@ -45,9 +45,12 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### Execution order
 
-1. Finish exact-head run `47410531338` on #99 head `3c30773`; verify ARMv6/ARMv7 and ARM64 package artifacts and provenance.
-2. Qualify the combined #91+#96 stack on branch `qualification/product-upstream-snapshot-stack-20261204` (head `253032fbdacc70ab12dbe6ed0c033445e6a90250`), PR #105, push run `47411287623`; do not merge while CI is active.
+1. Finish exact-head run `47414241455` on #99 head `6e42d8a`; verify Full/Light tests, cross-target and ARMv6/ARMv7/ARM64 package artifacts and provenance.
+2. Finish the combined #91+#96 stack on branch `qualification/product-upstream-snapshot-stack-20261204` (head `253032fbdacc70ab12dbe6ed0c033445e6a90250`), PR #105, run `47411287623`; Rust is green and the ARM64 package job is in progress. Do not merge until the package gate completes.
 3. Rebase #99 onto that combined parent. Resolve source conflicts with minimal hunks; do not copy whole files from main or another stale branch.
+
+4. Keep PR #107 on the exact current #99 parent: head `8ba3e828738c57c55a919a41366c243086016fa3`, base `6e42d8ace13ec452731fe065724dcb588e6eca5d` (2 ahead / 0 behind). Run `47414301496`: ShellCheck/Packager PASS; Frontend/Locale running; Rust/package pending. Its prior failure was rustfmt-only and was corrected before the rebase.
+
 4. Reconcile #93 onto current #84, then combine with #90 only after reviewing the shared ubus_bridge changes.
 5. Rebase #97, #98 and #100 onto current #90 and run exact combined-head CI.
 6. Correct PR descriptions so their stated scope matches their actual changed-file lists.
@@ -359,3 +362,12 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - Next low-risk targets after current CI: page-bound `render_server_clients`; page-bound linked rows in `render_section_conditions`; narrow `render_guest_view` scalar snapshot; then separate routing state from the latency map in `render_section_nodes`. Review the existing `diagnose_bot_connection` lock lifetime before further observer work.
 - Recursive tree audit at the current branch family found 632 tracked blobs and no additional obvious temporary/backup/build-output files. The known cleanup stack remains the only supported deletion path; no new file deletion.
 - No numeric runtime gain is claimed without matched-device benchmarks. No merge, release, package promotion, install, router/Core/service change or deployment.
+
+
+## 2026-12-04 20:05 UTC — current stacked qualification checkpoint
+
+- PR #99 head `6e42d8ace13ec452731fe065724dcb588e6eca5d`, run `47414241455`: ShellCheck/Packager PASS; Frontend/Locale running; Rust/package pending. Current divergence: #91→#99 49/103, #96→#99 54/120, #90→#99 54/80.
+- PR #105 combined #91+#96 stack head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, run `47411287623`: ShellCheck, Frontend, Rust and tests passed; qualified ARM64 package job is running. Keep Draft until package provenance completes.
+- PR #107 head `8ba3e828738c57c55a919a41366c243086016fa3` is based on current #99 head (2/0). Run `47414301496`: ShellCheck/Packager PASS; Frontend running; Rust/package pending. Commit `a97c80c` fixed the prior formatting-only failure.
+- PRs #106/#108/#109 are closed as superseded; parental-profile projection and tests are already in #99. No duplicate projection PR should be reopened.
+- No merge, release, package promotion, install, router/Core/service change or deployment. No numeric speedup is claimed without matched-device benchmarks.
