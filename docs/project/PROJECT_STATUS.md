@@ -50,11 +50,11 @@ Source scan of the integration baseline `qualification/product-upstream-20261204
 | #82 cleanup stacked on #80 | Run 47365236027 — 4/4 PASS |
 | #84 DNS self-test dedup, now stacked on #82 | Head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; run 47373433526: all CI jobs SUCCESS. ARM64 artifact `15860744410` independently verified: source/tested-source and extracted APK/IPK binary hashes match; no install/deployment |
 | #87 WDTT/CSQTT extraction | Current code-bearing HEAD `5a0d85ea7c4b07bfb71f32e739695ee6ea9c2662`; run 47375948974 active on exact head; Frontend/ShellCheck, rustfmt, Clippy, unit tests, Pure-Rust and musl cross-target checks SUCCESS; ARMv6/ARMv7 package build in progress. Shared URI decoder fast path, five helper tests and crate-level visibility correction included |
-| #88 manual rollback receipts | Code-bearing SHA `2ce53732463564c163570483ec02c67694a2f383`; run 47370522160 — all 4 jobs SUCCESS. ARM64 artifact `product-openwrt-aarch64-2.0.0-ci-2ce53732463564c163570483ec02c67694a2f383.zip` (artifact ID `15859443278`) includes exact source SHA, static AArch64 ELF, package SHA and toolchain evidence. Not installed or deployed |
+| #88 manual rollback receipts | Code SHA `2ce53732463564c163570483ec02c67694a2f383`; run 47370522160 — 4/4 SUCCESS and ARM64 artifact `15859443278`. Current HEAD `9ae96bed612967ab2b8d973cbd5020ed6330043a` additionally changes `.github/workflows/ci.yml` (+60/-13) and generated locale/frontend timestamps; latest head has no independent CI run. Artifact qualifies the code-bearing parent only; not installed or deployed |
 | #89 geo allocation reduction | Current code-bearing HEAD `ca21a24c09196ede72d53d7764a8164112cf3372`; run 47376023912 active on exact head; ShellCheck SUCCESS, Rust formatting/Clippy and Frontend in progress. Regression-test import formatting fixed; no qualification or runtime benchmark yet |
-| #90 JSON/MCP/route snapshot performance | Exact HEAD `23b81e105a9de87b3884e11e6a3916f07d0678cc`; run 47376577748: ShellCheck/Packager and Frontend SUCCESS; Rust toolchain setup in progress. Earlier attempts caught rustfmt spacing; fixes are in the current head. No qualification or router benchmark yet. |
+| #90 JSON/MCP/route snapshot performance | Exact HEAD `23b81e105a9de87b3884e11e6a3916f07d0678cc`; run 47376577748: ShellCheck/Packager and Frontend SUCCESS; Rust formatting in progress. Earlier attempts caught rustfmt spacing; fixes are in the current head. No qualification or router benchmark yet. |
 | #91 AdGuard/Smart Detect snapshot narrowing | Exact HEAD `d8b39d2630b904fd040c40009e5ac28857b07588`; run 47375390184: Frontend/ShellCheck, formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS atomics and musl cross-target checks SUCCESS; ARMv6/ARMv7 package build in progress. |
-| #92 incremental HTTP header scan | Code-bearing SHA `017ece9864194d4ad9e06b47ab8c6c4ad08574c0`; run 47373755811: fmt, Clippy, unit tests, service-probe prerequisites, pure-Rust dependency and MIPS atomic checks SUCCESS; ARMv6/ARMv7 package job cancelled. Current HEAD `f16ecdd50fc78f16d4bdee9f1202ac90a81d00df` is generated locale-only `[skip ci]` child. Not fully qualified. |
+| #92 incremental HTTP header scan | Code SHA `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7`; current HEAD `dbb48c7f25dc290c02b697f5f6ba6328df010a99` is generated locale-only. Run 47376015091 active: ShellCheck/Frontend SUCCESS, ARMv6/ARMv7 package build in progress. Previous run 47373755811 was cancelled at package gate. Not fully qualified. |
 | #74 service-probe boundary | Draft; no exact-head workflow run observed |
 
 Generated PO/POT timestamp-only commits can make the branch HEAD differ from the code-bearing SHA. Always record both and inspect the exact workflow run. None of these PRs is merged or deployed.
@@ -65,7 +65,7 @@ Generated PO/POT timestamp-only commits can make the branch HEAD differ from the
 - #39 → #48 → #87 is the parser/geo architecture stack; #89 is a separate child of #48.
 - #88 is stacked on the updater ownership/backup sequence ending at #75.
 - #90 and #91 are sibling performance PRs based on #82; #92 is based on #48 and changes a separate part of `api.rs`. Reconcile the branch DAG and run combined-head CI before merge; do not infer combined qualification from individual PR runs.
-- 46 open PRs and 142 branches were observed. Keep the existing branch DAG; do not create parallel promotion lines.
+- 46 open PRs and 146 branches were observed at the latest repository listing. Keep the existing branch DAG; do not create parallel promotion lines.
 - PR #42 is the open, unmerged documentation source-of-truth PR on `docs/project-source-of-truth-20261204`.
 
 ## Constraints
