@@ -816,13 +816,26 @@ pub(crate) async fn apply_detected_domains_batch(
     if items.is_empty() {
         return Ok(0);
     }
-    let mut candidate = state.data.read().await.clone();
+    let (expected, mut candidate) = {
+        let current = state.data.read().await;
+        (
+            transaction::ExpectedStore::capture(state, &current)?,
+            current.clone(),
+        )
+    };
     let sync_list = stage_detected_domains_batch(&mut candidate, items)?;
     if sync_list.is_empty() {
         return Ok(0);
     }
 
-    transaction::commit_transaction_with_source(state, candidate, "smart_detect").await?;
+    transaction::commit_transaction_checked(
+        state,
+        Box::new(candidate),
+        "smart_detect",
+        None,
+        Some(expected),
+    )
+    .await?;
     for (sec_id, (updated_sec_domains, sync_cond_id, updated_cond_domains)) in &sync_list {
         ubus_bridge::sync_section_user_domains_to_json(
             sec_id,
@@ -1106,7 +1119,13 @@ pub async fn remove_detected_domain(
         anyhow::bail!("Домен не указан");
     }
 
-    let mut candidate = state.data.read().await.clone();
+    let (expected, mut candidate) = {
+        let current = state.data.read().await;
+        (
+            transaction::ExpectedStore::capture(state, &current)?,
+            current.clone(),
+        )
+    };
     let mut removed = false;
     let mut updated_sec_domains: Option<Vec<String>> = None;
     let mut linked_cond_id: Option<String> = None;
@@ -1156,7 +1175,14 @@ pub async fn remove_detected_domain(
     }
 
     if removed || excluded_added {
-        transaction::commit_transaction_with_source(state, candidate, "smart_detect").await?;
+        transaction::commit_transaction_checked(
+            state,
+            Box::new(candidate),
+            "smart_detect",
+            None,
+            Some(expected),
+        )
+        .await?;
         if let Some(ref sdoms) = updated_sec_domains {
             ubus_bridge::sync_section_user_domains_to_json(
                 section_id,
