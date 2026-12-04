@@ -49,7 +49,7 @@ Last checked: 2026-12-05
 - Against the common ancestor, #99 has 41 unique commits and #125 has 149. #99-only files: `src/config_gen.rs`, `src/store.rs`, `src/tg_bot/menus.rs`; shared files requiring semantic merge: `src/tg_bot.rs`, `src/tg_bot/tests.rs`; #125-only files: `.github/workflows/ci.yml`, `.gitignore`, `src/ai_doctor.rs`, `src/api.rs`, `src/crypto_gen.rs`, `src/diagnostics.rs`, `src/mcp.rs`, `src/smart_detect.rs`, `src/ubus_bridge.rs`.
 - #138 is 11 commits ahead / 0 behind #99. It adds three documentation files that duplicate canonical PR #42 docs; remove that scope overlap only after its current ARM/package run completes, then rerun exact-head checks.
 - #97/#98/#100 are older-parent snapshot branches. #97 changes diagnostics/store; #98 changes diagnostics/store/UBUS; #100 changes API only. #97/#98 overlap in the projection-base boundary and need a single reconciled implementation. Their old-parent 4/4 runs do not qualify a #119-based combined head.
-- #137 is closed unmerged and superseded by #119; do not revive its stale branch unless a unique behavior is proven missing.
+- #137 is closed without merge: exact blob checks show its geo/sync and store/platform extraction is already in #119; the remaining workflow difference is comment-only and its menu diff is formatting-only. #119 is four commits ahead of #125 and passed 4/4 on its exact head, but must be reconciled with current #99 before promotion.
 - Repository snapshot: 59 open PRs and at least 100 listed branches. Freeze new optimization branches until parent-first reconciliation is complete.
 
 ## Performance and cleanup evidence
