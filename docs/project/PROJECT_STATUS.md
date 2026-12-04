@@ -559,3 +559,21 @@ A direct Git-tree blob comparison against common base `d38745b49600e9b88c718caaa
 - `src/smart_detect.rs`: keep #105's newer blob; #99 carries the old common-base blob but does not modify this file.
 
 The file-list intersection is not the same as a content conflict. Rebase only after #99 exact-head package gates pass; preserve #105's parent-stack files, apply the clean AdGuard patch, retain #99's menu/store work, and manually reconcile only UBUS and Telegram. Run combined exact-head CI before any promotion.
+
+ 
+## 2026-12-04 20:20 UTC — latest continuation receipt
+
+### PR #113
+- Draft: `https://github.com/Joka-kun/tachyon/pull/113`.
+- Head `287fb17123f77d80864b06725246cf11844997cc`; base PR #110 head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b`.
+- Replaces full-store clones in server detail, server client page and guest Wi-Fi views with narrow projections. Client rows are page-bounded; guest/trusted devices are reduced to counts.
+- Three projection tests added. Exact-head run `47417002551` was pending; no qualification claim.
+
+### Stack health
+- PR #99 advanced to `4a95c68a08b459d28dc03dc364eb5588f0173148`; run `47417186039`: ShellCheck/Packager PASS, Frontend/Locale in progress.
+- PR #110 remains at `0235f4d`, base `33e61a5`; run `47416994005`: ShellCheck in progress; Frontend and Rust jobs cancelled.
+- PR #107 remains at `21e569c`, base `33e61a5`; run `47415696712`: Frontend/ShellCheck PASS; Rust in progress.
+- PRs #110/#107/#113 are stacked on the earlier #99 head. Reconcile onto latest #99 `4a95c68` only after its exact-head CI stabilizes.
+
+### Cleanup
+- No additional deletions. The 632-file audit found no clear tmp/backup/build artifacts; locale copies are generated CI mirrors. Keep deletion scope conservative.
