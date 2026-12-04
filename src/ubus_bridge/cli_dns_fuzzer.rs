@@ -7,7 +7,7 @@ use super::{
     resolve_dns_bench_target, set_json_sections_snapshot, sync_section_cache, sync_uci_to_rust_store,
 };
 #[cfg(feature = "fuzzer")]
-use super::{apply_desync_strategy_to_store, normalize_fuzzer_start_args};
+use super::{apply_desync_strategy_to_store, normalize_fuzzer_start_args, uci_mutex};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
