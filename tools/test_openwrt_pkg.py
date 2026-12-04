@@ -298,13 +298,13 @@ class OpenWrtPackageTest(unittest.TestCase):
                 control = outer.extractfile("./control.tar.gz").read()
             with tarfile.open(fileobj=io.BytesIO(control), mode="r:gz") as control_archive:
                 control_text = control_archive.extractfile("./control").read().decode()
-            self.assertIn("Architecture: aarch64\\n", control_text)
+            self.assertIn("Architecture: aarch64\n", control_text)
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
                 assert_payload(archive, "./")
             with tarfile.open(fileobj=io.BytesIO(gzip.decompress(apk.read_bytes())),
                               mode="r:", ignore_zeros=True) as archive:
                 pkginfo = archive.extractfile(".PKGINFO").read().decode()
-                self.assertIn("arch = aarch64\\n", pkginfo)
+                self.assertIn("arch = aarch64\n", pkginfo)
                 assert_payload(archive, "")
 
 
