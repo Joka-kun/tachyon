@@ -5,7 +5,7 @@ use super::{
     build_dns_bench_stats_json, crypto_gen, dns_speed_test_error_json, get_json_sections_snapshot,
     json_sections_store, normalize_fuzzer_start_args, persist_json_sections, probe_udp_dns_rtt_ms,
     resolve_dns_bench_socket_addr, resolve_dns_bench_target, set_json_sections_snapshot,
-    sync_section_cache, sync_uci_to_rust_store, uci_mutex,
+    requires_full_json, sync_section_cache, sync_uci_to_rust_store,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
