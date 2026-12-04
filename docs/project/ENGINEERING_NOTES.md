@@ -661,3 +661,11 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 
 - No new file was proven orphaned by this pass. Keep the cleanup set limited to the already verified obsolete compiled `.lmo`, orphan README divider SVG and stale SFTP `.env.example`; preserve all locale mirrors, generated edition bundles, fixtures, platform adapters and referenced assets.
 - All new performance work is structural. No numeric speedup, memory reduction or latency gain is claimed without a matched same-device benchmark.
+
+
+## 2026-12-04 17:28 UTC — #97 snapshot defaults corrected
+
+- #97 current head `2771f88a14df3169753f41c259b1f38e49892256` includes commit `141c9ef70762006ac6ce5113e2a43da96aec82c1` (ahead one commit).
+- Replaced the remaining `GlobalSettings { ..Default::default() }` bases in `build_doctor_store_snapshot`, `build_leak_check_store_snapshot` and `build_fakeip_probe_store_snapshot` with `GlobalSettings::empty_base()`. The former generated password hashes, session secrets, API tokens and default LAN interface data that were unused by these projections.
+- Extended all three snapshot tests to assert generated credentials/tokens and default network interfaces are absent. Existing copied fields and selective-TProxy/IPv6/diagnostic parity assertions remain.
+- Exact-head run `47387697758`: ShellCheck/Packager SUCCESS; Frontend/Locale in progress; Rust and package qualification not yet observed. PR remains Draft and still needs reconciliation with current #90.
