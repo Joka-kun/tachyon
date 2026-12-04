@@ -1,0 +1,160 @@
+# Architecture — Tachyon Fork
+
+Last inspected: 2026-12-04 19:15 UTC
+
+## Scope and evidence
+
+This is a source-backed description of the Rust 2.0 integration line in `Joka-kun/tachyon`, branch `integration/product-upstream-20261204`. At the latest recorded comparison, it was 90 commits ahead and 0 behind upstream `Dushnilin/tachyon:2.0` (upstream base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`). The branch head itself must be rechecked before any rebase or promotion.
+
+The inspection starts from repository source and build metadata, not prior diagrams:
+
+- `Cargo.toml`: blob `a05f8b0b9da882dc652159ed5a9cee0a329af37f`
+- `src/main.rs`: `8f2624472c2234384151d8d73adeb8ab7ef70d9b`
+- `src/store.rs`: `f4c38765a1a1498f74e0a1313b6bca942ef9f2c0`
+- `src/config_gen.rs`: `2b7c5be5f37cc463e74656a96d0eb126bf436a0c`
+- `src/core_mgr.rs`: `112c215466ffadaac41720c3b0d4bc5077e9fc9e`
+- `src/api.rs`: `884d5c4948ec9ffff3c9ec648f158e4c1a8cad78`
+- `src/ubus_bridge.rs`: `8fae52c7af83f43adfc7d92be3a7e309128ffd1f`
+- `src/transaction.rs`: `57aae0e85762f9a286622708afaf8fe2cba8a70b`
+- `src/snapshots.rs`: `2e20256c3a68ca400de3692de8dfae66d40bdc89`
+- `src/updater.rs`: `29de384532be2f1de95d9731c376270254f23c8f`
+- `src/watchdog.rs`: `e8b9fd5622ff3028d2dcffa69ab1f6958b0a1bec`
+- `src/platform.rs`: `37c04114d011ba29fe963a75fd607948aaeb1fa1`
+- `src/net_stack.rs`: `b6b66250b7ed4cec8e3aad127443056b033d9ca7`
+
+These are file blob identities, not a substitute for rechecking the branch HEAD. Findings below distinguish direct source observations from proposed changes. Runtime performance has not been inferred from source size or clone counts.
+
+## Executive assessment
+
+The product is already intentionally compact at the deployment boundary: one Rust binary, nine direct Cargo dependencies, feature-gated Full/Light builds, no web framework, native OpenWrt integration, and a separately managed upstream `tachyon-core` process.
+
+The dominant architectural cost is not an excess of services or third-party crates. It is the concentration of unrelated responsibilities and state ownership inside several very large Rust modules, plus unclear dependency direction between the store, configuration compiler, API adapters and lifecycle code.
+
+Therefore the default strategy is **not** a framework rewrite, microservice split or wholesale dependency replacement. Keep the one-process deployment model and simplify internal boundaries, state ownership and lock/copy paths in small, testable steps.
+
+## Current runtime and deployment shape
+
+1. `src/main.rs` is the binary root (the inspected branch has no `src/lib.rs`). It performs early CLI handling, local CLI-to-daemon forwarding, loads the store, creates `CoreManager`, and starts the daemon/API and background workers.
+2. The Tokio runtime is current-thread, with up to four blocking threads and a 512 KiB thread stack. The HTTP host is implemented over `tokio::net::TcpListener`; `api.rs` documents bounded concurrency of 256 and a 2 MiB request limit.
+3. `tachyon-core` remains a separate executable. `CoreManager` owns its process lifecycle and communicates with its API; it must remain independently versioned and upstream-owned.
+4. The Rust process embeds the LuCI SPA and serves static assets/translations, JSON-RPC ubus, UCI operations, file/CGI helpers and CLI operations through `ubus_bridge.rs`.
+5. REST and MCP are exposed through the HTTP host; MCP also has a stdio command path. Telegram, AI Doctor, AdGuard Hosts, Smart Detect and other capabilities are feature-gated.
+6. OpenWrt networking is applied through native nftables/policy-routing/dnsmasq mechanisms. Platform code handles OpenWrt and Entware paths and durable writes; Entware retains its own init integration.
+
+## Component inventory
+
+| Component | Observed responsibility | Boundary to preserve |
+|---|---|---|
+| `main.rs` | CLI, daemon startup/shutdown, runtime construction, background-worker startup | Composition root only; avoid moving domain logic here |
+| `store.rs` | `RouterStoreData`, `LiveTelemetry`, `AppState`, JSON persistence, migration/normalization, sessions and generation/fingerprint tracking | One canonical owner for persistent router state |
+| `config_gen.rs` | Proxy URI parsing, validation/normalization helpers and generation of native Core JSON | Pure input-to-output compilation; no process or disk lifecycle |
+| `transaction.rs` | Config planning and checked mutation flow, including Last Known Good handling | Single checked mutation/commit authority |
+| `core_mgr.rs` | Core process lifecycle, Core API, watchdog/reconcile loop, subscriptions and probes | Core remains a replaceable external component |
+| `api.rs` | HTTP/1.1 listener, request parsing, REST/auth/session routes and MCP routing | Transport adapter; preserve wire contracts |
+| `ubus_bridge.rs` | LuCI assets/translations, ubus JSON-RPC, UCI, file/CGI and CLI bridge | OpenWrt compatibility adapter; preserve LuCI batch/apply semantics |
+| `snapshots.rs` | Profile import/export, configuration snapshots and streaming binary backup/rollback | Explicit integrity and recovery boundary |
+| `updater.rs` | Component discovery, release/update orchestration and update state | Update one component without changing Core ownership |
+| `watchdog.rs` | WAN/DNS/Core health, integrity checks, escalation and blackbox capture | Safety policy must remain explicit and testable |
+| `net_stack.rs` | nftables, policy routing, DNS forwarding and native network apply/restore | Platform side effects behind a narrow adapter |
+| `platform.rs`, `sys_info.rs` | Platform/path/storage discovery, durable writes, host and process telemetry | OpenWrt/Entware portability |
+| `mcp.rs`, `tg_bot.rs`, optional feature modules | External agent and user-facing adapters/background workers | Adapters consume domain operations; they do not own a second copy of business state |
+
+## Measured source concentration
+
+Line counts and byte sizes from the inspected integration branch:
+
+| File | Lines | Bytes |
+|---|---:|---:|
+| `config_gen.rs` | 38,910 | 1,471,893 |
+| `ubus_bridge.rs` | 23,542 | 910,322 |
+| `store.rs` | 16,531 | — |
+| `core_mgr.rs` | 12,133 | 483,322 |
+| `api.rs` | 6,203 | 249,438 |
+| `main.rs` | 875 | 34,073 |
+
+The counts show where review and ownership boundaries are difficult; they do **not** prove that splitting a file improves runtime performance. Split only cohesive responsibilities with explicit inputs/outputs and regression coverage.
+
+## Architectural findings and priorities
+
+### P0 — clarify dependency direction and state ownership
+
+- **Store/config compiler coupling:** `store.rs` imports `config_gen`; production use is currently `config_gen::detect_country_code` (the other observed `compile_core_config` calls are tests). `config_gen.rs` imports store domain types. This creates a module-level dependency cycle. Move the pure country-detection helper behind a neutral domain boundary (the existing geo extraction work is a candidate), then remove the production `store -> config_gen` edge. Do not introduce a new crate for this.
+- **Persistent state:** `AppState` owns the primary `RouterStoreData`, `LiveTelemetry`, sessions, dirty state, disk fingerprint and generation. Preserve one canonical writer for `tachyon.json`; distinguish persistent configuration from telemetry, session state, UCI compatibility data and derived caches.
+- **UCI compatibility:** `ubus_bridge.rs` contains a UCI lock, cached JSON sections, mtime tracking and pending-Core-reload state. Determine which values are derived compatibility caches and which are externally observable state before consolidation. Do not delete or merge them based on naming alone.
+- **Lock scope:** `reload_from_disk` currently acquires the store write lock before reading/parsing the file; `save` obtains a read guard while persisting. Any lock-scope change must preserve external UCI/SSH edits, concurrent checked transactions, disk-fingerprint semantics and rollback. Parse-then-publish is only acceptable with generation/fingerprint revalidation and race tests.
+
+### P1 — reduce monolith coupling without changing deployment
+
+- Continue the existing incremental extraction of URI parser families from `config_gen.rs`; preserve protocol recognition order, malformed-input behavior, URI compatibility and generated Core JSON with golden tests.
+- Keep the UBUS bridge as a compatibility façade while extracting cohesive CLI/UI/translation groups into private child modules with explicit imports and matching Full/Light feature gates.
+- Separate Core process lifecycle, API transport, subscription work and health/reconcile logic only where ownership becomes independently testable and updatable. Do not create another daemon or supervisor.
+- Keep REST, UBUS, MCP and Telegram as adapters over shared operations. Do not allow adapter-specific persistence paths to become competing state owners.
+
+### P2 — simplify packaging and cleanup using proof
+
+- Retain the single binary and current small dependency set unless a measured alternative removes more complexity than it adds.
+- Delete a tracked file only after checking source references, generators, tests, package manifests, install scripts, docs, runtime consumers and upstream ownership.
+- Preserve distinct frontend/LuCI translation and package paths where they are separately consumed. Do not delete platform-specific modules based only on the current router model.
+
+## Ready-made alternatives: decision status
+
+| Area | Candidate | Current decision |
+|---|---|---|
+| MCP protocol | Official Rust `rmcp` | Evaluate only against the existing HTTP and stdio contracts, feature matrix, target support, binary/RAM cost and test parity; not adopted |
+| OpenWrt RPC | `uhttpd-mod-ubus` / native ubus | Evaluate as an adapter boundary; it does not by itself replace the embedded LuCI SPA, translations, UCI transaction semantics or current management API |
+| HTTP host | Current Tokio TCP host vs a mature HTTP framework | Keep the current host until an alternative passes protocol compatibility, memory/CPU and cross-target measurements |
+| Package creation | Native `apk mkpkg` and `ipkg-build` | Prefer native package tooling where it preserves reproducibility and exact payload provenance |
+| State persistence | Existing JSON store + UCI compatibility | Keep current behavior while ownership and migration contracts are mapped; no second database |
+
+No candidate is approved merely because it is mature or popular. A replacement must demonstrate lower total operational complexity, compatible behavior, supported router targets and a clear rollback path.
+
+## Target architecture
+
+Keep one Tachyon control-plane process and the separate upstream Core process:
+
+```text
+                   LuCI / REST / MCP / Telegram / CLI
+                                  |
+                           thin adapters
+                                  |
+                     shared application operations
+                                  |
+              +-------------------+-------------------+
+              |                   |                   |
+        config compiler     checked transactions   diagnostics
+              |                   |                   |
+              +-------------------+-------------------+
+                                  |
+                       canonical AppState/store
+                                  |
+                  persistence + UCI compatibility edge
+                                  |
+                platform adapters (OpenWrt / Entware)
+                                  |
+          procd / ubus / UCI / nftables / routes / dnsmasq
+
+       CoreManager ---- process/API boundary ---- tachyon-core
+       Updater -------- versioned component boundary (Tachyon/Core/lists)
+```
+
+The diagram is a target boundary model, not a claim that the current code already has these separations. In particular, the store/config compiler cycle and UCI/cache ownership still need implementation work.
+
+## Verification and independent evidence
+
+Every architectural change needs:
+
+- Exact-source Full and Light builds, rustfmt, Clippy, unit tests and relevant integration/golden tests.
+- Cross-target checks for MIPS32 atomic fallback, musl, ARMv6/ARMv7 and qualified ARM64 packages.
+- Exact APK/IPK source identity, metadata, payload SHA-256, file mode and byte-equivalence checks.
+- Contract tests for config JSON, URI parsing, REST/UBUS/MCP, UCI batch/apply, transactions, backup/rollback and restart/recovery.
+- A component replacement/update test where replaceability is claimed.
+- Same-device before/after p50/p95 latency, CPU, peak RSS, allocation volume and lock wait/hold measurements under identical Core version, edition, configuration, warm-up and workload. Structural copy reduction alone is not a measured speedup.
+- Independent review of the diff and reproducible CI artifacts; a green parent or sibling PR does not qualify a different combined head.
+
+## Explicit non-goals and safety
+
+- Do not modify or replace `tachyon-core`.
+- Do not experiment on the working router, change its configuration, interrupt services or install packages as part of this architecture work.
+- Do not merge, promote, release or deploy without separate authorization.
+- Do not introduce microservices, a second supervisor, another store, speculative dependencies or blanket compatibility layers.
+- Preserve the upstream license, notices and attribution. Keep the upstream mirror clean and product changes on qualification branches/PRs.
