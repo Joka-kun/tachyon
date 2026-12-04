@@ -1253,7 +1253,7 @@ fn snapshot_smart_detect_tick_store(data: &RouterStoreData) -> RouterStoreData {
         smart_detect_sections: data.settings.smart_detect_sections.clone(),
         smart_detect_exclude: data.settings.smart_detect_exclude.clone(),
         smart_detect_exclude_lists: data.settings.smart_detect_exclude_lists.clone(),
-        ..Default::default()
+        ..crate::store::GlobalSettings::empty_base()
     };
     let sections = data
         .sections
@@ -1614,6 +1614,13 @@ mod tests {
         };
 
         let snapshot = snapshot_smart_detect_tick_store(&data);
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.admin_pass_salt.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
         assert_eq!(
             resolve_target_sections(&snapshot),
             resolve_target_sections(&data)
