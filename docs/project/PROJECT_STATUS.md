@@ -120,3 +120,11 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - Observer still reads store and live in separate scopes. Keep the notification policy separate and avoid full-store clones.
 - PR #143 is superseded by #119 and remains based on `8f8d1676f35208df5e81c161bcb5661d16710d99`; close after #119 qualification.
 - No additional safe cleanup candidate or deletion. Local source-root/index hold remains in force.
+
+## 2026-12-05 — exact-head refresh
+
+- PR #119 head `a510d77fba5be274433b974b8501e58dc6206dcc`; runs `[{"id":47444700159,"status":"in_progress","conclusion":null},{"id":47444559677,"status":"in_progress","conclusion":null},{"id":47444529269,"status":"completed","conclusion":"cancelled"},{"id":47444516334,"status":"in_progress","conclusion":null}]`; job summaries `[[{"name":"ShellCheck & Packager Check","status":"completed","conclusion":"success"},{"name":"Frontend CI & Locale Sync","status":"in_progress","conclusion":null}],[{"name":"ShellCheck & Packager Check","status":"completed","conclusion":"success"},{"name":"Frontend CI & Locale Sync","status":"in_progress","conclusion":null}]]`. ShellCheck passed; Frontend/Locale running; Rust/target qualification pending.
+- API store/wizard and restore now use explicit expected-revision replacement; restore mirror publication occurs only after successful commit. Mirror sync is serialized under a store read guard; benchmark its write-blocking duration.
+- Device callback identity is now IP-based with reorder coverage. Remaining callback-size/ambiguity gates: short section token and duplicate-IP fail-closed behavior. Live projection still clones Vec<LanDevice>.
+- Telegram Observer still reads store and live separately. PR #143 is superseded by #119 and remains based on an older parent.
+- No additional safe file deletion; local source-root/index hold remains.
