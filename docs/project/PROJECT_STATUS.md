@@ -787,3 +787,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - #114/#116 server/guest and #117's simpler device snapshot are now duplicates of code integrated in #99; close after parent CI passes.
 - #110's FPTN/prompt changes are already present in #99; only its page-sized latency snapshot in `render_section_nodes` remains unique and should be ported separately after parent stabilization.
 - Next device improvement candidate: HashSet-backed registry IP membership in `collect_devices_from_snapshot`; also consider sequential store/live snapshots to avoid holding both read guards during copies.
+
+
+## 2026-12-04 20:46 UTC — source-tag projection
+
+- Head `5a285179647412b3ed627ef8325f400f1ba18bd3`; run `47421696612`.
+- Source detail and Exit IP now use a narrow tag-input snapshot. A HashSet accelerates deduplication while output order remains first-seen.
+- Added first-seen-order/deduplication test.
+- Current direct menu clone inventory: 29 = 6 read-only + 21 checked mutation + 2 device snapshots.
+- ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending. PR remains Draft.
