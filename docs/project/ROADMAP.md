@@ -115,3 +115,34 @@ No Tachyon Core changes, router configuration changes, service interruption, mer
 - Parser stack remains #87/#89/#92 = 32/17/10 ahead and 0 behind current #48; #95 remains diverged 15/4 from current #87.
 - PR mergeability can change as parent branches advance. Continue using commit-DAG comparisons and combined-head CI; do not merge based only on GitHub's mergeable flag.
 - No new branch created, no merge/release/promotion/install, no router/Core/service change, and no new deletion.
+
+
+## 2026-12-04 17:56 UTC — Rust qualification progress
+
+### Exact-head CI
+
+| PR | Current head | Run | Current evidence |
+|---|---|---|---|
+| #90 | `c56f7df1368fb7647c444464a76b48f86438ab16` | `47392150661` | ShellCheck PASS; Frontend in progress; Rust pending. Previous rustfmt failure in `ubus_bridge.rs` corrected. |
+| #91 | `b5d3a246337da62b98fde8585e870dc731754810` | `47392185003` | ShellCheck/Frontend PASS; Rust setup/cache in progress. Previous smart-detect formatting issue corrected. |
+| #93 | `8dde49e9e6cb2d3f1cc6fbcedc3ab9af96a7b943` | `47392295844` | ShellCheck PASS; Frontend in progress; Rust pending. MCP helper imports are now gated with `feature = "mcp"`. |
+| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | ShellCheck/Frontend PASS; Rust setup/cache in progress. |
+| #97 | `6ad3d3b9f5ee27e637b0f28a156147c7841f59de` | `47391559915` | ShellCheck/Frontend, rustfmt, Clippy, unit tests, Pure-Rust musl/MIPS checks PASS; ARMv6/ARMv7 package build in progress. |
+| #98 | `4003163b87b5a43e9482090631c680d4c1fee855` | `47391307191` | ShellCheck/Frontend, rustfmt, Clippy, unit tests, Pure-Rust musl/MIPS checks PASS; ARMv6/ARMv7 package build in progress. |
+| #99 | `bd62975d50901c64aeeb25d65a5ec3d475675016` | `47392367125` | ShellCheck PASS; Frontend in progress; Rust pending. |
+| #100 | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | `47387932191` | 4/4 SUCCESS including ARM64 package build. |
+
+### Latest corrections
+
+- #90: rustfmt split the borrowed Core-health payload call and collapsed the `version_ok` expression; current head contains the formatter output.
+- #91: current branch includes the corrected final-newline state for `smart_detect.rs`.
+- #93: the prior Rust run exposed 15 unresolved `requires_full_json` calls. The helper is now `#[cfg(feature = "mcp")]` and imported only under the same feature in DNS-fuzzer and route modules. Fuzzer, inbound and Telegram helpers remain feature-gated. Current exact-head CI is running.
+- #98: the Light-build dead-code issue is resolved by method-local allowances on the two intentionally feature-gated projection helpers; current Rust formatting, Clippy, unit tests and cross-target checks have passed.
+- #97: its current Rust checks have passed through musl/MIPS; package qualification remains.
+
+### Current branch graph
+
+- Inventory remains **53 open PRs / 155 branches**.
+- Ahead/behind: #90 vs #82 = 55/7; #91 vs #82 = 25/6; #96 vs #82 = 38/11; #97 vs #90 = 23/31; #98 vs #90 = 19/30; #99 vs #91 = 19/25; #93 vs #84 = 42/3; #100 vs #90 = 2/31.
+- #87/#89/#92 remain 32/17/10 ahead and 0 behind current #48; #95 remains diverged 15/4 from current #87.
+- Branch reconciliation remains a separate gate. No PR was merged or promoted; no new branch was created.
