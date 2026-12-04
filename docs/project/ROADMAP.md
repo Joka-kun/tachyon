@@ -1,5 +1,12 @@
 # ROADMAP — Tachyon / Tachyon Core
 
+## Checkpoint 2026-12-04 — checked transaction CI и границы нативной фильтрации
+
+- #60 run 47358607633 stopped at Clippy (job 145129724337): needless_borrows_for_generic_args at transaction.rs:1145. Concurrent 626d3b1de95bc31877b4a0aaee743a039a362117 already fixed borrow; verified source. Run 47358944767 cancelled after newer c29a27167e8f893325ae576043d93b2bcf8bd (+2/-1 core_mgr.rs only). Latest exact run 47359210948 in progress. Do not restart needlessly. #61 run 47358048035 formatting, Full/Light Clippy/unit tests, service prerequisites, Pure-Rust/MIPS32/musl SUCCESS; ARMv6/v7 running, ARM64 not yet qualified. Retain one ExpectedStore implementation; #60/#61 combined CI needed.
+- #54 verified closed unmerged; retain single #56 candidate, previous full CI 4/4 PASS (package provenance separate). #62 native policy characterization reviewed at 56cee102368d3ed42b63ae8b78e817b1a4929e8a. Source reveals legacy empty-filter fallbacks and priority-pool widening; strict Google filter must be opt-in and verify final emitted allowed leaf nodes, nested groups, explicit direct/fallback; Yandex Ads uses native block section/ruleset. PR #62 review comment 7415083001. See engineering notes for exact lines. No change to live policy or Core.
+- P0: finish current #60/#61 CI and consolidate shared code, preserve tests, add deterministic final-publication conflict/fresh retry; qualify #47/#50 build chain. P1: API/UBUS checked edits, UCI owner after combined base; #52→#56→#58→#64 review; #59/#63 installer integrity/TLS; #62 policy characterization and explicit native admission contract. No production source edits this pass, no merge/release/deployment or router/upstream/Core changes. Home Lab admission HOLD per prior checkpoint; no performance measurement.
+
+
 ## Checkpoint: Clippy #60 и нативные policy seams — 2026-12-04
 
 - #60 run 47358607633 job 145129724337: actual log cargo fmt PASS, Clippy FAIL only needless_borrows_for_generic_args at transaction.rs:1145 in test_expected_store_detects_unversioned_mutation; tests not reached. Exact one-line fix 626d3b1de95bc31877b4a0aaee743a039a362117, blob df281f6c3762ad232aaef8156be34dba7ef066cc, GitHub commit diff +1/-1 only transaction.rs, no lint suppression or production change. New run 47358944767 in_progress. Beads hl4252bdf-0fvm updated. #61 sibling run 47358048035 frontend/packager PASS, Rust in progress; reuse single ExpectedStore from #60, preserve additional #61 tests, do not integrate duplicate primitive.
