@@ -2623,3 +2623,14 @@ At the same time:
 - Current parent #99 head `8bed8c3` has ShellCheck/Packager PASS; Frontend/Locale is still running. No Rust/test/package result yet for this head.
 - PR #127 exact head `313ebf3` has ShellCheck/Packager PASS; Frontend/Locale is still running. The node-latency snapshot has not yet reached Rust formatting/Clippy/tests.
 - Parent commits `15d1d6b` and `8bed8c3` do not overlap the PR #127 change.
+
+
+## 2026-12-04 20:36 UTC — prompt and server-detail read projections
+
+- At #99 head `b7b65a9327821e90a019732b2d9955bf7b192576`, `handle_fptn_shortcut` now copies only locale and optional section/source IDs; `prompt_section_input` copies locale and an escaped section label; `prompt_source_fptn_input` copies locale and the selected source display label.
+- `render_server_view` now uses `ServerDetailViewSnapshot` containing ID, enabled state, label, protocol, port, security, host, routing mode and client count. It no longer clones all `RouterStoreData`.
+- Tests cover server display-name trimming, defaults for security/routing mode, protocol/port/host and client count.
+- Current menu clone inventory: 35 total (12 read-only, 21 checked mutation candidates, 2 device snapshots).
+- A transient intermediate commit deleted `normalize_domain_token` while two handlers still referenced it, and added an extra closing brace. Both were restored/fixed in the next source commit; exact current head includes the helper and has balanced module scope.
+- Current exact-head run `47420168252`: ShellCheck/Packager and Frontend/Locale were running; Rust/package checks pending.
+- Next low-risk targets: project only locale + source node tags in `handle_src_exit`; project selected server plus public-host settings for `handle_srv_uri` and `handle_srv_wg`. Preserve Core await boundaries and existing fallback behavior.
