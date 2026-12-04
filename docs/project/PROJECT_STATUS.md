@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04
+Last updated: 2026-12-04 17:26 UTC
 
 ## Repository and documentation source of truth
 
@@ -103,3 +103,28 @@ All PRs above remain unmerged. A successful parent/sibling run is not evidence f
 - #94 closed as duplicate; use the canonical #39 → #48 → #89 geo line. #39 CI success is not sufficient for promotion while its APK/IPK build-info hash mismatch remains unresolved.
 - #99 is a parallel Pure-Rust telemetry snapshot stacked on #91 and touches ubus_bridge.rs; combine it with #98 carefully before a final integration build.
 - All listed changes remain Draft/unmerged/undeployed. No quantitative speedup claim without same-device measurements.
+
+
+## Latest exact-head checkpoint — 2026-12-04 17:26 UTC
+
+| PR | Current head | Base / dependency | Exact-head CI and status |
+|---|---|---|---|
+| #48 | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | portable-atomic parent | No push/PR workflow run found for this exact SHA in the checked event queries; parent qualification required. |
+| #82 | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | #80 | Earlier run `47379867917` passed 4/4; later `47386259340` was cancelled. |
+| #84 | `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80` | #82 | Run `47380146614` passed 4/4. |
+| #87 | `994f8ca282776d320fb8c46242140e57c4d25469` | old #48 head `2f6194e` | Diverged 30/2 from current #48; no exact-head run observed. |
+| #89 | `bdb01958c28214b8066365a7f00f7f4f63900393` | old #48 head `2f6194e` | Diverged 15/2 from current #48; no exact-head run observed. |
+| #90 | `59ae7d8f7050933f58ea5a3595207a67c164a7cb` | old #82 head `6fc20c3` | Run `47386300865` active; ShellCheck PASS, Frontend running. Diverged 32/2 from current #82. |
+| #91 | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | old #82 head `6fc20c3` | Run `47380505668` passed 4/4 including ARM64 package. Diverged 5/2 from current #82. |
+| #92 | `6dd96d2b5afd108859d289fd3056e42ea453bee2` | old #48 head `2f6194e` | Diverged 8/2 from current #48; no exact-head run observed. |
+| #93 | `bab036282b44f91c2fc7b544f100be1d42812557` | old #84 head `4bd6a88` | Run `47385576041` failed only rustfmt after imports were resolved; formatted current head has pending run `47386212327`. Diverged 23/3 from current #84. |
+| #95 | `2f9186000c51417aaa5e28dd2e7eddc88052509b` | #87 current head | Ahead 14 / behind 0 of current #87; no exact-head CI observed. |
+| #96 | `2f1272095d7ef6dfb378943afc27d6708e86631a` | old #82 head `6fc20c3` | Run `47386567342` pending; current PR unmergeable and diverged 16/2 from #82. |
+| #97 | `1653da44c5307135c90e322ae0ef73259e7854b5` | old #90 ancestry | Run `47384471544` active at ARMv6/ARMv7 package build; diverged 10/4 from current #90. |
+| #98 | `238a1ab33fc09a3054965099ba3df64b73d94bdd` | old #90 ancestry | Run `47384915573` active at ARMv6/ARMv7 package build; diverged 7/3 from current #90. |
+| #99 | `93c7b3ae49cbe102179155ce02978fb3333435e2` | #91 current head | Run `47385107209` active at ARMv6/ARMv7 package build; ahead 4 / behind 0 of #91. |
+| #100 | `1b36606102c7de6355437aea7aa386210bdbc8da` | old #90 head | Run `47383839721` active at ARMv6/ARMv7 package build; only `src/api.rs` changed. |
+
+- PR #94 is closed as a duplicate of the canonical geo implementation; do not reopen it.
+- PR #100's memory reduction has a lock-duration tradeoff: serialization of the complete bootstrap store/live payload now occurs under read guards. Benchmark read-lock hold time, writer wait and peak RSS before claiming a latency improvement.
+- No merge, release, install, package promotion, router mutation or service interruption was performed. No additional file deletion was justified by source/build/runtime evidence.
