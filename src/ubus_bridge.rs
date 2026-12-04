@@ -4343,11 +4343,10 @@ async fn try_fast_core_and_crypto(
                 let d = state.data.read().await;
                 config_gen::compile_core_config(&d).unwrap_or_else(|_| json!({}))
             };
-            let out_val = if want_raw {
-                val
-            } else {
-                crypto_gen::redact_json_value(&val)
-            };
+            let mut out_val = val;
+            if !want_raw {
+                crypto_gen::redact_json_value_in_place(&mut out_val);
+            }
             let s = serde_json::to_string_pretty(&out_val).unwrap_or_else(|_| "{}".to_string());
             Some((0, format!("{s}\n"), String::new()))
         }
@@ -11228,19 +11227,37 @@ async fn execute_pure_rust_tachyon_cli(
     if let Some(res) = execute_cli_lightweight_methods(method, rest, state).await {
         return res;
     }
-    let d = Box::new(state.data.read().await.clone());
-    let live = Box::new(state.live.read().await.clone());
-
-    if let Some(res) = execute_cli_part_early_boxed(method, rest, state, core, &d, &live).await {
-        return res;
-    }
-    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, &d).await {
-        return res;
-    }
+    // Dispatch branches with narrower state needs before allocating full snapshots.
+    // The match arms are disjoint; keep components before routes for shared start/stop aliases.
     if let Some(res) = execute_cli_part_dns_fuzzer_boxed(method, rest, state, core).await {
         return res;
     }
+
+    let d = Box::new(state.data.read().await.clone());
+    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, &d).await {
+        return res;
+    }
+
+    let early_live = {
+        let live = state.live.read().await;
+        CliEarlyLiveSnapshot {
+            core_running: live.core_running,
+            core_version: live.core_version.clone(),
+        }
+    };
+    if let Some(res) =
+        execute_cli_part_early_boxed(method, rest, state, core, &d, &early_live).await
+    {
+        return res;
+    }
+
+    let live = Box::new(state.live.read().await.clone());
     execute_cli_part_routes_state_boxed(method, rest, state, core, &d, &live).await
+}
+
+struct CliEarlyLiveSnapshot {
+    core_running: bool,
+    core_version: String,
 }
 
 #[inline(never)]
@@ -11250,7 +11267,7 @@ fn execute_cli_part_early_boxed<'a>(
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
     d: &'a crate::store::RouterStoreData,
-    live: &'a crate::store::LiveTelemetry,
+    live: &'a CliEarlyLiveSnapshot,
 ) -> BoxedCliFuture<'a, Option<CliExecOutput>> {
     Box::pin(execute_cli_part_early(method, rest, state, core, d, live))
 }
@@ -11432,7 +11449,7 @@ async fn execute_cli_part_early(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     d: &crate::store::RouterStoreData,
-    live: &crate::store::LiveTelemetry,
+    live: &CliEarlyLiveSnapshot,
 ) -> Option<CliExecOutput> {
     match method {
         "check_proxy" => {
@@ -15859,7 +15876,8 @@ pub(crate) fn format_show_config_value(
         }
     }
 
-    crypto_gen::redact_json_value(&val)
+    crypto_gen::redact_json_value_in_place(&mut val);
+    val
 }
 
 #[inline(never)]

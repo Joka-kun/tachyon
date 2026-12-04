@@ -4572,7 +4572,7 @@ fn client_matches_entry(
 }
 
 /// Trace packet route across `RouterStoreData` (`route_explain`).
-#[cfg(any(feature = "mcp", test))]
+#[cfg(test)]
 pub fn explain_route(
     store: &RouterStoreData,
     client_ip: &str,
@@ -4582,6 +4582,154 @@ pub fn explain_route(
 ) -> RouteExplainResult {
     let mac_table = load_system_mac_ip_table();
     explain_route_with_mac_table(store, client_ip, target, port, protocol, &mac_table)
+}
+
+/// Build a route-only snapshot so route explanation never holds the global state lock
+/// while reading rule-set files. Only fields consumed by the route matcher are copied; runtime
+/// telemetry, subscriptions, credentials, history and unrelated UI state are deliberately omitted.
+#[cfg(any(feature = "mcp", test))]
+fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
+    let settings = crate::store::GlobalSettings {
+        lang: store.settings.lang.clone(),
+        routing_strategy: store.settings.routing_strategy.clone(),
+        default_tunnel_section: store.settings.default_tunnel_section.clone(),
+        dns_strategy: store.settings.dns_strategy.clone(),
+        entware_dns_mode: store.settings.entware_dns_mode.clone(),
+        entware_dns_port: store.settings.entware_dns_port,
+        excluded_ips: store.settings.excluded_ips.clone(),
+        fakeip_enabled: store.settings.fakeip_enabled,
+        fakeip_inet4_range: store.settings.fakeip_inet4_range.clone(),
+        fakeip_inet6_range: store.settings.fakeip_inet6_range.clone(),
+        emergency_direct_bypass: store.settings.emergency_direct_bypass,
+        ..crate::store::GlobalSettings::empty_base()
+    };
+
+    let sections = store
+        .sections
+        .iter()
+        .map(|section| crate::store::RoutingSection {
+            id: section.id.clone(),
+            enabled: section.enabled,
+            label: section.label.clone(),
+            connection_type: section.connection_type.clone(),
+            action: section.action.clone(),
+            condition_refs: section.condition_refs.clone(),
+            match_all: section.match_all,
+            outbound_source_refs: section.outbound_source_refs.clone(),
+            balancer_refs: section.balancer_refs.clone(),
+            community_lists: section.community_lists.clone(),
+            community_subnets: section.community_subnets,
+            rule_set_urls: section.rule_set_urls.clone(),
+            rule_set_with_subnets: section.rule_set_with_subnets.clone(),
+            domain_ip_lists: section.domain_ip_lists.clone(),
+            domains: section.domains.clone(),
+            user_domains: section.user_domains.clone(),
+            exclude_domains: section.exclude_domains.clone(),
+            user_subnets: section.user_subnets.clone(),
+            exclude_subnets: section.exclude_subnets.clone(),
+            geoip_codes: section.geoip_codes.clone(),
+            geoip_mode: section.geoip_mode.clone(),
+            geosite_codes: section.geosite_codes.clone(),
+            source_ip_cidr: section.source_ip_cidr.clone(),
+            fully_routed_ips: section.fully_routed_ips.clone(),
+            excluded_ips: section.excluded_ips.clone(),
+            ports: section.ports.clone(),
+            source_ports: section.source_ports.clone(),
+            exclude_ports: section.exclude_ports.clone(),
+            protocol: section.protocol.clone(),
+            dscp: section.dscp.clone(),
+            fail_policy: section.fail_policy.clone(),
+            ..Default::default()
+        })
+        .collect();
+
+    let conditions = store
+        .conditions
+        .iter()
+        .map(|condition| crate::store::TrafficCondition {
+            id: condition.id.clone(),
+            enabled: condition.enabled,
+            name: condition.name.clone(),
+            condition_type: condition.condition_type.clone(),
+            children: condition.children.clone(),
+            community_lists: condition.community_lists.clone(),
+            community_subnets: condition.community_subnets,
+            domains: condition.domains.clone(),
+            user_domains: condition.user_domains.clone(),
+            exclude_domains: condition.exclude_domains.clone(),
+            user_subnets: condition.user_subnets.clone(),
+            client_ips: condition.client_ips.clone(),
+            exclude_client_ips: condition.exclude_client_ips.clone(),
+            ports: condition.ports.clone(),
+            l4_proto: condition.l4_proto.clone(),
+            geosite_codes: condition.geosite_codes.clone(),
+            rule_set: condition.rule_set.clone(),
+            rule_set_with_subnets: condition.rule_set_with_subnets.clone(),
+            domain_ip_lists: condition.domain_ip_lists.clone(),
+            source_macs: condition.source_macs.clone(),
+            invert: condition.invert,
+            ..Default::default()
+        })
+        .collect();
+
+    let balancers = store
+        .balancers
+        .iter()
+        .map(|balancer| crate::store::BalancerConfig {
+            id: balancer.id.clone(),
+            ..Default::default()
+        })
+        .collect();
+
+    #[cfg(feature = "parental")]
+    let profiles = store
+        .profiles
+        .iter()
+        .map(|profile| crate::store::ParentalProfile {
+            id: profile.id.clone(),
+            enabled: profile.enabled,
+            label: profile.label.clone(),
+            device_ips: profile.device_ips.clone(),
+            blocked_domains: profile.blocked_domains.clone(),
+            ..Default::default()
+        })
+        .collect();
+
+    #[cfg(not(feature = "parental"))]
+    let profiles = Vec::new();
+
+    RouterStoreData {
+        settings,
+        sections,
+        conditions,
+        balancers,
+        profiles,
+        // Default imports legacy router files and applies migrations; a route projection must be inert.
+        ..RouterStoreData::empty_base()
+    }
+}
+
+/// Explain a route from live state without cloning the full store.
+///
+/// Read system ARP/lease inputs first, then copy only route-relevant fields under the
+/// store lock. Drop the guard before route analysis: rule-set matching performs filesystem I/O.
+#[cfg(feature = "mcp")]
+// The production MCP dispatcher calls this path; the unit-test binary does not
+// exercise the HTTP/MCP entrypoint, so this helper is intentionally test-unused.
+#[cfg(feature = "mcp")]
+pub(crate) async fn explain_route_from_state(
+    state: &AppState,
+    client_ip: &str,
+    target: &str,
+    port: u16,
+    protocol: &str,
+) -> RouteExplainResult {
+    let mac_table = load_system_mac_ip_table_async().await;
+    let snapshot = {
+        let store = state.data.read().await;
+        route_explain_snapshot(&store)
+    };
+    explain_route_with_mac_table(&snapshot, client_ip, target, port, protocol, &mac_table)
 }
 
 fn domain_matches_excluded_token(target_lower: &str, raw_rule: &str) -> bool {
@@ -8727,11 +8875,10 @@ async fn assemble_support_bundle(state: &Arc<AppState>, doctor: DoctorReport) ->
             }
         }
     }
-    let redacted_store = crypto_gen::redact_json_value(&raw_store);
     let sys = sys_info::collect_host_info();
     let live = state.live.read().await;
 
-    let bundle = json!({
+    let mut bundle = json!({
         "bundle_version": crate::store::TACHYON_VERSION,
         "generated_at": unix_now_secs(),
         "system": sys,
@@ -8747,9 +8894,10 @@ async fn assemble_support_bundle(state: &Arc<AppState>, doctor: DoctorReport) ->
             "events": live.events,
             "recent_logs": live.recent_logs,
         },
-        "config_redacted": redacted_store,
+        "config_redacted": raw_store,
     });
-    crypto_gen::redact_json_value(&bundle)
+    crypto_gen::redact_json_value_in_place(&mut bundle);
+    bundle
 }
 
 /// Assemble a fully redacted Support Bundle JSON snapshot for sharing or AI Doctor analysis.
@@ -9061,7 +9209,7 @@ pub async fn build_diag_report(
         )
     };
 
-    let report = json!({
+    let mut report = json!({
         "generated_at": unix_now_secs(),
         "redacted": redacted,
         "versions": {
@@ -9080,17 +9228,12 @@ pub async fn build_diag_report(
             "events": events,
             "recent_logs": recent_logs,
         },
-        "config": if redacted {
-            crypto_gen::redact_json_value(&raw_store)
-        } else {
-            raw_store
-        },
+        "config": raw_store,
     });
     if redacted {
-        crypto_gen::redact_json_value(&report)
-    } else {
-        report
+        crypto_gen::redact_json_value_in_place(&mut report);
     }
+    report
 }
 
 fn skip_dns_name(buf: &[u8], mut pos: usize) -> Option<usize> {
@@ -12647,6 +12790,14 @@ IP address       HW type     Flags       HW address            Mask     Device
         store.settings.excluded_ips = vec!["192.168.1.250".to_string()];
         store.settings.routing_strategy = "full_tunnel".to_string();
         store.settings.default_tunnel_section = "sec_proxy".to_string();
+        store.conditions = vec![TrafficCondition {
+            id: "cond_domain".to_string(),
+            enabled: true,
+            name: "Conditional domain".to_string(),
+            condition_type: "atomic".to_string(),
+            domains: vec!["conditional.example".to_string()],
+            ..Default::default()
+        }];
         store.sections = vec![
             RoutingSection {
                 id: "sec_bypass".to_string(),
@@ -12656,6 +12807,16 @@ IP address       HW type     Flags       HW address            Mask     Device
                 connection_type: "bypass".to_string(),
                 user_domains: vec!["example.ru".to_string()],
                 outbound_source_refs: vec!["stale-proxy".to_string()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "sec_condition".to_string(),
+                enabled: true,
+                label: "Conditional Proxy".to_string(),
+                action: "connection".to_string(),
+                connection_type: "proxy".to_string(),
+                outbound_source_refs: vec!["vless-nl".to_string()],
+                condition_refs: vec!["cond_domain".to_string()],
                 ..Default::default()
             },
             RoutingSection {
@@ -12734,7 +12895,7 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert_eq!(prx.selected_outbound, "vless-nl");
 
         // 5. Full tunnel fallback when match_all is off.
-        store.sections[1].match_all = false;
+        store.sections[2].match_all = false;
         let ft = explain_route(&store, "192.168.1.50", "unknown.example.org", 443, "tcp");
         assert_eq!(ft.matched_section_id, "sec_proxy");
         assert_eq!(ft.matched_condition_id, "full_tunnel");
@@ -13241,5 +13402,171 @@ IP address       HW type     Flags       HW address            Mask     Device
             "info findings must not be promoted to root cause: {root_causes:?}"
         );
         assert!(!findings[1].root_cause);
+    }
+
+    #[test]
+    fn route_explain_snapshot_preserves_route_results() {
+        let mut store = RouterStoreData::default();
+        store.settings.excluded_ips = vec!["192.168.1.250".to_string()];
+        store.settings.routing_strategy = "full_tunnel".to_string();
+        store.settings.default_tunnel_section = "sec_proxy".to_string();
+        store.sections = vec![
+            RoutingSection {
+                id: "sec_bypass".to_string(),
+                enabled: true,
+                label: "Bypass RU".to_string(),
+                action: "bypass".to_string(),
+                connection_type: "bypass".to_string(),
+                user_domains: vec!["example.ru".to_string()],
+                outbound_source_refs: vec!["stale-proxy".to_string()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "sec_proxy".to_string(),
+                enabled: true,
+                label: "Main Proxy".to_string(),
+                action: "connection".to_string(),
+                connection_type: "proxy".to_string(),
+                user_domains: vec!["proxy-only.example".to_string()],
+                outbound_source_refs: vec!["vless-nl".to_string()],
+                match_all: true,
+                ..Default::default()
+            },
+        ];
+
+        let table = MacIpTable::default();
+        let snapshot = route_explain_snapshot(&store);
+        for (client_ip, target, port, protocol) in [
+            ("192.168.1.250", "youtube.com", 443, "tcp"),
+            ("192.168.1.50", "192.168.1.1", 80, "tcp"),
+            ("192.168.1.50", "https://sub.example.ru/test", 443, "tcp"),
+            ("192.168.1.50", "conditional.example", 443, "tcp"),
+            ("192.168.1.50", "example.com", 443, "tcp"),
+        ] {
+            let expected =
+                explain_route_with_mac_table(&store, client_ip, target, port, protocol, &table);
+            let actual =
+                explain_route_with_mac_table(&snapshot, client_ip, target, port, protocol, &table);
+            assert_eq!(
+                serde_json::to_value(actual).unwrap(),
+                serde_json::to_value(expected).unwrap(),
+                "route result changed for target {target}"
+            );
+        }
+
+        store.sections[1].match_all = false;
+        let snapshot = route_explain_snapshot(&store);
+        let expected = explain_route_with_mac_table(
+            &store,
+            "192.168.1.50",
+            "unknown.example.org",
+            443,
+            "tcp",
+            &table,
+        );
+        let actual = explain_route_with_mac_table(
+            &snapshot,
+            "192.168.1.50",
+            "unknown.example.org",
+            443,
+            "tcp",
+            &table,
+        );
+        assert_eq!(
+            serde_json::to_value(actual).unwrap(),
+            serde_json::to_value(expected).unwrap(),
+            "full-tunnel fallback changed"
+        );
+
+        #[cfg(feature = "parental")]
+        {
+            store.profiles = vec![crate::store::ParentalProfile {
+                id: "kids".to_string(),
+                enabled: true,
+                label: "Kids".to_string(),
+                device_ips: vec!["192.168.1.50".to_string()],
+                blocked_domains: vec!["adult.example".to_string()],
+                ..Default::default()
+            }];
+            let snapshot = route_explain_snapshot(&store);
+            let expected = explain_route_with_mac_table(
+                &store,
+                "192.168.1.50",
+                "adult.example",
+                443,
+                "tcp",
+                &table,
+            );
+            let actual = explain_route_with_mac_table(
+                &snapshot,
+                "192.168.1.50",
+                "adult.example",
+                443,
+                "tcp",
+                &table,
+            );
+            assert_eq!(
+                serde_json::to_value(&actual).unwrap(),
+                serde_json::to_value(&expected).unwrap(),
+                "parental profile route changed"
+            );
+            assert_eq!(expected.matched_condition_id, "blocked_domains");
+        }
+    }
+
+    #[test]
+    fn route_explain_snapshot_copies_only_routing_inputs() {
+        let mut store = RouterStoreData {
+            settings: crate::store::GlobalSettings {
+                lang: "en".to_string(),
+                routing_strategy: "full_tunnel".to_string(),
+                admin_pass_hash: "must-not-be-copied".to_string(),
+                ..Default::default()
+            },
+            ..RouterStoreData::empty_base()
+        };
+
+        store.sections.push(crate::store::RoutingSection {
+            id: "vpn".to_string(),
+            enabled: true,
+            label: "VPN".to_string(),
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            match_all: true,
+            fail_policy: "block".to_string(),
+            description: "unrelated UI metadata".to_string(),
+            ..Default::default()
+        });
+
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "youtube".to_string(),
+            enabled: true,
+            name: "YouTube".to_string(),
+            domains: vec!["youtube.com".to_string()],
+            expression: "unrelated expression".to_string(),
+            ..Default::default()
+        });
+
+        let snapshot = route_explain_snapshot(&store);
+
+        assert_eq!(snapshot.settings.lang, "en");
+        assert_eq!(snapshot.settings.routing_strategy, "full_tunnel");
+        assert_ne!(snapshot.settings.admin_pass_hash, "must-not-be-copied");
+        let vpn_section = snapshot
+            .sections
+            .iter()
+            .find(|section| section.id == "vpn")
+            .expect("VPN section copied into route snapshot");
+        assert_eq!(vpn_section.fail_policy, "block");
+        assert!(vpn_section.description.is_empty());
+        let youtube_condition = snapshot
+            .conditions
+            .iter()
+            .find(|condition| condition.id == "youtube")
+            .expect("YouTube condition copied into route snapshot");
+        assert_eq!(youtube_condition.domains, vec!["youtube.com"]);
+        assert!(youtube_condition.expression.is_empty());
+        assert!(snapshot.outbound_sources.is_empty());
+        assert!(snapshot.device_registry.is_empty());
     }
 }

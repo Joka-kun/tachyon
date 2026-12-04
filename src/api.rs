@@ -2337,20 +2337,20 @@ async fn dispatch_api(
             send_json(stream, 200, &json!({"latencies": res})).await
         }
         ("GET", "/api/diagnostics/config-plan") | ("POST", "/api/agent/v1/config/plan") => {
-            let d = state.data.read().await;
-            let (plan, compiled_core) = transaction::analyze_config_plan_with_compiled(&d);
-            let core_cfg = compiled_core.unwrap_or_else(|| json!({}));
-            let nft_txt = net_stack::compile_nftables_ruleset(&d);
-            send_json(
-                stream,
-                200,
-                &json!({
-                    "plan": plan,
-                    "compiled_core_config": crypto_gen::redact_json_value(&core_cfg),
-                    "compiled_nftables": nft_txt,
-                }),
-            )
-            .await
+            let (plan, mut core_cfg, nft_txt) = {
+                let d = state.data.read().await;
+                let (plan, compiled_core) = transaction::analyze_config_plan_with_compiled(&d);
+                let core_cfg = compiled_core.unwrap_or_else(|| json!({}));
+                let nft_txt = net_stack::compile_nftables_ruleset(&d);
+                (plan, core_cfg, nft_txt)
+            };
+            crypto_gen::redact_json_value_in_place(&mut core_cfg);
+            let response = json!({
+                "plan": plan,
+                "compiled_core_config": core_cfg,
+                "compiled_nftables": nft_txt,
+            });
+            send_json(stream, 200, &response).await
         }
         ("GET", "/api/diagnostics/support-bundle") | ("GET", "/api/agent/v1/support-bundle") => {
             let bundle = diagnostics::build_support_bundle_with_core(state, core).await;
@@ -3071,9 +3071,12 @@ async fn dispatch_api(
             .await
         }
         ("GET", "/api/agent/v1/config") => {
-            let d = state.data.read().await;
-            let v = serde_json::to_value(&*d).unwrap_or_else(|_| json!({}));
-            send_json(stream, 200, &crypto_gen::redact_json_value(&v)).await
+            let mut v = {
+                let d = state.data.read().await;
+                serde_json::to_value(&*d).unwrap_or_else(|_| json!({}))
+            };
+            crypto_gen::redact_json_value_in_place(&mut v);
+            send_json(stream, 200, &v).await
         }
         ("GET", "/api/agent/v1/docs/search") => {
             #[cfg(not(feature = "ai-doctor"))]
