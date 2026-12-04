@@ -781,7 +781,7 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
         ipv6_leak_guard: store.settings.ipv6_leak_guard,
         enable_ipv6: store.settings.enable_ipv6,
         tun_interface: store.settings.tun_interface.clone(),
-        ..Default::default()
+        ..crate::store::GlobalSettings::empty_base()
     };
 
     let needs_fakeip_matchers = |section: &crate::store::RoutingSection| {
@@ -8944,7 +8944,7 @@ fn build_leak_check_store_snapshot(store: &RouterStoreData) -> (RouterStoreData,
         ipv6_mode: store.settings.ipv6_mode.clone(),
         ipv6_leak_guard: store.settings.ipv6_leak_guard,
         enable_ipv6: store.settings.enable_ipv6,
-        ..Default::default()
+        ..crate::store::GlobalSettings::empty_base()
     };
     let proxy_ipv6 = store
         .outbound_sources
@@ -10300,7 +10300,7 @@ fn build_fakeip_probe_store_snapshot(store: &RouterStoreData) -> RouterStoreData
         selective_tproxy: store.settings.selective_tproxy,
         proxy_mode: store.settings.proxy_mode.clone(),
         routing_strategy: store.settings.routing_strategy.clone(),
-        ..Default::default()
+        ..crate::store::GlobalSettings::empty_base()
     };
     let sections = store
         .sections
@@ -11388,6 +11388,12 @@ mod tests {
         assert_eq!(snapshot.settings.fakeip_inet4_range, "198.18.0.0/15");
         assert_eq!(snapshot.settings.fakeip_inet6_range, "fc00::/18");
         assert!(snapshot.settings.ai_doctor_api_key.is_empty());
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
         assert_eq!(snapshot.sections.len(), 1);
         assert_eq!(snapshot.sections[0].action, "proxy");
         assert_eq!(snapshot.sections[0].connection_type, "proxy");
@@ -11478,6 +11484,12 @@ mod tests {
         assert!(snapshot.settings.webrtc_leak_protect);
         assert!(snapshot.settings.block_doh);
         assert!(snapshot.settings.ai_doctor_api_key.is_empty());
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
         assert!(snapshot.outbound_sources.is_empty());
         #[cfg(feature = "tg-bot")]
         {
@@ -11602,6 +11614,12 @@ mod tests {
         assert_eq!(snapshot.settings.core_config_path, "/tmp/core-config.json");
         assert_eq!(snapshot.settings.bootstrap_dns_servers, vec![String::new()]);
         assert!(snapshot.settings.ai_doctor_api_key.is_empty());
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
     }
 
     #[test]
