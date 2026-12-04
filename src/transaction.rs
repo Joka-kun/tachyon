@@ -1086,6 +1086,93 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
+    // Regression: serializing commits alone must not silently overwrite an
+    // independent edit prepared from the same earlier store snapshot.
+    #[tokio::test]
+    async fn test_stale_candidate_cannot_silently_erase_committed_edit() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_stale_candidate_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let core_path = tmp_dir.join("tachyon-core-config.json");
+        let history_dir = tmp_dir.join("history");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        let mut baseline = {
+            let current = state.data.read().await;
+            clone_store_boxed(&current)
+        };
+        baseline.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        baseline.settings.tun_inet4 = "172.19.0.1/30".into();
+        baseline.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        baseline.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        baseline.settings.fakeip_inet6_range = "fc00::/18".into();
+        baseline.settings.disable_quic_mode = "off".into();
+        baseline.sections[0].label = "baseline label".into();
+        commit_transaction_boxed_in_history_dir(
+            &state,
+            baseline,
+            "subscription",
+            Some(history_dir.clone()),
+        )
+        .await
+        .expect("baseline commits");
+
+        let (mut candidate_a, mut candidate_b) = {
+            let current = state.data.read().await;
+            (clone_store_boxed(&current), clone_store_boxed(&current))
+        };
+        candidate_a.sections[0].label = "first committed edit".into();
+        candidate_b.settings.disable_quic_mode = "all".into();
+
+        commit_transaction_boxed_in_history_dir(
+            &state,
+            candidate_a,
+            "subscription",
+            Some(history_dir.clone()),
+        )
+        .await
+        .expect("first independent edit commits");
+        let core_after_a = std::fs::read(&core_path).expect("read first core config");
+        let result_b = commit_transaction_boxed_in_history_dir(
+            &state,
+            candidate_b,
+            "subscription",
+            Some(history_dir),
+        )
+        .await;
+        let (live_label, live_quic) = {
+            let current = state.data.read().await;
+            (
+                current.sections[0].label.clone(),
+                current.settings.disable_quic_mode.clone(),
+            )
+        };
+        let persisted: RouterStoreData =
+            serde_json::from_slice(&std::fs::read(&store_path).expect("read store"))
+                .expect("parse persisted store");
+        let core_after_b = std::fs::read(&core_path).expect("read final core config");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        assert_eq!(
+            live_label, "first committed edit",
+            "stale candidate silently erased the first committed edit"
+        );
+        assert_eq!(persisted.sections[0].label, live_label);
+        assert_eq!(persisted.settings.disable_quic_mode, live_quic);
+        if result_b.is_ok() {
+            assert_eq!(live_quic, "all", "accepted second edit must be retained");
+        } else {
+            assert_eq!(live_quic, "off", "rejection must preserve the first state");
+            assert_eq!(
+                core_after_b, core_after_a,
+                "rejection must preserve Core config"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn test_commit_rejects_invalid_disable_quic_mode_and_keeps_store() {
         let tmp_dir = std::env::temp_dir().join(format!(
