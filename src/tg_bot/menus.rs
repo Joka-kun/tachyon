@@ -3887,20 +3887,97 @@ async fn handle_src_exit(
         escape_html(country)
     );
     if !err.is_empty() {
-        msg.push_str(&format!(
-            "\n\n[!] {}: {}",
-            tr(ru, "Ошибка", "Error"),
-            escape_html(err)
-        ));
+        msg.push_str(&format!("\n[!] {}", escape_html(err)));
     }
-    BotReply::with_kb(
-        msg,
-        inline_kb(vec![vec![
-            cb_btn(tr(ru, "<- Источники", "<- Sources"), "src_list 0"),
-            cb_btn(tr(ru, "Меню", "Menu"), "menu"),
-        ]]),
-    )
+    let kb = inline_kb(vec![vec![
+        cb_btn(tr(ru, "<- Источники", "<- Sources"), "src_list 0"),
+        cb_btn(tr(ru, "Меню", "Menu"), "menu"),
+    ]]);
+    BotReply::with_kb(msg, kb)
 }
+
+struct ParsedImportPayload {
+    sub_urls: Vec<String>,
+    uri_lines: Vec<String>,
+    parsed_nodes: Vec<ParsedProxyNode>,
+    fptn_tokens: Vec<(String, Value)>,
+}
+
+#[inline(never)]
+fn parse_import_payload(trimmed: &str, core_bin: &str) -> ParsedImportPayload {
+    let mut sub_urls: Vec<String> = Vec::new();
+    let mut uri_lines: Vec<String> = Vec::new();
+    let mut parsed_nodes: Vec<ParsedProxyNode> = Vec::new();
+    let mut fptn_tokens: Vec<(String, Value)> = Vec::new();
+
+    let has_multiple_uri_lines = trimmed.lines().skip(1).any(|l| {
+        let s = l.trim().to_ascii_lowercase();
+        !s.is_empty()
+            && (s.starts_with("http://")
+                || s.starts_with("https://")
+                || s.contains("://")
+                || s.starts_with("fptn:")
+                || s.starts_with("fptnb:"))
+    });
+    let allow_whole_payload = trimmed.starts_with('{') || !has_multiple_uri_lines;
+    if allow_whole_payload
+        && let Some(decoded) = decode_fptn_token_json_with_core_bin(trimmed, Some(core_bin))
+    {
+        let norm = normalize_fptn_token_input(trimmed).unwrap_or_else(|| trimmed.to_string());
+        fptn_tokens.push((norm, decoded));
+    } else {
+        for (idx, raw_line) in trimmed.lines().enumerate() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if line.starts_with("https://") || line.starts_with("http://") {
+                if !sub_urls.contains(&line.to_string()) {
+                    sub_urls.push(line.to_string());
+                }
+                continue;
+            }
+            let lower_line = line.to_ascii_lowercase();
+            if (lower_line.starts_with("fptn:")
+                || lower_line.starts_with("fptn//")
+                || lower_line.starts_with("fptnb:")
+                || lower_line.starts_with("fptnb//"))
+                && let Some(decoded) = decode_fptn_token_json_with_core_bin(line, Some(core_bin))
+            {
+                let norm = normalize_fptn_token_input(line).unwrap_or_else(|| line.to_string());
+                fptn_tokens.push((norm, decoded));
+                continue;
+            }
+            if let Some(node) = parse_proxy_uri(line, idx) {
+                uri_lines.push(line.to_string());
+                if !parsed_nodes.iter().any(|n| n.tag == node.tag) {
+                    parsed_nodes.push(node);
+                }
+            }
+        }
+    }
+
+    // Fallback: raw base64 subscription payload pasted directly
+    if sub_urls.is_empty() && parsed_nodes.is_empty() && fptn_tokens.is_empty() {
+        let b64_nodes = CoreManager::parse_subscription_payload(trimmed);
+        for n in b64_nodes {
+            if !n.raw_uri.is_empty() {
+                uri_lines.push(n.raw_uri.clone());
+            }
+            if !parsed_nodes.iter().any(|x| x.tag == n.tag) {
+                parsed_nodes.push(n);
+            }
+        }
+    }
+
+    ParsedImportPayload {
+        sub_urls,
+        uri_lines,
+        parsed_nodes,
+        fptn_tokens,
+    }
+}
+
 
 async fn handle_import_subscription_or_uri(
     input: &str,
