@@ -1,5 +1,11 @@
 # Tachyon — текущее состояние проекта
 
+## 2026-12-04 — REST qualified tests, new UBUS candidate
+
+- #66 source has 27/27 inventoried partial calls checked and three replacements separate. CI 47361240018 unit tests/frontend/packager PASS; cross-target not complete.
+- #71 Draft on #66, checked Telegram CLI helper, error handling and no-op; commit be5887e, formatting fix 16fc0378702f75ca32b22930bb53973d9f545b4c. CI 47362401953 pending; first run stopped at rustfmt. New test not yet executed. Compatibility serializer consolidation and persistence errors still open. No deploy/merge, no router/Core changes.
+
+
 ## Checkpoint: независимая проверка APK/IPK и Full/Light assets — 2026-12-04
 
 - #47 run 47357803615 all 4 jobs SUCCESS, tested 93ae6a903bccde941fba9de3df57c5804c608438, built 22a14801cf7836d035084f6a327c310b3546d3f8. Downloaded actual artifact 15854139068 (8352294 bytes), independently computed ZIP SHA256 5d29a6bea8e0217166b07813e7f1dd80419318517055bdfe21cf87de73522c35 matches API metadata. Python zipfile/tarfile/gzip/hashlib/struct read archive without execution: SHA256SUMS 6/6 PASS, extract usr/bin/tachyon from APK and IPK, byte-identical 5140216 bytes, SHA256 77e59f7dacffe025262745929b7036c52e0e316d87e4e18450cdddce9aac5c62 matches build-info, ELF64 LE machine=183 AArch64. Artifact identity defect independently resolved for this exact candidate, not deployment approval.
