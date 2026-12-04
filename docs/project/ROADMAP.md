@@ -53,3 +53,11 @@ Last updated: 2026-12-05
 5. Exact-head CI and package provenance checks pass on the final integrated tree.
 6. Same-device benchmarks demonstrate any claimed CPU/RAM/allocation improvement.
 7. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
+
+## 2026-12-05 — test-only lock accessor correction
+
+- PR #119 parent head at this continuation: `9a6c2cdb2c98d74cfbd48e561ad90d4c75b9c2d9` on `qualification/product-upstream-architecture-stack-20261204`.
+- Parent exact-head CI run [47446435514](https://github.com/Joka-kun/tachyon/actions/runs/47446435514) was still in progress when checked; run 47446632505 was cancelled. The previous run 47445467565 on the superseded `34c6637` head failed in Clippy; frontend and ShellCheck/packager jobs passed, while Rust tests and ARM64 qualification were skipped.
+- The parent follow-up removed `StoreDataLock::blocking_read/write`, but synchronous unit-test fixtures in `src/store.rs` and `src/snapshots.rs` still call them. Restore these helpers only under `#[cfg(test)]` so production remains async-only without breaking test builds.
+- Isolated correction branch: `qualification/product-upstream-clippy-cleanup-parent119-r2-20261205`, based on the exact parent head above. Its exact-head CI is pending.
+- No new runtime dependency, Core change, router change, deployment or file deletion is part of this correction.
