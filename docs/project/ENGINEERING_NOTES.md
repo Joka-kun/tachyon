@@ -141,7 +141,7 @@ References: [Hyper](https://docs.rs/hyper/latest/hyper/), [Axum](https://docs.rs
 
 ### 6.5 Request-path allocation and lock-duration optimization (#90)
 
-Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyon/pull/90), branch `qualification/product-upstream-mcp-borrowed-params-20261204`, exact head `839afdc461c5f73ea65751d906f2475c6a788ba8`. CI run `47375748880` is active on that exact head; ShellCheck/Packager is SUCCESS, Frontend is in progress, and the Rust job has not yet reported. Earlier head `72fb046418233ccd7c4d08849beb884ba55adcb9` passed rustfmt/Clippy and entered unit tests but was cancelled after a later push.
+Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyon/pull/90), branch `qualification/product-upstream-mcp-borrowed-params-20261204`, exact head `23b81e105a9de87b3884e11e6a3916f07d0678cc`. CI run `47376577748` is active; ShellCheck/Packager and Frontend SUCCESS, Rust formatting in progress.
 
 - `crypto_gen::redact_json_value_in_place` walks and mutates an owned JSON value rather than constructing a second object/array tree. `redact_string` now delegates to the same in-place string redactor. An equivalence test compares the in-place JSON result with the established clone-based redactor. This reduces tree-copy allocations; it does not mean every string allocation is eliminated.
 - `api.rs` config-plan and agent-config handlers now release the state read guard before redaction and HTTP response serialization/send. `diagnostics.rs`, `mcp.rs` and `ubus_bridge.rs` use the in-place redactor for owned response values.
@@ -161,7 +161,7 @@ Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyo
 
 ### 6.7 Incremental HTTP header scan (#92)
 
-[PR #92](https://github.com/Joka-kun/tachyon/pull/92) is based on #48 rather than #82. Code-bearing SHA `017ece9864194d4ad9e06b47ab8c6c4ad08574c0`; run `47373755811`: rustfmt, Clippy, unit tests, service-probe prerequisites, pure-Rust dependency and MIPS atomic checks SUCCESS, but the ARMv6/ARMv7 package job was cancelled. Current branch HEAD `f16ecdd50fc78f16d4bdee9f1202ac90a81d00df` is a generated locale-only `[skip ci]` child; it is not an independent code qualification.
+[PR #92](https://github.com/Joka-kun/tachyon/pull/92) is based on #48 rather than #82. Code-bearing SHA `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7`; current branch HEAD `dbb48c7f25dc290c02b697f5f6ba6328df010a99` is generated locale-only. Run `47376015091` is active; ShellCheck/Frontend SUCCESS and ARMv6/ARMv7 package build in progress. Earlier run `47373755811` was cancelled during ARM package qualification.
 
 - `find_header_end_incremental` scans only from the three-byte overlap before the previous buffer end, sufficient to detect `\r\n\r\n` split across TCP reads. A regression test covers every possible split point of a representative request.
 - Initial per-connection header buffer drops from 16 KiB to 8 KiB; the existing on-demand growth and 2 MiB request cap remain. With 256 connection slots, the eager initial-buffer budget is theoretically 4 MiB → 2 MiB; this is arithmetic, not measured process RSS.
@@ -174,6 +174,18 @@ Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyo
 - jsonrpsee as a ubus replacement: ubus has its own call envelope, session tokens, object/method dispatch and ACL contract.
 - Microservices or a general web framework: would add deployment and dependency overhead without a proven operational need.
 
+### 6.9 Country detection allocation reduction (#89)
+
+- `detect_country_code` is called from 39 locations in `src/config_gen.rs` and one location in `src/store.rs` on the #48 source base. The previous path allocated a lowercase copy for every non-flag label and an uppercase String for each ISO token.
+- The new ASCII path uses case-insensitive byte matching without a temporary lowercase String; standalone ISO codes are matched from two ASCII bytes without a temporary uppercase String. Non-ASCII labels retain Unicode `to_lowercase()` for Russian aliases.
+- Regression tests cover flag extraction, mixed-case English aliases, UK → GB, and all 45 supported ISO tokens in upper/lower case.
+- PR #89 code-bearing SHA `ca21a24c09196ede72d53d7764a8164112cf3372`; current HEAD `08b966b03d1ca13d2c2b8bd17ba826ded7b11953` is generated locale-only. Run `47376023912` active; ShellCheck/Frontend SUCCESS and musl cross-compilation in progress.
+- No CPU, latency, throughput or RSS benchmark exists yet. This is a source-level temporary-allocation reduction only.
+
+### 6.10 Existing upstream HTTP parsing work
+
+- Historical upstream PRs #657/#658 were closed without merge, but their borrowed `parse_header`, `parse_request_line` and `extract_token` behavior is already present in current upstream `main`/`2.0` and fork integration. Do not port these changes again.
+
 ## 7. Build and CI architecture
 
 - `build.sh` builds Full/Light editions; default targets are aarch64 and x86_64; `all` includes eight target triples.
@@ -185,7 +197,7 @@ Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyo
 
 ## 8. Branch and integration hygiene
 
-- 46 open PRs and 142 branches were observed. Do not add a new branch for every small step.
+- 46 open PRs and 146 branches were observed at the latest repository listing. Do not add a new branch for every small step.
 - #78 → #80 → #82 → #84 is now an explicit stack. #84's merge commit `4bd6a88800eab6c7be5c60465a629decd08e1d06` has #82 as a parent; its PR remains Draft and CI run `47373433526` is in progress.
 - #39 → #48 → #87 is the geo/sync and parser stack; #89 is a sibling child of #48.
 - #88 is stacked on the updater ownership/backup sequence ending at #75.
