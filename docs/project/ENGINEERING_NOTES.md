@@ -485,3 +485,11 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - #87 current head `73374c9044e212bce658ac250e4bd66333189e12` vs #95: diverged 9/4. #95 is unmergeable until rebased onto the current parent.
 - Cleanup chain #80 → #82 → #84 is aligned: #82 uses #80 head `0779925a6abcdf5900e64699ad1b2927b3097468`; #84 uses #82 head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`. Current runs `47379867917` and `47380146614` are still active.
 - #94 duplicates geo extraction already present on #39 → #48 → #89; do not promote it separately.
+
+## 13. Pure-Rust Core telemetry projection — PR #99
+
+- `build_pure_rust_core_telemetry` previously cloned the entire `RouterStoreData` before parallel Core requests. The aggregation helpers only consume section IDs/labels/enabled flags and outbound/balancer refs, balancer records, outbound source IDs/names/types/custom tags, server inbound IDs/labels, and AdGuard static/section DNS-host inputs.
+- `telemetry_store_snapshot` now copies only those inputs. Outbound `custom_json` is parsed once and reduced to a minimal JSON object containing only `tag`; source passwords/subscription URLs and other config payload are not copied.
+- The snapshot uses `RouterStoreData::empty_base()`, because `Default::default()` imports legacy files and runs migrations. This keeps projection construction side-effect-free under the read lock.
+- Existing aggregation helpers consume the partial store without output-shape changes. Tests compare full-store and snapshot tag maps, AdGuard inline-rule JSON, server inbound labels and omission of secrets/unrelated collections.
+- Base: qualified PR #91 head `d38745b49600e9b88c718caaaae4d6425ba86c6a`. PR #99 head `4a634c1f77b3ef432ccf01c70d39284f793fcc14`; exact-head CI `47383145877` pending. No runtime benchmark yet.
