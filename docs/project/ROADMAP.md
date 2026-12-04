@@ -119,3 +119,34 @@ No Tachyon Core changes, router configuration changes, service interruption, mer
 - Do not infer branch integration from a green component CI or GitHub's mergeable flag. Reconcile parent/child histories and rerun combined-head CI before promotion.
 - #100 continues credential redaction for YACD/GitHub bootstrap paths; its ARM64 package job is still running.
 - No merge, release, package promotion, install, router/Core/service change or additional deletion was performed. No further orphan file is proven safe to remove.
+
+
+## 2026-12-04 17:50 UTC — Light-build compatibility and latest CI
+
+### Projection-base API simplification
+
+- Replaced the two independent `build_default(generate_runtime_secrets, detect_platform_paths)` flags with one private `build_with_runtime_defaults(runtime_defaults)` switch. The only supported modes are projection-only (`false`) and real runtime defaults (`true`); there is no invalid mixed state.
+- `projection_base()` and `RouterStoreData::empty_base()` now carry narrow `#[allow(dead_code)]` annotations because their callers are edition/feature-gated and intentionally absent from Light builds. This addresses #98's Clippy `dead_code` failure without weakening linting globally.
+- The common `src/store.rs` blob is now `f05288a4aaaf60c31eeefa027b85e5a2231732b0` across #90/#91/#96/#97/#98/#99.
+- #93's final rustfmt issue was only a missing trailing newline in `cli_routes.rs`; corrected. Its latest run has ShellCheck/Frontend PASS and Rust checks running.
+
+### Latest exact-head CI
+
+| PR | Current head | Run | State |
+|---|---|---|---|
+| #90 | `f78c3065e9bf7b259a2cd1825f20fe7a069a969d` | `47391252379` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #91 | `30ae2e4247eccd3e033d85d65a3fb7e1c3228910` | `47391267396` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #93 | `41958fe6c388968dc43230484b8b4597c87bb513` | `47391013765` | ShellCheck/Frontend PASS; Rust toolchain setup in progress |
+| #96 | `15152a51c64921774e9d8549c37d6cb1850a734c` | `47391280384` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #97 | `1c6827307aa61946c8cafb670a757fe962ed8022` | `47391295398` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #98 | `4003163b87b5a43e9482090631c680d4c1fee855` | `47391307191` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #99 | `ba3ff0567f719960cd6e0f5a7aa9d4fa6f30c01b` | `47391323003` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #100 | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | `47387932191` | 4/4 SUCCESS including ARM64 package build |
+
+### Branch graph and safety
+
+- Inventory refresh: **53 open PRs / 155 branches**.
+- Current comparisons (ahead/behind): #90 vs #82 = 53/7; #91 vs #82 = 24/6; #96 vs #82 = 37/11; #97 vs #90 = 22/29; #98 vs #90 = 19/28; #99 vs #91 = 17/24; #93 vs #84 = 39/3.
+- Parser stack remains #87/#89/#92 = 32/17/10 ahead and 0 behind current #48; #95 remains diverged 15/4 from current #87.
+- PR mergeability can change as parent branches advance. Continue using commit-DAG comparisons and combined-head CI; do not merge based only on GitHub's mergeable flag.
+- No new branch created, no merge/release/promotion/install, no router/Core/service change, and no new deletion.
