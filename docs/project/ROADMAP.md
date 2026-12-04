@@ -532,3 +532,9 @@ A direct Git-tree blob comparison against common base `d38745b49600e9b88c718caaa
 - `src/smart_detect.rs`: keep #105's newer blob; #99 carries the old common-base blob but does not modify this file.
 
 The file-list intersection is not the same as a content conflict. Rebase only after #99 exact-head package gates pass; preserve #105's parent-stack files, apply the clean AdGuard patch, retain #99's menu/store work, and manually reconcile only UBUS and Telegram. Run combined exact-head CI before any promotion.
+
+
+## 2026-12-04 20:17 UTC — ARM package gate started
+
+- PR #99 run 47414967746 and PR #110 run 47415741780 have both passed ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic compatibility, musl cross-compilation and frontend artifact download.
+- Both exact-head runs are now executing the real ARMv6/ARMv7 release package build. No package artifact or complete release qualification is claimed until each job reports success.
