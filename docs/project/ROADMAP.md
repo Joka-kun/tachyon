@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 19:33 UTC
+Last updated: 2026-12-04 19:34 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -29,7 +29,7 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### PR #99 — Pure-Rust telemetry snapshot
 
-- Current branch head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Exact-head PR run `47407906612` on previous head `5ed0ab88` failed Clippy in the Light build because `telemetry_tag_display_snapshot` is only used by the `tg-bot` feature. Commit `32f1d75` adds the narrow `#[cfg(feature = "tg-bot")]` gate to that wrapper; no global lint suppression was added. Exact-head push run `47408638981`: ShellCheck/Packager PASS, Frontend/Locale PASS, rustfmt PASS and Clippy PASS; unit tests are in progress. Service-probe, Pure-Rust/MIPS/musl and ARMv6/ARMv7 packaging remain pending. No qualified ARM64 package job or full PR-event run is visible yet; keep #99 Draft.
+- Current branch head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Exact-head push run `47408638981`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility all PASS. Musl cross-compilation is in progress; frontend artifact download and ARMv6/ARMv7 package build are pending. No qualified ARM64 package job or full PR-event run is visible; keep #99 Draft.
 - The typed TelemetryStoreSnapshot copies only identity, display and association data needed for telemetry. Tag-display-only paths do not copy AdGuard inline-rule inputs. Production AdGuard ingestion receives a detached InlineRulesInputSnapshot; store-shaped compatibility adapters remain test-only.
 - Telegram notification consumers now use the snapshot-based map and resolver APIs. Telegram node selection now builds its tag snapshot under a short read lock instead of cloning the full RouterStoreData.
 - Failure history: head 619fed failed Rust compilation because five Telegram call sites still used removed store-shaped helpers; 6c86535 migrated those call sites. Head 6c86535 then failed only rustfmt in src/tg_bot.rs; c3cc11f applied the formatter's output. Head 5ed0ab added the remaining node-selection clone reduction, then its Light Clippy run found the Telegram-only snapshot wrapper dead when `tg-bot` is disabled; `32f1d75` gates the wrapper to the feature that consumes it.
@@ -62,7 +62,7 @@ These are individually qualified, not yet one combined integration head. Current
 
 ## P1 — measured optimization and adoption
 
-- Inventory remaining full-store and telemetry clones by call path. Classify each as avoidable read projection, checked transaction candidate, or behaviorally necessary copy before changing it.
+- In #99 `src/tg_bot/menus.rs`, static scan finds 54 full-store clones: 31 general read-only sites, 2 device-view snapshots and 21 mutable transaction candidates; the same file has 12 full `LiveTelemetry` clones. Keep mutation candidates; classify read-only paths by fields and awaits before introducing narrow projections.
 - Keep route-explain snapshots complete: the engine path reads DNS/IPv6/firewall/TUN settings and outbound-source metadata.
 - Keep protocol decoder extraction incremental, with explicit imports and golden tests per decoder family.
 - Evaluate mature alternatives before custom code: official Rust rmcp for MCP only after adapter, feature, cross-target and RAM checks; uhttpd-mod-ubus only as an OpenWrt-specific adapter; native ipkg-build and apk mkpkg for package assembly. Retain the current Tokio HTTP host and regex implementation until alternatives pass compatibility and resource benchmarks.
@@ -114,7 +114,7 @@ No merge, release, package promotion, install, router/Tachyon Core/service chang
 ### Latest #99 head and qualification
 
 - Current exact head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`.
-- Run `47408638981`: ShellCheck/Packager SUCCESS; Frontend/Locale SUCCESS; Rust Check/Test/Pure-Rust Audit in progress; ARM64 package gate not yet reported.
+- Run `47408638981`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility SUCCESS; musl cross-compilation is running; package steps pending.
 - Previous run `47407906612` passed Frontend/Locale and ShellCheck/Packager, passed rustfmt, then failed Clippy because `telemetry_tag_display_snapshot` was compiled in Light even though all callers are behind `feature = "tg-bot"`.
 - Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` adds `#[cfg(feature = "tg-bot")]` to the helper. This matches `src/main.rs`'s module gate, avoids a broad dead-code suppression and leaves the core telemetry snapshot path available to Light. Re-run all checks; do not infer success from the previous run.
 
@@ -139,7 +139,7 @@ Next: finish run `47408638981`; then integrate #91/#96/#99 in dependency order. 
 
 ## 2026-12-04 19:29 UTC — CI progress correction for #99
 
-Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit is running. Within the Rust job, `cargo fmt --all --check` has passed and Clippy is running; unit tests, cross-target checks and ARM64 package gate remain pending. The PR is still Draft and not qualified.
+Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`: formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomics PASS; musl cross-compilation is running; frontend artifact download and ARMv6/ARMv7 package build are pending. The PR remains Draft and unqualified.
 
 
 ## 2026-12-04 19:33 UTC — Telegram snapshot integration and qualification checkpoint
