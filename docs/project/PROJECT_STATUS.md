@@ -1,0 +1,434 @@
+# Tachyon --- текущее состояние проекта
+
+**Обновлено:** 2026-12-04 — перенос в GitHub и актуализация checkpoint
+
+## Текущий checkpoint — 2026-12-04 12:51 UTC
+
+### Fork и upstream
+
+- `Dushnilin/tachyon` latest observed HEAD: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- `Joka-kun/tachyon:2.0` — exact match с upstream.
+- Qualification base: `qualification/product-upstream-20261204`; актуальна относительно `2.0` (ahead 90 / behind 0).
+- `product` — устаревшая divergent ветка (ahead 79 / behind 143); promotion не выполнялся.
+- `main` не имеет общего предка с `2.0`; не использовать как target для этой линии.
+- PR #36 merged; upstream PR #681 остаётся open/not merged.
+
+### Текущая архитектурная работа
+
+- Fork PR #37: https://github.com/Joka-kun/tachyon/pull/37
+- Title: `Архитектура: устранить цикл зависимостей store/config_gen`.
+- Base: `qualification/product-upstream-20261204`.
+- Head branch: `qualification/product-upstream-architecture-20261204`.
+- HEAD: `62ffbc231ff40f88094e6c120c502767884e44e7`.
+- Diff: 4 files, +197/-155; только `src/config_gen.rs`, `src/geo.rs`, `src/main.rs`, `src/store.rs`.
+- PR open, Draft, mergeable=true на последней проверке.
+- CI run `47338054728`: ShellCheck/Packager PASS; Rust Clippy and Frontend CI were still running at last check.
+- No merge, package promotion or deployment. Router and Tachyon Core untouched.
+
+### Следующие архитектурные задачи
+
+- `hl4252bdf-6eu`: geo extraction — in progress, fork PR #37.
+- `hl4252bdf-yfv`: PortableAtomicU64 → `sync_primitives.rs`; old staged branch is 7 commits behind current `2.0`, do not reuse; reapply after #37 integration.
+- `hl4252bdf-eh3`: Smart Detect / UCI compatibility extraction; blocked by #6eu and #yfv.
+
+### Safety
+
+No router/Core runtime, DNS, WireGuard, firewall, routing or service changes were made. No package promotion or deployment occurred. No numerical performance claim is made.
+
+## 1. Цель и постоянные ограничения
+
+-   Развиваем только Tachyon и Tachyon Core; альтернативные ядра не
+    рассматриваем.
+-   Google-сервисы пользователь подтвердил как работающие;
+    восстановительные сетевые изменения не нужны.
+-   Работающий роутер, конфигурацию, DNS, WireGuard, маршрутизацию и
+    Tachyon Core runtime не изменять.
+-   Не останавливать и не перезапускать службы на роутере.
+-   Не выполнять merge, auto-merge, package promotion или production
+    deployment без отдельного согласования.
+-   Не заявлять численное ускорение/снижение CPU/RAM без
+    воспроизводимого benchmark.
+
+## 2. Репозитории и актуальная база
+
+-   Upstream: `Dushnilin/tachyon`
+-   Fork: `Joka-kun/tachyon`
+-   Последний обнаруженный upstream HEAD:
+    `0d3109340aad4ccbbce6602b6c9bac3f1a555e13` (`Rename Smart DNS references to Tachyon DNS`).
+-   Fork mirror `Joka-kun/tachyon:2.0` совпадает с upstream по exact SHA.
+-   `qualification/product-upstream-20261204` основана на актуальной `2.0`
+    (ahead 90 / behind 0) и содержит продуктовые изменения; promotion в `product` ещё не выполнен.
+-   `product` diverged от актуальной `2.0` (ahead 79 / behind 143); не использовать как текущую qualification base.
+-   Fork `main` не имеет общего предка с `2.0`; не направлять туда Tachyon 2.0 изменения без отдельной миграции истории.
+-   PR #36 по синхронизации qualification с `0d310934` слит.
+-   Кодовые изменения ведутся в отдельных ветках/PR форка; `2.0` сохраняется чистым upstream mirror.
+
+> Исторический снимок: следующие разделы описывают предыдущую серию upstream PR и её CI на момент ранней проверки; актуальная веточная топология и PR #37 приведены в checkpoint выше.\n\n## 3. Открытые PR #669--#678
+
+Все PR открыты, Ready for review, не слиты. Их предыдущие CI runs
+прошли, но после появления upstream commit `c0d973c` все ветки требуют
+обновления перед merge.
+
+  --------------------------------------------------------------------------------------------------------
+  PR                                                      Область            Последний        Отставание
+                                                                             подтверждённый   от `main`
+                                                                             CI               
+  ------------------------------------------------------- ------------------ ---------------- ------------
+  [#669](https://github.com/Dushnilin/tachyon/pull/669)   MCP params /       `47277364944`    2 commits
+                                                          `route_explain`    PASS             
+
+  [#670](https://github.com/Dushnilin/tachyon/pull/670)   Local Doctor       `47287610840`    2 commits
+                                                          snapshot           PASS             
+
+  [#671](https://github.com/Dushnilin/tachyon/pull/671)   `/api/bootstrap`   `47278944945`    2 commits
+                                                                             PASS             
+
+  [#672](https://github.com/Dushnilin/tachyon/pull/672)   FakeIP Probe       `47280369131`    2 commits
+                                                                             PASS             
+
+  [#673](https://github.com/Dushnilin/tachyon/pull/673)   AI Doctor          `47279810464`    2 commits
+                                                          store/live         PASS             
+                                                          snapshot                            
+
+  [#674](https://github.com/Dushnilin/tachyon/pull/674)   DNS/IPv6 Leak      `47287618197`    2 commits
+                                                          Check              PASS             
+
+  [#675](https://github.com/Dushnilin/tachyon/pull/675)   AdGuard updater /  `47285339947`    1 commit
+                                                          DNS telemetry      PASS             
+
+  [#676](https://github.com/Dushnilin/tachyon/pull/676)   Telegram event     `47283644366`    1 commit
+                                                          observer           PASS             
+
+  [#677](https://github.com/Dushnilin/tachyon/pull/677)   AI Doctor          `47284484477`    1 commit
+                                                          LiveTelemetry      PASS             
+
+  [#678](https://github.com/Dushnilin/tachyon/pull/678)   Smart Detect tick  `47284764152`    1 commit
+                                                                             PASS             
+  --------------------------------------------------------------------------------------------------------
+
+Сверка выполнена через сравнение head commits с `c0d973c`. Все ветки
+diverged, но GitHub ранее сообщал `mergeable=true`; это не заменяет
+повторный CI после обновления. Не обновлять все ветки массово. Обновлять
+перед ревью/merge отдельно, проверяя конфликты и пересечения файлов.
+
+## 4. Новый PR #680 --- Ubus leak check
+
+`<badge>`{=html}Draft / CI running`</badge>`{=html}
+
+-   PR: https://github.com/Dushnilin/tachyon/pull/680
+-   Последний head: `07fc7e76cc607c1485a7253d7865563aef38b4ea`
+-   Base: `c0d973c241e6af00df0004d8241825c6b8c1558b`
+-   Compare: ahead 7, behind 0.
+-   Изменён только `src/ubus_bridge.rs` (+151/-48).
+-   Последний CI run: `47292743849`.
+    -   Check formatting --- PASS.
+    -   Run Clippy --- PASS.
+    -   Frontend CI & Locale Sync --- PASS.
+    -   ShellCheck & Packager Check --- PASS.
+    -   Rust unit tests --- IN_PROGRESS на последней проверке.
+    -   Pure-Rust audit, musl/MIPS checks, ARMv6/ARMv7 release package
+        build --- ещё не завершены.
+-   PR остаётся Draft до полного CI PASS и ревью.
+
+### Содержание #680
+
+-   Вместо полного `RouterStoreData` clone формируется
+    `LeakCheckSettingsSnapshot`: `fakeip_inet4_range`, `fakeip_enabled`,
+    `lang`, `dns_type`, первый DNS server.
+-   Вместо полного `LiveTelemetry` clone читается только `core_running`.
+-   Существующий `resolve_clash_group_for_target` вызывается один раз с
+    текущим Clash `/proxies` map или `None`; candidate order,
+    `active_selected_tag`, store-leaf fallback и `now` override не
+    переписывались.
+-   DNS probe читает только первый элемент `addresses`.
+-   Finalizer перемещает `Value::Object` из base report без deep clone.
+-   Тесты покрывают settings snapshot, default DNS server, first-address
+    behavior, сохранение исходных полей payload и Main route store-leaf
+    fallback через `proxy_links`.
+
+### Исправления CI #680
+
+-   Run `47291532350`: Clippy `too_many_arguments` в финализаторе;
+    восстановлен локальный allow attribute в commit
+    `6d488f5c8de2d7ec3763399e610381419b160fa6`.
+-   Run `47292130000`: rustfmt в route fallback test; исправлено в
+    commit `b16c2fc1399c98830f2c1355281a4ecbac02d601`.
+-   Run `47292283322`: Clippy `field_reassign_with_default` в test
+    fixture; исправлено struct-literal initialization в commit
+    `07fc7e76cc607c1485a7253d7865563aef38b4ea`.
+-   Последний run `47292743849` подтверждает formatting и Clippy PASS;
+    Rust tests ещё выполнялись.
+
+### Оставшиеся вопросы #680
+
+-   Route resolver может при редком store-leaf fallback вызвать
+    `build_all_source_outbounds` синхронно под store read guard. Этот
+    lock-duration риск явно отмечен в PR/design; оценить по ревью, при
+    необходимости выделить отдельную оптимизацию.
+-   Точка чтения store/settings сдвинута после WAN/DNS/Clash probes. Это
+    документированное изменение времени выборки; JSON для одинаковых
+    входных данных сохраняется.
+-   Benchmark не проводился, количественные улучшения не заявляются.
+
+## 5. Beads и OpenSpec
+
+-   `hl4252bdf-kua` --- Ubus leak check; `in_progress`.
+-   OpenSpec change `ubus-leak-check-narrow-snapshot`; `spec_validate`
+    PASS, 3 ADDED requirements.
+-   OpenSpec tasks: реализация и regression tests отмечены завершёнными;
+    полный CI ожидает завершения.
+-   `hl4252bdf-htx` --- вынести DNS benchmark/fuzzer CLI dispatch до
+    полных snapshots; создана после read-only аудита, код ещё не
+    менялся.
+-   `hl4252bdf-7lr` --- заменить полный store snapshot в Core telemetry
+    на metadata snapshot; зависит от `hl4252bdf-wiv` (PR #675 / AdGuard
+    narrow inputs).
+-   Beads notes содержат PR URL, head/base SHA, CI run и ограничения.
+
+## 6. Home Lab source admission
+
+-   Home Lab project ID: `p-cb0339c829a50019eb33` (`VPN`).
+-   Последний `source_index_status`: `HOLD_INVALID_INDEX_RECEIPT`,
+    индексный commit `216afde37c427e147130c2f595be52d876be6fdb`.
+-   `git_audit`: `canonical_root_status=CANDIDATE_ROOT_REVIEW_REQUIRED`;
+    локальный source tree имеет tracked/untracked изменения и не
+    является допущенным чистым checkout Tachyon.
+-   Поэтому локальные исходники через этот root не менялись, index
+    refresh не выполнялся. Tachyon изменения выполнялись в отдельной
+    ветке GitHub fork.
+-   Не обходить admission/index gate и не считать sidecar spec commits
+    доказательством source acceptance.
+
+## 7. Другие PR
+
+-   PR #659--#666 закрыты как интегрированные/дублирующие; #664--#666
+    дополнительно сверены с текущим исходным кодом.
+-   Их Beads tasks получили notes, но `task_close` требует
+    `workflow_finish` с committed receipts. Прямое закрытие не обходить.
+-   PR #667/#668 --- сторонние upstream issues, не относятся к этой
+    серии оптимизаций.
+
+## 8. Журнал --- 2026-12-04
+
+### 07:28 UTC
+
+-   CI #670 и #674 полностью прошёл; все PR #669--#678 стали Ready for
+    review.
+
+### 07:38--07:44 UTC
+
+-   Upstream `main` advanced to `c0d973c`; main CI and Release Build
+    PASS.
+-   #669--#678 сверены; ветки отстают на 1--2 commits.
+-   OpenSpec change для Ubus leak check создан и валидирован.
+-   PR #680 создан Draft на базе `c0d973c`.
+
+### 07:46--07:55 UTC
+
+-   В #680 добавлены tests для Main store-leaf fallback и сохранения
+    payload.
+-   Исправлены три независимые CI-проблемы: Clippy too_many_arguments,
+    rustfmt test formatting, Clippy field_reassign_with_default.
+-   Latest head `07fc7e76`; CI `47292743849`: formatting, Clippy,
+    Frontend/Locale, ShellCheck/Packager PASS; Rust unit tests ещё
+    выполнялись.
+-   Созданы следующие Beads-задачи: `hl4252bdf-htx` (CLI DNS/fuzzer
+    dispatch) и `hl4252bdf-7lr` (Core telemetry metadata snapshot,
+    зависимость от PR #675).
+-   Документы обновлены в Library `/VPN/Tachyon/`.
+-   Роутер и Tachyon Core runtime не менялись.
+
+## 9. Дополнение --- 2026-12-04 07:57 UTC
+
+CI run `47292743849` для PR #680 продвинулся: - Rust unit tests ---
+PASS. - Service-probe prerequisites --- PASS. - Pure-Rust dependency
+audit --- PASS. - MIPS32 atomic compatibility --- PASS. - Musl
+cross-compilation --- IN_PROGRESS. - ARMv6/ARMv7 release package build
+--- PENDING. - Formatting, Clippy, Frontend/Locale, ShellCheck/Packager
+--- PASS.
+
+Beads sequencing: - `hl4252bdf-htx` зависит от `hl4252bdf-kua`: CLI
+dispatch optimization не начинать до завершения и стабилизации PR #680,
+так как оба затрагивают `src/ubus_bridge.rs`. - `hl4252bdf-7lr` зависит
+от `hl4252bdf-wiv` (PR #675): telemetry metadata snapshot ожидает
+интеграции AdGuard `InlineRulesInputSnapshot` API.
+
+## 10. CI update --- 2026-12-04 07:59 UTC
+
+For PR #680 run `47292743849`, musl cross-compilation targets are now
+PASS. ARMv6/ARMv7 release package build remains IN_PROGRESS. All other
+reported checks remain PASS.
+
+
+## Текущий статус — 2026-12-04 (актуализация после PR #681)
+
+### PR #681 — geo extraction
+
+- [Ready for review](https://github.com/Dushnilin/tachyon/pull/681), открыт, не слит.
+- HEAD `de2de59a6f25eea79ef7110a42215f0dbde8ed50`; upstream `main` `2a4e07610d7a6a27d358c7d1fbb3a45c4748110a`; ahead 17 / behind 6; GitHub `mergeable=true`.
+- Changed files: `src/config_gen.rs`, `src/geo.rs`, `src/main.rs`, `src/store.rs` — ровно 4.
+- `ARCHITECTURE.md` и `ROADMAP.md` удалены из PR по прямому запросу пользователя; документация ведётся в Library `/VPN/Tachyon/`.
+- CI `47300497805`: **SUCCESS**, все три job прошли, включая Rust Check/Test/Pure-Rust Audit, Frontend/Locale, ShellCheck/Packager и ARMv6/ARMv7 package build.
+- Review threads: 0. Merge/deployment не выполнялись.
+
+### Соседние PR
+
+| PR | Статус | Последний подтверждённый CI | Файл изменения |
+|---|---|---|---|
+| [#680](https://github.com/Dushnilin/tachyon/pull/680) | Ready for review, не слит, mergeable | `47292743849` SUCCESS | `src/ubus_bridge.rs` |
+| [#675](https://github.com/Dushnilin/tachyon/pull/675) | Ready for review, не слит, mergeable | `47285339947` SUCCESS | `src/adguard_hosts.rs` |
+| [#678](https://github.com/Dushnilin/tachyon/pull/678) | Ready for review, не слит, mergeable | `47284764152` SUCCESS | `src/smart_detect.rs` |
+
+Эти ветки отстают от текущего upstream main; до merge повторить CI на актуальной базе. Не обновлять все ветки массово.
+
+### Архитектурная очередь
+
+1. `hl4252bdf-6eu` — geo extraction: код готов, CI PASS, PR Ready for review; task остаётся in_progress до review/integration.
+2. `hl4252bdf-yfv` — `PortableAtomicU64` в `sync_primitives.rs`: source audit и дизайн завершены, реализация не начата; dependency на #6eu. Обнаружено, что `.github/workflows/ci.yml` hardcodes MIPS32 exception для `src/store.rs`; при переносе guard должен разрешать `AtomicU64` только в `src/sync_primitives.rs`.
+3. `hl4252bdf-eh3` — Smart Detect/Ubus adapter boundary: заблокирована #6eu.
+
+OpenSpec `tachyon-modular-boundaries-and-store-config-cycle` и `portable-atomic-neutral-module` валидируются PASS.
+
+### Безопасность работ
+
+- Работа ведётся в GitHub fork/PR; Home Lab canonical source index остаётся `HOLD_INVALID_INDEX_RECEIPT`, source admission не пройден.
+- Локальные исходники через Home Lab source root не изменялись. Не обходить admission/index gate.
+- Production router, Tachyon Core, DNS, WireGuard, routing, firewall и службы не затрагивались.
+- Никаких merge, deployment или package promotion без отдельного согласования.
+
+
+
+### Stacked implementation — `hl4252bdf-yfv`
+
+- Branch `codex/portable-atomic-neutral-module`, HEAD `f22466489e1c910a2a8f52dab0daf596f9242644`, based on #681 HEAD `de2de59a6f25eea79ef7110a42215f0dbde8ed50`.
+- 5 changed files: `.github/workflows/ci.yml`, `src/main.rs`, `src/platform.rs`, `src/store.rs`, `src/sync_primitives.rs`.
+- Static checks confirm compatibility re-export, platform decoupling, moved fallback test and updated MIPS32 guard.
+- CI/build/tests: **NOT RUN** on this branch. No PR opened because #681 is not yet integrated; avoid a duplicate geo diff.
+- Next: after #681 merge/integration, rebase/verify against current `main`, run full CI and open a focused PR.
+
+
+### Дополнительный source audit — `hl4252bdf-eh3`
+
+- Подтверждено: `smart_detect.rs` импортирует `ubus_bridge` только ради трёх вызовов двух sync helpers; обратной зависимости `ubus_bridge -> smart_detect` нет.
+- Обнаружен важный scope: перенос только двух функций не разорвёт зависимость, пока `JSON_SECTIONS_STORE` и persistence остаются в `ubus_bridge`.
+- Дизайн уточнён: единый `uci_compat.rs` владеет JSON cache, UCI mtime, persistence и Smart Detect sync; `ubus_bridge` сохраняет совместимые re-exports.
+- Сохранить UCI CLI, `PURE_UCI_LOCK`, `sync_uci_to_rust_store_inner` и transport handlers в `ubus_bridge`.
+- Сохранить transaction → JSON/UCI sync → Core reload ordering, TACHYON_DATA_DIR, legacy UCI fallback, mtime detection и no-op write suppression.
+- `hl4252bdf-eh3` остаётся open и заблокированной зависимостями #6eu и #yfv; код не менялся.
+
+## 11. Upstream Tachyon 2.0.0 integration — 2026-12-04 11:19 UTC
+
+**Qualification in progress**
+
+- Fork mirror `2.0`: synced to upstream `2a4e07610d7a6a27d358c7d1fbb3a45c4748110a` (Tachyon 2.0.0).
+- Integration merge: `679a964f842281887dcb17a6cb7ced9f1c695d01`, with upstream as first parent and old `product` head `20d8ddb73cae127b2b1bc0b3d2be6f2437f849d5` as second parent. Product history is preserved.
+- PR #35 merged. PRs #33/#34 closed as superseded. No direct update to `product` yet.
+- Product patches ported: TorrServer dashboard slot/test; local update-card persistence; sysupgrade keep paths for TorrServer data; APK/IPK payload tests; qualification CI.
+- Qualification branch `qualification/product-upstream-20261204` generated frontend assets in CI and committed them at `e29c8b9132481e779b37ffd5607857b7fc6442ed`.
+- CI run `47323314083`: packager/service hooks, ShellCheck and frontend PASS; Rust unit tests PASS; musl target qualification was still running; ARM64 package candidate pending.
+
+### Router status and deployment hold
+
+- Router remains on Tachyon `2.0.0-rc.5`; Core is running; architecture is `aarch64`.
+- No package installation or router mutation has occurred. Config, Core, DNS, WireGuard, routing, firewall and TorrServer data remain untouched.
+- Deployment is owner-authorized by this request, but the required generic SHA-pinned installer does not yet exist in the canonical VPN project. The source tree is currently blocked: `openwrt/ROADMAP.md` and `openwrt/STATUS.md` are dirty, 17 untracked files exist, and the engineering workflow returned `HOLD_DELETION_NOT_TRACKED`.
+- Beads `hl4252bdf-n6v` tracks the universal installer/deployment. Do not write a new admin script or reuse model-specific scripts until the canonical source admission issue is reconciled.
+
+### Next gates
+
+1. Finish CI run 176 and inspect the ARM64 candidate artifact, checksums, ELF, package metadata and installed-file list.
+2. Open/complete the qualification-to-product promotion only after CI and artifact review; keep the `2.0` mirror pure upstream.
+3. Reconcile/admit the universal installer in the canonical VPN project, then perform read-only router preflight and backup.
+4. Install only the Tachyon package (APK/IPK selected by runtime detection); preserve current service enablement, configs, Core and TorrServer data. No reboot or Core update.
+5. Verify installed version, service state, config hashes, Core identity and TorrServer data before closing the deployment task.
+
+### Read-only router preflight — 2026-12-04 11:24 UTC
+
+- Tachyon `2.0.0-rc.5`; Core running (PID 4355); architecture `aarch64`.
+- RAM: 257,624 KiB available of 494,912 KiB.
+- Overlay: 30,248 KiB free (84% used). `/tmp`: 193,852 KiB free.
+- `tachyon`, `tachyon-core` and `torrserver-on-d` processes are present.
+- Package manager not identified by the read-only diagnostic; universal installer must detect `apk`/`opkg` and stage the candidate in `/tmp`, with an overlay-space guard.
+- This was read-only. No router state changed.
+
+### Router-local UI audit — 2026-12-04 11:52 UTC
+
+- Read-only `openwrt_admin_universal_audit.sh` passed (exit 0). Router identity: `netcraze,nc-1012`, target `mediatek/filogic`.
+- Local model-neutral TorrServer/firmware UI overlay and `/etc/apk/commit_hooks.d/95-tachyon-local-ui` are present. Device catalog exact board+target match and retry logic PASS.
+- The Tachyon package does not contain this local overlay. Install through APK, not IPK, so the existing APK commit hook can reapply the local `main.js` patch.
+- Audit verified Core, network config and other hook assets unchanged; no service restarts or reboot. Firmware flashing remains blocked.
+- This local overlay remains separately managed by the Home Lab VPN project; it has not yet been imported into the Tachyon fork as source. Do not overwrite or duplicate it during upgrade.
+
+
+## 12. Architecture checkpoint — 2026-12-04 12:51 UTC
+
+Fork mirror `2.0` is exactly synchronized with upstream commit
+`0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. Product qualification is
+based on that mirror; the `product` branch has not been promoted.
+
+The first architecture refactor is in fork PR #37. It extracts pure
+country/flag classification into `src/geo.rs`, preserves the old
+`config_gen` call paths via re-exports, and removes the production
+`store -> config_gen` dependency. The candidate contains exactly four
+Rust files (+197/-155), based on current qualification. CI run
+`47338054728` is still running; ShellCheck/Packager passed, Rust and
+Frontend jobs were active at the last check.
+
+Do not merge PR #37, promote `product`, or deploy to the router without
+separate authorization. The old PortableAtomicU64 staging branch is
+stale by 7 commits and must be reapplied after this dependency is
+integrated. Router and Tachyon Core remain untouched.
+
+## 2026-12-04 — обновлённый статус архитектурного PR #37
+
+- PR #37 открыт и остаётся Draft; base `qualification/product-upstream-20261204`, head `qualification/product-upstream-architecture-20261204`.
+- Текущий head: `a4c70edd3d38c9c5a25a0e0ea3259a01a353f62f`.
+- В коде изменены четыре Rust-файла; CI автоматически добавил четыре locale metadata-файла с изменёнными временными заголовками. Сами переводы не изменялись.
+- CI `47338054728`: форматирование, Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl audit, MIPS32 atomic guard, ShellCheck/Packager и Frontend/Locale Sync PASS; ARMv6/ARMv7 package build был ещё в работе на последней проверке.
+- GitHub PR mergeable=true; review submissions, inline threads и issue comments отсутствуют. Merge не выполнялся.
+- Fork `2.0` точно совпадает с upstream HEAD `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`; qualification: 90 ahead / 0 behind. `main` остаётся отдельной историей.
+
+Следующий этап `hl4252bdf-yfv` (PortableAtomicU64 → `sync_primitives.rs`) не начинать на устаревшей ветке. Повторно применить узкий diff после интеграции #37. Smart Detect/Ubus (`hl4252bdf-eh3`) остаётся следующим этапом после него.
+
+Роутер и Tachyon Core не изменялись. Никаких package promotion, release или deployment не было.
+
+## Текущий checkpoint — PortableAtomicU64 extraction (2026-12-04 13:12 UTC)
+
+- PR #37 — geo boundary: Draft, открыт, не слит; основные Rust, MIPS32, musl, ARMv6/ARMv7, ShellCheck/Packager и Frontend/Locale checks прошли; qualification ARM64 package ещё выполняется (run 47338054728).
+- PR #39 — PortableAtomicU64 neutral module: Draft, открыт, mergeable=true; branch `qualification/product-upstream-portable-atomic-20261204`, HEAD `650c7f4e9b94f61b5f7dec4a8b11b606ddb30a62`; stacked поверх head branch PR #37.
+- PR #39 push CI run `47341290129` пока pending; job details ещё не опубликованы.
+- Реализация статически проверена: `platform -> store` убрана; store compatibility re-export сохранён; native/fallback tests перемещены; MIPS32 allowlist перенесён.
+- Не выполнять merge, package promotion или deployment до завершения CI и отдельного решения. Роутер и Tachyon Core не затрагивались.
+
+> **Канонический источник:** этот документ поддерживается в GitHub, каталог `docs/project/`, ветка Tachyon qualification/product. 
+> **Архив:** одноимённая копия в ChatGPT Library `/VPN/Tachyon/` сохранена как снимок на дату миграции и больше не является рабочим источником.
+> **История:** старые записи и checkpoint-ы ниже сохранены; самый новый checkpoint в конце документа имеет приоритет над более ранними статусами.
+
+
+---
+
+## GitHub source-of-truth migration — 2026-12-04
+
+- Engineering documentation is being moved from the Library-only workflow into this repository under `docs/project/`.
+- The active Tachyon 2.0 work base is `qualification/product-upstream-20261204`; repository default branch `main` has a separate history and is not a valid base for this work.
+- Upstream `Dushnilin/tachyon` HEAD and fork mirror `Joka-kun/tachyon:2.0` are both `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Qualification compares to `2.0` as 90 commits ahead / 0 behind.
+- PR #37 (geo boundary): open Draft, head `a4c70edd3d38c9c5a25a0e0ea3259a01a353f62f`, base `qualification/product-upstream-20261204`; not merged.
+- PR #39 (PortableAtomicU64): open Draft, head `0d621397bb48c320729c2c2425e6456169ffbb9b`, base `qualification/product-upstream-architecture-20261204`; not merged.
+- GitHub Actions run/status data for those exact current heads was not returned by the connected GitHub interface at this checkpoint. Treat CI for the exact current heads as **unverified**; older CI results do not qualify newer commits.
+- No merge, product promotion, release, deployment, router change, Tachyon Core runtime change, DNS/WireGuard/firewall/routing change was performed as part of this documentation migration.
+
+
+## Current verified checkpoint — 2026-12-04
+
+| Item | Verified state |
+|---|---|
+| Upstream / mirror | Exact SHA match: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13` |
+| Qualification vs `2.0` | 90 ahead / 0 behind |
+| PR #37 | Open, Draft, not merged; head `a4c70edd3d38c9c5a25a0e0ea3259a01a353f62f` |
+| PR #39 | Open, Draft, not merged; head `0d621397bb48c320729c2c2425e6456169ffbb9b` |
+| CI on current PR heads | Not returned by connector; unverified |
+| Router / Tachyon Core | Not changed |
+| Library docs | Preserved as archival snapshots; GitHub docs become canonical after documentation PR is merged |
+
+Next: review and merge the documentation-only PR; then update docs in GitHub PRs on every project continuation. Keep runtime/code changes in their own focused PRs.
