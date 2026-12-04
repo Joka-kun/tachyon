@@ -1213,3 +1213,40 @@ Current #99 head is `74a88945669fd5434b55782158455ef6934d781a`; exact-head run `
 - #97 `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` / run `47393619910`, #98 `8e71835dc22eb2db7c793b5a215704ef00f2db05` / run `47393635533`, #99 `74a88945669fd5434b55782158455ef6934d781a` / run `47393320060`, and #100 `ab107d3fbc969070fc43e66385296146f1a6720d` / run `47392969543`: ShellCheck/Frontend PASS; Rust qualification running.
 - Current DAG comparisons: #82→#90 58/7, #82→#91 26/6, #82→#96 38/11, #84→#93 47/3, #90→#97 24/34, #90→#98 20/33, #91→#99 20/26, #90→#100 3/34 (ahead/behind).
 - No new source file was deleted. No PR was merged or promoted; no package, install, router, service or Tachyon Core operation was performed.
+
+## 28. Snapshot integrity repair and next route-trace boundary — 2026-12-04 18:12 UTC
+
+### UBUS source integrity
+
+- The PR #90 branch briefly contained a truncated src/ubus_bridge.rs: the file ended in the middle of conntrack_parser_skips_fakeip_marks_and_core_client_sockets. The failing Rust job reported an unclosed delimiter around line 20,004.
+- The original complete source was recovered from the pre-truncation commit, including the remaining conntrack and CLI tests. The restored file is 23,570 lines and 911,031 bytes; its current blob is e404d3ac962c87f697ada6c64486f8daa33b63ff.
+- The follow-up Rust run exposed one remaining rustfmt-only difference in the version_ok expression. The current #90 head 2232c180298492a1f652a7be4ea8a0c12a485354 applies the formatter's single-line form; run 47394676099 is the exact-head qualification run.
+- Never replace a large source file using a truncated full-file fetch. Use verified full content or bounded line chunks, check the resulting byte/line count and EOF, and run parsing/formatting CI before further edits.
+
+### Shared inert projection constructor
+
+- PR #101 is closed and superseded; do not keep a parallel copy. The inert settings projection base already exists in the active #90/#91/#96/#99 stack.
+- The common constructor avoids generating bootstrap password hash/salt and API/session/subscription secrets, and avoids platform interface probing in read-only snapshots. Real RouterStoreData::default() and factory_defaults() still explicitly use normal GlobalSettings::default() behavior.
+- PR #82 is now 4/4 green, including the ARM64 package build. #91 and #96 have passed formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS; their ARMv6/ARMv7 package steps are still running. #99 has advanced to 993c27aa63658eb9156e0435c61aa217f0c3f7b2 and its run 47394760432 is queued.
+
+### Route-trace clone boundary
+
+- The REST API run_route_trace and AI Doctor execute_readonly_tool(explain_route) still clone the complete RouterStoreData before calling explain_route_with_engine.
+- diagnostics::route_explain_snapshot is currently the narrower MCP route-only projection. It is not a drop-in replacement for the engine-backed path: reconcile_route_trace_with_engine_check also reads settings.proxy_mode and outbound-source metadata. The latter is reached through find_section_by_engine_outbound, resolve_section_outbound_tags and resolve_section_explain_outbound.
+- Before reusing the projection, identify the exact outbound-source fields required by section/tag resolution and engine reconciliation. Do not copy cached_nodes, subscription credentials or unrelated source payloads by default; prove parity for direct, block, proxy, desync, TUN and normal TProxy paths and both Full/Light builds.
+- The API route path also performs asynchronous Core route-check I/O, so do not hold the global store read guard across that await. The safe shape is a bounded typed snapshot followed by I/O after the guard is dropped.
+
+### Current exact-head evidence
+
+- #82 08bd4145664e8329786c709434af3ec4a9731b42 / run 47390790507: 4/4 SUCCESS including ARM64 package.
+- #90 2232c180298492a1f652a7be4ea8a0c12a485354 / run 47394676099: ShellCheck PASS; frontend running; Rust pending.
+- #91 cafabf175b8149fa95de490e403d4f4988c127a7 / run 47392537075: Rust formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package running.
+- #96 9ff35dba93e486e789d1c0038784a4765a1f210e / run 47392200837: same Rust checks PASS; ARMv6/ARMv7 package running.
+- #99 993c27aa63658eb9156e0435c61aa217f0c3f7b2 / run 47394760432: queued; no current-head result yet.
+
+### Next optimization candidates and constraints
+
+- A small Serde projection for custom-source tag extraction may avoid materializing a full serde_json::Value in Telegram and telemetry snapshot paths. Preserve existing behavior for missing/non-string tags; do not use a raw string scanner and do not add a dependency.
+- Preserve candidate clones used by checked transactions. Avoid replacing a short clone with a read lock held during filesystem, JSON-cache or network work without measuring writer wait.
+- Current branch DAG remains diverged: #82→#90 58/7, #82→#91 26/6, #82→#96 38/11, #91→#99 20/26. Reconcile parent-first only after exact-head CI; run combined CI before promotion.
+- No additional safe orphan was identified. No merge, release, package promotion, install, router/Core/service change or deployment. No performance percentage is claimed without same-device A/B measurements.
