@@ -3632,3 +3632,14 @@ A top-level PR comment `7425909154` records the compile/Clippy blockers and the 
 - #140 head `54cf7a4`, run `47437403115`: ShellCheck/Packager PASS; Frontend/Locale running; Rust not yet reported. Previous #140 head `490597d`, run `47436957561`, failed Clippy; latest commit removed a duplicate `#[test]` attribute.
 - #119 base branch advanced one commit after #140's recorded base `e851fc7`. Compare current #119 `7e68a8a` to #140 `54cf7a4`: 5 ahead / 1 behind, merge base `e851fc7`, changed paths remain the three #140 source files. GitHub reports #140 non-mergeable until parent-first reconciliation.
 - #138 head `368c620`, run `47437228740`: ShellCheck PASS; Frontend running.
+
+
+## 2026-12-05 — observer compile fix and notification projection refinement
+
+- #119 head `538053ae482d9133ba63396617c9e8229eb35fb7` (`fix: restore Telegram observer snapshot integration and formatting`) declares `pending_notifications` after the initial observer setup return and removes the duplicated `return` from prior head `7e68a8a`.
+- The latest exact-head run `47438190314`: ShellCheck/Packager and Frontend/Locale PASS; Rust job is in setup. The compile fix is source-verified but not yet CI-qualified.
+- The observer projection at `BotEventObserverStoreSnapshot::from_store` currently copies `enabled`, multiple `notify_*` booleans, `language`, and quiet-hours fields into `data.telegram`. The same policy fields are also copied into `BotNotificationPolicy::from_config`.
+- Field-use audit: `is_ru(&d)` consumes `data.telegram.language`; `collect_clash_node_switch_notifications_at` additionally reads `d.telegram.notify_server_switch`. Other copied notification booleans and quiet-hours fields are redundant once the observer uses `BotNotificationPolicy`.
+- Safe simplification: pass `notification_policy.notify_server_switch` explicitly into `collect_clash_node_switch_notifications_at` (the test wrapper can continue to pass `d.telegram.notify_server_switch`), then keep only language in the observer store projection. This removes duplicate bool/string copies while preserving the switch-notification gate. Review comment `7425970937` records the proposal; no code change has been made yet.
+- #140 remains at `54cf7a4`; exact-head run `47437403115` has ShellCheck/Frontend PASS and ARMv6/ARMv7 packaging in progress. Current #119 parent is `538053a`; #140 is 5 ahead / 3 behind with merge base `e851fc7`, so do not merge until parent-first reconciliation.
+- #138 head `368c620`; run `47437228740` has Frontend/ShellCheck PASS and ARMv6/ARMv7 packaging in progress.
