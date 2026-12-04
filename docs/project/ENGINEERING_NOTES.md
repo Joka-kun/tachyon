@@ -1,5 +1,31 @@
 # Engineering Notes --- Tachyon optimization
 
+## Source-backed review: MASQUE module boundary — 2026-12-04 14:20 UTC
+
+### Baseline and extraction
+
+- Baseline is PR #39 branch `qualification/product-upstream-portable-atomic-20261204`, commit `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- Baseline `src/config_gen.rs` blob: `29d9daa5f52ac5059d503bce2e1d9c37eb755bfe`, 38,759 lines.
+- A contiguous 516-line MASQUE implementation block, from `normalize_masque_key_b64` through `build_masque_config_entry_outbound`, was moved to `src/config_gen/masque.rs`.
+- The parent `config_gen.rs` remains the compiler/URI orchestration module and retains `parse_proxy_uri`, source compilation and all existing call sites. After extraction it is 38,252 lines; the child module is 522 lines including its module header/imports.
+- The child module depends only on existing `serde_json`, Base64, the parent `OutboundSource` type and parent `split_host_port` helper. No crate dependency, public API, protocol JSON contract or Core behavior was changed.
+- Six narrow helpers are visible to the parent via `pub(super)`. The two key-validation helpers used directly by the existing unit tests are imported only under `cfg(test)`. Existing MASQUE regression tests remain in the parent test module and were not rewritten.
+- Exact PR diff is two source paths: `src/config_gen.rs` and `src/config_gen/masque.rs`, +530/-515. No generated locale, frontend, packaging or router files are part of this PR.
+
+### CI evidence and correction
+
+- First run `47352239237` failed at `cargo fmt --all --check`; the only reported diff wrapped the signature of `convert_usque_config_to_masque_outbound`. Frontend/Locale and ShellCheck/Packager jobs passed; Rust Clippy/tests and target checks were skipped, and ARM64 was skipped by dependency.
+- Corrected only the rustfmt line wrapping in commit `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`.
+- Rerun `47352624272` is in progress at this checkpoint. Do not claim compilation, tests, MIPS32/musl, ARMv6/ARMv7 or qualified ARM64 success until the run reports all four jobs completed successfully.
+- Keep PR #48 Draft until exact-head CI and a final diff review pass.
+
+### Architectural judgment
+
+This is a responsibility boundary, not a performance optimization. The extracted code has one coherent concern: MASQUE key normalization, DER TLV/EC validation, CIDR checks and JSON-to-outbound conversion. Keeping it as a private child module avoids a new generic parser abstraction or public surface. Next, inspect the remaining protocol parser groups and their call graph before selecting any further split; file size alone is not sufficient justification.
+
+No benchmark, router runtime test or Core test was performed in this checkpoint. Tachyon Core, router configuration, DNS, WireGuard, firewall and routing were not changed.
+
+
 ## JSON/UCI ownership and extraction review — 2026-12-04
 
 Source baseline: PR #39 head 0c3c692ccdfecd57941c09895a49e2955e0d82de. `ubus_bridge.rs` 8fae52c7af83f43adfc7d92be3a7e309128ffd1f lines 31–33 owns PURE_UCI_LOCK, JSON_SECTIONS_STORE, LAST_UCI_MTIME_NS; 123–219 cache load/mtime/persist; 221–231 snapshot; 348–382 Smart Detect sync; 384ff serialization; 6480ff runtime UI section-cache; 15873–16050 transaction/reload orchestration. `smart_detect.rs` 879e14a92b74a4308ce3ef1b59cf0f6d2904ba46 lines 825–835 and 1159–1171 commit, sync, then reload. `transaction.rs` 57aae0e85762f9a286622708afaf8fe2cba8a70b lines 790–920 acquires commit lock, plans/compiles in spawn_blocking, swaps store, saves and rolls back on Core config write error; live observation after commit. Preserve that boundary. Existing Beads eh3 already specifies extraction; no duplicate implementation.
