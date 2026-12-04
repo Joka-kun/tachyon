@@ -1068,3 +1068,14 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Test-quality follow-up: populate non-empty fixtures for every retained projection collection (sources, balancers, outbound groups, servers, profiles, schedules, Telegram) so the parity test proves each copied collection is retained, not merely that empty defaults compile identically.
 - No release, package installation, router configuration change, service restart or deployment.
 
+
+
+## 2026-12-04 21:14 UTC — exact-head reruns
+
+- Parent #99 current head `a86f69655346962db89dc138522ffbd9a99038c0`; exact-head run `47426558104`. ShellCheck/Packager PASS; Frontend/Locale running; Rust/package gates pending.
+- Previous parent run `47425900652` failed only at rustfmt on the active-node RTT expression in `menus.rs`; commit `a86f696` applies the formatter's one-line form. It did not reach compile/tests.
+- PR #137 current head `7914893e994a650a86d9fbc041d4fcf270469a5a`; run `47426566459`. ShellCheck/Packager PASS; Frontend/Locale running; Rust pending. It fixes a separate extra blank line in its own child branch.
+- PR #137 is still stacked on old parent `30b46bf`; no rebase until #99 is green.
+- Current parent projection inventory: 23 full-store clones in menus, all state-changing/checked mutation paths; zero full LiveTelemetry clones.
+- No merge, file deletion, install, service restart or deployment.
+
