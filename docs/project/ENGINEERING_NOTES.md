@@ -1489,3 +1489,10 @@ Current qualification: PR #103 head `6fa4699bbe57ac9b2cf1c56d587b509445638451`, 
 - The follow-up commits restore the store-shaped wrappers only under `#[cfg(test)]`, and name the production snapshot-taking function `ingest_core_telemetry_payloads_with_inputs_in`. The UBUS production caller passes `&InlineRulesInputSnapshot`; no production API reconstructs that snapshot from a full `RouterStoreData`.
 - Current head `71294131774f33e499f62b8ef7f7cce769222047`; run `47398191864` has ShellCheck/Frontend SUCCESS and Rust Clippy in progress. The test-only adapters are retained for existing fixtures, not runtime callers.
 - #99 is 30/33 ahead/behind current #91. Do not rebase until #91 qualifies; then rebase and rerun combined-head CI. No performance benchmark or runtime gain is claimed.
+
+## 2026-12-04 18:32 UTC — PR #99 test-only compatibility boundary
+
+- Run `47397367708` on head `50ce05d5b73394408a80fe3027acb0199d556cd4` failed the test build after removing two store-shaped adapters that existing tests still called. The failure was test-only; the production caller had already moved to detached inline-rule inputs.
+- Current PR #99 head `71294131774f33e499f62b8ef7f7cce769222047` keeps the production entry point as `ingest_core_telemetry_payloads_with_inputs_in(&InlineRulesInputSnapshot, ...)`. The store-shaped `ingest_core_telemetry_payloads_in(&RouterStoreData, ...)` and tracked adapter are restored only under `#[cfg(test)]`; the UBUS production call passes the detached snapshot directly.
+- Run `47398191864`: ShellCheck/Frontend SUCCESS, Rust Clippy in progress. Current #91→#99 comparison is 30/33 ahead/behind. Do not rebase until #91 qualifies.
+- No production full-store adapter was reintroduced, no benchmark or runtime gain is claimed, and no merge/deployment occurred.
