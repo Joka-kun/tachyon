@@ -1627,3 +1627,13 @@ Run `47353943397` passed on code commit `4ff3b4c448b7bc6e5ea9a9205dea7feb790970d
 
 
 - #66 CI follow-up: run 47360542522 ShellCheck/Packager SUCCESS; Rust failed cargo fmt before tests (job 145136699989). Log identified only quota handler send_json wrapping and existing LKG assertion wrapping. Exact formatting-only correction `0c2c358e328957688eeddf894e6a0c8f5149efad`, source blob `952988a1901118711bd898589f4f02677895f2e8`; no logic changes. New CI required. No local Rust test PASS or full qualification claim.
+
+
+## 2026-12-04 15:06 UTC — checked transaction consolidation and REST migration
+
+- PR #60 is now the canonical combined checked-transaction branch: subscription refresh + Smart Detect share one ExpectedStore implementation. Run 47359602326: Frontend/Locale, ShellCheck/Packager, Rust fmt, Clippy, unit tests, Pure-Rust audit, MIPS32 and musl all PASS; ARMv6/ARMv7 packaging is still running; ARM64 is gated; no artifact yet.
+- PR #61 is marked superseded by #60 and remains Draft as a source reference until #60 exact-head CI completes. Do not merge it independently.
+- PR #66 is stacked on #60 and now applies checked snapshots to 11 REST route arms: settings/save + agent/config/set alias; sections save/delete/reorder; section toggle; conditions save/delete; device registry; UI preferences; profile quota; device-to-profile/section assignment. Current HEAD 0c2c358e328957688eeddf894e6a0c8f5149efad; run 47360824346 is in progress (ShellCheck PASS; Frontend/Rust Clippy in progress). Previous run 47360286620 was cancelled before Rust steps and is not qualification evidence.
+- PR #57 evidence run 47357465368 now confirms the complete lost update: accepted=true; live_label and persisted_label both reverted to baseline; live_quic and persisted_quic became all; core_unchanged=false. The stale candidate changed live RouterStore, persisted store and generated Core config. This is confirmed data loss.
+- New mirror-authority hazard: a checked live-store snapshot alone cannot reject an old JSON/UCI mirror snapshot if the importer later clones a fresh live store and overlays the stale mirror data. Track mirror source revision/mtime/content and distinguish explicit external edits from self-generated mirrors before importing. Preserve external UCI/JSON edit semantics; do not blindly suppress imports.
+- Next: finish exact-head CI for #60 and #66; consolidate PR66 on the canonical #60 branch; complete inventory of remaining partial REST writers plus UBUS/Telegram/watchdog/UCI; design mirror version/authority and persistence-failure handling with eh3. No merge/deployment or router/Core changes.
