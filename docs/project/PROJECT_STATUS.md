@@ -357,3 +357,12 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - Formatting corrections were committed after the earlier rustfmt failure. The temporary missing tag snapshot declarations in `render_section_nodes` were restored.
 - Remaining direct full-store clones: 41 = 18 read-only + 21 checked mutation candidates + 2 device snapshots.
 - Branch comparisons (ahead/behind): #91→#99 49/103; #96→#99 54/120; #90→#99 54/80.
+
+ 
+## 2026-12-04 20:02 UTC — latest qualification and next optimization
+
+- PR #99 current head `6e42d8ace13ec452731fe065724dcb588e6eca5d`, run `47414241455`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust toolchain setup in progress. Formatting, Clippy, tests, cross-target and package gates are pending.
+- Section projection transient defects were fixed by commits `84d54b3` (remove stale reference in section list), `791fe8f` (restore tag snapshot for node display), and `6e42d8a` (rustfmt).
+- At source head `791fe8f`, static inventory found 41 full-store clones and 10 full-live clones in `src/tg_bot/menus.rs`; 30 are mutation/transaction candidates, 9 read-only and 2 device-view snapshots. Re-scan latest head after CI.
+- Next safe candidates are three narrow read-only paths: FPTN shortcut (locale + selected IDs), section prompt (locale + label), source FPTN prompt (locale + label). A separate LiveTelemetry projection for `render_section_nodes` should copy only `core_running` and visible-page latencies.
+- No further files deleted. Locale duplicates are generated source/target mirrors. PR #82 remains the verified two-file cleanup; PR #83 deletion remains coordinated with #103.
