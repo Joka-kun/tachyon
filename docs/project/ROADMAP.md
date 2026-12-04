@@ -72,3 +72,10 @@ Last updated: 2026-12-04
 ## Safety boundary
 
 No Tachyon Core changes, router configuration changes, service interruption, merge, release, install, production deployment or package promotion without explicit authorization. Do not stop services to bypass `SERVICE_RUNNING_HOLD`. A green parent/sibling CI does not qualify a combined branch.
+
+### 2026-12-04 — Pure-Rust telemetry snapshot follow-up
+
+- New Draft [PR #99](https://github.com/Joka-kun/tachyon/pull/99), stacked on qualified #91 head `d38745b49600e9b88c718caaaae4d6425ba86c6a`. Exact PR head `4a634c1f77b3ef432ccf01c70d39284f793fcc14`; one-file diff `src/ubus_bridge.rs`.
+- Removes the full `RouterStoreData` clone in `build_pure_rust_core_telemetry`; snapshots only section/tag inputs, balancers, server labels, static hosts and enabled section DNS-host rules. Custom outbound JSON is reduced to its display tag; credentials, passwords, subscription URLs and unrelated store collections are omitted.
+- Uses `RouterStoreData::empty_base()`, not `Default::default()`, to prevent legacy file imports/migrations in a read-only projection.
+- Regression tests compare full-store and snapshot telemetry labels plus AdGuard inline-rule output and assert omitted fields. Exact-head CI run `47383145877` pending; no promotion or deployment.
