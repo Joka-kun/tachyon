@@ -2276,3 +2276,13 @@ Run `47414967746` on exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` has n
 
 - PR #99 run `47414967746`: rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 atomic compatibility PASS. Cross-compilation and package gates are still running.
 - PR #110 run `47415741780`: rustfmt PASS; Clippy in progress. This is the first Rust gate for the narrow read-snapshot patch; no test result yet.
+
+
+## 2026-12-04 20:11 UTC — next safe Telegram read-path projections
+
+Source inspection of PR #99 head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` identified two high-confidence candidates:
+
+1. `render_guest_view` clones all of `RouterStoreData` but displays only locale, guest-mode enabled/mode/isolation/admin flags, two device counts, bandwidth limit and daily time limit. A detached scalar/string DTO can preserve the rendered text and buttons without copying unrelated sections, servers, keys or subscription data.
+2. `render_server_clients` clones all of `RouterStoreData`, including every `InboundClient` secret field (`uuid`, `password`, `wg_private_key`, etc.), but renders only the current page's ID/name/enabled/upload/download values plus the server label and total client count. A page-scoped DTO can avoid copying credentials and off-page client records. Preserve the current empty-name fallback (`name`, then `id`, then literal `client`), page numbering, quota formatting and toggle callback index semantics.
+
+These are planned source changes, not yet committed. Keep them out of active CI run `47414967746`; implement only after that exact head completes, then rerun the full qualification workflow. This avoids cancelling the current unit/cross-target/package evidence.
