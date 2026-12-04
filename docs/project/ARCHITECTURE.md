@@ -1,6 +1,6 @@
 # Architecture — Tachyon Fork
 
-Last inspected: 2026-12-04 19:44 UTC
+Last inspected: 2026-12-04 19:46 UTC
 
 ## Scope and evidence
 
@@ -90,7 +90,7 @@ The counts show where review and ownership boundaries are difficult; they do **n
 - Keep the UBUS bridge as a compatibility façade while extracting cohesive CLI/UI/translation groups into private child modules with explicit imports and matching Full/Light feature gates.
 - Separate Core process lifecycle, API transport, subscription work and health/reconcile logic only where ownership becomes independently testable and updatable. Do not create another daemon or supervisor.
 - Keep REST, UBUS, MCP and Telegram as adapters over shared operations. Do not allow adapter-specific persistence paths to become competing state owners.
-- **Read-only Telegram views:** use page-scoped immutable DTOs rather than full `RouterStoreData` clones. In #99 head `3c30773`, `render_sources_list` and `render_servers_list` copy only the fields displayed on the current page; do not introduce a generic snapshot framework. Keep transaction candidates intact and require output-parity tests plus measurements before claiming a runtime gain.
+- **Read-only Telegram views:** use page-scoped immutable DTOs rather than full `RouterStoreData` clones. In #99 head `3c30773`, `render_sources_list` and `render_servers_list` copy only the fields displayed on the current page; do not introduce a generic snapshot framework. Keep transaction candidates intact and require output-parity tests plus measurements before claiming a runtime gain. No current tests exercise the source/server list projections; add callback-level output-parity coverage before promoting the change.
 
 ### P2 — simplify packaging and cleanup using proof
 
