@@ -110,3 +110,14 @@ A file is removable only after checking tracked references, generators, tests, b
 - PR #120 was closed unmerged as superseded; this did not delete files or remove a unique implementation.
 - The verified cleanup stack remains #80 → #82 → #84 in the qualified #90 → #105 → #125 ancestry. It is not yet merged into the Rust 2.0 product baseline.
 - No file was deleted, moved, archived or cleaned in this continuation. Preserve generated assets, locale mirrors, fixtures and platform/package inputs.
+
+
+## 2026-12-04 21:28 UTC — parent #99 exact-head cleanup inventory
+
+- Audited recursive Git tree at parent PR #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, tree `5020bd59d38a785304a352a02b3aacdb676da553`: 729 entries, 632 blobs, 29,419,092 bytes; tree is not truncated.
+- Exactly two duplicate-content groups remain:
+  - `fe-app-tachyon/locales/tachyon.pot` and `luci-app-tachyon/po/templates/tachyon.pot`.
+  - `fe-app-tachyon/locales/tachyon.ru.po` and `luci-app-tachyon/po/ru/tachyon.po`.
+- Both pairs are active frontend/LuCI localization catalogs. They are not safe deletion candidates.
+- No new temp, backup, cache, build-output or unreferenced asset candidates identified. Core projection work only modifies existing Rust source/tests.
+- No file deleted, moved or archived in this pass.
