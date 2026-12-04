@@ -713,3 +713,43 @@ The next existing extraction is `ubus_bridge/exit_country.rs` from PR #41. Reapp
 - PR #44 stays Draft until all jobs, exact artifact/ELF evidence and final diff review pass.
 - Source scan covered all 35 Rust files and identified only the two stale bridge callers above. Commit `a7dd56f` updates both. Other legitimate diagnostics API calls in `ubus_bridge.rs` remain untouched.
 - Layering note: `dns_packet.rs` currently reuses `store::parse_ipv6_cidr`. This is not a dependency cycle and avoids code duplication; extracting the generic IPv6 parser to a neutral IP utility is a separate optional follow-up, not part of PR #44.
+
+
+
+---
+
+## 16. Exit-country reapplication on consolidated qualification base — PR #45
+
+### Branch and scope
+- PR #41 contained the original exit-country extraction and passed CI, but was stacked on the now-closed duplicate branch from PR #38.
+- PR #45 reapplies only the required extraction on top of consolidated PR #39: branch `qualification/product-upstream-20261204-ubus-exit-country-v2`, HEAD `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`, base `qualification/product-upstream-portable-atomic-20261204` at `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- PR: https://github.com/Joka-kun/tachyon/pull/45. Open Draft, mergeable, not merged.
+- Changed-file set is intentionally limited to `.github/workflows/ci.yml`, `docs/ubus-bridge-architecture.md`, `src/ubus_bridge.rs` and new `src/ubus_bridge/exit_country.rs`. No root ROADMAP duplicate is included.
+- The CI workflow ignores timestamp-only POT/PO metadata changes when deciding whether generated frontend assets need a commit; real content changes remain checked.
+
+### Preserved contract and cache invariants
+- Facade path `ubus_bridge::get_exit_country` remains available.
+- HTTP route `GET /api/exit-country` and JSON response contract are unchanged.
+- Exit workflow retains active-node resolution, Clash probe, Cloudflare trace fallback, IPWhoIs fallback, local mixed-proxy handling and per-node result cache.
+- Cache invariants remain TTL 120 seconds, max 256 entries, key by active node, store generation + Clash credential epoch validation, and successful-result insertion only.
+- Existing regression tests remain associated with the bridge test module; helper visibility stays narrow.
+- No new dependencies and no change to Tachyon Core, router runtime, DNS policy, WireGuard, firewall, routing or production configuration.
+
+### CI status
+- New qualification run `47348663102` is in progress on the exact PR #45 head.
+- ShellCheck/Packager and Frontend/Locale jobs are SUCCESS.
+- Rust Check/Test/Pure-Rust Audit has passed earlier gates and is currently building ARMv6/ARMv7 release packages. Qualified ARM64 package and evidence binding remain pending.
+- The old PR #41 run `47342819973` is historical only; it cannot substitute for the new base's CI.
+
+### Sequencing
+- Beads task `hl4252bdf-vd2` tracks this reapplication and depends on `hl4252bdf-yfv` (PR #39).
+- The old PR #41 remains open Draft and must not be merged. Mark it superseded/close only after PR #45 passes full CI and final diff review.
+- UI/static extraction task `hl4252bdf-mee` is blocked by both PR #44 task `hl4252bdf-gxe` and this task `hl4252bdf-vd2`.
+
+## 17. Diagnostics boundary — PR #44 exact-head CI update
+
+- PR #44 remains open Draft on the PR #39 branch.
+- Current branch HEAD `53a645bb5ef660abc680cc0b9676683fb37580c9` is an automated timestamp-only PO/POT commit; code parent `a7dd56fd2fcec7706262a60d407f662321284043`.
+- Latest run `47348826446`: ShellCheck/Packager and Frontend/Locale SUCCESS. Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32 guard and musl checks passed; ARMv6/ARMv7 package build is in progress. Qualified ARM64 package is gated on Rust job completion.
+- Two earlier failures were corrected: formatting in the early branch; then two stale UBUS Bridge call sites in `ubus_bridge.rs` were updated in `a7dd56f` to use `updater::effective_rulesets_dir` and `dns_packet::build_dns_query_packet`.
+- Do not mark PR #44 Ready or close Beads `hl4252bdf-gxe` until the full run and artifact qualification pass on the final code head.
