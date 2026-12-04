@@ -1482,3 +1482,10 @@ The temporary root note `tmp_msg.txt` describes a specific UX contract: a generi
 Do not replace the #82 branch's entire `runSectionsCheck.ts` with the main-based PR83 version. Those files are not equivalent: the main-based draft omitted the #82 retry/fallback implementation. The full-file copy would have removed retry behavior and changed failure handling. The main-based draft was closed; the corrected fix is a minimal patch on the current #82 implementation.
 
 Current qualification: PR #103 head `6fa4699bbe57ac9b2cf1c56d587b509445638451`, run `47398290924` active; ShellCheck SUCCESS, Frontend/Locale running. Do not mark the change qualified until exact-head Frontend, Rust and package checks finish.
+
+## 2026-12-04 18:32 UTC — PR #99 production/test API boundary
+
+- PR #99's cleanup removed the production store-shaped AdGuard ingestion adapters, but the first cleanup head also removed helpers still used by the existing unit tests. Run `47397367708` failed with test compile errors (mismatched argument types and missing `ingest_core_telemetry_payloads_tracked_in`).
+- The follow-up commits restore the store-shaped wrappers only under `#[cfg(test)]`, and name the production snapshot-taking function `ingest_core_telemetry_payloads_with_inputs_in`. The UBUS production caller passes `&InlineRulesInputSnapshot`; no production API reconstructs that snapshot from a full `RouterStoreData`.
+- Current head `71294131774f33e499f62b8ef7f7cce769222047`; run `47398191864` has ShellCheck/Frontend SUCCESS and Rust Clippy in progress. The test-only adapters are retained for existing fixtures, not runtime callers.
+- #99 is 30/33 ahead/behind current #91. Do not rebase until #91 qualifies; then rebase and rerun combined-head CI. No performance benchmark or runtime gain is claimed.
