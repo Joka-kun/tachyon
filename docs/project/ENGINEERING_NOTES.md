@@ -2143,3 +2143,14 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - Commits `41507eb` and `33e61a5` applied the rustfmt changes shown by the CI diff, including the remaining second borrowed-count `if let` and test-module spacing.
 - New exact-head run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale running at last inspection; Rust, cross-target and package gates pending. Do not treat the previous cancelled/format-failed runs as qualification.
 - Parent-stack comparisons at this head: #91 → #99 = 51/103; #96 → #99 = 56/120; #90 → #99 = 56/80. Reconcile parent-first; no merge or promotion.
+
+
+## 2026-12-04 20:06 UTC — repository cleanup inventory and broader clone audit
+
+- Recursive tree at #99 head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`: 632 tracked blobs.
+- A filename scan for temporary/backup/log/swap patterns found no `.tmp`, `.bak`, `.orig`, `.old`, `.log`, editor swap or `tmp_*` artifacts. The only `.txt` file is `requirements-docs.txt`; `.github/workflows/docs.yml` installs it with pip and runs strict MkDocs, so it is required.
+- Remaining README SVGs are referenced from `README.md` and/or `README.en.md`. Generated frontend/LuCI bundles and mirrored PO/POT files are consumed by package/build workflows and are not safe deletion targets.
+- Existing cleanups: #82 removes the orphan stream divider and stale SFTP example; #83 is the standalone root note deletion. Do not duplicate those deletions in the stacked optimization branch.
+- Created Beads task `hl4252bdf-ngoc` to audit full-store clone hot paths outside Telegram menus. Initial candidates: `api.rs::run_route_trace`, selected read-only `dispatch_api` paths, `ubus_bridge.rs::try_fast_diag_and_ruleset`, `execute_pure_rust_tachyon_cli`, `handle_config_validate`, `build_show_config_payload`, `run_full_ubus_leak_check`; diagnostics report/AI Doctor/leak/FakeIP probes; `tg_bot.rs::observe_and_notify_events`; and read-only menus in `tg_bot/ops.rs`.
+- Treat these as audit candidates, not proven waste. Preserve checked mutation candidates, rollback baselines and Core lifecycle snapshots. Do not create a generic snapshot framework or add dependencies.
+- No additional source or repository files were deleted. Local cleanup remains blocked by `CURRENT_MANIFEST_HOLD` and unresolved canonical-root identity.
