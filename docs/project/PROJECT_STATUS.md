@@ -1,5 +1,11 @@
 # Tachyon — текущее состояние проекта
 
+## 2026-12-04 — checked UBUS migration
+
+- #60 Rust/frontend/packager SUCCESS, ARM64 in progress; #66 tests/frontend/packager PASS, cross targets active. #71 unit tests/frontend/packager PASS, musl cross target active, not full CI. 
+- New #77 Draft on #71, b79251e309e0dc2768794ef0dc4d4188905de1fe, checked client bypass and isolated rejection test; 5 structural observations, no compiled test result yet. CI 47363106470 active. #72–#76 concurrent work separate; no merge/release/deploy. Router/Core/upstream unchanged.
+
+
 ## Актуальный checkpoint — восстановление профиля без преждевременных побочных эффектов, 2026-12-04
 
 - Source audit exact #66 6feeccf200f6a53bf38b45f03d6839d0f60fcbc9: api.rs:2611–2643 REST restore writes compatibility map through set_json_sections_snapshot and calls restore_certs before commit_and_sync; pre-restore snapshot result ignored. snapshots.rs:1051–1070 snapshot_restore writes certs before transaction; transfer import 1730–1780 writes certs and clears import buffer before commit. restore_certs 308ff returns count, ignores mkdir and per-file write errors. ubus_bridge.rs:228 persists JSON/UCI through set_json_sections_snapshot; mirror errors not propagated. These are source-observed hazards, not live incidents. Preserve whole replacement/merge distinction, validate candidate and TLS file references, stage writes with error propagation and rollback using existing durable writer where appropriate; do not simply reorder cert writes without checking compiler/activation dependencies. No new daemon/database.
