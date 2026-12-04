@@ -1,5 +1,10 @@
 # Tachyon — текущее состояние проекта
 
+## PR #51 — идемпотентность локализации — 2026-12-04
+
+Code SHA e0934b322cae8a1c6066866c717e6bbb4aa7f636, [Draft PR #51](https://github.com/Joka-kun/tachyon/pull/51), Beads hl4252bdf-vbl0. Source: generate-pot.js/generate-po.js used current time on every write; four PO/POT timestamp-only changes caused [skip ci] commits. Shared writeLocaleIfChanged masks exactly POT-Creation-Date/PO-Revision-Date in first header block and preserves original bytes and mtime when otherwise identical; real changes persist, non-ENOENT errors propagate, POT error now exits nonzero. Built-in Node test excluded from Vitest discovery via locales-utils.node-check.js, no new dependencies. Node 22.16.0 independently passed exact helper/test Git blobs (bd84c598ab08394b49feb34116d7ff0b7ee7d7e6 / f4340a8e767cf1e0cbd6e2fcbf16f283da06e2ab), 1/1 test. CI 47352749811 still running; verify actual generator idempotence and combined qualification. #47 already has parallel immutable frontend SHA handoff; avoid duplicate PR. No router/Core/upstream changes, no merge.
+
+
 ## Checkpoint 2026-12-04 — строгая цепочка source → frontend → package
 
 - CI #44 run 47348826446 и #45 run 47348663102: все четыре jobs SUCCESS, проверено через Actions jobs API. Старые ARM64 receipts не считать доказательством payload identity до переноса #47. #39 ранее 4/4 SUCCESS. #46 closed, #41 superseded.
