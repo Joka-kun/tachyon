@@ -158,6 +158,37 @@ Treat `tachyon.json`/ `RouterStoreData` as the candidate canonical state, Core c
 
 Primary external references: [official RMCP SDK](https://rust.sdk.modelcontextprotocol.io/), [Hyper](https://docs.rs/hyper/latest/hyper/), [Axum](https://docs.rs/axum/latest/axum/), [jsonrpsee](https://github.com/paritytech/jsonrpsee), [OpenWrt package packing rules](https://github.com/openwrt/openwrt/blob/main/include/package-pack.mk), [OpenWrt uHTTPd package](https://git.openwrt.org/openwrt/openwrt/tree/?path=package%2Fnetwork%2Fservices%2Fuhttpd%2FMakefile), [rpcd package](https://github.com/openwrt/openwrt/blob/main/package/system/rpcd/Makefile), [procd service manager](https://git.openwrt.org/project/procd/tree/README.md), [UCI reference](https://openwrt.org/docs/guide-user/base-system/uci), [LuCI JSON-RPC guide](https://git.openwrt.org/project/luci/tree/docs/JsonRpcHowTo.md).
 
+### MCP protocol/transport conformance audit — 2026-12-04
+
+#### Source facts at integration base `3820165767c77011d4fcd39957b8ed8322f09f80`
+
+- `src/mcp.rs` is 617 lines. Its `initialize` response hardcodes `2024-11-05` and does not inspect the client's requested protocol version. The dispatcher implements `resources/list`, `resources/read`, `tools/list`, `tools/call` and notifications; there is no `server/discover`, `prompts/list`, or `ping` handler.
+- `run_stdio_mcp` reads and writes newline-delimited JSON-RPC and suppresses responses to notifications. This matches the standard stdio framing requirement; retain stderr-only diagnostics.
+- `api.rs` exposes `POST /mcp` and `POST /api/agent/v1/mcp`. The request path already applies Origin/CORS validation and authentication before dispatch; preserve both. For notifications it returns HTTP 202 with a JSON `{}` body.
+- The HTTP handler does not parse `MCP-Protocol-Version`, `Mcp-Session-Id`, `Accept` or `text/event-stream`; it has no MCP `server/discover`/per-request `_meta` support and no Streamable HTTP response stream. Therefore this is a custom authenticated JSON-RPC POST adapter, not a conformant Streamable HTTP transport. Do not describe it as standard remote MCP HTTP until interoperability tests prove otherwise.
+
+#### Protocol comparison
+
+- MCP `2024-11-05` defined the legacy HTTP+SSE transport with a GET event stream and a separate POST message endpoint. The current `/mcp` endpoint does not implement that transport.
+- MCP `2025-11-25` uses Streamable HTTP: one endpoint with POST and GET, the required Accept headers, and protocol-version metadata. A notification accepted over HTTP returns 202 with no body.
+- MCP `2026-07-28` removes protocol-level sessions and the standalone GET stream. It is stateless, uses `server/discover` and per-request metadata, and still requires the Streamable HTTP request/response contract. A POST-only route by itself is not sufficient for conformance.
+
+#### Ready-made SDK trade-off
+
+- The official Rust `rmcp` SDK is currently published as 3.12.1 and supports the 2026-07-28 protocol while remaining compatible with 2025-11-25 and earlier revisions. It provides server/tool support, stdio and Streamable HTTP transports.
+- The SDK is not a zero-cost drop-in. Its default features include `base64`, `chrono`, `macros` and `server`; the server feature brings additional schema/macro/UUID dependencies. Enabling `transport-streamable-http-server` brings an HTTP/Tower stack including `http`, `http-body`, `http-body-util`, `bytes`, `sse-stream`, `tokio-stream`, `rand`, `tower` and `uuid`. Some overlap with existing crates is possible; the exact delta must be measured with `cargo tree`.
+- The current HTTP host is a hand-written Tokio TCP server, not a Tower service. Using `rmcp`'s Streamable HTTP service therefore needs a deliberate adapter or an HTTP-host change. Do not add a second listener or Axum solely to satisfy a diagram.
+
+#### Decision and proof required
+
+1. Keep tool business logic, redaction and authorization independent from any MCP SDK.
+2. Do not replace the current implementation wholesale yet. Prototype `rmcp` behind the existing optional `mcp` feature, with default features disabled and only the required server/transport features.
+3. Compare stdio first, then Streamable HTTP separately. Run the official protocol conformance suite and test compatibility with the actual ChatGPT connector and at least one independent MCP client.
+4. Measure dependency-tree delta, Full/Light build, release binary size, cold start, peak/idle RSS, and ARMv6/ARMv7/MIPS32/musl compilation. Preserve current Origin/auth checks and the existing endpoint as a compatibility adapter until the replacement passes.
+5. If the measured dependency and image-size cost outweighs the protocol benefit for the supported clients, retain the small custom stdio/HTTP adapter but explicitly document its custom transport and supported protocol subset.
+
+Primary references: [official RMCP SDK](https://docs.rs/rmcp/latest/rmcp/), [RMCP feature/dependency manifest](https://github.com/modelcontextprotocol/rust-sdk/blob/main/crates/rmcp/Cargo.toml), [MCP 2024-11-05 transport](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2024-11-05/basic/transports.mdx), [MCP 2025-11-25 transport](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/transports.mdx), [MCP 2026-07-28 Streamable HTTP](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/transports/streamable-http.mdx).
+
 ### Preliminary target direction
 
 - Preserve upstream Rust core as the stable base; keep the fork's product delta small and reviewable.
