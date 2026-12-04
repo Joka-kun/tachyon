@@ -659,3 +659,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Parent now includes server-client page projection and guest-view snapshot (commit `2fc11ee`), plus deferred notification outbox dispatch using a small policy snapshot (commit `5aac094`) and policy parity tests (`05e2a62`).
 - PR #110 exact-head run `47415741780` passed 4/4 including qualified package, but its base is stale (`33e61a5` vs current parent `05e2a62`). Keep Draft and rebase/requalify before integration.
 - PR #121 closed without merge because its notification lock fix is already in parent #99.
+
+ 
+## 2026-12-04 20:32 UTC — cleanup and CI status
+
+- Draft PR #122 removes one confirmed orphan helper: `fe-app-tachyon/src/helpers/copyToClipboard.ts` (16 lines). It is not exported from the helper barrel and no repository references were found. Exact-head frontend CI pending. Branch was created from `5aac094`; current parent is `05e2a62`, so rebase before merge.
+- PR #99 head `05e2a62`, run `47419277697`: ShellCheck PASS, Frontend/Locale in progress, Rust pending.
+- PR #116 head `9716560`, run `47419293046`: ShellCheck PASS, Frontend/Locale in progress, Rust pending.
+- PR #117 head `9430300`, run `47418773116`: ShellCheck/Frontend PASS, Rust in progress.
