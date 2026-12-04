@@ -13,6 +13,7 @@
   3. Continue the `config_gen.rs` audit by mapping call dependencies and visibility before further extraction. Prefer cohesive protocol/import/routing modules over arbitrary line-count splitting; move tests with their owning module only when private-access and fixture behavior remain intact.
   4. Audit `ubus_bridge.rs` / `store.rs` for one authoritative JSON/UCI writer and transaction owner; do not add another persistence framework.
   5. Keep updating this ROADMAP and PROJECT_STATUS after every work session.
+  6. Compact the append-heavy engineering documents after preserving unique decisions and evidence: current ROADMAP / PROJECT_STATUS / ENGINEERING_NOTES are approximately 372k / 277k / 302k characters. Keep ROADMAP as a concise active plan, PROJECT_STATUS as a current snapshot, and link historical CI/session evidence to GitHub PRs and runs. Do not discard unique decisions or test receipts.
 - Safety gates unchanged: no merge, product promotion, release, deployment, router changes or Tachyon Core source changes without separate authorization and complete qualification.
 
 Этот блок — актуальная точка состояния. Более ранние checkpoints ниже сохраняются как история и не должны переопределять текущие статусы.
