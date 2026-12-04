@@ -464,3 +464,12 @@ PRs #106/#108/#109 are closed as superseded; parental-profile projection and foc
 - #99 head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`.
 - ShellCheck/Packager PASS; Frontend/Locale PASS; Rust job is currently at Clippy.
 - Formatting passed on this head. Unit tests, cross-target and ARM package qualification remain pending.
+
+## 2026-12-04 20:10 UTC — cleanup and frontend performance audit
+
+- Exact #99 tree scan at `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`: 632 tracked blobs, complete tree, no empty files and no tracked build/coverage/cache/temp/backup/log/editor artifacts. No safe deletion candidate.
+- The only identical blob pairs are intentional frontend-to-LuCI locale mirrors. `distribute-locales.js` and the Node locale-sync check maintain them; retain both copies.
+- LuCI `main.js` is 2,188,676 bytes; `build-views.js` currently enables whitespace minification only. Syntax minification is a separate measured experiment; identifier minification requires a safe update to the `_tr` check and a runtime smoke test.
+- PR #105 combined #91+#96 exact head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, run `47411287623`: 4/4 PASS including ARM64 package qualification; remains Draft/unmerged.
+- PR #99 exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager and Frontend/Locale PASS; Rust/Clippy, tests, cross-target and package gates are still running/pending. #99 is 51 ahead / 144 behind #105 from common base `d38745b49600e9b88c718caaaae4d6425ba86c6a`.
+- No file deletion, merge, release, package promotion, install or deployment.
