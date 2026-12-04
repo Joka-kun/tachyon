@@ -23284,7 +23284,7 @@ tls=TLSv1.3
             Some(&flight_json),
             dev_stats.active_connections,
             &display_map,
-            &store,
+            &snapshot,
             &mut cache,
         );
         assert_eq!(cf.tcp_count, 1);
