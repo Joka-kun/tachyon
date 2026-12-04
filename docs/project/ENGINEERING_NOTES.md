@@ -351,3 +351,41 @@ The #48 base branch advanced from `474badac6ce8da9f2d997a36170398a32a27931a` to 
 - #94 duplicates the geo boundary already carried by #39; do not merge it separately. #80/#82/#84 cleanup stack still needs base reconciliation even though earlier exact-head CI passed.
 - The cleanup audit found no further deletions justified. Keep locale mirrors, generated assets and referenced documentation images.
 - No runtime benchmark, merge, package promotion, install, router mutation or Core modification occurred.
+
+## 13. Module-boundary and latest qualification audit — 2026-12-04
+
+### UBUS CLI extraction — PR #93
+
+Source inspected at branch head `9283f9a19860dbc0642f0d511814c88f07eb48b2`:
+
+- `src/ubus_bridge.rs` is 753,516 bytes / 19,942 lines on this branch.
+- Approximately 3,600 lines were moved into four private children: `cli_early.rs` (720 lines), `cli_components.rs` (608), `cli_dns_fuzzer.rs` (1,031) and `cli_routes.rs` (1,269).
+- Parent retains module declarations and dispatch entry points. Each child exports one `pub(super)` handler.
+- All four children currently use `use super::*`. This is a file split, not yet a narrow dependency boundary: imports are implicit and parent namespace coupling remains. A non-blocking architecture comment was posted to PR #93 (comment ID `7418022288`) recommending explicit minimal imports/common private helpers.
+- CI at the observed head: Frontend and ShellCheck PASS; Rust/Full/Light still running. Require command-output parity and exact-head CI. This refactor is structural; no runtime speedup is claimed.
+
+### URI dispatcher extraction — PR #95
+
+Source inspected at branch head `d2debc8c86b5c4fc8fb516b4cab2e22397989a03`:
+
+- `src/config_gen/proxy_uri.rs` is 41,644 bytes / 1,036 lines and contains the URI dispatcher.
+- `src/config_gen.rs` remains 1,375,200 bytes / 36,139 lines. The parent registers `proxy_uri` and preserves the public `parse_proxy_uri` path through `pub use`.
+- Dispatcher currently uses `use super::*`; protocol-specific decoders intentionally remain in the parent. This is a safe staged extraction, but not a fully independent parser boundary.
+- A non-blocking architecture comment was posted to PR #95 (comment ID `7418022956`): use explicit imports now; move one protocol family at a time later with golden tests. Do not expand this PR into a wholesale config compiler rewrite.
+- PR #95 is stacked on #87 and has no current-head checks; qualify the parent stack first.
+
+### WDTT/CSQTT parser and branch drift
+
+- The inspected `src/config_gen/wdtt.rs` is 34,898 bytes / 1,049 lines, has explicit imports from `uri_common`, `geo` and `store`, and includes regression tests for concatenated CSQTT keys, UTF-8 byte offsets, version prefixes and literal `v=` in values.
+- PR #87 head `b96cf3b3e44d007c86165b565decec04cefb0553` still targets old #48 base `474badac6ce8da9f2d997a36170398a32a27931a`, while current #48 head is `2f6194e9fb687caed05e97c09a578e4256c9219a`. GitHub reports #87 not mergeable and no check runs on its current head. #92 has the same stale #48 base. Reconcile before qualification; #95 depends on #87.
+
+### Snapshot performance work
+
+- PR #91 head `d8b39d2630b904fd040c40009e5ac28857b07588` narrows AdGuard/DNS and Smart Detect store/telemetry snapshots. Exact-head Frontend, ShellCheck, Rust/Full/Light and qualified ARM64 package checks all succeeded (4/4).
+- PR #96 head `a64f2fcb034f0a68f93c8d4c642b97455a2` narrows Telegram observer and AI Doctor telemetry copies to the fields actually consumed. Frontend/ShellCheck pass; Rust job is in progress.
+- PR #90 head moved to `8edf5508b9fdbc49364f9af132399bbf3d6b252b`; the previous Rust/ARM64 attempt was cancelled after the branch advanced. Current ShellCheck passes, Frontend is in progress; exact-head Rust/package gates remain outstanding.
+- These changes reduce source-level copies/lock scope. No numeric CPU, latency, throughput or RSS improvement is claimed without a same-device benchmark.
+
+### Cleanup result
+
+No additional orphan file was proven by this pass. Keep the existing cleanup scope #80/#82; preserve locale mirrors, referenced assets, generated edition bundles, fixtures, scripts and platform adapters.
