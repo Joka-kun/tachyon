@@ -2504,3 +2504,12 @@ At PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a`, source inventory is 
 - Remaining direct full-store clones in menus: 39 (16 read-only, 21 checked mutation candidates, 2 device-view snapshots).
 - Exact-head run `47418526213`: ShellCheck/Packager passed; Frontend/Locale was running; Rust and target/package gates pending. Run `47417682321` was cancelled when this commit landed.
 - Next bounded optimization: `render_section_conditions` currently materializes all linked rows before pagination; retain ordered/missing-reference semantics but copy only current-page DTOs. Then inspect selected-server projection in `render_server_view`.
+
+
+## 2026-12-04 20:28 UTC — latest formatting-only commit
+
+- #99 head `651d99343cb7e4f0ab8aaa89c4ef870a20d01087`.
+- Formatting-only changes correct the escaped multiline guest-view string and normalize test module spacing.
+- Exact-head run `47418764722`: ShellCheck/Packager passed; Frontend/Locale was running; Rust and package checks pending.
+- Run `47418526213` was cancelled after this commit, so its status cannot qualify the current head.
+- Clone inventory remains 39 = 16 read-only, 21 checked mutation candidates, 2 device snapshots.
