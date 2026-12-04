@@ -26,6 +26,12 @@
 - `src/sync_primitives.rs` PR #39: собственный компактный wrapper native AtomicU64 + Mutex fallback. Сравнить с готовым portable-atomic (https://docs.rs/portable-atomic/latest/portable_atomic/), но не добавлять зависимость без проверки MIPS32, размера, ordering и тестов full/light. Перенос wrapper сам по себе не даёт измеренного ускорения.
 - GitHub Actions: использовать стандартную artifact provenance/attestation (https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) как дополнение к проверке содержимого пакета, не замену ей. В текущем CI ARM64 checkout использует подвижную ветку, frontend может добавить [skip ci] commit, а имя artifact использует github.sha. Требуется явная связь tested source / generated bundle / build source / binary bytes inside both packages. Уже открытая задача bgp покрывает payload binding; расширить acceptance без дублирования задачи.
 
+### Уточнение по параллельной работе — PR #47
+
+- При повторном чтении Beads bgp обнаружена уже начатая параллельная реализация: [PR #47](https://github.com/Joka-kun/tachyon/pull/47), Draft, head `720f2648c7f9d13722ba48c46922a749d28fa7b7`, base `qualification/product-upstream-20261204`. Не открывать дублирующий PR.
+- Согласно записи Beads, artifact 15849572187 содержал build-info SHA256 от light-бинарника, тогда как оба пакета содержали full-бинарник; PR #47 фиксирует TACHYON_EDITIONS=full, связывает имя artifact с checkout SHA и сверяет ELF/hash по извлечённому payload. Эти детали пока взяты из engineering notes, не являются повторной независимой проверкой самих байтов в данной сессии.
+- Следующий gate: review diff и CI #47, проверить negative fixture и точную привязку к проверенному source. Не сливать/устанавливать автоматически.
+
 ### Следующий шаг / независимые gates
 
 1. Проверить #39 exact generated diff, #44/#45 полный CI и последовательность интеграции; получить разрешение на merge согласно действующему правилу.
