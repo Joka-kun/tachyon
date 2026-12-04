@@ -141,7 +141,7 @@ References: [Hyper](https://docs.rs/hyper/latest/hyper/), [Axum](https://docs.rs
 - `build.sh` builds Full/Light editions; default targets are aarch64 and x86_64; `all` includes eight target triples.
 - It packages OpenWrt IPK/APK and Entware tar.gz outputs, then writes SHA256SUMS.
 - CI runs Full/Light tests, fmt, Clippy, pure-Rust checks for x86_64/aarch64, MIPS32 atomic static checks, cross-checks six musl targets, ARMv6/ARMv7 package builds and a native ARM64 package job.
-- CI auto-commits generated locale/frontend files on qualification branches with `[skip ci]`; therefore current branch HEAD can differ from the code-bearing SHA tested by a workflow. Record both.
+- CI auto-commits generated locale/frontend files on qualification branches with `[skip ci]`; therefore current branch HEAD can differ from the code-bearing SHA tested by a workflow. Record both. The workflow also uses `cancel-in-progress: true`; avoid pushing another change to a branch while its qualification run is active.
 - `build.sh` defaults to `TACHYON_BUILD_STD=1` and uses `RUSTC_BOOTSTRAP` plus `-Z build-std`; CI explicitly disables that path for ARMv6/ARMv7 package builds. Keep this distinction visible in reproducibility work.
 - CI does not currently prove every target listed by `build.sh all`; MIPS has a static atomic check but no equivalent cross-build in the inspected workflow.
 

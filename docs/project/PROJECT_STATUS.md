@@ -38,7 +38,7 @@ Last updated: 2026-12-04
 | #80 legacy LMO cleanup | Run 47363633622 — 4/4 PASS |
 | #82 cleanup stacked on #80 | Run 47365236027 — 4/4 PASS |
 | #84 DNS self-test dedup, now stacked on #82 | Head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; run 47373433526 in progress; ShellCheck passed, Frontend in progress |
-| #87 WDTT/CSQTT extraction | Code-bearing SHA `cc2ebada8baac39aebafeb60269920bb4d3c6b9b`; run 47371924064 in progress; ShellCheck/Frontend passed, Rust in progress |
+| #87 WDTT/CSQTT extraction | Code-bearing SHA `cc2ebada8baac39aebafeb60269920bb4d3c6b9b`; run 47371924064 cancelled after ShellCheck/Frontend passed; Rust/ARM64 incomplete, rerun required |
 | #88 manual rollback receipts | Code-bearing SHA `2ce53732463564c163570483ec02c67694a2f383`; run 47370522160 in progress; Rust/ShellCheck/Frontend passed, ARM64 package in progress |
 | #89 geo allocation reduction | Code SHA `2d0c58efc1852191d5f040cb3c950573f88ffc46`; run 47371848455 cancelled; no qualification or runtime benchmark |
 | #74 service-probe boundary | Draft; no exact-head workflow run observed |
