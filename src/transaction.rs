@@ -1296,14 +1296,12 @@ mod tests {
             let mut direct = state.data.write().await;
             direct.settings.listen_port = direct.settings.listen_port.saturating_add(1);
         }
-        let stale_error = commit_transaction_replacement(
-            &state,
-            stale_candidate,
-            stale_revision,
-            "snapshot",
-        )
-        .await
-        .expect_err("replacement must conflict when the store changes after revision capture");
+        let stale_error =
+            commit_transaction_replacement(&state, stale_candidate, stale_revision, "snapshot")
+                .await
+                .expect_err(
+                    "replacement must conflict when the store changes after revision capture",
+                );
         assert!(
             stale_error.to_string().contains("Transaction conflict"),
             "unexpected stale replacement error: {stale_error}"
