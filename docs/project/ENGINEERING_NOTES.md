@@ -535,3 +535,47 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 
 - #87/#89 are rebased onto current #48 and mergeable; their previous green runs predate rebase, so exact-head CI is still required. #95 remains based on the old #87 head and is diverged 9/4 from current #87.
 - #90/#91/#96 remain based on old #82 head and are diverged 28/2, 5/2 and 4/2 from current #82. Their current exact-head runs are in progress; rebase after component qualification.
+
+## Performance optimization checkpoint — 2026-12-04 17:20 UTC
+
+### #90 — MCP, route projection, in-place redaction and read-lock boundaries
+
+- Borrowed MCP JSON-RPC params and arguments; no deep clone of those subtrees.
+- route_explain uses a route-only projection rather than cloning the entire store. The projection is created from RouterStoreData::empty_base(), avoiding Default side effects that import legacy files and run migrations. ARP/DHCP reads happen before the state lock; route rule-file matching runs after the guard is dropped.
+- Owned JSON/string redaction is in-place across MCP, diagnostics, REST and UBUS. Read-only API responses are prepared under short guards and sent after guards are dropped.
+- Route-result parity tests cover global exclusion, LAN bypass, domain bypass, default section and full-tunnel fallback; test fixtures now locate sections/conditions by stable IDs rather than assuming order.
+- Previous exact head 96d2a1b passed Frontend, ShellCheck, Rust/Clippy/tests/Pure-Rust/cross-target and qualified ARM64 package. Latest head 38c54c1 adds a stable-ID condition assertion; run 47384778748 is active.
+
+### #91 — background snapshots
+
+- AdGuard/hosts and DNS telemetry copy only active URLs, inline-rule inputs and the minimal device registry fields.
+- Smart Detect's 30-second worker uses a narrow store projection and four-field live telemetry snapshot; status JSON is built without cloning the full store.
+- The projection starts from RouterStoreData::empty_base(), not Default::default(), so it cannot import legacy files or run migrations.
+- Exact current head d38745b passed all four gates, including qualified ARM64 package, in run 47380505668.
+
+### #96 — Telegram observer and AI Doctor
+
+- Telegram observer now builds a detached store projection containing only notification settings, display metadata, subscription state/counts, parental blocked flags and Smart Detect domain count; it also snapshots only consumed live fields.
+- AI Doctor v4 uses a narrow telemetry projection; read-only tool error/status payloads borrow only required live fields rather than cloning all LiveTelemetry.
+- Current head 66d4f149; run 47384246940 has Frontend/ShellCheck PASS and Rust unit tests in progress.
+
+### #97 — Local Doctor, DNS/IPv6 Leak Check, FakeIP Probe, AI Doctor
+
+- Combined upstream PR #670/#674/#672/#673 source hunks onto the #90 branch without replacing its existing diagnostics work.
+- Local Doctor projection keeps referenced conditions required by FakeIP matcher evaluation and selective-TProxy detection; unused conditions/fields remain omitted.
+- Leak Check copies only DNS/FakeIP/WebRTC/IPv6 settings, Core/nft state and feature-gated Telegram inputs.
+- FakeIP Probe carries the exact settings/section fields needed for probe and selective-TProxy parity.
+- AI Doctor copies only provider/model, active sections, Core/firewall/connection/traffic report inputs.
+- Current head 1653da44; run 47384471544 has Frontend/ShellCheck PASS and Clippy running. A rustfmt-only failure was corrected in the latest branch update.
+
+### #98 and #100 — additional snapshots
+
+- #98 narrows UBUS leak-check inputs, moves the base report object instead of deep-cloning it, reads only the first DNS address, and calls the existing resolver once after async probes. The uncommon store-leaf fallback in the existing resolver remains unchanged. Current head 238a1ab; exact-head CI run 47384915573 active.
+- #100 builds the redacted /api/bootstrap store response and live JSON under separate short read guards, releasing both before tokio::join!. Existing redaction and response keys are preserved. Current head 1b366061; run 47383839721 has Frontend/ShellCheck PASS and Rust cross-target checks in progress.
+- #99 is a separate Pure-Rust Core telemetry snapshot stacked on #91 and touches ubus_bridge.rs; merge it with #98 only after function-level conflict review and a combined exact-head CI run.
+
+### Architecture and cleanup reconciliation
+
+- PR #94 was closed as a duplicate: the geo module/store→geo dependency break already exists in canonical PR #39, with parser allocation work in #89. Keep #39 → #48 → #89 as the canonical line. PR #39's CI was green, but its ARM64 artifact metadata hash did not match the extracted package binary; provenance hold remains.
+- Cleanup PRs #80/#82/#83 remain proposed, not merged. The local Home Lab source tree is still under HOLD_INVALID_INDEX_RECEIPT with 27 untracked entries and two edited journal files. Cleanup inspection returned CURRENT_MANIFEST_HOLD; backup inspection returned VPN_BACKUP_RELOCATION_HOLD SOURCE_PATH. No local deletion, git clean or archive relocation was performed.
+- No numeric latency/RSS/CPU improvement is claimed until a same-device, same-binary/config/workload A/B benchmark is captured.
