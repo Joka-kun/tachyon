@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 20:14 UTC
+Last updated: 2026-12-04 20:16 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -36,18 +36,18 @@ Last updated: 2026-12-04 20:14 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry + Telegram read projections | `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` | `47414967746` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, tests, service-probe, Pure-Rust/musl audit and MIPS32 PASS; musl cross-compilation running; package steps pending. Draft. |
-| #105 | Combined #91 + #96 qualification stack | `253032fbdacc70ab12dbe6ed0c033445e6a90250` | `47411287623` | 4/4 PASS including native ARM64 package. Artifact `15883471864` inspected; APK/IPK binary SHA verified against build-info. Draft/unmerged. |
-| #107 | Store/platform boundary extraction | `21e569c4ff789d5a5fef00e28df14fb91b6c169a` | `47415696712` | Based on current #99 head; ShellCheck/Packager and Frontend/Locale PASS; Rust setup/cache in progress. Draft. |
+| #99 | Pure-Rust telemetry + Telegram read projections | `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` | `47414967746` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32, musl cross-compilation and frontend artifact PASS; ARMv6/ARMv7 package build running. Draft. |
+| #105 | Combined #91 + #96 qualification stack | `253032fbdacc70ab12dbe6ed0c033445e6a90250` | `47411287623` | 4/4 PASS including ARM64 package. Artifact `15883471864` verified: source/tested SHA exact, APK/IPK binary SHA identical and checksums pass. Draft/unmerged. |
+| #107 | Store/platform boundary extraction | `21e569c4ff789d5a5fef00e28df14fb91b6c169a` | `47415696712` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, tests, service-probe, Pure-Rust/musl and MIPS32 PASS; musl cross-compilation running. Draft. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
 | #103 | Latency failure reasons | 78dd19baf37f24f6ba7e03fc9c9817c25d0dda90 | 47398290924 | 4/4 on recorded exact head |
-| #110 | Telegram read-only snapshots | `0235f4d80acebfbbc0da23b1fba63b70fc44c35b` | `47415741780` | ShellCheck/Packager and Frontend/Locale PASS; Rust Clippy running; tests/package pending. Draft. |
+| #110 | Telegram read-only snapshots | `0235f4d80acebfbbc0da23b1fba63b70fc44c35b` | `47415741780` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, tests, service-probe, Pure-Rust/musl and MIPS32 PASS; musl cross-compilation running. Draft. |
 
 A passing parent or sibling run does not qualify a rebased or combined head. All implementation PRs remain open; keep Draft status until ancestry, review and combined CI are complete.
 
 ## PR #99 — current implementation and blockers
 
-Current #99 head is `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. Run `47414967746`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit and MIPS32 atomics passed; musl cross-compilation is running; frontend artifact and ARMv6/ARMv7 package remain pending.
+Current #99 head is `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. Run `47414967746`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32 atomic compatibility, musl cross-compilation and frontend artifact download passed; ARMv6/ARMv7 package build is running.
 
 
 - src/ubus_bridge.rs defines the typed TelemetryStoreSnapshot and snapshot-based tag display map/resolver.
@@ -536,3 +536,13 @@ Run `47414967746` on exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` has n
 
 - #110 run `47415741780`: all source and unit-test gates PASS through MIPS32; musl cross-compilation running; package not yet built.
 - #99 run `47414967746`: source/test, Pure-Rust, MIPS32, musl cross-compilation and frontend artifact gates PASS; ARMv6/ARMv7 package build running.
+
+## 2026-12-04 20:16 UTC — current qualification snapshot
+
+- PR #105 combined #91+#96 stack: run `47411287623` completed 4/4 SUCCESS including native ARM64 package. Artifact ID `15883471864` source/tested commit `253032f`; APK and IPK contain identical binary SHA-256 `ccddfde6667d04356c3a9662a947905f085ec8674dc2542212a8ed7db4148bf7`; archive checksums verified. No deployment.
+- PR #99 run `47414967746`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe, Pure-Rust/musl audit, MIPS32, musl cross-compilation and frontend artifact download PASS; ARMv6/ARMv7 package build is running.
+- PR #107 run `47415696712`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe, Pure-Rust/musl and MIPS32 PASS; musl cross-compilation running.
+- PR #110 run `47415741780`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe, Pure-Rust/musl and MIPS32 PASS; musl cross-compilation running.
+- Static menu inventory: #99 head `33e61a5` has 41 full-store clones (20 read-only, 21 checked transaction paths) and 10 full LiveTelemetry clones. #110 stacked head `0235f4d` reduces this to 38 and 9. Six device handlers remain a separate optimization candidate.
+- PR #99 is 51 ahead / 144 behind #105 from common base `d38745b`. Rebase/port parent-first after its ARMv6/ARMv7 package gate passes. #107/#110 are sibling Draft children of #99; their current CI does not qualify a future combined head.
+- No file deletion, merge, release, package promotion, install, router/Core/service change or deployment.
