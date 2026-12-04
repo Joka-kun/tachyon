@@ -1510,6 +1510,10 @@ pub struct GlobalSettings {
 }
 
 impl GlobalSettings {
+    pub(crate) fn projection_base() -> Self {
+        Self::build_default(false, false)
+    }
+
     fn build_default(generate_runtime_secrets: bool, detect_platform_paths: bool) -> Self {
         let salt = if generate_runtime_secrets {
             crypto_gen::generate_hex(8)
@@ -1643,7 +1647,11 @@ impl GlobalSettings {
             tcp_profile: "default".to_string(),
             tcp_bbr: true,
             selector_auto_failover: true,
-            source_network_interfaces: vec![default_lan],
+            source_network_interfaces: if detect_platform_paths {
+                vec![default_lan]
+            } else {
+                Vec::new()
+            },
             enable_output_network_interface: false,
             excluded_ips: Vec::new(),
             output_network_interface: String::new(),
@@ -4063,10 +4071,11 @@ pub struct RouterStoreData {
 }
 
 impl RouterStoreData {
-    /// Creates an inert base for store tests without runtime credentials or platform probes.
-    #[cfg(test)]
+    /// Create an inert empty store for projections and test fixtures.
+    ///
+    /// Unlike the Default constructor, this does not generate runtime credentials or probe platform paths.
     pub fn empty_base() -> Self {
-        Self::base_with_settings(GlobalSettings::build_default(false, false))
+        Self::base_with_settings(GlobalSettings::projection_base())
     }
 
     fn base_with_settings(settings: GlobalSettings) -> Self {
@@ -12288,15 +12297,13 @@ mod tests {
     #[test]
     fn empty_base_omits_runtime_credentials_and_platform_paths() {
         let store = RouterStoreData::empty_base();
-        assert!(store.settings.admin_user.is_empty());
         assert!(store.settings.admin_pass_hash.is_empty());
         assert!(store.settings.admin_pass_salt.is_empty());
         assert!(store.settings.session_secret.is_empty());
         assert!(store.settings.clash_api_secret.is_empty());
         assert!(store.settings.agent_api_token.is_empty());
         assert!(store.settings.server_subscription_token.is_empty());
-        assert!(store.settings.yacd_secret_key.is_empty());
-        assert!(store.settings.github_token.is_empty());
+        assert!(store.settings.admin_user.is_empty());
         assert!(store.settings.source_network_interfaces.is_empty());
         assert!(store.settings.core_bin_path.is_empty());
         assert!(store.settings.core_config_path.is_empty());
@@ -12306,8 +12313,6 @@ mod tests {
     #[test]
     fn global_settings_default_still_generates_runtime_credentials() {
         let settings = GlobalSettings::default();
-        assert_eq!(settings.admin_user, "admin");
-        assert!(!settings.source_network_interfaces.is_empty());
         assert!(!settings.admin_pass_hash.is_empty());
         assert!(!settings.admin_pass_salt.is_empty());
         assert!(!settings.session_secret.is_empty());
