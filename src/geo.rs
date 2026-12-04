@@ -185,7 +185,7 @@ pub fn detect_country_code(label: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{detect_country_code, extract_flag_emoji_country_code};
+    use super::{detect_country_code, extract_flag_emoji_country_code, standalone_iso_country_code};
 
     #[test]
     fn flag_extraction_returns_first_regional_indicator_pair() {
