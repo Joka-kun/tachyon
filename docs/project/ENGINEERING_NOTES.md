@@ -1,3 +1,37 @@
+## Source-backed audit — geo country detection allocation reduction
+
+### Baseline and call sites
+
+- Source base: `qualification/product-upstream-masque-module-20261204`, exact SHA `474badac6ce8da9f2d997a36170398a32a27931a` (PR #48 head; includes the geo module introduced in the #39 stack).
+- In that source, `detect_country_code` appears at 39 call sites in `src/config_gen.rs` and one call site in `src/store.rs`. This is a static call-site count, not a runtime invocation count.
+- The previous implementation created `label.to_lowercase()` for every non-flag label and called `token.to_ascii_uppercase()` for every token considered during standalone ISO detection.
+
+### Implemented change
+
+- PR #89: `qualification/product-upstream-geo-allocation-20261204`, commit `2d0c58efc1852191d5f040cb3c950573f88ffc46`.
+- ASCII labels now use byte-window ASCII-insensitive matching, avoiding a temporary lowercase String. Non-ASCII labels retain Unicode `to_lowercase()` so Russian aliases preserve their behavior.
+- Standalone ISO tokens are classified by two ASCII bytes and a match table; no temporary uppercase String is created per token.
+- Existing priority is preserved: flag emoji → Russian/English country/city aliases → standalone ISO token. The `UK` alias still normalizes to `GB`.
+- Added mixed-case regression cases for standalone tokens and English aliases.
+- No dependency, public API, config schema, routing, package, Tachyon Core or router changes.
+
+### Verification boundary
+
+- CI run `47371848455` is associated with exact commit `2d0c58e`: ShellCheck/Packager SUCCESS; Rust and Frontend jobs were in progress at the last observation.
+- Do not mark the change qualified until the exact run completes successfully.
+- The change proves fewer temporary heap allocations for ASCII labels/tokens by source inspection. It does not yet prove lower CPU time, latency, RAM use or end-to-end throughput. No benchmark result is claimed.
+
+### Existing work not to duplicate
+
+- #39 → #48 → #87 is an existing stacked architecture sequence (geo/sync primitives, MASQUE parser, WDTT/CSQTT parser).
+- #89 is a separate child of #48 and changes only `src/geo.rs`; it does not duplicate the WDTT parser extraction.
+- #80 and #82 already contain cleanup candidates with exact CI success. #83 targets the legacy `main` branch and is not part of the current Rust 2.0 line.
+- #87 run `47369259449` was cancelled. The prior current-head documentation must not continue to describe it as in progress or passed.
+
+### Safety
+
+No merge, release, product promotion, install, deployment, router operation or Tachyon Core modification occurred.
+
 ## Source-backed architecture audit — 2026-12-04 15:55 UTC
 
 ## First-principles architecture review — source-backed findings and ready-made alternatives (2026-12-04)
