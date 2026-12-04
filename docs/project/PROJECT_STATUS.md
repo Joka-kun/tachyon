@@ -1,5 +1,9 @@
 # Tachyon — текущее состояние проекта
 
+
+## PR #48 CI progress — 2026-12-04 14:33 UTC
+
+Run `47352624272`: Rust Check/Test/Pure-Rust, Frontend/Locale and ShellCheck/Packager are SUCCESS (3/4 jobs). Rust includes PASS for formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32, musl and ARMv6/ARMv7 package build. ARM64 job has started, but its artifact remains provenance-HOLD: current #48 base workflow checks out mutable branch HEAD after the frontend generated commit, while artifact name uses the original event SHA. PR #47's latest run `47354763600` is in progress on head `a411a83e6fb1cd7037729cc8ce23c02e14049f50`; do not accept #48 ARM64 evidence until the immutable source handoff is integrated and combined CI is rerun.
 ## Актуальный checkpoint — единый durable writer, 2026-12-04
 
 - Обнаружены overlapping siblings #54 (head e0d8c4f02888c9876da8b85fe1554d25aab2bb24) и #56 (base #52 7d0a1ec8a0b071cea300e948e9c3248187d77761): production hunks platform.rs/snapshots.rs эквивалентны по структуре, различаются именем callback helper и комментариями; #56 дополнительно проверяет rename failure. Рекомендован один кандидат #56, не интегрировать обе реализации; #54 остаётся открытым, не закрыт без координации. Initial #54 run 47354117360 и #56 run 47354254145: rustfmt FAILURE, frontend/packager SUCCESS, ARM64 skipped. #56 formatting follow-up 7f9ed9d9cb4a04b2079bcdd270f050023a2a2804.
