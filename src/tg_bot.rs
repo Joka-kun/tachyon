@@ -2454,7 +2454,7 @@ async fn observe_and_notify_events(
             obs.smart_detect_domain_count = cur_smart_count;
             obs.last_clash_poll_unix = now;
             obs.initialized = true;
-            (None, Vec::new())
+            (notification_settings, notifications, None, Vec::new())
         } else {
             let (event_notices, emitted_restart) =
                 collect_observed_event_notifications(obs, &live, now, ru);
