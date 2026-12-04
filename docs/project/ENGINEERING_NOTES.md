@@ -1298,7 +1298,7 @@ PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The re
 
 - #90, #91 and #96 now use current #82 head 08bd4145664e8329786c709434af3ec4a9731b42 as their base. Git comparisons show #90 60/0, #91 27/0 and #96 39/0 relative to #82; no behind commits remain.
 - #99 still targets old #91 base d38745b49600e9b88c718caaaae4d6425ba86c6a. Against current #91 head 05f3590fb8f88445e0eea8f3a4bb176268eaf92e it is diverged 26/33. Wait for #91 exact-head CI before rebuilding the child on top of current #91.
-- #97/#98/#100 still target earlier #90 ancestry; do not reconcile these children before #90 qualifies.
+- #97/#98/#100 still target earlier #90 ancestry (24/43, 20/42, 3/43 ahead/behind); do not reconcile these children before #90 qualifies.
 - PR #101 remains closed and superseded by the shared inert projection base. Do not revive it.
 
 ### Exact-head CI snapshot
@@ -1327,7 +1327,7 @@ PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The re
 
 - PR #90 current head `5f053de447b6190d7de0873aa7346baa51234f2a` is a merge commit that includes current #82 head `08bd4145664e8329786c709434af3ec4a9731b42`; compare is 60 ahead / 0 behind. Exact-head run `47395217062`: ShellCheck/Frontend PASS; Rust job queued at last check.
 - PR #91 current head `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` likewise merges current #82; compare is 27 ahead / 0 behind. Run `47395344882`: ShellCheck/Frontend PASS; Rust in progress.
-- #96 remains 38/11 diverged from current #82. #93 remains 52/3 diverged from current #84. Do not reconcile either during its active exact-head CI.
+- #96 now includes current #82 (39/0 ahead/behind). #93 remains 52/13 diverged from current #84. Do not reconcile either during its active exact-head CI.
 - Child comparisons after parent sync: #90→#97 24/43; #90→#98 20/42; #91→#99 24/33; #90→#100 3/43. Rebase children only after parent CI qualifies.
 
 ### PR #99 formatting and parity
@@ -1395,3 +1395,11 @@ PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The re
 - Keep API route-trace and AI Doctor full-store snapshots unchanged until a complete engine-path projection and parity tests cover outbound-source metadata, DNS/FakeIP, firewall and TUN behavior.
 - Do not remove checked mutation candidate clones or replace them with read guards spanning filesystem/network work without lock-wait measurements.
 - No additional safe file deletion has been proven. No merge, release, package promotion, install, router/Core/service change or deployment. No performance percentage is claimed.
+
+## 29. Tag-display-only telemetry snapshot — 2026-12-04 18:19 UTC
+
+- PR #99 further separates `telemetry_tag_display_snapshot()` from the full `telemetry_store_snapshot()`. History/tag-display endpoints now copy only the fields needed for name resolution and leave AdGuard inline-rule inputs empty; full telemetry ingestion alone attaches `InlineRulesInputSnapshot`.
+- This removes an unnecessary clone of global static-host lines and enabled-section DNS-host text from tag-display-only paths, while preserving the full input snapshot for DNS telemetry ingestion. The existing parity test still covers the full ingestion path.
+- Current #99 head `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8`; run `47396036028` has ShellCheck PASS and Frontend/Locale in progress. The previous run `47395310835` failed only rustfmt in the test block; the current branch contains the formatted calls.
+- #96 now includes current #82 (39/0); run `47395592676` is at Rust unit tests. #100 exact current head `ab107d3fbc969070fc43e66385296146f1a6720d` passed run `47392969543` 4/4 including ARMv6/ARMv7 package.
+- No quantitative performance claim yet; same-device latency, CPU, peak RSS and lock-wait measurements remain required. No deletion, merge, release, install, router/service write or Core change.
