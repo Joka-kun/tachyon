@@ -13,7 +13,7 @@ A: upstream-oriented single binary, minimal patches, existing Full/Light and pla
 Inspect committed source/diffs, package contents, actual dependency graph (`cargo tree --locked -e features`), compile all feature/target combinations supported by CI, compare configuration/API contracts and reproducible install/upgrade/rollback fixtures, measure RSS/PSS/CPU, binary/package size and independent component updates. Current inspection is partial; no benchmark or runtime test executed here. Do not equate module extraction with measurable performance gain.
 
 
-**Обновлено:** 2026-12-04 — добавлен план Smart Detect/Ubus compatibility boundary
+**Обновлено:** 2026-12-04 14:15 UTC — exact-head CI #44/#45 и dependency-gated UBUS UI audit
 
 ## 1. Общий подход
 
@@ -851,3 +851,30 @@ Beads tasks `hl4252bdf-olr`, `hl4252bdf-evi` and `hl4252bdf-3xk` are marked supe
 Проверены Cargo.toml, src/main.rs:1–180, build.sh:1–130, tools/build_openwrt_pkg.py:1–160 на 3820165767c77011d4fcd39957b8ed8322f09f80. Cargo задаёт 9 прямых зависимостей и 11 feature flags Full; часть модулей уже исключается через cfg. Повторно изобретать plugin runtime, микросервисы или собственный менеджер зависимостей не требуется. Размер исходных blobs (не RAM и не размер бинарника): config_gen.rs 1473417 bytes, ubus_bridge.rs 912405, store.rs 651825, diagnostics.rs 488574, core_mgr.rs 486394. Размер сам по себе не доказывает лишнюю сложность. Приоритет — сокращать coupling и дублирование, а не количество строк. Варианты: A — существующий единый Rust-процесс + точечные границы (предпочтительно); B — штатный OpenWrt SDK/packaging вместо части custom packager (эксперимент, сравнить APK/IPK lifecycle и reproducibility); C — отдельные процессы для optional components (отложить: дополнительный IPC/RAM/service lifecycle без подтверждённой выгоды). Tachyon Core остаётся официальным неизменённым бинарником. Full — функциональная baseline, Light — опциональная редакция, не замена без тестов.
 
 build.sh допускает fallback Light на FULL_VIEWS_DIR при отсутствии LIGHT_VIEWS_DIR; риск несоответствия UI/feature contract, не доказанный дефект пакета. В показанной команде cargo build нет явного --locked; проверить CI/extra args до изменения. Использовать cargo tree -e features, cargo metadata --locked и cargo build --locked с точными Full/Light flags и чистыми target dirs. Сравнить payload, SHA, размер бинарника, PSS/RSS/CPU и API feature contract; native upgrade/rollback в изолированной среде. Источники: https://doc.rust-lang.org/cargo/commands/cargo-tree.html ; https://doc.rust-lang.org/cargo/commands/cargo-build.html ; https://git.openwrt.org/openwrt/openwrt/tree/package/Makefile . Не вводить SDK в обязательную сборку до проверки стоимости и parity.
+
+
+---
+
+## 20. UBUS UI/static extraction candidate — dependency gate and CI correction (2026-12-04)
+
+### Source-backed boundary
+- На PR #39 qualification head `0c3c692ccdfecd57941c09895a49e2955e0d82de` исходный `src/ubus_bridge.rs` содержит около 23,5 тыс. строк; UI/static block — примерно 1,2 тыс. строк.
+- В связный UI-контур входят `serve_login_page`, `serve_luci_shell`, subview sanitization, theme bootstrap, translations (`translations_etag`, `serve_translations_js`) и static assets (`resolve_static_asset`, `resolve_static_asset_in_roots`, MIME resolver).
+- Внешние consumers находятся в `api.rs`: login shell, LuCI shell, favicon, asset resolution и translation routes. Безопасный будущий перенос должен сохранить фасадные re-exports в `ubus_bridge`; API/HTTP routes и response contracts не менять.
+- UI block использует `crate::store::TACHYON_VERSION`, `crate::platform::paths`, `crate::crypto_gen::bytes_to_hex` и общий `file_mtime_ns`. Последний остаётся в родительском bridge, поскольку его также использует UCI snapshot/persistence; не дублировать и не создавать отдельный filesystem module ради одной функции.
+
+### Преждевременный PR #46 — закрыт без merge
+- Черновая ветка: `qualification/product-upstream-ui-boundary-20261204`; исходный code commit `091519a90aa22fdd9678d1c0f5668e343b56fb38`.
+- PR #46: https://github.com/Joka-kun/tachyon/pull/46. Он был создан до выполнения явных зависимостей Beads `hl4252bdf-gxe` (PR #44) и `hl4252bdf-vd2` (PR #45); закрыт unmerged. Beads `hl4252bdf-mee` остаётся open/blocked.
+- CI `47350660899` завершился failure на `cargo fmt --all --check`: `src/ubus_bridge/ui.rs:1212`, `expected item after doc comment`. Причина: extraction boundary остановилась перед `pub async fn handle_ubus_post`, но оставила непосредственно предшествующий `/// Handle POST /ubus...` doc comment в конце `ui.rs`.
+- Исправление при будущей reapplication: резать source block до doc comment, чтобы он оставался с `handle_ubus_post`; повторно проверить все facade imports, test-only helpers и compilation. PR #46 и его branch не являются qualified implementation.
+
+### Current CI / sequencing
+- PR #44 run `47348826446`: formatting, Clippy, tests, service prerequisites, Pure-Rust, MIPS32, musl, ShellCheck/Packager и Frontend/Locale прошли; ARMv6/ARMv7 packaging прошёл; qualified ARM64 package job ещё выполняется на последней проверке.
+- PR #45 run `47348663102`: те же ранние Rust и ancillary gates прошли; ARMv6/ARMv7 packaging прошёл; qualified ARM64 package job ещё выполняется на последней проверке.
+- PR #44 и #45 — sibling branches от PR #39, изменения друг друга не содержат. UI extraction остаётся заблокированным обеими задачами.
+- Не создавать новый UI PR, не переносить scratch branch и не делать merge до завершения exact-head CI и review #44/#45. После разблокировки выполнить новый source audit и reapply только минимальный UI block на актуальной базе.
+
+### Safety
+- Никаких изменений Tachyon Core, router runtime, production config, DNS, WireGuard, firewall, routing или services.
+- Нет deployment, release, package promotion или merge.
