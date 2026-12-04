@@ -4182,7 +4182,7 @@ async fn render_server_view(
         tr(ru, "Порт", "Port"),
         srv.listen_port,
         tr(ru, "Защита", "Security"),
-        escape_html(if &srv.security)
+        escape_html(&srv.security)
     ));
     if !srv.public_host.is_empty() {
         lines.push(format!(
@@ -4193,7 +4193,7 @@ async fn render_server_view(
     lines.push(format!(
         "{}: <code>{}</code> | {}: {}",
         tr(ru, "Маршрутизация", "Routing"),
-        escape_html(if &srv.routing_mode),
+        escape_html(&srv.routing_mode),
         tr(ru, "Клиенты", "Clients"),
         srv.client_count
     ));
