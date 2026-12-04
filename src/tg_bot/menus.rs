@@ -1705,7 +1705,7 @@ async fn render_section_view_no_core(
     sec_id: &str,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
+    let d = state.data.read().await.core_config_projection();
     let live = {
         let live = state.live.read().await;
         SectionLiveSnapshot::from(&live)
@@ -1719,7 +1719,7 @@ async fn render_section_view(
     sec_id: &str,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
+    let d = state.data.read().await.core_config_projection();
     let live = {
         let live = state.live.read().await;
         SectionLiveSnapshot::from(&live)
@@ -2265,7 +2265,7 @@ async fn render_section_nodes(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = Box::new(state.data.read().await.clone());
+    let d = Box::new(state.data.read().await.core_config_projection());
     let core_running = state.live.read().await.core_running;
     let ru = is_ru(&d);
     let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
