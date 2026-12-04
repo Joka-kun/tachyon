@@ -4704,7 +4704,8 @@ fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
         conditions,
         balancers,
         profiles,
-        ..Default::default()
+        // Default imports legacy router files and applies migrations; a route projection must be inert.
+        ..RouterStoreData::empty_base()
     }
 }
 
@@ -13522,7 +13523,7 @@ IP address       HW type     Flags       HW address            Mask     Device
                 admin_pass_hash: "must-not-be-copied".to_string(),
                 ..Default::default()
             },
-            ..Default::default()
+            ..RouterStoreData::empty_base()
         };
 
         store.sections.push(crate::store::RoutingSection {
