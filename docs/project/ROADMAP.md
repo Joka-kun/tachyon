@@ -179,7 +179,7 @@ Next: validate #44 timestamp delta and #47 CI, resolve sibling stack in qualific
 - Next: qualify #47 and independently inspect package metadata/payload SHA, integrate corrected qualification workflow into architecture stack before product promotion. Preserve prior source admission HOLD. No merge, Core change, router writes, release or deployment.
 
 
-**Обновлено:** 2026-12-04 14:27 UTC — latest package-provenance checkpoint
+**Обновлено:** 2026-12-04 — latest PR #47 exact-head CI and ARM64 provenance HOLD
 
 ## Последний checkpoint — 2026-12-04 14:27 UTC
 
@@ -1270,3 +1270,12 @@ PR #48's Rust checks are progressing, but its ARM64 job uses mutable `github.ref
 - Verified upstream 0d3109340aad4ccbbce6602b6c9bac3f1a555e13 vs qualification 3820165767c77011d4fcd39957b8ed8322f09f80: 90 ahead/0 behind, 12 changed files; identical src tree, Cargo manifest/lock, build.sh, install.sh and openwrt tree. No proven runtime gain. Draft PRs excluded.
 - Read-only router snapshot: 2.0.0-rc.5, Core running, MemTotal 494912 kB, MemAvailable 258716 kB, overlay available 30248 kB; native health probe failed and exact live SHA unknown. No matched A/B.
 - Next benchmark same Core SHA/config/edition/hardware/toolchain, repeated controlled throughput, RTT, DNS p50/p95, CPU, RSS/PSS, startup/reload, UI and package size. Qualify payload provenance before measurement; staging first, no live switch without approval. Engineering notes commit 89a14549c61a5c59dc57730e377c0c95b056634e. No deployment.
+
+
+## PR #47 — latest exact-head CI correction (2026-12-04)
+
+- Current branch/PR head: `346afae3eba0182bdca6320629ff01f08a94805f`; PR remains Draft and mergeable.
+- Latest exact-head run: [47355151541](https://github.com/Joka-kun/tachyon/actions/runs/47355151541). ShellCheck/Packager SUCCESS; Frontend CI & Locale Sync and Rust Check/Test are IN_PROGRESS; ARM64 package qualification remains gated. No new ARM64 artifact is available.
+- Earlier run `47354763600` on prior head `a411a83e6fb1cd7037729cc8ce23c02e14049f50` was cancelled after the branch advanced; do not use it as qualification evidence.
+- The current workflow checks Prettier before and after the existing frontend CI script. The `render.ts` delta is whitespace-only relative to qualification base and is not part of the generated-frontend auto-commit.
+- Keep #47 Draft until run `47355151541` (or a newer exact-head run) passes all jobs and a new artifact independently proves source identity, APK/IPK payload equality, package binary SHA and ELF metadata.
