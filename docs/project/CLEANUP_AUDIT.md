@@ -19,8 +19,9 @@ Last audited: 2026-12-05
 
 ## Evidence
 
-- Integration tree: 634 blobs / 29,675,522 bytes.
-- Only two exact duplicate-blob groups were found: the PO and POT locale mirrors.
+- Current parent #119 tree (`3746405c03dca31fa2ecee9f19cc3f69df32467e`): 634 blobs / 29,503,143 bytes.
+- Current child #143 tree (`61f36115a18d7c07f04ad032126ec4e4e26e8147`): 634 blobs / 29,505,928 bytes; one existing Rust source file changed, with no path added or removed.
+- Only two exact duplicate-blob groups were found: the active PO and POT locale mirrors.
 - No additional safe orphan deletion is established by the current tree/reference audit.
 - OpenWrt package builder and Entware package builder are functional build inputs, not disposable files. Evaluate native archive tooling before removing custom packaging code.
 
@@ -199,3 +200,12 @@ PR #138 removes only duplicate documentation copies from its feature branch; no 
 - The latest device snapshot port changes existing Rust source and tests only; it introduces no new files, dependencies or generated artifacts.
 - No new safe source-file deletions were identified. Keep locale mirrors, generated frontend/LuCI assets, fixtures and package inputs.
 - PR #138's duplicate project documentation files were removed from its branch earlier; canonical project docs remain on the PR #42 documentation branch. Do not delete the only copy of project documentation from the active architecture stack until the canonical documentation branch is inherited.
+
+
+## 2026-12-05 — current #119/#143 tracked-tree recheck
+
+- Exact recursive tree at #119 head `3746405c03dca31fa2ecee9f19cc3f69df32467e`: 634 tracked blobs, 29,503,143 bytes, 13 root-level files, not truncated.
+- Exact recursive tree at #143 head `61f36115a18d7c07f04ad032126ec4e4e26e8147`: 634 tracked blobs, 29,505,928 bytes, 13 root-level files, not truncated. The PR changes one existing source file; no path was added or removed.
+- The only duplicate blob groups remain `fe-app-tachyon/locales/tachyon.pot` with `luci-app-tachyon/po/templates/tachyon.pot`, and `fe-app-tachyon/locales/tachyon.ru.po` with `luci-app-tachyon/po/ru/tachyon.po`. Both are active localization inputs consumed by separate frontend and LuCI packaging paths.
+- No new duplicate group, unused source asset or safe orphan deletion was established. Preserve locale mirrors, generated UI assets, fixtures, screenshots, package/build scripts, platform adapters and service hooks.
+- PRs #140/#141/#142 were closed without merge; their branches remain available for audit. No files or branches were deleted by those closures.
