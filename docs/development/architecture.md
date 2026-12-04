@@ -124,10 +124,10 @@ These figures identify review and ownership pressure, not runtime bottlenecks. S
 - PR #148 proposes a focused FlowOffloadGuardSnapshot for the fw4 quick fix. It should release the store read guard before WAN probes, filesystem writes and nftables commands.
 - PR #153 and #157 overlap on subscription refresh. PR #154, #157 and #161 overlap on panel-auth state. Reconcile exact call paths and tests before selecting one canonical subscription/auth implementation.
 - PR #156 replaces observer-ring linear scans and avoids cloning full event rings. Preserve event ordering, bounded memory, notification policy and store-before-live lock order.
-- PR #159 is the current CLI lazy-snapshot candidate after #147 was closed. Independent component commands should run before any full-store clone; snapshot-dependent commands must keep the existing safe fallback.
+- PR #167 is the current-parent replay of the CLI lazy-snapshot candidate. Independent component commands run before any full-store clone; snapshot-dependent commands keep the existing safe fallback. Stale-base PR #159 and earlier PR #147 are closed.
 - PR #160 adds metadata-only parsing for native snapshot profiles while retaining the compatibility parser for legacy/wrapped profiles.
 - PR #150 is the canonical documentation branch for root ROADMAP.md and this architecture map. The older PR #42 documentation layout is superseded to avoid parallel sources of truth.
-- PR #162 was closed without merge after equivalent cleanup appeared in the parent through parallel work. Its initial deletion of the blocking wrappers was not retained; cfg(test) is the correct boundary.
+- PR #162 was closed without merge after equivalent cleanup appeared in the parent through parallel work. PR #163 was closed as a duplicate after exact file-blob comparison; PR #166 was closed as a stale-base candidate. Their cleanup is represented by the parent’s cfg(test) lock-wrapper boundary.
 
 All candidate PRs remain Draft and require parent-first reconciliation plus exact-head CI. Old-base green runs are historical evidence only.
 
