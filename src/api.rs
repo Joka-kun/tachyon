@@ -1615,13 +1615,13 @@ async fn dispatch_api(
                     return send_json(stream, 400, &json!({"error": "invalid inbound server"}))
                         .await;
                 };
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 if let Some(existing) = candidate.servers.iter_mut().find(|s| s.id == srv.id) {
                     *existing = srv;
                 } else {
                     candidate.servers.push(srv);
                 }
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1644,9 +1644,9 @@ async fn dispatch_api(
                     return send_json(stream, 400, &json!({"error": "invalid json"})).await;
                 };
                 let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 candidate.servers.retain(|s| s.id != id);
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1724,13 +1724,13 @@ async fn dispatch_api(
                 let Ok(prof) = serde_json::from_slice::<ParentalProfile>(body) else {
                     return send_json(stream, 400, &json!({"error": "invalid profile"})).await;
                 };
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 if let Some(existing) = candidate.profiles.iter_mut().find(|p| p.id == prof.id) {
                     *existing = prof;
                 } else {
                     candidate.profiles.push(prof);
                 }
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1753,9 +1753,9 @@ async fn dispatch_api(
                     return send_json(stream, 400, &json!({"error": "invalid json"})).await;
                 };
                 let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 candidate.profiles.retain(|p| p.id != id);
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1777,13 +1777,13 @@ async fn dispatch_api(
                 let Ok(sched) = serde_json::from_slice::<ScheduleRule>(body) else {
                     return send_json(stream, 400, &json!({"error": "invalid schedule"})).await;
                 };
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 if let Some(existing) = candidate.schedules.iter_mut().find(|s| s.id == sched.id) {
                     *existing = sched;
                 } else {
                     candidate.schedules.push(sched);
                 }
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1806,9 +1806,9 @@ async fn dispatch_api(
                     return send_json(stream, 400, &json!({"error": "invalid json"})).await;
                 };
                 let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 candidate.schedules.retain(|s| s.id != id);
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1827,14 +1827,14 @@ async fn dispatch_api(
             }
             #[cfg(feature = "parental")]
             {
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 match apply_guest_mode_save_payload(&candidate.guest_mode, body) {
                     Ok(gm) => candidate.guest_mode = gm,
                     Err(err) => {
                         return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
                     }
                 }
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
