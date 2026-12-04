@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 18:12 UTC
+Last updated: 2026-12-04 18:18 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -281,3 +281,27 @@ No new source deletion, merge, release, package promotion, install, router/Core/
 - #96 has completed Rust checks on its current head; ARM64 package qualification remains. #100 has completed Rust checks on its current head; ARM64 package qualification remains.
 
 No new qualification branch, file deletion, merge, release, install, router/Core/service change or deployment.
+
+## 2026-12-04 18:18 UTC — parent alignment and exact-head CI
+
+| PR | Exact head | Base | Run | State |
+|---|---|---|---|---|
+| #82 | `08bd4145664e8329786c709434af3ec4a9731b42` | `0779925a6abcdf5900e64699ad1b2927b3097468` | `47390790507` | 4/4 SUCCESS, including ARM64 package build |
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | #82 head | `47395217062` | Frontend/ShellCheck PASS; Rust checks in progress |
+| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | #82 head | `47395344882` | Frontend/ShellCheck PASS; Rust checks in progress |
+| #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | #82 head | `47395592676` | Frontend/ShellCheck PASS; Rust checks in progress |
+| #99 | `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8` | older #91 head | `47396036028` | ShellCheck PASS; frontend in progress; Rust pending |
+
+### Branch graph update
+
+- #90, #91 and #96 are now directly based on current #82 head: #82→#90 60/0, #82→#91 27/0, #82→#96 39/0. This removes their previous base divergence.
+- #99 is still based on old #91 commit d38745b; compared with current #91 head it remains diverged 26/33. Reconcile only after #91 exact-head CI passes.
+- #97, #98 and #100 remain based on earlier #90 ancestry. Reconcile those children only after #90 is qualified.
+- PR #101 remains closed/superseded; do not reopen duplicate settings constructors.
+
+### Optimization and cleanup boundaries
+
+- Keep the REST API route-trace and AI Doctor full-store snapshots unchanged for now. The matcher-only MCP projection does not include all fields consumed by Core reconciliation, including outbound-source metadata and DNS/FakeIP/firewall/TUN settings. Require field-level dependency proof and full output parity before narrowing this path.
+- A small Serde-only projection for custom-source tag extraction remains a low-priority follow-up after the current snapshot branches stabilize; no raw JSON scanner or new dependency.
+- No further file deletion is justified. The existing cleanup is evidence-based; preserve package inputs, translations, generated assets and referenced modules.
+- No merge, release, package promotion, install, router/Core/service change or deployment. No numeric performance claim without same-device A/B measurement.
