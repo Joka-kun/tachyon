@@ -449,4 +449,141 @@ describe('runSectionsCheck', () => {
       }),
     );
   });
+
+  it('shows the core reason when a selected outbound latency probe fails', async () => {
+    mocks.getDashboardSections.mockResolvedValue({
+      success: true,
+      data: [
+        {
+          withTagSelect: true,
+          code: 'main-out',
+          sectionName: 'main',
+          displayName: 'Main',
+          outbounds: [
+            {
+              code: 'main-1-out',
+              displayName: 'Selected',
+              latency: 0,
+              type: 'VLESS',
+              selected: true,
+            },
+          ],
+        },
+      ],
+    });
+    mocks.getClashApiProxyLatency.mockResolvedValue({
+      success: false,
+      data: {
+        message: 'An error occurred in the delay test',
+        reason: 'TLS handshake failed',
+      },
+    });
+
+    await expect(runSectionsCheck()).rejects.toThrow(
+      'Rule outbounds checks failed',
+    );
+
+    expect(mocks.updateCheckStore).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        state: 'error',
+        items: [
+          {
+            state: 'error',
+            key: 'Main',
+            value: '[Selected] Not responding: TLS handshake failed',
+          },
+        ],
+      }),
+    );
+  });
+
+  it('shows a meaningful group-probe failure message but not the generic one', async () => {
+    mocks.getDashboardSections.mockResolvedValue({
+      success: true,
+      data: [
+        {
+          withTagSelect: true,
+          code: 'main-out',
+          sectionName: 'main',
+          displayName: 'Main',
+          outbounds: [
+            {
+              displayName: 'Selected',
+              latency: 0,
+              selected: true,
+            },
+          ],
+        },
+      ],
+    });
+    mocks.getClashApiGroupLatency.mockResolvedValue({
+      success: false,
+      data: {
+        message: 'An error occurred in the delay test',
+        reason: 'connection refused',
+      },
+    });
+
+    await expect(runSectionsCheck()).rejects.toThrow(
+      'Rule outbounds checks failed',
+    );
+
+    expect(mocks.getClashApiGroupLatency).toHaveBeenCalledWith('main-out');
+    expect(mocks.updateCheckStore).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        state: 'error',
+        items: [
+          {
+            state: 'error',
+            key: 'Main',
+            value: '[Selected] Not responding: connection refused',
+          },
+        ],
+      }),
+    );
+  });
+
+  it('does not present the generic delay-test message as a concrete cause', async () => {
+    mocks.getDashboardSections.mockResolvedValue({
+      success: true,
+      data: [
+        {
+          withTagSelect: true,
+          code: 'main-out',
+          sectionName: 'main',
+          displayName: 'Main',
+          outbounds: [
+            {
+              displayName: 'Selected',
+              latency: 0,
+              selected: true,
+            },
+          ],
+        },
+      ],
+    });
+    mocks.getClashApiGroupLatency.mockResolvedValue({
+      success: false,
+      data: {
+        message: 'An error occurred in the delay test',
+      },
+    });
+
+    await expect(runSectionsCheck()).rejects.toThrow(
+      'Rule outbounds checks failed',
+    );
+
+    expect(mocks.updateCheckStore).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        state: 'error',
+        items: [
+          {
+            state: 'error',
+            key: 'Main',
+            value: '[Selected] Not responding',
+          },
+        ],
+      }),
+    );
+  });
 });
