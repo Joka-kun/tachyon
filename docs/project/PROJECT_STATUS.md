@@ -9,7 +9,7 @@ Last updated: 2026-12-05
 - PR state: open, Draft; it is not approved for merge or promotion.
 - Working branch: `qualification/product-upstream-architecture-stack-20261204`.
 - Parallel mirror-sync PR #168: open, Draft; branch `fix/mirror-sync-order-lock-20261205`; head `01091359dfa68a308a5f9621c1fbcb8780642afd`, based on current parent `e3a85107fab63ae4a9b634c5e530ef191bdbb419`.
-- Documentation PR #184: open, Draft; branch `docs/mirror-sync-roadmap-20261205`; current head `c7b7bac4f8be5d7d026645c2a0303fd97a4c3185`.
+- Documentation PR #184: open, Draft; branch `docs/mirror-sync-roadmap-20261205`; exact-head doc checks pending.
 - Parent branch: `qualification/product-upstream-telemetry-snapshot-stack-20261204`.
 - PR #143 was closed as superseded; its useful device-detail projection work is already present in #119. Do not recreate it as a duplicate PR.
 
@@ -43,7 +43,7 @@ Last updated: 2026-12-05
 ## Qualification state
 
 - No local build, test or benchmark result is claimed by this pass.
-- No workflow run or combined status is currently attached to exact head PR #119 (`e3a85107...`), PR #168 (`01091359...`) or documentation PR #184 (`c7b7bac4...`); no Full/Light, Clippy or test pass is claimed for those heads.
+- No workflow run or combined status is currently attached to exact head PR #119 (`e3a85107...`) or PR #168 (`01091359...`); PR #184 also has no workflow run/status attached to its current branch head. No Full/Light, Clippy or test pass is claimed for these heads.
 - Historical workflow results qualify only their exact commit trees and do not qualify later rebases or commits.
 - Documentation commits also require the repository's normal CI/doc checks to complete.
 - Keep PR #119 Draft until all exact-head checks pass and the stacked parent is reconciled.
