@@ -10,7 +10,7 @@ use tokio::process::Command;
 
 use super::resolve_clash_group_for_target;
 use crate::core_mgr::CoreManager;
-use crate::store::{AppState, RouterStoreData, RoutingSection, url_encode_component};
+use crate::store::{AppState, url_encode_component};
 
 pub(super) const EXIT_COUNTRY_CACHE_TTL_SECS: u64 = 120;
 pub(super) const EXIT_COUNTRY_CACHE_MAX_ENTRIES: usize = 256;
@@ -442,7 +442,7 @@ pub(super) fn resolve_active_exit_node_tag_from_proxies(
         .unwrap_or_default()
 }
 
-async fn resolve_active_exit_node_tag(
+pub(super) async fn resolve_active_exit_node_tag(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     requested_node: Option<&str>,
