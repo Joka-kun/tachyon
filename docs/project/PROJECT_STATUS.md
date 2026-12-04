@@ -300,3 +300,13 @@ Cleanup evidence:
 - Four missing-section fallback awaits were moved outside store read-guard scopes in commit `52e8594`.
 - `render_section_conditions` still creates owned entries for all linked conditions before pagination; optimize to copy only the visible page.
 - Prior run `47412547664` failed rustfmt; `47413079113` was cancelled after a new commit. Neither qualifies current head.
+
+ 
+## 2026-12-04 19:58 UTC — cleanup and branch-collision receipt
+
+- Repository tree audit: 632 tracked files, complete recursive tree. No clear temp/backup/build-output deletion candidates found. No new deletions performed.
+- Identical locale files are required generated mirrors: `distribute-locales.js` copies canonical FE catalogs to LuCI paths; CI actualizes and stages both copies. Keep both.
+- `copyToClipboard.ts` is not in the helper barrel, but direct-import absence is not proven by the available search index; do not delete yet.
+- PR #99 head `a3bc7f1a04c1a285ad9d4ce7c7a0d648fffdbd01` includes the parental-list projection and the newer section-list projection. Review found a stale `&d` reference and duplicate tag snapshot/map lines in `render_sections_list`; this needs a small corrective commit after the active frontend step stabilizes.
+- Our duplicate projection PRs #106, #108 and #109 were closed without merge because the parent PR #99 independently incorporated the same parental projection. No code from those branches was merged.
+- Run `47413538330`: ShellCheck/Packager PASS; Frontend/Locale running; Rust checks pending. No complete exact-head qualification yet.
