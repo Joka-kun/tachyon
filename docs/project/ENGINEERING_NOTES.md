@@ -384,7 +384,7 @@ Source inspected at branch head `d2debc8c86b5c4fc8fb516b4cab2e22397989a03`:
 
 - `src/config_gen/proxy_uri.rs` is 41,644 bytes / 1,036 lines and contains the URI dispatcher.
 - `src/config_gen.rs` remains 1,375,200 bytes / 36,139 lines. The parent registers `proxy_uri` and preserves the public `parse_proxy_uri` path through `pub use`.
-- Dispatcher currently uses `use super::*`; protocol-specific decoders intentionally remain in the parent. This is a safe staged extraction, but not a fully independent parser boundary.
+- The latest code head replaces `use super::*` with an explicit import list from the parent module; protocol-specific decoders intentionally remain in the parent. This is a safe staged extraction, but not yet a fully independent parser boundary.
 - A non-blocking architecture comment was posted to PR #95 (comment ID `7418022956`): use explicit imports now; move one protocol family at a time later with golden tests. Do not expand this PR into a wholesale config compiler rewrite.
 - PR #95 is stacked on #87 and has no current-head checks; qualify the parent stack first.
 
@@ -408,3 +408,30 @@ Source inspected at branch head `d2debc8c86b5c4fc8fb516b4cab2e22397989a03`:
 ### Cleanup result
 
 No additional orphan file was proven by this pass. Keep the existing cleanup scope #80/#82; preserve locale mirrors, referenced assets, generated edition bundles, fixtures, scripts and platform adapters.
+
+
+## 14. Exact-head refresh — 2026-12-04 16:54 UTC
+
+### Branch/CI refresh
+
+- #80 head `0779925a6abcdf5900e64699ad1b2927b3097468`, run `47375805717`: 4/4 SUCCESS including ARM64 package.
+- #82 current head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`, run `47379867917`: ShellCheck SUCCESS, Frontend still running; Rust/ARM64 gates not yet qualified. Earlier #82 run on `6fc20c3019956927bb369460edb88ce31cc999f1` is not exact-head evidence.
+- #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06`, run `47373433526`: 4/4 SUCCESS; artifact `15860744410` was independently checked.
+- #87 current HEAD `b96cf3b3e44d007c86165b565decec04cefb0553`; code-bearing SHA `f7126d4e477d8b9b3a4144d2d621ebf139cbdede`; current HEAD adds only four generated PO/POT timestamp changes. Run `47377349206` has passed Frontend/ShellCheck, Rust formatting, Clippy, tests, service-probe, Pure-Rust, MIPS and musl checks; ARM64 package gate remains active. The PR still targets old #48 base.
+- #88 current HEAD `a5d8cda3aa373a8b1377f3f687f0c84d67998b74`; code SHA `be0806f76c434576d679410b9c79049443d9c3a1`; current HEAD is locale-only. Run `47379344906`: ShellCheck/Frontend pass, ARMv6/ARMv7 package build active.
+- #89 code SHA `ca21a24c09196ede72d53d7764a8164112cf3372`; current HEAD `08b966b03d1ca13d2c2b8bd17ba826ded7b11953` is locale-only. Run `47376023912` completed 4/4 SUCCESS including ARM64 package; old #48 base still requires reconciliation.
+- #90 current HEAD `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a`; run `47380386891`: Frontend/ShellCheck pass, Clippy in progress. Earlier Light Clippy failure was a dead-code warning on the MCP route helper; the current branch has a narrow feature/test fix. Do not mark qualified until this run completes.
+- #91 current HEAD `d38745b49600e9b88c718caaaae4d6425ba86c6a`; run `47380505668`: ShellCheck pass, Frontend in progress. Previous head `d8b39d2630b904fd040c40009e5ac28857b07588` passed 4/4 including ARM64, but does not qualify the newer head.
+- #92 code SHA `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7`; current HEAD `dbb48c7f25dc290c02b697f5f6ba6328df010a99` is locale-only. Run `47376015091` completed 4/4 SUCCESS including ARM64 package; old #48 base still requires reconciliation.
+- #93 exact head `9283f9a19860dbc0642f0d511814c88f07eb48b2`; run `47378354695`: Frontend/ShellCheck and Rust tests/static checks pass; ARMv6/ARMv7 package qualification is active. Four child modules still use `use super::*`; this remains an explicit-import review item.
+- #95 current HEAD `5b84c2fded32477e29064376ed56e193a50ce4c9`; code SHA `50452c48c26e2d2c3639e6d8e97269e3693c66be`; current HEAD is locale-only. The code commit replaces the wildcard import with an explicit import list. Run `47380474142`: Frontend/ShellCheck pass, Rust unit tests in progress. An earlier rustfmt failure on the import-list line break was corrected before this run.
+- #96 exact head `a64f2fcb034f0a68f93c8d4c642b97455a2a4609`; run `47378947452`: Frontend/ShellCheck pass, ARMv6/ARMv7 package qualification active. The full `RouterStoreData` clone in Telegram observer remains a follow-up; map helper reads before replacing it.
+- #94 remains a duplicate geo extraction; keep only the #39/#89 implementation.
+
+### Performance and cleanup boundary
+
+- #89 and #92 have full component CI/package evidence on their code-bearing SHAs, but both remain on the old #48 base. This is not permission to merge or promote.
+- #91's earlier head passed 4/4, but current head d38745 requires its own CI result.
+- No new dependency was introduced by these optimizations. No same-device benchmark has established numeric CPU, latency, throughput or RSS gains.
+- Recursive cleanup audit found no further safe deletion. Preserve PO/POT mirrors, generated edition assets, screenshots, fixtures, package hooks and platform adapters.
+- No merge, release, install, deployment, router mutation, service interruption or Tachyon Core modification occurred.
