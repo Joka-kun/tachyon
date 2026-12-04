@@ -865,3 +865,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Closed PR #117 without merge: parent #99 now contains a richer `DeviceCollectionSnapshot` / `DeviceViewContextSnapshot` with registry metadata, first-match route map, excluded-IP set and section display entries. PR #117 itself had full CI PASS, including ARM package build, but was superseded.
 - Canonical active stack is now parent #99, geo/sync boundary PR #107, and section-node latency PR #133. #110 was already closed; its unique latency projection is carried by #133.
 - Next device follow-up candidate: replace O(live×registry) duplicate-IP scans with one `HashSet`, capture live LAN devices separately rather than cloning `LiveTelemetry`, and avoid holding data/live read guards simultaneously. Wait for parent #99 CI before starting.
+
+
+## 2026-12-04 20:52 UTC — PR #117 package verified; PR #134 device projections
+
+- PR #117 head `94303009e65683bd4bf0a8df7fe51c367f1ba881`, run `47418773116`: **4/4 CI PASS**. Artifact `15887757196` verified: source/tested commit matches, all six SHA256SUMS entries pass, APK/IPK embedded binaries are identical (5,168,712 bytes; SHA-256 `9d1c7b0ee71423577cddd8fd41d3a478634c747d82dafc103fb49e05eb4e8ae2`), ELF AArch64. Not installed or deployed.
+- PR #120 head `90b27c1a5b68ea6103d5395bb07a73340f3e889d`, run `47420628181`: ShellCheck/Frontend, formatting, Clippy, tests and cross-compilation passed; ARMv6/ARMv7 package build is running.
+- PR #130 head `17817e33837d400ae7b3d8ffdc3bab3020654583`, run `47422263081`: ShellCheck/Frontend PASS; Rust job is in Clippy after a rustfmt-only failure was corrected in `style: format source node tag snapshot`.
+- PR #134 head `c8b71b6d45503e3fba557f18890f71dc1f5fa141`, based on current #130 head, run `47422519204`: ShellCheck PASS; Frontend/Locale running; Rust pending.
+- PR #134 replaces four full-store clones in device list/detail/WoL flows with registry + IP-to-section routing snapshots; device detail adds only section labels/IDs and excluded-IP set. It preserves first-section route precedence, registry overlays, sorting and discovery fallback.
+- Static scan at #134 head: 26 full-store clone sites and zero full LiveTelemetry clone sites in `menus.rs`. Breakdown: 23 candidate clones in mutation/transaction handlers and 3 complex read-only section views (`render_section_view_no_core`, `render_section_view`, `render_section_nodes`). Correction to the previous inventory: `render_section_nodes` is the third complex view, not a removable mutation snapshot.
+- No files removed; no additional safe orphan found. No merge, installation or deployment.
