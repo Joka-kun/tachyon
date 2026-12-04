@@ -1698,7 +1698,6 @@ fn snapshot_node_latencies(live: &LiveTelemetry, tags: &[String]) -> Vec<Option<
         .collect()
 }
 
-
 async fn render_section_view_no_core(
     state: &Arc<AppState>,
     sec_id: &str,
@@ -5975,11 +5974,7 @@ mod list_projection_tests {
         let mut live = LiveTelemetry::default();
         live.node_latencies_ms.insert("alpha".to_owned(), 12);
         live.node_latencies_ms.insert("beta".to_owned(), 34);
-        let visible_tags = vec![
-            "alpha".to_owned(),
-            "missing".to_owned(),
-            "beta".to_owned(),
-        ];
+        let visible_tags = vec!["alpha".to_owned(), "missing".to_owned(), "beta".to_owned()];
 
         assert_eq!(
             snapshot_node_latencies(&live, &visible_tags),
@@ -6180,7 +6175,6 @@ mod section_count_projection_tests {
     }
 }
 
-
 #[cfg(test)]
 mod device_collection_snapshot_tests {
     use super::*;
@@ -6199,7 +6193,6 @@ mod device_collection_snapshot_tests {
         assert_eq!(from_live.routed_sections, from_devices.routed_sections);
     }
 }
-
 
 #[cfg(test)]
 mod section_live_snapshot_tests {
