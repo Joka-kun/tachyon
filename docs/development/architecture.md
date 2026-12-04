@@ -1,6 +1,6 @@
 # Tachyon 2.0 — Engineering Architecture
 
-Source-derived architecture map for the Joka-kun/tachyon fork. Exact baseline: branch qualification/product-upstream-architecture-stack-20261204 at commit 377f8a4788bb55539ed3a11f8f6db636f67d828c. Recheck the branch head before every rebase or promotion.
+Source-derived architecture map for the Joka-kun/tachyon fork. Exact baseline: branch qualification/product-upstream-architecture-stack-20261204 at commit e3a85107fab63ae4a9b634c5e530ef191bdbb419. Recheck the branch head before every rebase or promotion.
 
 ## Evidence inspected
 
@@ -86,6 +86,7 @@ This is a target boundary model, not a claim that the current source already has
 - Read-only handlers should capture the smallest immutable projection they need, release guards before slow I/O, and avoid cloning the full store or live telemetry when a small view will do.
 - Preserve lock acquisition order when multiple state guards are needed. Do not hold a Tokio guard across network, filesystem, process, or other async operations.
 - The blocking_read and blocking_write wrappers are test-only fixtures, gated with cfg(test). They are not a production synchronous access path.
+- The current parent boxes the AI Doctor v4 provider/tool-loop future at the production entry point and at the three test call sites to keep it off constrained 512 KiB thread stacks. The exact-head test run must confirm this is sufficient; do not raise RUST_MIN_STACK to hide the failure.
 - Do not replace a short clone with serialization or network work while holding a read lock unless measured lock wait/hold data demonstrates that the trade-off is safe.
 - Persistent router configuration, volatile telemetry, session state, UCI compatibility data and derived caches must remain distinct concepts even if they share one process.
 
@@ -124,10 +125,15 @@ These figures identify review and ownership pressure, not runtime bottlenecks. S
 - PR #148 proposes a focused FlowOffloadGuardSnapshot for the fw4 quick fix. It should release the store read guard before WAN probes, filesystem writes and nftables commands.
 - PR #153 and #157 overlap on subscription refresh. PR #154, #157 and #161 overlap on panel-auth state. Reconcile exact call paths and tests before selecting one canonical subscription/auth implementation.
 - PR #156 replaces observer-ring linear scans and avoids cloning full event rings. Preserve event ordering, bounded memory, notification policy and store-before-live lock order.
-- PR #167 is the current-parent replay of the CLI lazy-snapshot candidate. Independent component commands run before any full-store clone; snapshot-dependent commands keep the existing safe fallback. Stale-base PR #159 and earlier PR #147 are closed.
+- PR #167 is the CLI lazy-snapshot candidate. Independent component commands run before any full-store clone; snapshot-dependent commands keep the existing safe fallback. It is based on 377f8a4 and must be rebased onto the current parent after qualification. Stale-base PR #159 and earlier PR #147 are closed.
+- PR #168 serializes mirror publishers and moves section-cache file I/O outside the Store read lock. PR #172 preserves managed-field correctness when callers supply an older section map, but its current call path holds the Store read guard through file I/O. The target design combines them: mirror mutex, short owned-snapshot capture, pure merge against that snapshot, then one JSON/UCI/cache publication after releasing the Store guard.
+- PR #169 narrows the node-status read model to outbound-source data; validate report parity and rebase after the parent passes.
+- PR #170 narrows test-only blocking Store accessors to crate visibility; production remains async-only.
+- PR #173 boxes the AI Doctor provider/tool-loop future in tests. The parent now has direct Box::pin calls at the same call sites; keep only one implementation after the current parent CI confirms whether the stack issue is resolved.
 - PR #160 adds metadata-only parsing for native snapshot profiles while retaining the compatibility parser for legacy/wrapped profiles.
 - PR #150 is the canonical documentation branch for root ROADMAP.md and this architecture map. The older PR #42 documentation layout is superseded to avoid parallel sources of truth.
 - PR #162 was closed without merge after equivalent cleanup appeared in the parent through parallel work. PR #163 was closed as a duplicate after exact file-blob comparison; PR #166 was closed as a stale-base candidate. Their cleanup is represented by the parent’s cfg(test) lock-wrapper boundary.
+- PR #173 remains a candidate only until the parent’s direct future-boxing change is tested; do not merge two equivalent stack fixes.
 
 All candidate PRs remain Draft and require parent-first reconciliation plus exact-head CI. Old-base green runs are historical evidence only.
 
