@@ -2313,29 +2313,26 @@ struct BotEventObserverStoreSnapshot {
 
 impl BotEventObserverStoreSnapshot {
     fn from_store(store: &RouterStoreData, now: i64) -> Self {
-        let settings = crate::store::GlobalSettings {
-            wan_failover_enabled: store.settings.wan_failover_enabled,
-            ..Default::default()
-        };
-        let telegram = crate::store::TgBotConfig {
-            enabled: store.telegram.enabled,
-            notify_crash: store.telegram.notify_crash,
-            notify_restart: store.telegram.notify_restart,
-            notify_server_switch: store.telegram.notify_server_switch,
-            notify_failover: store.telegram.notify_failover,
-            notify_wan: store.telegram.notify_wan,
-            notify_dns_leak: store.telegram.notify_dns_leak,
-            notify_subscription: store.telegram.notify_subscription,
-            notify_parental: store.telegram.notify_parental,
-            notify_cert: store.telegram.notify_cert,
-            notify_honeypot: store.telegram.notify_honeypot,
-            notify_smart_detect: store.telegram.notify_smart_detect,
-            language: store.telegram.language.clone(),
-            quiet_hours_enabled: store.telegram.quiet_hours_enabled,
-            quiet_hours_start: store.telegram.quiet_hours_start.clone(),
-            quiet_hours_end: store.telegram.quiet_hours_end.clone(),
-            ..Default::default()
-        };
+        // Start from the inert base: GlobalSettings::default() may import legacy
+        // settings (including authentication material) and is not suitable for a projection.
+        let mut data = RouterStoreData::empty_base();
+        data.settings.wan_failover_enabled = store.settings.wan_failover_enabled;
+        data.telegram.enabled = store.telegram.enabled;
+        data.telegram.notify_crash = store.telegram.notify_crash;
+        data.telegram.notify_restart = store.telegram.notify_restart;
+        data.telegram.notify_server_switch = store.telegram.notify_server_switch;
+        data.telegram.notify_failover = store.telegram.notify_failover;
+        data.telegram.notify_wan = store.telegram.notify_wan;
+        data.telegram.notify_dns_leak = store.telegram.notify_dns_leak;
+        data.telegram.notify_subscription = store.telegram.notify_subscription;
+        data.telegram.notify_parental = store.telegram.notify_parental;
+        data.telegram.notify_cert = store.telegram.notify_cert;
+        data.telegram.notify_honeypot = store.telegram.notify_honeypot;
+        data.telegram.notify_smart_detect = store.telegram.notify_smart_detect;
+        data.telegram.language = store.telegram.language.clone();
+        data.telegram.quiet_hours_enabled = store.telegram.quiet_hours_enabled;
+        data.telegram.quiet_hours_start = store.telegram.quiet_hours_start.clone();
+        data.telegram.quiet_hours_end = store.telegram.quiet_hours_end.clone();
         let sections = store
             .sections
             .iter()
@@ -2435,16 +2432,13 @@ impl BotEventObserverStoreSnapshot {
             .map(|condition| condition.user_domains.len())
             .sum();
 
+        data.sections = sections;
+        data.balancers = balancers;
+        data.outbound_sources = outbound_sources;
+        data.servers = servers;
+
         Self {
-            data: RouterStoreData {
-                settings,
-                telegram,
-                sections,
-                balancers,
-                outbound_sources,
-                servers,
-                ..RouterStoreData::empty_base()
-            },
+            data,
             subscription_state,
             subscription_node_counts,
             parental_blocked,
