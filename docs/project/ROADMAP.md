@@ -145,7 +145,40 @@ Next: validate #44 timestamp delta and #47 CI, resolve sibling stack in qualific
 - Next: qualify #47 and independently inspect package metadata/payload SHA, integrate corrected qualification workflow into architecture stack before product promotion. Preserve prior source admission HOLD. No merge, Core change, router writes, release or deployment.
 
 
-**Обновлено:** 2026-12-04 — PR #39/#44/#45 Ready for review; PR #41 superseded
+**Обновлено:** 2026-12-04 14:27 UTC — latest package-provenance checkpoint
+
+## Последний checkpoint — 2026-12-04 14:27 UTC
+
+**Этот блок старше и точнее всех предыдущих статусов ниже.** Старые checkpoints сохранены как история.
+
+### PR и CI
+- **#39** — Draft, open/not merged. Кодовый CI 47344422726 полностью SUCCESS, но ARM64 artifact 15848391345 не прошёл payload binding: metadata hash 8d5da8c94cc7f7a21668ccbba2d984915015ef0a88e894d653f19163c1856993, фактический APK/IPK usr/bin/tachyon hash da2956ad264a33838412941d002159d19b93e3aec5b17ebc68a7265f300f2d17. Артефакт не использовать как deployment evidence.
+- **#44** — Draft, open, sibling #45 на базе #39. Run 47348826446 завершился SUCCESS all 4 jobs, включая ARM64. Artifact 15850599819, ZIP digest bfea6ba909772d68fb3cf3b4f879b72405176f7a85dff4da77ee4a7c1a876607; payload не извлечён и не подтверждён, старый workflow считается provisional.
+- **#45** — Draft, open, sibling #44 на базе #39. Run 47348663102 завершился SUCCESS all 4 jobs, включая ARM64. Artifact 15850616830, ZIP digest 603ef4b45e837c06f251029e883945af554f3c589b70464915325afe2e0978b6. Payload mismatch подтверждён: metadata 69407e5704558e764a261d266bc6ebb0bd43f8f4a78f4904397020a15c7d3c81, APK/IPK payload c5bddb7d164c0c5b6125d8a0e622ec54c780921fba85f17bd76da4e5ec70610d. Не использовать.
+- **#43** — Draft, open, all 4 CI jobs SUCCESS, но artifact 15849572187 также имеет payload mismatch: metadata 08e7ab9073ce8569cb75d440e7154aba46e1c3da8e53d580cd3c2fe0b7094187, APK/IPK payload 40a84b3097896bce596db9aaec6234409ed97c8e007bc9698dde96ccf7a3cdfb. Router-local imports остаются reference-only; artifact не использовать.
+- **#47** — Draft, CI workflow correction для ARM64 provenance. Branch qualification/product-upstream-arm64-package-payload-binding-20261204, current HEAD 5b66667c1c8b85e4b939904d1c198ce80bfefd0e, run 47353874639 выполняется. ShellCheck/Packager PASS; Rust fmt PASS, Clippy и unit tests ещё выполняются; Frontend CI выполняется. Предыдущий run 47352929806 провалил generated-commit guard, потому что npm run ci запускает prettier --write src и меняет fe-app-tachyon/src/tachyon/tabs/dashboard/render.ts. Новый commit сохраняет fail-closed guard: допускает только formatter-only whitespace churn, восстанавливает source tree и не добавляет этот файл в generated commit. ARM64 job и новый package artifact пока не подтверждены.
+- **#42** — документационный PR, open/non-Draft/not merged; этот ROADMAP, PROJECT_STATUS и ENGINEERING_NOTES продолжают обновляться в одной ветке.
+- **#46** — закрыт unmerged; scratch UI extraction, невалидированный, не использовать. **#41** — obsolete-base Draft, не merge.
+
+### Причина ARM64 provenance hold и исправление
+Старый workflow собирал full + light на одном target: пакет содержал Full binary, а target path после сборки указывал на Light binary, из которого считался binary_sha256. Дополнительно github.sha мог отличаться от exact checkout после generated frontend sync. Исправление в #47:
+- принудительно TACHYON_EDITIONS=full;
+- frontend job экспортирует exact post-generation package_source_sha, ARM64 job checkout-ит этот immutable SHA и проверяет lineage;
+- APK и IPK payload usr/bin/tachyon извлекаются и сравниваются друг с другом и с source binary;
+- build-info.binary_sha256, ELF и program headers формируются из packaged payload;
+- source commit и tested source commit записываются отдельно.
+
+### Beads и следующий порядок
+- hl4252bdf-yfv (#39), hl4252bdf-gxe (#44), hl4252bdf-vd2 (#45), hl4252bdf-bgp (#47) остаются незавершёнными до package provenance и review.
+- hl4252bdf-mee (UI/static extraction) остаётся OPEN/BLOCKED задачами #44 и #45; PR #46 закрыт unmerged.
+1. Дождаться exact-head CI 47353874639; проверить frontend guard, unit tests, Pure-Rust/MIPS32/musl/ARMv6/ARMv7 и qualified ARM64 job.
+2. Проверить новый artifact #47: exact source SHA, APK payload == IPK payload == source binary, metadata SHA == payload SHA, ELF evidence из payload. Без этих равенств artifact не квалифицирован.
+3. Только после review и отдельного согласования интегрировать workflow correction #47; затем повторно прогнать #39/#44/#45 через исправленный workflow. Старые artifacts не переиспользовать.
+4. После повторной квалификации провести combined diff/rebase review #44 и #45; не сливать автоматически и без отдельного согласования.
+5. UI extraction не возобновлять до интеграции и review #44/#45.
+
+**Safety:** Tachyon Core, router runtime/configuration, DNS policy, WireGuard, firewall и routing не менялись. Нет install, deployment, release, package promotion или merge.
+
 **Правило:** обновлять этот файл при каждом запросе по проекту; сохранять историю, exact SHA, CI, блокеры и следующий шаг.
 
 ## Архитектурная переоценка — 2026-12-04 (новый checkpoint)
