@@ -829,3 +829,13 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Closed #117 as superseded by the richer parent device snapshot; #117's own exact-head CI including ARM package build was PASS.
 - Active work: #99 parent qualification, #107 geo/sync module extraction, #133 section-node latency projection.
 - #110 is closed; its only unique code change is carried by #133.
+
+
+## 2026-12-04 20:52 UTC — current qualification stack
+
+- PR #117: 4/4 PASS; AArch64 artifact `15887757196` verified against head `94303009e65683bd4bf0a8df7fe51c367f1ba881`. All checksums pass, APK/IPK binaries identical, ELF AArch64. Not installed.
+- PR #120 run `47420628181`: all source/test/cross-compile gates passed; ARMv6/ARMv7 package build running.
+- PR #130 run `47422263081`: ShellCheck and Frontend PASS; Rust job in Clippy. An earlier run failed only formatting; source tag snapshot formatting was corrected.
+- PR #134 head `c8b71b6d45503e3fba557f18890f71dc1f5fa141`, run `47422519204`: ShellCheck PASS; Frontend running; Rust pending.
+- At #134 head, `menus.rs` has 26 full-store clones and zero full-live clones: 23 transaction/mutation candidates and 3 complex section views. The section-node screen is the third complex view because outbound resolution calls `compile_core_config`.
+- All PRs remain stacked Draft. No merge, install, router change, service restart or deployment.
