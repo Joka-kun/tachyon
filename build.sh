@@ -100,6 +100,10 @@ OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
       if [[ -n "${TACHYON_CARGO_EXTRA_ARGS:-}" ]]; then
         read -r -a extra_args <<< "${TACHYON_CARGO_EXTRA_ARGS}"
       fi
+      # Existing callers may supply --locked via extra args.
+      if [[ " ${extra_args[*]} " != *" --locked "* ]]; then
+        extra_args+=(--locked)
+      fi
       TACHYON_BUILD_STD="${TACHYON_BUILD_STD:-1}"
       TACHYON_BUILD_COMMIT="${TACHYON_BUILD_COMMIT:-$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || true)}"
       build_env=(TACHYON_BUILD_VERSION="$RELEASE_VERSION" TACHYON_BUILD_COMMIT="$TACHYON_BUILD_COMMIT")
@@ -109,7 +113,7 @@ OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
       fi
       (
         cd "$ROOT_DIR"
-        env "${build_env[@]}" cargo build --locked --manifest-path "$ROOT_DIR/Cargo.toml" --release --target "$triple" "${cargo_feat_args[@]}" ${extra_args[@]+"${extra_args[@]}"}
+        env "${build_env[@]}" cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --release --target "$triple" "${cargo_feat_args[@]}" ${extra_args[@]+"${extra_args[@]}"}
       )
 
       bin_path="$ROOT_DIR/target/$triple/release/tachyon"

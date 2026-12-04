@@ -181,6 +181,11 @@ class OpenWrtPackageTest(unittest.TestCase):
             self.assertIn("--locked", args)
             self.assertEqual(args[args.index("--features") + 1], "full")
 
+            env["TACHYON_CARGO_EXTRA_ARGS"] = "--locked"
+            result = run()
+            self.assertEqual(result.returncode, 42)
+            self.assertEqual(log.read_text(encoding="utf-8").splitlines().count("--locked"), 1)
+
     def test_all_build_script_targets_are_supported(self):
         build_script = (ROOT / "build.sh").read_text(encoding="utf-8")
         match = re.search(r'^ALL_TACHYON_TARGETS="([^"]+)"$', build_script, re.MULTILINE)
