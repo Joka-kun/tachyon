@@ -1,5 +1,13 @@
 # Tachyon --- текущее состояние проекта
 
+## Дополнительная сверка первичных данных — 2026-12-04
+
+- Подтверждён реальный compare qualification/upstream: 90 ahead / 0 behind, всего 12 изменённых путей; legacy main/upstream сравнивать по деревьям, не использовать его как продуктовую базу. Product 79 ahead / 143 behind.
+- CI #44 run [47348826446](https://github.com/Joka-kun/tachyon/actions/runs/47348826446): frontend и shellcheck success; Rust job in_progress. CI #45 run [47348663102](https://github.com/Joka-kun/tachyon/actions/runs/47348663102) на точном head 0cdb2421a4accf828c6aadf9db2a1a063c2125b4: Rust/frontend/shellcheck success, Qualified product ARM64 package in_progress. Полный PASS не подтверждён.
+- #45 меняет CI, документ архитектуры и переносит exit-country из ubus_bridge.rs в дочерний модуль; #44 меняет тот же bridge и DNS/list helpers. Совместное поведение не проверено; не интегрировать #41 параллельно с #45.
+- В ROADMAP добавлены варианты архитектуры и критерии приёмки. Код и production не изменялись.
+
+
 ## Переоценка архитектуры с нуля — 2026-12-04
 
 - Проверены реальные `Cargo.toml`, `src/main.rs` на integration/product-upstream-20261204 и `src/sync_primitives.rs`, `src/platform.rs` на qualification/product-upstream-portable-atomic-20261204. Rust 2024, 9 прямых зависимостей, single-binary, 11 optional feature flags в full. Не вводить новые службы или альтернативное ядро.
