@@ -5907,6 +5907,43 @@ mod list_projection_tests {
     }
 
     #[test]
+    fn source_tag_snapshot_preserves_first_seen_order_and_deduplicates() {
+        let inputs = vec![
+            SourceTagInputSnapshot {
+                id: "source-1".to_owned(),
+                cached_tags: vec![
+                    "node-a".to_owned(),
+                    "node-b".to_owned(),
+                    "node-a".to_owned(),
+                ],
+                proxy_links: Vec::new(),
+                is_fptn: false,
+                fptn_access_token: String::new(),
+                fptn_sni: String::new(),
+                sni: String::new(),
+                fptn_bypass_method: String::new(),
+                fptn_preferred_server: String::new(),
+            },
+            SourceTagInputSnapshot {
+                id: "source-2".to_owned(),
+                cached_tags: vec!["node-b".to_owned(), "node-c".to_owned()],
+                proxy_links: Vec::new(),
+                is_fptn: false,
+                fptn_access_token: String::new(),
+                fptn_sni: String::new(),
+                sni: String::new(),
+                fptn_bypass_method: String::new(),
+                fptn_preferred_server: String::new(),
+            },
+        ];
+
+        assert_eq!(
+            collect_all_source_node_tags_from_inputs(&inputs),
+            vec!["node-a", "node-b", "node-c"]
+        );
+    }
+
+    #[test]
     fn server_clients_snapshot_copies_only_the_requested_page_and_preserves_indexes() {
         let clients = (0..7)
             .map(|index| InboundClient {
