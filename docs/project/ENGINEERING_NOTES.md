@@ -447,3 +447,10 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - The ARM64 job builds only Full (Full/Light are covered by general checks) and extracts the binary from APK and IPK, requiring byte-for-byte equality with each other and the build output. Artifact naming is tied to the exact packaged SHA.
 - Prettier check-only guards run before and after the write-mode frontend CI script. A first run caught two stale indentation changes in `render.ts`; they were normalized. Unexpected source/untracked changes now fail the frontend job.
 - No package was installed and no router configuration or running service was changed.
+
+
+### PR #90 — route snapshot test failure and correction
+
+- Run `47380386891` completed with Frontend and ShellCheck SUCCESS but Rust test failure: 778 passed, 1 failed. `diagnostics::tests::route_explain_snapshot_copies_only_routing_inputs` observed a seeded default section (`sec_media_desync`) in the fixture because the test constructed the outer `RouterStoreData` with `Default::default()`.
+- Commit `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` changes the projection tail to `..RouterStoreData::empty_base()` and also makes the test fixture start from `RouterStoreData::empty_base()`. This fixes the side-effect path and isolates the test input from default seeding.
+- New exact-head run `47381539881` is active. ShellCheck passed; Frontend was still running and the Rust job had not yet been reported at the last check. Do not claim qualification until exact-head Full/Light and package gates finish.
