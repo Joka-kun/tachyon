@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 19:39 UTC
+Last updated: 2026-12-04 19:37 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -29,7 +29,7 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### PR #99 — Pure-Rust telemetry snapshot
 
-- Current branch head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Exact-head push run `47408638981`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomic compatibility, musl cross-compilation and frontend artifact download all PASS. ARMv6/ARMv7 release package build is in progress; the gated ARM64 job remains pending. No PR-event run is expected for this qualification-branch base. Keep #99 Draft until the package jobs complete.
+- Current branch head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Run `47407906612` on previous head `5ed0ab88` failed Light Clippy because the tag-display snapshot wrapper is used only by `tg-bot`; commit `32f1d75` adds the narrow `#[cfg(feature = "tg-bot")]` gate, without global lint suppression. Current push run `47408638981`: ShellCheck/Packager, Frontend/Locale, rustfmt, Full/Light Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomic checks PASS; musl cross-compilation is in progress, with frontend artifact download and ARMv6/ARMv7 packaging pending. This push run has no ARM64 package job and is not the full PR-event qualification; keep #99 Draft.
 - The typed TelemetryStoreSnapshot copies only identity, display and association data needed for telemetry. Tag-display-only paths do not copy AdGuard inline-rule inputs. Production AdGuard ingestion receives a detached InlineRulesInputSnapshot; store-shaped compatibility adapters remain test-only.
 - Telegram notification consumers now use the snapshot-based map and resolver APIs. Telegram node selection now builds its tag snapshot under a short read lock instead of cloning the full RouterStoreData.
 - Failure history: head 619fed failed Rust compilation because five Telegram call sites still used removed store-shaped helpers; 6c86535 migrated those call sites. Head 6c86535 then failed only rustfmt in src/tg_bot.rs; c3cc11f applied the formatter's output. Head 5ed0ab added the remaining node-selection clone reduction, then its Light Clippy run found the Telegram-only snapshot wrapper dead when `tg-bot` is disabled; `32f1d75` gates the wrapper to the feature that consumes it.
@@ -41,7 +41,7 @@ These are individually qualified, not yet one combined integration head. Current
 - #93 UBUS CLI extraction: run 47395048572 passed 4/4 on its recorded head, but #84→#93 remains 52/13 and #93 overlaps #90 in src/ubus_bridge.rs. Reconcile before combining.
 - #97, #98 and #100 have 4/4 exact-head runs on older #90 ancestry only. Current comparisons to #90 are 24/52, 20/51 and 3/52. Rebase and rerun combined CI after #90 is stable.
 - #103 latency-reason diagnostics: run 47398290924 passed 4/4 on its recorded head. Keep this UI/test-only diagnostic change separate from backend runtime work.
-- Parser work remains #48→#87→#95, with #89 and #92 as related branches. Avoid timestamp-only PO/POT churn; reconcile parser branches only when their actual source changes require it.
+- Parser work remains #48→#87→#95. #89 is a child of current #48 and already supplies the neutral `src/geo.rs` implementation that removes the production `store -> config_gen` dependency. #89 head `642e206` is 17/0 ahead/behind #48 head `c0cdf904`; code-bearing run `47386686685` passed 4/4 on `dfb102d`, and the current head differs only in four PO/POT timestamp files. Reuse this implementation rather than creating a duplicate module; keep exact package provenance as a promotion gate. #92 remains a related branch. Avoid timestamp-only PO/POT churn.
 
 ### Execution order
 
