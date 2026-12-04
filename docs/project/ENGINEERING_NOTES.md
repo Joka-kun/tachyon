@@ -2786,3 +2786,10 @@ CI: PR #134 run `47422519204` has ShellCheck PASS, Frontend running, Rust pendin
 - A fresh scan of `src/tg_bot/menus.rs` finds no remaining `state.live.read().await.clone()` or `live.read().await.clone()` expressions.
 - Full `RouterStoreData` clone inventory remains 27 (4 read-only, 21 checked mutation candidates, 2 device-view snapshots).
 - Current exact-head run `47422700547`: Frontend/Locale and ShellCheck/Packager running; Rust pending.
+
+ 
+## 2026-12-04 20:54 UTC — section latency optimization source of truth
+
+- Parent #99's current `src/tg_bot/menus.rs` contains the final implementation: `core_running` is read as a scalar before the optional Core request; after pagination, only the visible page's `Option<u32>` latency values are copied. The reusable `SectionLiveSnapshot` remains for other screens, but `render_section_nodes` no longer clones its full latency map.
+- PR #133 and its rebased replacement #136 were both closed without merge after the parent integrated the same implementation. Keep parent #99 as the single source of truth.
+- PR #107 now bases on `c89dbdb`; its file set is disjoint from the parent commit that added the latency projection. Exact-head Rust and package checks still need completion.
