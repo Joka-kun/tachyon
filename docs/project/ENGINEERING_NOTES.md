@@ -3502,3 +3502,14 @@ The Local Doctor/Leak Check compatibility projections still use `RouterStoreData
 - No claim of runtime percentage improvement. Measure allocation bytes/count, RSS, lock wait/hold and diagnostic p50/p95 on the same target before/after.
 - Store and live snapshots are separate reads and not one atomic cross-store revision. Preserve short guards and explicitly accept eventual consistency or add a revision check.
 - No dependency or schema change; no file deletion; no merge or deployment.
+
+
+### Revision semantics caveat — 2026-12-05
+
+A deeper check found that the existing `store_generation` cannot simply be adopted as the transaction's optimistic revision:
+
+- `AppState::save_locked()` advances it only when `write_store_json_if_changed` reports changed disk bytes. A successful in-memory candidate publication that serializes to the already-current disk bytes does not necessarily advance it.
+- `reload_from_disk` advances the counter, but that does not prove that every direct in-memory writer advances it at mutation time.
+- Therefore the required transaction fix is not merely to read the existing atomic before/after clone. It needs a dedicated monotonic in-memory revision (or a fully redefined generation) that advances on every `RouterStoreData` publication while the write lock is held. Candidate clone and revision capture must be one read-locked operation; compare-and-publish must be one write-locked operation.
+- Audit direct write-guard mutations and any dirty/save split. If a writer can release the data write guard before revision advancement, the compare-and-swap remains racy. The revision must be advanced in the same critical section as the mutation.
+- No code change was made; this narrows the design requirement and avoids relying on an incomplete version counter.
