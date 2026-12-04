@@ -829,3 +829,10 @@ Tachyon Core, router runtime, DNS policy, WireGuard, firewall, routing and produ
 
 
 2026-12-04 14:13 UTC: Beads canonical-task reconciliation: `hl4252bdf-vd2` is the canonical task for PR #45 and depends on `hl4252bdf-gxe`; `hl4252bdf-hot` is closed as its duplicate. UI task `hl4252bdf-mee` remains blocked by `vd2` (transitively by `gxe` and `yfv`).
+
+
+### Архитектурный checkpoint — 2026-12-04 14:13 UTC
+
+- Проверены GitHub refs: upstream main = fork 2.0 = 0d3109340aad4ccbbce6602b6c9bac3f1a555e13; integration/product-upstream-20261204 = 3820165767c77011d4fcd39957b8ed8322f09f80 (90 ahead / 0 behind, 12 изменённых файлов по compare). Fork main dc2f08a1e26bd716f75df4baad090f338a276c05 содержит legacy ucode; cross-fork compare вернул No common ancestor. Не использовать main как Rust baseline и не переписывать историю.
+- CI PR #43 run 47346915545, source head 114c5bf8b911cc572961aed65faefb3728a33e49: completed SUCCESS; все четыре jobs (Rust, Frontend, ShellCheck, Qualified product ARM64 package) SUCCESS. Проверка содержимого артефакта и привязка ELF/metadata ещё нужны. PR #44 run 47348826446 и PR #45 run 47348663102 всё ещё in_progress на момент проверки.
+- Новый Beads hl4252bdf-2is8: проверить Full/Light asset identity и locked builds. Координировать с hl4252bdf-bgp; не менять production. Основной архитектурный путь #39 → #44/#45 → hl4252bdf-mee остаётся прежним.
