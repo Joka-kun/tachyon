@@ -11897,7 +11897,7 @@ impl Drop for StoreDataWriteGuard<'_> {
 }
 
 impl StoreDataLock {
-    fn new(mut data: RouterStoreData) -> Self {
+    pub(crate) fn new(mut data: RouterStoreData) -> Self {
         const INITIAL_REVISION: u64 = 1;
         data.base_revision = INITIAL_REVISION;
         Self {
