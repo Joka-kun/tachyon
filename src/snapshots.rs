@@ -1055,11 +1055,13 @@ pub async fn snapshot_restore(
     let dir = snapshots_dir(state);
     let path = resolve_snapshot_path(&dir, file_arg)
         .ok_or_else(|| anyhow::anyhow!("Снапшот '{file_arg}' не найден"))?;
+    let base_revision = state.data.revision();
     let mut prof = load_snapshot_profile_from_disk(&path)?;
     if prof.store_data.sections.is_empty() && !prof.config_sections.is_empty() {
         prof.store_data
             .import_from_json_sections(&prof.config_sections);
     }
+    prof.store_data.base_revision = base_revision;
     restore_certs(state, &prof.certs);
     transaction::commit_transaction_with_source(state, prof.store_data.clone(), "snapshot").await?;
     let committed = state.data.read().await.clone();
@@ -1889,7 +1891,9 @@ pub async fn reset_settings_to_defaults(
         .unwrap_or("")
         .to_string();
 
-    let default_store = RouterStoreData::factory_defaults();
+    let base_revision = state.data.revision();
+    let mut default_store = RouterStoreData::factory_defaults();
+    default_store.base_revision = base_revision;
     transaction::commit_transaction_with_source(state, default_store.clone(), "reset").await?;
 
     let default_sections = match crate::store::sync_store_to_json_sections(&default_store, None) {
