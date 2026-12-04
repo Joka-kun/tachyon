@@ -2976,3 +2976,14 @@ Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
 - A parity test compares `compile_core_config(full_store)` and `compile_core_config(projection)`, and asserts the UI-only fields are omitted. Review requested non-empty test fixtures for each copied collection (especially sources, balancers, outbound groups, servers, profiles, schedules and Telegram config), because the current fixture leaves several empty.
 - Menu clone inventory: 23 total (0 read-only, 21 checked mutation candidates, 2 device-view snapshots). Full LiveTelemetry clones: zero.
 - Current exact-head run `47425049361`: ShellCheck/Packager passed; Frontend/Locale running; Rust and package checks pending.
+
+## 2026-12-04 21:06 UTC — read-only section projections
+
+- `render_section_view_no_core`, `render_section_view` and `render_section_nodes` now build `RouterStoreData::core_config_projection()` rather than clone the entire store.
+- Projection copies the top-level inputs read by `compile_core_config_with_rt_dir`: settings, sections, conditions, outbound sources, balancers, outbound groups, servers, profiles, schedules and Telegram settings. It omits guest-mode state, the LAN device registry and applied-migration markers.
+- The parity test in `config_gen.rs` populates UI-only state and verifies the projected and full-store compiled JSON are identical.
+- The explicit clone inventory is now 23 full-store clone expressions: 21 mutation/transaction candidates plus 2 device transaction candidates. Three read-only views use compact config projections; no full `LiveTelemetry` clone remains.
+- Do not narrow the projection further based only on top-level intuition: `compile_core_config_with_rt_dir` directly reads all ten retained top-level fields. Further reduction requires field-level dependency mapping and parity fixtures across feature sets.
+- Current parent #99 head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`, run `47425049361`: ShellCheck/Packager passed; Frontend/Locale running; Rust and ARM package gates pending. GitHub reports the PR is not mergeable against its current base.
+- Next: measure projection cost and read-lock duration, then evaluate generation-keyed caching only if invalidation can be centralized and tested across every mutation path. No numeric speedup claim is made.
+

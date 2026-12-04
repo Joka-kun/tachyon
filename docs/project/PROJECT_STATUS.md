@@ -1012,3 +1012,13 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Remaining full-store clones: 23 = 21 checked mutation candidates + 2 device-view snapshots.
 - No full LiveTelemetry clones remain in menus.
 - ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
+
+## 2026-12-04 21:06 UTC — projection integration pending qualification
+
+- PR #99 head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`; exact-head run `47425049361` is active. ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and ARM package gates pending.
+- All three read-only section views now use `core_config_projection()`; the new parity test verifies `compile_core_config(full_store) == compile_core_config(projection)` while UI-only fields are populated.
+- Current `menus.rs` structural count: 23 full-store clone expressions (21 mutation/transaction, 2 device transaction), 3 read-only core-config projections, zero full-live clones.
+- PR #99 is still Draft/open and GitHub currently reports `mergeable=false`. Do not merge or claim qualification until mergeability is restored and exact-head CI passes.
+- PR #131 and #135 remain closed without merge; their changes are present in parent #99.
+- No deployment or router/service changes.
+

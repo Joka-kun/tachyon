@@ -1082,3 +1082,14 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Direct full-store clone inventory in menus: 23 = 0 read-only, 21 checked mutation candidates, 2 device-view snapshots. Full `LiveTelemetry` clone inventory: zero.
 - Exact-head run `47425049361`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
 - #99 is 86 ahead / 0 behind its base, and 86 ahead / 144 behind PR #105.
+
+## 2026-12-04 21:06 UTC — core configuration projection
+
+- Parent PR #99 head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`; exact-head CI run `47425049361` is active. ShellCheck/Packager passed; Frontend/Locale is running; Rust and ARM package gates are pending.
+- All three read-only section screens now call `core_config_projection()` rather than cloning the complete `RouterStoreData`. The projection retains settings, sections, conditions, sources, balancers, outbound groups, servers, profiles, schedules and Telegram configuration; it omits guest-mode state, LAN device registry and applied-migration markers.
+- Added a parity test that compiles the full store and the projection with populated UI-only state and asserts identical core configuration output.
+- Updated structural inventory: 23 explicit full-store clone expressions remain (21 mutation candidates and 2 device transaction candidates), 3 read-only core-config projections replace the former read-only clones, and zero full `LiveTelemetry` clones remain.
+- GitHub currently reports parent PR #99 as not mergeable against its base. Keep it Draft; do not merge until the base conflict is resolved and exact-head CI is green.
+- Next: profile projection allocations and determine whether a generation-keyed projection/config cache is justified. Centralize invalidation across every successful configuration mutation before adding any cache.
+- No release, installation, router configuration change, service restart or deployment.
+
