@@ -1550,12 +1550,13 @@ mod tests {
         });
 
         let endpoint = format!("http://{addr}/v1/chat/completions");
-        let res = run_ai_doctor_v4_with_endpoint(
+        // Keep the large async agent future off the test stack.
+        let res = Box::pin(run_ai_doctor_v4_with_endpoint(
             &state,
             &core,
             Some("Check DNS timeout with key=my_inline_secret_xyz"),
             Some(&endpoint),
-        )
+        ))
         .await;
 
         assert_eq!(res["mode"], "llm_agent");
