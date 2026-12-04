@@ -1,5 +1,15 @@
 # Engineering Notes --- Tachyon optimization
 
+## Checkpoint 2026-12-04 — строгая цепочка source → frontend → package
+
+- CI #44 run 47348826446 и #45 run 47348663102: все четыре jobs SUCCESS, проверено через Actions jobs API. Старые ARM64 receipts не считать доказательством payload identity до переноса #47. #39 ранее 4/4 SUCCESS. #46 closed, #41 superseded.
+- PR #47: после коммита 4c5e377e3ad0997e3a6b0aa1baccc57d21a8831f CI создал e0af432c17c5bd322cf170c686ad003c14c00548, compare показывает четыре locale files и неизменный workflow blob. Run 47352267611: frontend/shellcheck SUCCESS, Rust in progress на момент аудита. Новый коммит supersedes этот run для acceptance.
+- Source review: fe-app-tachyon/package.json npm ci script generates RPC contract, formats TS, lints/tests/builds; build:light output ignored by root .gitignore. Старый frontend workflow stage-ит 4 locale files + LuCI view directory, но не проверяет остаточный tracked/untracked drift. Timestamp-only locale changes порождали лишние bot commits.
+- Реализовано в PR #47, commit f4a228e1f210cca720e540e75644af1190eb4be9: timestamp-only locale normalization перед artifact capture; fail closed on unstaged tracked or nonignored untracked changes после allowlisted staging; ARM64 fetch-depth 2 and lineage check (exact tested event SHA or direct single child); build-info adds tested_source_commit. Сохранены full-only build, exact frontend SHA, byte equality APK/IPK/target and package SHA. Новых зависимостей нет.
+- Независимая локальная проверка на временных Git fixtures: 5/5 PASS (timestamp-only no-op, semantic locale change + child, tracked source drift rejected, unexpected untracked file rejected, second descendant rejected). Это проверка shell/Git semantics, не полный проектный CI. Read-back source assertions 6/6 PASS. Новый Actions run 47352929806 pending; полный artifact validation HOLD.
+- P0 next: finish #47 exact-head CI and inspect final artifact bytes, source lineage and package metadata. Then port proven CI to current architecture branches before qualification/promotion. Do not start overlapping UCI/UI refactors until consolidated base. Continue source-only review of UCI cache ownership and universal cards. No router/Core/runtime writes, merge or deployment; local Home Lab source admission HOLD unchanged.
+
+
 ## Source-backed review: MASQUE module boundary — 2026-12-04 14:20 UTC
 
 ### Baseline and extraction
