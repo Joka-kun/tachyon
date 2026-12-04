@@ -26,7 +26,9 @@ Publishing a detached clone after releasing the store guard permits this orderin
 
 State-aware publication should read the current committed store and keep its read guard through synchronous JSON/UCI map and section-cache publication. This prevents a newer store write from interleaving between snapshot selection and mirror publication. Avoid cloning the full store solely to sync the mirror.
 
-External section maps from restore/import/reset must be published only after the store transaction succeeds and while the committed store is guarded. A failed transaction must leave the existing JSON/UCI mirror untouched.
+External section maps from restore/import/reset are merge seeds, not authoritative final snapshots. Publish them only after the store transaction succeeds and while holding a read guard on the current committed store. Rebuild managed fields from that guarded store and preserve frontend-only/unknown fields from the supplied map. This prevents a second writer that commits between transaction completion and publication from having its newer managed values overwritten by an older detached map. A failed transaction must leave the existing JSON/UCI mirror untouched.
+
+Use `sync_from_store_to_json_and_cache_with_existing` for these paths. Do not call `set_json_sections_snapshot` directly from production restore/import/reset handlers; the canonical helper must perform the merge and derived-cache update as one guarded publication step.
 
 Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_json_and_cache` callers. Test-only helpers may continue using detached fixtures; production callers should use a current guarded store snapshot.
 
