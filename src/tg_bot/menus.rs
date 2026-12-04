@@ -1923,8 +1923,10 @@ async fn handle_sec_pick(
                 let _ = switched_via_group;
             }
             let node_display = {
-                let d_snap = state.data.read().await.clone();
-                let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&d_snap);
+                let tag_snapshot = {
+                    let store = state.data.read().await;
+                    crate::ubus_bridge::telemetry_tag_display_snapshot(&store)
+                };
                 let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(
                     &tag_snapshot,
                 );
