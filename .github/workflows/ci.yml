@@ -130,9 +130,11 @@ jobs:
       - name: Actualize locales and run frontend CI
         working-directory: fe-app-tachyon
         run: |
+          npm exec -- prettier --check src
           npm run locales:actualize
           npm run ci
           npm run build:light
+          npm exec -- prettier --check src
 
       - name: Capture generated product frontend candidate
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/product' || startsWith(github.ref, 'refs/heads/qualification/product-upstream-'))) || (github.event_name == 'pull_request' && github.base_ref == 'product')
@@ -323,7 +325,7 @@ jobs:
           binary_sha256="$(sha256sum "$apk_bin" | cut -d' ' -f1)"
           printf 'status=QUALIFIED_FOR_OWNER_DEPLOYMENT\nversion=2.0.0-ci\nedition=full\napk_filename=tachyon-aarch64-v2.0.0-ci.apk\nipk_filename=tachyon-aarch64-v2.0.0-ci.ipk\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
           printf 'lock_sha256=%s\nbinary_sha256=%s\ntested_source_commit=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$binary_sha256" "$GITHUB_SHA" >> "$out/build-info.txt"
-                    rustc -Vv > "$out/toolchain.txt"
+          rustc -Vv > "$out/toolchain.txt"
           cd "$out"
           sha256sum tachyon-*.apk tachyon-*.ipk build-info.txt elf.txt program-headers.txt toolchain.txt > SHA256SUMS
           sha256sum -c SHA256SUMS
