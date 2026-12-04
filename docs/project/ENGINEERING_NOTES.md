@@ -1690,7 +1690,7 @@ The branch `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204
 - Run `47407906612` passed rustfmt, then Clippy failed with `-D dead-code` for `telemetry_tag_display_snapshot` at `src/ubus_bridge.rs:9044`.
 - Inspection confirmed `src/main.rs` declares `#[cfg(feature = "tg-bot")] mod tg_bot;`. The helper's only consumers are in that gated module (`src/tg_bot.rs` and `src/tg_bot/menus.rs`); the Light feature set intentionally excludes it.
 - Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` adds `#[cfg(feature = "tg-bot")]` directly to `telemetry_tag_display_snapshot`. This is the narrow configuration boundary, not a lint suppression. The shared `TelemetryStoreSnapshot` type and the pure-Rust telemetry helpers remain available to Light.
-- Current run `47408638981` is the exact-head qualification: ShellCheck PASS; Frontend/Locale running at last inspection; Rust and ARM64 pending. Do not mark the branch qualified until all jobs pass.
+- Current run `47408638981` is the exact-head push qualification: ShellCheck/Packager and Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit is in progress; ARM64 package job has not yet been reported. No PR-event run for this SHA was returned at last inspection. Do not mark the branch qualified until all required gates pass.
 
 ### Telegram menu store-clone inventory
 
