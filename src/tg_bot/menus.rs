@@ -1135,7 +1135,8 @@ async fn render_sections_list(
         d.sections.len()
     ));
 
-    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(&d);
+    let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&d);
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     let mut rows = Vec::new();
     if d.sections.is_empty() {
         lines.push(tr(ru, "Секций пока нет.", "No routing sections configured.").to_string());
@@ -1145,10 +1146,10 @@ async fn render_sections_list(
             let dom_cnt = collect_section_domains(&d, sec).len();
             let list_cnt = collect_section_lists(&d, sec).len();
             let active = if !sec.active_selected_tag.is_empty() {
-                crate::ubus_bridge::resolve_telemetry_tag_display_name(
+                crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
                     &sec.active_selected_tag,
                     &tag_map,
-                    &d,
+                    &tag_snapshot,
                 )
             } else if sec.connection_type == "desync" && !sec.desync_preset.is_empty() {
                 sec.desync_preset.clone()
@@ -1297,9 +1298,14 @@ fn render_section_view_inner(
         escape_html(&sec.connection_type)
     ));
     if !active_tag.is_empty() {
-        let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(d);
+        let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(d);
+        let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
         let active_display =
-            crate::ubus_bridge::resolve_telemetry_tag_display_name(&active_tag, &tag_map, d);
+            crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                &active_tag,
+                &tag_map,
+                &tag_snapshot,
+            );
         let rtt = live
             .node_latencies_ms
             .get(&active_tag)
@@ -1790,7 +1796,8 @@ async fn render_section_nodes(
         }
     }
 
-    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(&d);
+    let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&d);
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     let (safe_page, total_pages, start, end) = paginate(nodes.len(), page, PER_PAGE);
     let mut lines = Vec::new();
     if let Some(n) = notice {
@@ -1804,7 +1811,7 @@ async fn render_section_nodes(
     ));
     if !active.is_empty() {
         let active_display =
-            crate::ubus_bridge::resolve_telemetry_tag_display_name(&active, &tag_map, &d);
+            crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(&active, &tag_map, &tag_snapshot);
         lines.push(format!(
             "{}: <code>{}</code>",
             tr(ru, "Выбран", "Selected"),
@@ -1826,7 +1833,7 @@ async fn render_section_nodes(
         for tag in &nodes[start..end] {
             let is_cur = active == *tag;
             let node_display =
-                crate::ubus_bridge::resolve_telemetry_tag_display_name(tag, &tag_map, &d);
+                crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(tag, &tag_map, &tag_snapshot);
             let lat = live
                 .node_latencies_ms
                 .get(tag)
@@ -1911,8 +1918,14 @@ async fn handle_sec_pick(
             }
             let node_display = {
                 let d_snap = state.data.read().await.clone();
-                let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(&d_snap);
-                crate::ubus_bridge::resolve_telemetry_tag_display_name(tag, &tag_map, &d_snap)
+                let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&d_snap);
+                let tag_map =
+                    crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
+                crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                    tag,
+                    &tag_map,
+                    &tag_snapshot,
+                )
             };
             format!(
                 "[OK] {} -> <code>{}</code>",

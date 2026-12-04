@@ -8073,7 +8073,7 @@ fn clean_balancer_display_id(section_id: &str, raw_bal_id: &str) -> String {
     raw.to_string()
 }
 
-fn build_telemetry_tag_display_map_from_snapshot(
+pub(crate) fn build_telemetry_tag_display_map_from_snapshot(
     d: &TelemetryStoreSnapshot,
 ) -> std::collections::HashMap<String, String> {
     const SOURCE_PREFIXES: &[&str] = &[
@@ -8235,7 +8235,7 @@ fn clean_technical_source_stem(stem: &str) -> String {
     stripped.to_string()
 }
 
-fn resolve_telemetry_tag_display_name_from_snapshot(
+pub(crate) fn resolve_telemetry_tag_display_name_from_snapshot(
     raw_tag: &str,
     display_map: &std::collections::HashMap<String, String>,
     d: &TelemetryStoreSnapshot,
@@ -8912,7 +8912,7 @@ struct TelemetryCustomSourceTag {
 }
 
 #[derive(Default)]
-struct TelemetryStoreSnapshot {
+pub(crate) struct TelemetryStoreSnapshot {
     sections: Vec<TelemetrySectionSnapshot>,
     outbound_sources: Vec<TelemetryOutboundSourceSnapshot>,
     balancers: Vec<TelemetryBalancerSnapshot>,
@@ -9039,6 +9039,12 @@ impl TelemetryStoreSnapshot {
             snapshot
         }
     }
+}
+
+pub(crate) fn telemetry_tag_display_snapshot(
+    store: &crate::store::RouterStoreData,
+) -> TelemetryStoreSnapshot {
+    TelemetryStoreSnapshot::from_store_for_tag_display(store)
 }
 
 fn telemetry_store_snapshot(store: &crate::store::RouterStoreData) -> TelemetryStoreSnapshot {
