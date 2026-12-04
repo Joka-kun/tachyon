@@ -971,3 +971,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Exact-head runs `47424264602` and `47424354331` are running on the same SHA. ShellCheck/Packager passed; Frontend/Locale is in progress; Rust and ARM package qualification have not completed.
 - The previous run `47423746260` failed at rustfmt only. The formatting findings were corrected in the subsequent style commit; the new exact-head runs must confirm this.
 - Cleanup state unchanged: no new safe orphan; no deletion this pass. Next, finish exact-head CI and then evaluate whether the three section-view config dependencies can be projected without moving `compile_core_config` under a long-lived read lock.
+
+ 
+## 2026-12-04 21:02 UTC — geo/synchronization extraction rebased
+
+- PR #107 was closed without merge after a rustfmt-only failure caused by newer parent menu changes. Its seven-file architecture change was reapplied on current parent #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef` as Draft PR #137: https://github.com/Joka-kun/tachyon/pull/137.
+- PR #137 head `de404fa2411debc096a74c449373e1a486719721`, run `47424449899` pending. It extracts geo helpers and portable 64-bit atomic compatibility into dedicated modules, retains the `config_gen` and `store` compatibility re-exports, and updates the MIPS32 audit. Eight files changed including one rustfmt-only test adjustment.
+- Parent #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`; runs `47424354331` and `47424264602` are in progress. Do not mark the parent qualified yet.
+- Current canonical open work: parent #99 and PR #137. All duplicate Telegram projection PRs (#110, #114, #116, #117, #133, #136) are closed; their accepted code is integrated into #99.
+- Next performance candidates after parent stabilization: page-only latency and compact metadata for `render_source_view`, then HashSet-backed device registry merge. Avoid more branches until #99/#137 CI settles.
