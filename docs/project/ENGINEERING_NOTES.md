@@ -2915,3 +2915,12 @@ Parent PR #99 exact head: `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`.
 - The only rustfmt diff on head `30b46bf3` was the long `is_urltest` assignment in `resolve_section_outbounds`.
 - It is split into the formatter's two-line form on current head `c9f1304585d00e7517f4d0b5b88821758ee3c01b`.
 - Exact-head run `47424795752`: ShellCheck/Packager passed; Frontend/Locale running; Rust pending.
+
+## 2026-12-04 21:04 UTC — source-view projection and duplicate branch cleanup
+
+- `render_source_view` now uses `SourceDetailViewSnapshot` and `SourceTagInputSnapshot`, rather than cloning the selected full `OutboundSource` and full `LiveTelemetry`; latency values are copied only for the visible page. The earlier note identifying this as an outstanding target is superseded.
+- PR #131 and PR #135 were closed without merge after their page-latency and LAN IP HashSet changes were integrated into parent #99. Their tests are present in the parent tree.
+- Parent #99 current head `c9f1304585d00e7517f4d0b5b88821758ee3c01b`; exact-head run `47424795752`: ShellCheck/Packager passed, Frontend/Locale is running, Rust and package gates pending.
+- Next read-only architecture target remains the three section render paths. `resolve_section_outbounds` needs the complete configuration for `compile_core_config`; investigate cache/immutable snapshot options and explicit invalidation before replacing full-store clones or extending read-lock duration.
+- No measured runtime speedup or new file deletion is claimed.
+

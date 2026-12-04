@@ -1028,3 +1028,12 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - The exact formatting correction is now committed. Current run `47424795752`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
 - Clone inventory unchanged: 26 full-store clones (3 read-only, 21 checked mutation, 2 device snapshots); zero full LiveTelemetry clones in menus.
 - #99 is 83 ahead / 0 behind its base, and 83 ahead / 144 behind PR #105.
+
+## 2026-12-04 21:04 UTC — Telegram projection branches consolidated
+
+- PR #131 (visible section-node latency snapshot) and PR #135 (LAN registry IP HashSet) are closed without merge; their code and regression tests are present in parent PR #99. Keep only the parent implementation to avoid duplicate stacked diffs.
+- Parent #99 head `c9f1304585d00e7517f4d0b5b88821758ee3c01b`; exact-head CI run `47424795752` is active. ShellCheck/Packager PASS; Frontend/Locale running; Rust and ARM package qualification pending.
+- The previous exact-head run `47424264602` failed only at rustfmt on the section outbound subscription-type predicate; commit `c9f1304` applies that line-wrap correction. Await the current run before marking the parent qualified.
+- The three remaining read-only full-store clones are the section detail wrappers and section-node renderer. The source detail path already uses a compact projection and visible-page latency snapshot.
+- No merge, package install, router change, service restart or deployment.
+
