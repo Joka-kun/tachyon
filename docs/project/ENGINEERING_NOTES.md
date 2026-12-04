@@ -52,6 +52,10 @@ Code SHA e0934b322cae8a1c6066866c717e6bbb4aa7f636, [Draft PR #51](https://github
 
 This is a responsibility boundary, not a performance optimization. The extracted code has one coherent concern: MASQUE key normalization, DER TLV/EC validation, CIDR checks and JSON-to-outbound conversion. Keeping it as a private child module avoids a new generic parser abstraction or public surface. Next, inspect the remaining protocol parser groups and their call graph before selecting any further split; file size alone is not sufficient justification.
 
+### Preliminary WDTT boundary audit
+
+Do not treat the current WDTT parser block as a standalone contiguous extraction. `WdttParams` and `WdttUriOverrides` are consumed by `parse_wdtt_uri` and also by later source-compilation/config-building paths (`build_source_outbounds` / `compile_core_config`). `build_wdtt_outbound_value` and `apply_wdtt_uri_overrides` also have external callers. Conversely, `decode_b64_flex`, `parse_json_u16`, `strip_ipv6_brackets`, `url_decode` and `url_decode_percent` have callers in other protocol families and must not be copied into a WDTT module. If WDTT becomes the next target, move the WDTT-specific structs/builders/overrides together, keep shared helpers in their existing owner, and add tests for both URI parsing and source-generated outbounds. This is a future candidate only; do not begin it while #48 CI is unresolved.
+
 No benchmark, router runtime test or Core test was performed in this checkpoint. Tachyon Core, router configuration, DNS, WireGuard, firewall and routing were not changed.
 
 
