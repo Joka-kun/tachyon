@@ -94,3 +94,12 @@ A file is removable only after checking tracked references, generators, tests, b
 - Reconfirmed the qualification tree at PR #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef` still has no newly established orphan file. The previously removed `.lmo`, README divider SVG and stale SFTP template remain absent from the current stack; `tmp_msg.txt` remains absent.
 - No new deletion is justified by the ordered-HashSet changes: these are source-level algorithm changes and introduce no generated artifacts or dependencies.
 - Keep mirrored locale catalogs, generated LuCI/frontend files, docs screenshots, fixtures and package inputs. No file was deleted, moved or archived in this pass.
+
+
+## 2026-12-04 21:05 UTC — exact-head cleanup inventory
+
+- Audited recursive Git tree for parent PR #99 exact head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`: 729 tree entries, 632 blobs, 29,419,341 bytes.
+- Only duplicate-blob groups are the known English PO/POT mirror and Russian PO mirror across frontend and LuCI localization trees. Both consumers are active localization inputs; retain them.
+- No new safe orphan was identified. The Core config projection changes are source/test-only and create no generated or temporary files.
+- Previously proven cleanup candidates remain absent from this qualification tree: obsolete Russian compiled `.lmo`, unreferenced README divider SVG, stale SFTP `.env.example`, and `tmp_msg.txt`. This does not imply they have been merged into the integration baseline.
+- No files deleted, moved or archived in this pass. Keep the 23 checked mutation snapshots, generated locale catalogs, frontend/LuCI assets, screenshots, tests, fixtures, and platform/package inputs.
