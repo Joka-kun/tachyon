@@ -289,6 +289,60 @@ impl ServerClientsViewSnapshot {
     }
 }
 
+struct ServerDetailViewSnapshot {
+    id: String,
+    enabled: bool,
+    label: String,
+    protocol: String,
+    listen_port: u16,
+    security: String,
+    public_host: String,
+    routing_mode: String,
+    client_count: usize,
+}
+
+impl From<&InboundServer> for ServerDetailViewSnapshot {
+    fn from(server: &InboundServer) -> Self {
+        Self {
+            id: server.id.clone(),
+            enabled: server.enabled,
+            label: server.label.clone(),
+            protocol: server.protocol.clone(),
+            listen_port: server.listen_port,
+            security: server.security.clone(),
+            public_host: server.public_host.clone(),
+            routing_mode: server.routing_mode.clone(),
+            client_count: server.clients.len(),
+        }
+    }
+}
+
+impl ServerDetailViewSnapshot {
+    fn display_name(&self) -> &str {
+        if self.label.trim().is_empty() {
+            &self.id
+        } else {
+            self.label.trim()
+        }
+    }
+
+    fn security_label(&self) -> &str {
+        if self.security.is_empty() {
+            "none"
+        } else {
+            &self.security
+        }
+    }
+
+    fn routing_mode_label(&self) -> &str {
+        if self.routing_mode.is_empty() {
+            "rules"
+        } else {
+            &self.routing_mode
+        }
+    }
+}
+
 struct GuestModeViewSnapshot {
     ru: bool,
     enabled: bool,
@@ -1593,18 +1647,31 @@ async fn render_sections_list(
 }
 
 async fn handle_fptn_shortcut(state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    if let Some(sec) = d.sections.iter().find(|s| s.connection_type == "fptn") {
-        let sec_id = sec.id.clone();
-        drop(d);
-        return render_section_view_no_core(state, &sec_id, None).await;
+    let (ru, section_id, source_id) = {
+        let data = state.data.read().await;
+        let section_id = data
+            .sections
+            .iter()
+            .find(|section| section.connection_type == "fptn")
+            .map(|section| section.id.clone());
+        let source_id = if section_id.is_none() {
+            data.outbound_sources
+                .iter()
+                .find(|source| source.source_type == "fptn")
+                .map(|source| source.id.clone())
+        } else {
+            None
+        };
+        (is_ru(&data), section_id, source_id)
+    };
+
+    if let Some(section_id) = section_id {
+        return render_section_view_no_core(state, &section_id, None).await;
     }
-    if let Some(src) = d.outbound_sources.iter().find(|s| s.source_type == "fptn") {
-        let src_id = src.id.clone();
-        drop(d);
-        return render_source_view(state, &src_id, 0, None).await;
+    if let Some(source_id) = source_id {
+        return render_source_view(state, &source_id, 0, None).await;
     }
-    let ru = is_ru(&d);
+
     let note = tr(
         ru,
         "[!] Секция с режимом fptn не найдена. Откройте нужную секцию и переключите режим на fptn.",
@@ -2726,14 +2793,16 @@ async fn prompt_section_input(
     sec_id: &str,
     mode: SectionPromptMode,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let sec_label = d
-        .sections
-        .iter()
-        .find(|s| s.id == sec_id)
-        .map(|s| escape_html(section_display_name(s)))
-        .unwrap_or_else(|| escape_html(sec_id));
+    let (ru, sec_label) = {
+        let data = state.data.read().await;
+        let sec_label = data
+            .sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| escape_html(section_display_name(section)))
+            .unwrap_or_else(|| escape_html(sec_id));
+        (is_ru(&data), sec_label)
+    };
 
     let (kind, msg) = match mode {
         SectionPromptMode::AddDomain => (
@@ -2763,7 +2832,7 @@ async fn prompt_section_input(
             tr(
                 ru,
                 "Отправьте IP/CIDR: частный IP (<code>192.168.1.50</code> или <code>lan:192.168.1.50</code>) для маршрутизации клиента, либо внешний IP/CIDR (<code>1.2.3.0/24</code> или <code>dst:8.8.8.8</code>) для адреса назначения.\nОтмена: /cancel",
-                "Send IP/CIDR: private IP (<code>192.168.1.50</code> or <code>lan:192.168.1.50</code>) for client routing, or destination IP/CIDR (<code>1.2.3.0/24</code> or <code>dst:8.8.8.8</code>).\nCancel: /cancel",
+                "Send IP/CIDR: private IP (<code>192.168.1.50</code> or <code>lan:192.168.1.50</code>) to route a client, or external IP/CIDR (<code>1.2.3.0/24</code> or <code>dst:8.8.8.8</code>) for a destination.\nCancel: /cancel",
             ),
         ),
         SectionPromptMode::UpdateFptn => (
@@ -2783,35 +2852,10 @@ async fn prompt_section_input(
         tr(ru, "Отмена", "Cancel"),
         &format!("sec_view {sec_id}"),
     )]]);
-    BotReply::with_kb(format!("<b>{sec_label}</b>\n\n{msg}"), kb)
-}
-
-fn normalize_domain_token(raw: &str) -> Option<String> {
-    let mut s = raw.trim().to_ascii_lowercase();
-    if s.is_empty() {
-        return None;
-    }
-    if let Some(rest) = s.strip_prefix("https://") {
-        s = rest.to_string();
-    } else if let Some(rest) = s.strip_prefix("http://") {
-        s = rest.to_string();
-    }
-    if let Some((host, _)) = s.split_once('/') {
-        s = host.to_string();
-    }
-    if let Some((host, _)) = s.split_once(':') {
-        s = host.to_string();
-    }
-    let clean = s.trim_matches('.').trim().to_string();
-    if clean.is_empty()
-        || !clean.contains('.')
-        || !clean
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
-    {
-        return None;
-    }
-    Some(clean)
+    BotReply::with_kb(
+        format!("<b>{sec_label}</b>\n\n{msg}"),
+        kb,
+    )
 }
 
 async fn handle_add_domain_prompt(
@@ -3116,17 +3160,23 @@ async fn handle_update_fptn_prompt(
 }
 
 async fn prompt_source_fptn_input(chat_id: i64, state: &Arc<AppState>, src_id: &str) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let label = d
-        .outbound_sources
-        .iter()
-        .find(|s| s.id == src_id)
-        .map(|s| {
-            let n = s.name.trim();
-            if n.is_empty() { s.id.as_str() } else { n }
-        })
-        .unwrap_or(src_id);
+    let (ru, label) = {
+        let data = state.data.read().await;
+        let label = data
+            .outbound_sources
+            .iter()
+            .find(|source| source.id == src_id)
+            .map(|source| {
+                let name = source.name.trim();
+                if name.is_empty() {
+                    source.id.clone()
+                } else {
+                    name.to_owned()
+                }
+            })
+            .unwrap_or_else(|| src_id.to_owned());
+        (is_ru(&data), label)
+    };
 
     set_chat_prompt(
         chat_id,
@@ -3141,7 +3191,7 @@ async fn prompt_source_fptn_input(chat_id: i64, state: &Arc<AppState>, src_id: &
     BotReply::with_kb(
         format!(
             "<b>{}</b>\n\n{}",
-            escape_html(label),
+            escape_html(&label),
             tr(
                 ru,
                 "Отправьте новый токен доступа FPTN (<code>fptn://...</code>, <code>fptnb://...</code>, <code>fptn:...</code>, JSON или <code>.fptn</code>-файл).\nОтмена: /cancel",
@@ -3150,6 +3200,8 @@ async fn prompt_source_fptn_input(chat_id: i64, state: &Arc<AppState>, src_id: &
         ),
         kb,
     )
+}
+
 }
 
 async fn handle_update_source_fptn_prompt(
@@ -4098,10 +4150,18 @@ async fn render_server_view(
     srv_id: &str,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, server) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.servers
+                .iter()
+                .find(|server| server.id == srv_id)
+                .map(ServerDetailViewSnapshot::from),
+        )
+    };
 
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let Some(server) = server else {
         return render_servers_list(
             state,
             0,
@@ -4110,77 +4170,67 @@ async fn render_server_view(
         .await;
     };
 
-    let label = if srv.label.trim().is_empty() {
-        srv.id.as_str()
-    } else {
-        srv.label.trim()
-    };
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
         lines.push(String::new());
     }
-    lines.push(format!("<b>{}</b>", escape_html(label)));
+    lines.push(format!(
+        "<b>{}</b>",
+        escape_html(server.display_name())
+    ));
     lines.push(format!(
         "ID: <code>{}</code> | {}",
-        escape_html(&srv.id),
-        status_badge(srv.enabled)
+        escape_html(&server.id),
+        status_badge(server.enabled)
     ));
     lines.push(format!(
         "{}: <code>{}</code> | {}: <code>{}</code> | {}: <code>{}</code>",
         tr(ru, "Протокол", "Protocol"),
-        escape_html(&srv.protocol),
+        escape_html(&server.protocol),
         tr(ru, "Порт", "Port"),
-        srv.listen_port,
+        server.listen_port,
         tr(ru, "Защита", "Security"),
-        escape_html(if srv.security.is_empty() {
-            "none"
-        } else {
-            &srv.security
-        })
+        escape_html(server.security_label())
     ));
-    if !srv.public_host.is_empty() {
+    if !server.public_host.is_empty() {
         lines.push(format!(
             "Host: <code>{}</code>",
-            escape_html(&srv.public_host)
+            escape_html(&server.public_host)
         ));
     }
     lines.push(format!(
         "{}: <code>{}</code> | {}: {}",
         tr(ru, "Маршрутизация", "Routing"),
-        escape_html(if srv.routing_mode.is_empty() {
-            "rules"
-        } else {
-            &srv.routing_mode
-        }),
+        escape_html(server.routing_mode_label()),
         tr(ru, "Клиенты", "Clients"),
-        srv.clients.len()
+        server.client_count
     ));
 
     let mut rows = vec![vec![
         cb_btn(
-            if srv.enabled {
+            if server.enabled {
                 tr(ru, "Выключить", "Disable")
             } else {
                 tr(ru, "Включить", "Enable")
             },
-            &format!("srv_tog {}", srv.id),
+            &format!("srv_tog {}", server.id),
         ),
         cb_btn(
             tr(ru, "Share URI", "Share URI"),
-            &format!("srv_uri {}", srv.id),
+            &format!("srv_uri {}", server.id),
         ),
     ]];
-    if srv.protocol == "awg" || srv.protocol == "wireguard" {
+    if server.protocol == "awg" || server.protocol == "wireguard" {
         rows.push(vec![cb_btn(
             tr(ru, "Скачать .conf", "Download .conf"),
-            &format!("srv_wg {}", srv.id),
+            &format!("srv_wg {}", server.id),
         )]);
     }
     rows.push(vec![
         cb_btn(
-            &format!("{} ({})", tr(ru, "Клиенты", "Clients"), srv.clients.len()),
-            &format!("srv_clients {} 0", srv.id),
+            &format!("{} ({})", tr(ru, "Клиенты", "Clients"), server.client_count),
+            &format!("srv_clients {} 0", server.id),
         ),
         cb_btn(tr(ru, "<- Серверы", "<- Servers"), "srv_list 0"),
     ]);
@@ -5691,6 +5741,32 @@ mod list_projection_tests {
         assert_eq!(snapshot.bandwidth_limit_mbps, 25);
         assert_eq!(snapshot.daily_time_limit, 90);
     }
+    #[test]
+    fn server_detail_projection_preserves_display_fields_and_defaults() {
+        let server = InboundServer {
+            id: "server-2".to_owned(),
+            enabled: false,
+            label: "  Edge gateway  ".to_owned(),
+            protocol: "wireguard".to_owned(),
+            listen_port: 51820,
+            security: String::new(),
+            public_host: "vpn.example.test".to_owned(),
+            routing_mode: String::new(),
+            clients: vec![InboundClient::default(), InboundClient::default()],
+            ..Default::default()
+        };
+
+        let snapshot = ServerDetailViewSnapshot::from(&server);
+        assert_eq!(snapshot.display_name(), "Edge gateway");
+        assert!(!snapshot.enabled);
+        assert_eq!(snapshot.protocol, "wireguard");
+        assert_eq!(snapshot.listen_port, 51820);
+        assert_eq!(snapshot.security_label(), "none");
+        assert_eq!(snapshot.public_host, "vpn.example.test");
+        assert_eq!(snapshot.routing_mode_label(), "rules");
+        assert_eq!(snapshot.client_count, 2);
+    }
+
 }
 
 #[cfg(test)]
