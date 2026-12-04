@@ -17,8 +17,7 @@ use crate::core_mgr::CoreManager;
 use crate::crypto_gen::auto_configure_server;
 use crate::store::{
     AppState, InboundClient, InboundServer, LiveTelemetry, OutboundSource, ParentalProfile,
-    ParsedProxyNode,
-    RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
+    ParsedProxyNode, RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
 };
 use crate::sys_info::{
     LanDevice, collect_dnsmasq_status, collect_host_info, count_open_fds, daemon_uptime_secs,
@@ -105,8 +104,7 @@ struct InboundServerClientsPage {
 
 impl InboundServerClientsPage {
     fn from_server(server: &InboundServer, page: usize) -> Self {
-        let (safe_page, total_pages, start, end) =
-            paginate(server.clients.len(), page, PER_PAGE);
+        let (safe_page, total_pages, start, end) = paginate(server.clients.len(), page, PER_PAGE);
         let entries = server.clients[start..end]
             .iter()
             .enumerate()
@@ -5635,7 +5633,10 @@ mod server_client_page_projection_tests {
         assert_eq!(page.safe_page, 1);
         assert_eq!(page.total_pages, 2);
         assert_eq!(
-            page.entries.iter().map(|entry| entry.index).collect::<Vec<_>>(),
+            page.entries
+                .iter()
+                .map(|entry| entry.index)
+                .collect::<Vec<_>>(),
             vec![6, 7]
         );
         assert_eq!(page.entries[0].display_name, "client-6");
