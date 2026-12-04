@@ -12359,7 +12359,7 @@ async fn handle_config_import(
     .await
     .map_err(|e| format!("Задача разбора конфигурации завершилась с ошибкой: {e}"))
     .and_then(|res| res);
-    let (mut candidate, normalized_aliases, counts) = match parse_res {
+    let (candidate, normalized_aliases, counts) = match parse_res {
         Ok(res) => res,
         Err(err) => {
             return json!({
@@ -12368,8 +12368,14 @@ async fn handle_config_import(
             });
         }
     };
-    candidate.base_revision = base_revision;
-    if let Err(e) = transaction::commit_transaction_boxed(state, candidate, "config_import").await {
+    if let Err(e) = transaction::commit_transaction_boxed_replacement(
+        state,
+        candidate,
+        base_revision,
+        "config_import",
+    )
+    .await
+    {
         return json!({
             "success": false,
             "error": format!("{e:#}"),
@@ -15107,13 +15113,13 @@ async fn execute_cli_part_routes_state(
         }
         "known_good_restore" => {
             let base_revision = state.data.revision();
-            if let Ok(mut restored) = transaction::load_known_good(&state.lkg_path) {
-                restored.base_revision = base_revision;
-                if let Err(e) = Box::pin(transaction::commit_transaction_boxed(
+            if let Ok(restored) = transaction::load_known_good(&state.lkg_path) {
+                if let Err(e) = transaction::commit_transaction_replacement(
                     state,
-                    Box::new(restored),
-                    "save",
-                ))
+                    restored,
+                    base_revision,
+                    "rollback",
+                )
                 .await
                 {
                     json!({ "success": false, "ok": false, "error": format!("{e:#}") })

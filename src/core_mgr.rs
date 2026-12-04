@@ -3427,9 +3427,9 @@ impl CoreManager {
         let _ =
             crate::config_history::mark_revision_status_in(&dir_buf, failed_opt, "failed", reason);
 
-        let candidate_opt: Option<Box<crate::store::RouterStoreData>> = {
+        let (candidate_opt, expected_revision) = {
             let cur_guard = self.state.data.read().await;
-            let mut candidate_opt = {
+            let candidate_opt = {
                 #[cfg(feature = "config-history")]
                 {
                     if let Some((_, store)) = crate::config_history::load_last_working_store_in(
@@ -3472,19 +3472,17 @@ impl CoreManager {
                     }
                 }
             };
-            if let Some(candidate) = candidate_opt.as_mut() {
-                candidate.base_revision = cur_guard.base_revision;
-            }
-            candidate_opt
+            (candidate_opt, cur_guard.base_revision)
         };
 
         let Some(working_store) = candidate_opt else {
             anyhow::bail!("Рабочий конфиг для автоматического отката не найден");
         };
 
-        transaction::commit_transaction_boxed_in_history_dir(
+        transaction::commit_transaction_boxed_replacement_in_history_dir(
             &self.state,
             working_store,
+            expected_revision,
             "auto_rollback",
             hist_dir,
         )
@@ -5922,9 +5920,6 @@ impl CoreManager {
 
         // Re-read fresh state right before committing so concurrent config edits are preserved.
         let finish_ts = unix_now_secs().max(now);
-        if fetched_results.is_empty() {
-            return Ok(0);
-        }
         let mut candidate = Box::new(self.state.data.read().await.clone());
         let mut updated_sources = 0usize;
         let mut persist_needed = false;
@@ -6013,26 +6008,32 @@ impl CoreManager {
             ));
         }
 
-        // Record retry attempts only after the result was actually applied.
-        let mut applied_attempts = Vec::new();
+        // A discarded response must not delay the next refresh of the edited source.
+        {
+            let mut attempts = self.sub_last_attempt.lock().await;
+            for (id, ..) in &mem_updates {
+                attempts.insert(id.clone(), finish_ts);
+            }
+        }
+
         if persist_needed {
-            if let Err(e) = transaction::commit_transaction_boxed(
-                &self.state,
-                candidate,
-                "subscription",
-            )
+            if let Err(e) = boxed_fut(|| {
+                transaction::commit_transaction_with_source(
+                    &self.state,
+                    (*candidate).clone(),
+                    "subscription",
+                )
+            })
             .await
             {
                 self.state.live.write().await.push_event(
                     "warn",
                     "subscription",
-                    &format!("Subscription state commit skipped: {e:#}"),
+                    &format!("Subscription state commit skipped (in-memory timestamp kept): {e:#}"),
                 );
                 return Err(e);
             }
-            applied_attempts.extend(mem_updates.into_iter().map(|(id, ..)| id));
-            let committed = self.state.data.read().await.clone();
-            crate::ubus_bridge::sync_from_store_to_json_and_cache(&committed);
+            crate::ubus_bridge::sync_from_store_to_json_and_cache(&candidate);
             if core_reload_needed
                 && !self.is_manually_stopped()
                 && let Err(err) = boxed_fut(|| self.apply_or_reload()).await
@@ -6061,21 +6062,11 @@ impl CoreManager {
                     src.sub_upload_bytes = up;
                     src.sub_download_bytes = down;
                     src.sub_preferred_user_agent = pref_ua;
-                    applied_attempts.push(id);
                 }
             }
-            if !applied_attempts.is_empty() {
-                drop(d);
-                self.state.bump_generation();
-                let committed = self.state.data.read().await.clone();
-                crate::ubus_bridge::sync_from_store_to_json_and_cache(&committed);
-            }
-        }
-        if !applied_attempts.is_empty() {
-            let mut attempts = self.sub_last_attempt.lock().await;
-            for id in applied_attempts {
-                attempts.insert(id, finish_ts);
-            }
+            crate::ubus_bridge::sync_from_store_to_json_and_cache(&d);
+            drop(d);
+            self.state.bump_generation();
         }
         Ok(updated_sources)
     }
@@ -7388,23 +7379,31 @@ impl CoreManager {
                             "error": format!("{e}")
                         }),
                     }
-                } else if let Some(restored) = {
+                } else if let Some((restored, base_revision)) = {
                     let base_revision = self.state.data.revision();
                     transaction::load_known_good(&self.state.lkg_path)
                         .ok()
-                        .map(|mut restored| {
-                            restored.base_revision = base_revision;
-                            restored
-                        })
+                        .map(|restored| (restored, base_revision))
                 } {
-                    let _ = transaction::commit_transaction_with_source(
+                    match transaction::commit_transaction_replacement(
                         &self.state,
                         restored,
+                        base_revision,
                         "rollback",
                     )
-                    .await;
-                    let _ = self.apply_or_reload().await;
-                    json!({ "ok": true, "component": component, "action": "rollback", "changed": true, "message": "Выполнен откат к проверенной конфигурации (Last Known Good)" })
+                    .await
+                    {
+                        Ok(_) => {
+                            let _ = self.apply_or_reload().await;
+                            json!({ "ok": true, "component": component, "action": "rollback", "changed": true, "message": "Выполнен откат к проверенной конфигурации (Last Known Good)" })
+                        }
+                        Err(e) => json!({
+                            "ok": false,
+                            "component": component,
+                            "action": "rollback",
+                            "error": format!("{e:#}")
+                        }),
+                    }
                 } else {
                     json!({ "ok": false, "component": component, "error": "Резервная копия или снимок Last Known Good не найдены" })
                 }

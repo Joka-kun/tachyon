@@ -1061,8 +1061,13 @@ pub async fn snapshot_restore(
         prof.store_data
             .import_from_json_sections(&prof.config_sections);
     }
-    prof.store_data.base_revision = base_revision;
-    transaction::commit_transaction_with_source(state, prof.store_data.clone(), "snapshot").await?;
+    transaction::commit_transaction_replacement(
+        state,
+        prof.store_data.clone(),
+        base_revision,
+        "snapshot",
+    )
+    .await?;
     restore_certs(state, &prof.certs);
     let committed = state.data.read().await.clone();
     let existing_val = Value::Object(prof.config_sections.clone());
@@ -1892,9 +1897,14 @@ pub async fn reset_settings_to_defaults(
         .to_string();
 
     let base_revision = state.data.revision();
-    let mut default_store = RouterStoreData::factory_defaults();
-    default_store.base_revision = base_revision;
-    transaction::commit_transaction_with_source(state, default_store.clone(), "reset").await?;
+    let default_store = RouterStoreData::factory_defaults();
+    transaction::commit_transaction_replacement(
+        state,
+        default_store.clone(),
+        base_revision,
+        "reset",
+    )
+    .await?;
 
     let default_sections = match crate::store::sync_store_to_json_sections(&default_store, None) {
         Value::Object(map) => map,
