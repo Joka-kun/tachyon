@@ -487,3 +487,20 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - #84 current head `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80` vs #93 head: diverged 9/3. Review its module imports and rerun combined CI after rebase.
 - Cleanup chain #80 → #82 → #84 is now aligned: #82 uses #80 head `0779925a6abcdf5900e64699ad1b2927b3097468`; #84 uses #82 head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`. Their latest exact-head runs are still active.
 - #94 is a duplicate geo extraction; `src/geo.rs` already exists on the #39 → #48 → #89 line. Do not promote the duplicate branch.
+
+## 2026-12-04 — latest exact-head recheck
+
+- #90 head `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4`, run `47381539881`: Frontend/ShellCheck SUCCESS; Rust/Full/Light in progress. Previous run `47380386891` failed one route snapshot fixture test (778 passed / 1 failed) because the fixture used `RouterStoreData::default()` and inherited the seeded `sec_media_desync` section. Current commit uses `RouterStoreData::empty_base()` for both the route projection and fixture.
+- #91 head `d38745b49600e9b88c718caaaae4d6425ba86c6a`, run `47380505668`: Frontend/ShellCheck SUCCESS; Rust in progress. Earlier head's 4/4 PASS does not qualify this follow-up.
+- #96 head `86c532508fc7eefaace3cc9289c55b8fada20e86`, run `47381610217`: Frontend/ShellCheck SUCCESS; Rust in progress. Commit `86c5325` changes two `execute_readonly_tool` branches to borrow `state.live` rather than cloning all `LiveTelemetry`; response fields are preserved. Telegram's full `RouterStoreData` clone remains.
+- #82 head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`, run `47379867917`: Frontend/ShellCheck SUCCESS; Rust in progress. #84 head `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`, run `47380146614`: Frontend/ShellCheck SUCCESS; Rust in progress.
+- #87 head `73374c9044e212bce658ac250e4bd66333189e12` now targets #48 head `2f6194e9fb687caed05e97c09a578e4256c9219a`; no current-head workflow run is visible. #95 remains based on old #87 head `b96cf3b3e44d007c86165b565decec04cefb0553`.
+- #93 run `47378354695` completed 4/4 SUCCESS, including ARM64 package qualification, but the PR is based on old #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; rebase and combined-head CI are still required.
+- #94 run `47378623008` completed 4/4 SUCCESS, but the branch duplicates geo extraction already present in #39/#89. Do not promote the duplicate.
+
+### Telegram observer snapshot — field map for follow-up
+
+- Direct reads include Telegram language/notification flags, `settings.wan_failover_enabled`, section IDs/labels/active tags/source refs/balancer refs, subscription source IDs/status/cache counts, parental quota state, Smart Detect condition domain counts, and TLS certificate fields.
+- Tag-display helpers additionally require balancer `id`/`name`/`mode`, outbound-source `id`/`name`/`source_type`/`custom_json`, and server IDs/labels where enabled. They currently accept full `RouterStoreData`; narrow them through a typed view or an inert `RouterStoreData::empty_base()` projection.
+- Do not clone `cached_nodes` just to read their length: store subscription node counts separately. Compute Smart Detect domain count before dropping the store guard. Preserve notification text, node labels, rate limits, quiet hours, event sequence/deduplication and TLS warning behavior with parity tests.
+- Keep #96 unchanged while its exact-head CI is active. Implement the typed projection only after the branch is rebased and qualified; never hold the store read lock across Core requests, filesystem checks or notification I/O.
