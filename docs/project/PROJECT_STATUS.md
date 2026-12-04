@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 18:20 UTC
+Last updated: 2026-12-04 18:21 UTC
 
 > Snapshot of the GitHub project at the time of this update. Generated PO/POT timestamp commits can move branch heads without changing source behavior; use the exact current PR head before any action.
 
@@ -42,7 +42,7 @@ Last updated: 2026-12-04 18:20 UTC
 | #96 | Telegram/AI Doctor snapshots | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. #82→#96 diverged 38/11. Run `47392200837`: Rust tests pass; ARM64 package job cancelled. Rebase/requalify. |
 | #97 | Doctor/Leak/FakeIP snapshots | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `32f02512a21747563db645be098367ffec24384e` | Draft. #90→#97 diverged 24/43. Run `47393619910`: ShellCheck/Frontend PASS; Rust qualification running. Needs parent rebase. |
 | #98 | UBUS leak-check snapshot | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | Draft. #90→#98 diverged 20/42. Run `47393635533`: ShellCheck/Frontend PASS; Rust qualification running. Needs parent rebase. |
-| #99 | Pure-Rust telemetry snapshot | `68e5e55cedbcf64ab06436b79174a245dcca2408` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Draft. #91→#99 diverged 24/33. Run `47396673342`: ShellCheck PASS; Frontend running; Rust pending. |
+| #99 | Pure-Rust telemetry snapshot | `68e5e55cedbcf64ab06436b79174a245dcca2408` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Draft. Run `47396673342`: ShellCheck/frontend PASS; rustfmt PASS; Clippy running. |
 | #100 | API bootstrap snapshot | `ab107d3fbc969070fc43e66385296146f1a6720d` | `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | Draft. #90→#100 diverged 3/43. Run `47392969543`: all four jobs PASS including ARM64 package; parent reconciliation still required. |
 | #101 | Duplicate inert settings constructor | `d71a5275a5cc429fab60e9fbd324732a2df6abeb` | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Closed; superseded by the shared inert projection base in #90/#91/#96/#99. Do not reopen. |
 
@@ -249,3 +249,11 @@ All listed CI states are point-in-time observations and apply only to the exact 
 - #90's UBUS file remains complete after restoration. No new safe deletion is established.
 
 No merge, release, package promotion, install, router/Core/service write or deployment was performed.
+
+## 2026-12-04 18:21 UTC — latest exact-head Rust progress
+
+- #90 `5f053de447b6190d7de0873aa7346baa51234f2a` / `47395217062`: formatting, Clippy, tests, service-probe prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package running.
+- #91 `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` / `47395344882`: same checks PASS; ARMv6/ARMv7 package running.
+- #96 `0ab91d78578ffc4b1df38445f972a9e508140c76` / `47395592676`: same checks PASS; ARMv6/ARMv7 package running.
+- #99 `68e5e55cedbcf64ab06436b79174a245dcca2408` / `47396673342`: rustfmt PASS after the two-line correction; Clippy running.
+- All are still unmerged and unpromoted. No additional file deletion, merge, release, install, router/Core/service change or deployment.
