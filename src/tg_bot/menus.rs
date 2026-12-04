@@ -86,7 +86,9 @@ impl From<&OutboundSource> for OutboundSourceListEntry {
             } else {
                 source.proxy_links.len()
             },
-            used_bytes: source.sub_upload_bytes.saturating_add(source.sub_download_bytes),
+            used_bytes: source
+                .sub_upload_bytes
+                .saturating_add(source.sub_download_bytes),
             total_bytes: source.sub_total_bytes,
         }
     }
@@ -162,10 +164,7 @@ impl ParentalProfileListEntry {
 
     fn quota_label(&self) -> String {
         if self.daily_quota_minutes > 0 {
-            format!(
-                "{}/{}m",
-                self.used_minutes_today, self.daily_quota_minutes
-            )
+            format!("{}/{}m", self.used_minutes_today, self.daily_quota_minutes)
         } else {
             "-".to_owned()
         }
@@ -1351,7 +1350,11 @@ fn count_section_lists(d: &RouterStoreData, sec: &RoutingSection) -> usize {
         }
     }
     for condition_ref in &sec.condition_refs {
-        if let Some(condition) = d.conditions.iter().find(|condition| &condition.id == condition_ref) {
+        if let Some(condition) = d
+            .conditions
+            .iter()
+            .find(|condition| &condition.id == condition_ref)
+        {
             for item in &condition.community_lists {
                 let clean = item.trim();
                 if !clean.is_empty() {
@@ -1373,7 +1376,11 @@ fn count_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> usize {
     }
     for condition_ref in &sec.condition_refs {
         if let Some(condition) = d.conditions.iter().find(|condition| &condition.id == condition_ref) {
-            for item in condition.domains.iter().chain(condition.user_domains.iter()) {
+            for item in condition
+                .domains
+                .iter()
+                .chain(condition.user_domains.iter())
+            {
                 let clean = item.trim();
                 if !clean.is_empty() {
                     unique.insert(clean);
@@ -1410,19 +1417,9 @@ async fn render_sections_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let (
-        ru,
-        safe_page,
-        total_pages,
-        start,
-        enabled_count,
-        total_count,
-        entries,
-        tag_snapshot,
-    ) = {
+    let (ru, safe_page, total_pages, start, enabled_count, total_count, entries, tag_snapshot) = {
         let data = state.data.read().await;
-        let (safe_page, total_pages, start, end) =
-            paginate(data.sections.len(), page, PER_PAGE);
+        let (safe_page, total_pages, start, end) = paginate(data.sections.len(), page, PER_PAGE);
         let entries = data.sections[start..end]
             .iter()
             .map(|section| RoutingSectionListEntry {
@@ -1451,8 +1448,7 @@ async fn render_sections_list(
             tag_snapshot,
         )
     };
-    let tag_map =
-        crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -5281,7 +5277,10 @@ async fn render_schedules_list(
             is_ru(&d),
             safe_page,
             total_pages,
-            d.schedules.iter().filter(|schedule| schedule.enabled).count(),
+            d.schedules
+                .iter()
+                .filter(|schedule| schedule.enabled)
+                .count(),
             d.schedules.len(),
             schedule_entries,
         )
