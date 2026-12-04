@@ -226,7 +226,9 @@ pub fn get_json_sections_snapshot() -> Map<String, Value> {
 }
 
 fn set_json_sections_snapshot(map: Map<String, Value>) {
-    if let Ok(mut store) = json_sections_store().write() {
+    if let Ok(mut store) = json_sections_store().write()
+        && *store != map
+    {
         *store = map;
         persist_json_sections(&store);
     }
@@ -14722,10 +14724,11 @@ async fn execute_cli_part_routes_state(
                         if d.telegram.language != lang {
                             let mut candidate = Box::new(d.clone());
                             candidate.telegram.language = lang.to_string();
-                            let _ = Box::pin(transaction::commit_transaction_boxed(
+                            if Box::pin(transaction::commit_transaction_boxed(
                                 state, candidate, "save",
                             ))
-                            .await;
+                            .await
+                            .is_ok()
                             {
                                 let committed = state.data.read().await;
                                 sync_from_store_to_json_and_cache(&committed);
@@ -14748,10 +14751,11 @@ async fn execute_cli_part_routes_state(
                             let run = crate::tg_bot::is_bot_effectively_running(&effective);
                             let cfgd = !effective.telegram.bot_token.trim().is_empty()
                                 && !effective.telegram.admin_ids.is_empty();
-                            let _ = Box::pin(transaction::commit_transaction_boxed(
+                            if Box::pin(transaction::commit_transaction_boxed(
                                 state, effective, "save",
                             ))
-                            .await;
+                            .await
+                            .is_ok()
                             {
                                 let committed = state.data.read().await;
                                 sync_from_store_to_json_and_cache(&committed);
