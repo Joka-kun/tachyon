@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:30 UTC
+Last updated: 2026-12-04 19:32 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -146,4 +146,4 @@ Current comparisons (ahead/behind): #91→#99 = 39/103; #96→#99 = 44/120; #90�
 
 ## 2026-12-04 19:29 UTC — CI progress correction for #99
 
-Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit is running. Within the Rust job, `cargo fmt --all --check` has passed and Clippy is running; unit tests, cross-target checks and ARM64 package gate remain pending. The PR is still Draft and not qualified.
+Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale PASS; rustfmt PASS; Clippy PASS; unit tests are in progress. Service-probe, Pure-Rust/MIPS32/musl, ARMv6/ARMv7 packaging and any ARM64 qualification remain pending. The PR is still Draft and not qualified.
