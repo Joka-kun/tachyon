@@ -398,6 +398,11 @@ Source inspected at branch head `d2debc8c86b5c4fc8fb516b4cab2e22397989a03`:
 - PR #90 head moved to `8edf5508b9fdbc49364f9af132399bbf3d6b252b`; the previous Rust/ARM64 attempt was cancelled after the branch advanced. Current ShellCheck passes, Frontend is in progress; exact-head Rust/package gates remain outstanding.
 - These changes reduce source-level copies/lock scope. No numeric CPU, latency, throughput or RSS improvement is claimed without a same-device benchmark.
 
+### Remaining AI Doctor telemetry copies
+
+- In the #96 source branch, `execute_readonly_tool` still clones the entire `LiveTelemetry` in the `get_core_health` error fallback (around line 387) and `get_config_diff` (around line 457). The former reads only `core_running`, `wan_healthy`, `dns_healthy` and `outbound_health`; the latter reads only `config_drift`, `desired_config_digest` and `applied_config_digest`.
+- These are outside the newly added `AiDoctorTelemetrySnapshot` path. A non-blocking PR #96 discussion comment (ID `7418113287`) records the opportunity: use a short read guard or a tiny detached value snapshot, preserving the existing JSON contract. Decide whether this belongs in #96 or a follow-up after exact-head CI; do not broaden the current patch without scope review.
+
 ### Cleanup result
 
 No additional orphan file was proven by this pass. Keep the existing cleanup scope #80/#82; preserve locale mirrors, referenced assets, generated edition bundles, fixtures, scripts and platform adapters.
