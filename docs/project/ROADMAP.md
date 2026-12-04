@@ -247,3 +247,14 @@ Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: Shel
 - All remaining `assets/readme/*.svg` candidates are referenced by `README.md` and/or `README.en.md`; retain them. Generated LuCI assets and mirrored locale files are build/package inputs, not disposable duplicates.
 - Local cleanup remains blocked: the VPN archival helper returned `CURRENT_MANIFEST_HOLD`; the registered local source root is `CANDIDATE_ROOT_REVIEW_REQUIRED`, not a confirmed Tachyon worktree. No local files were deleted, reset or cleaned.
 - Next: finish run `47410531338`; then apply a focused, bounded read-only menu projection batch on the same qualification branch, rerun exact-head CI, and only then continue branch reconciliation. No numeric speedup is claimed without matched-device benchmarks.
+
+ 
+## 2026-12-04 19:50 UTC — Telegram parental-list projection follow-up
+
+- Opened Draft PR #106, branch `perf/telegram-parental-list-projection-20261204`, exact head `a8240012d43b52f8d4465fd48c4faf32c369ebdb`, based on PR #99 exact head `3c3077310a57fc2d571273f340f3863244c788b1`. PR #106 is mergeable against that parent and must remain stacked; no independent merge.
+- `render_parental_list` now builds a page-sized `ParentalListEntry` projection containing only ID, enabled state, trimmed label, device-IP count, quota values, SafeSearch and DoH flags. It no longer clones all `RouterStoreData` or the nested device/policy vectors for every profile.
+- Existing locale, enabled/total counts, empty-state text, label fallback, quota formatting, status badges, pagination and callback payloads are preserved. Added a focused async regression test for page boundaries and displayed output.
+- PR #106 exact-head CI has not yet been returned at last inspection. Do not mark the change qualified until formatting, Clippy, tests and target/package gates pass.
+- Parent PR #99 head remains `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32 atomic check, musl cross-compilation and frontend artifact download PASS; ARMv6/ARMv7 package build is still running.
+- Branch comparisons (ahead/behind): #91→#99 = 40/103; #96→#99 = 45/120; #90→#99 = 45/80. Keep the parent-first reconciliation gate; no merge, release, install or deployment.
+- Cleanup remains conservative: PR #82 removes two previously verified orphan/stale files and has 4/4 exact-head CI PASS; PR #83's `tmp_msg.txt` deletion remains coordinated with PR #103. No additional file deletion was made in this iteration.
