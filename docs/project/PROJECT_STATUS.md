@@ -76,3 +76,10 @@ All PRs above remain unmerged. A successful parent/sibling run is not evidence f
 - No broad cleanup; no deleting generated assets, package inputs, translations, documentation images or referenced modules without source/build/runtime proof.
 - No performance claim without reproducible same-device before/after measurement.
 - Do not bypass `SERVICE_RUNNING_HOLD` by stopping or restarting services.
+
+## Pure-Rust telemetry snapshot follow-up — PR #99
+
+- Draft PR #99 is stacked on qualified #91 head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; exact head `4a634c1f77b3ef432ccf01c70d39284f793fcc14`.
+- One-file change `src/ubus_bridge.rs`: replaces a full store clone in Pure-Rust Core telemetry aggregation with a purpose-built partial RouterStoreData snapshot. It preserves tag/section/balancer/server display resolution and AdGuard inline rules while omitting credentials, subscription URLs, passwords and unrelated store state.
+- Snapshot uses side-effect-free `RouterStoreData::empty_base()`; no legacy migration/file import.
+- Exact-head CI run `47383145877` pending. PR is Draft, unmerged and undeployed.
