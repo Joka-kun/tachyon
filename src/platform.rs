@@ -685,6 +685,17 @@ pub fn write_file_if_changed_durable(path: &Path, content: &[u8]) -> std::io::Re
         return Ok(false);
     }
 
+    write_file_durable_with(path, |file| file.write_all(content))?;
+    Ok(true)
+}
+
+/// Stage a replacement in the same directory and publish it only after the
+/// supplied writer succeeds and the file is synced. Parent sync is best-effort.
+/// The writer can stream large inputs and set permissions before publication.
+pub(crate) fn write_file_durable_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -731,7 +742,7 @@ pub fn write_file_if_changed_durable(path: &Path, content: &[u8]) -> std::io::Re
     };
 
     let write_res = (|| -> std::io::Result<()> {
-        file.write_all(content)?;
+        write(&mut file)?;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp_path, path)?;
@@ -746,7 +757,7 @@ pub fn write_file_if_changed_durable(path: &Path, content: &[u8]) -> std::io::Re
     #[cfg(unix)]
     sync_parent_dir(path);
 
-    Ok(true)
+    Ok(())
 }
 
 /// Best-effort persistence of a renamed directory entry on Unix filesystems.
