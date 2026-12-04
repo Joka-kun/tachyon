@@ -2254,3 +2254,7 @@ This removes the production `store -> config_gen` and `platform -> store` edges.
 ### Verification
 - PR #110 head 0235f4d80acebfbbc0da23b1fba63b70fc44c35b; run 47415741780 was Frontend/Locale in progress and ShellCheck queued at last inspection. No Rust/test/package result yet.
 - Source scan on this branch: 38 full-store clones and 9 full-live clones in menus.rs, down from parent head's 41/10. This count excludes non-clone copies and is not a benchmark.
+
+## 2026-12-04 — exact-head Rust qualification progress
+
+On current source head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746` now reports ShellCheck/Packager PASS, Frontend/Locale PASS, rustfmt PASS and Clippy PASS. Unit tests are still running; service-probe, Pure-Rust musl audit, MIPS32, musl cross-target and ARMv6/ARMv7 package steps are pending. The exact head is not yet fully qualified. Do not start another source push until this run finishes unless a correctness blocker is found; a new push cancels this qualification run.
