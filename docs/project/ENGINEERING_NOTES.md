@@ -2891,3 +2891,10 @@ Parent PR #99 exact head: `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`.
 - Static clone inventory remains 26 full-store snapshots / zero full-live snapshots: 23 mutation candidates and 3 complex section views.
 - Exact-head runs `47424264602` and `47424354331` are running on the same SHA. ShellCheck/Packager passed; Frontend/Locale is still in progress; Rust formatting, Clippy, tests, cross-target and package gates are not yet confirmed.
 - The previous exact-head run `47423746260` failed at `cargo fmt --check`; the current head includes the formatting correction. No performance benchmark has been run, so improvements are algorithmic/structural expectations rather than measured speedup claims.
+## 2026-12-04 — device projection ownership and lock scopes
+
+- Device registry and route data are projected from `RouterStoreData`; live LAN devices are copied once from `LiveTelemetry.lan_devices` and passed by ownership into collection. Avoid storing an owned copy inside a snapshot and then cloning it again with `to_vec()`.
+- Build the route-by-IP index in section order and use first insertion to preserve first-section precedence. Use a HashSet to merge registry-only devices without repeated linear scans.
+- For device detail views, keep the store and live read locks in separate scopes. Do not await/acquire the live lock while a store read guard is still held; do not hold both guards during UI projection.
+- The full `RouterStoreData` candidate remains necessary for device mutation handlers that commit/reload. Narrowing those candidates would require a separate transaction-safe design.
+- PR #134 carries the device projection on the #130 stack; formatting, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks passed, ARMv6/ARMv7 package qualification is pending.
