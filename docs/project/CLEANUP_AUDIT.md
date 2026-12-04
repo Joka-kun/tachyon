@@ -133,3 +133,11 @@ A file is removable only after checking tracked references, generators, tests, b
 ## 2026-12-04 21:32 UTC — repeat cleanup check
 
 PR #138 changes Rust read-model code and test fixtures; it proposes no file deletion. The prior 632-blob audit still found no additional safe orphan beyond the already documented obsolete LMO, README SVG and stale SFTP template removals. Do not remove locale mirrors, generated frontend/LuCI assets, fixtures or package inputs without new consumer-level evidence.
+
+## 2026-12-04 21:43 UTC — exact qualification-branch tree comparison
+
+- Recursive tree for #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`: complete, 632 blobs, 29,419,092 bytes.
+- Recursive tree for #138 head `b87645a3fa73eec425446de133386d70f4d93a3f`: complete, 635 blobs, 30,047,260 bytes.
+- Path-set delta: exactly three added paths and zero removed paths — `docs/project/ENGINEERING_NOTES.md`, `docs/project/PROJECT_STATUS.md`, `docs/project/ROADMAP.md`. The source-code edits modify existing paths.
+- Scan found no path matching temporary, backup, cache, dist/build-output, log, swap, orig or reject patterns.
+- The three documentation files are branch-local copies that overlap canonical PR #42. Consolidate them only after the parent branch inherits the canonical documentation; then rerun the exact-head CI. Do not delete any source or generated file on this evidence.
