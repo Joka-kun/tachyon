@@ -1459,8 +1459,6 @@ async fn render_sections_list(
         total_count
     ));
 
-    let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&d);
-    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     let mut rows = Vec::new();
     if total_count == 0 {
         lines.push(tr(ru, "Секций пока нет.", "No routing sections configured.").to_string());
