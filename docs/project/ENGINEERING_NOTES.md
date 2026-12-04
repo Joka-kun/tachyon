@@ -42,7 +42,20 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 - Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
 - Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
 
+## Snapshot list and retention
+
+- Use `SnapshotProfileHeader` only for native snapshot listing and retention; parse through `BufReader` and represent `store_data` / `config_sections` as `IgnoredAny` so large payloads are not materialized into the heap.
+- Keep the full `TachyonProfileV1` parser for restore, import, diff, legacy `config_text`, raw-section maps and incomplete native headers.
+- Native snapshot list metadata trusts the persisted `counts` summary. The save path computes it before writing; a parity regression test compares header metadata with the full parser for a canonical profile.
+- This still reads and validates the JSON stream; it reduces payload deserialization/allocation, not disk I/O. Do not claim CPU/RSS gains without same-device measurements.
+
+## Component CLI store boundary
+
+- Component CLI dispatch checks `cli_component_requires_store` before cloning `RouterStoreData`; only subscription update variants and service health check currently require the detached snapshot.
+- When adding a component command that reads the detached store, update the allow-list and its unit test together. Keep the `d?` guard before side effects so the early no-snapshot probe can safely fall through to the cloned-snapshot dispatch.
+
 ## Cleanup policy
+- The root `tmp_msg.txt` file is already absent. Keep `copyToClipboard.ts` until its live modal/dashboard consumers are migrated and reference checks prove removal safe.
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
 

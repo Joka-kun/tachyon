@@ -28,6 +28,14 @@ Last updated: 2026-12-05
 - The AI Doctor v4 entry future is now heap-boxed at the public wrapper and direct async test call sites. This reduces future storage on the constrained stack without increasing the stack size or skipping the test.
 - The new exact-head CI run is pending; no passing test result is claimed yet.
 
+## Parallel follow-up optimizations
+
+- PR #160: metadata-only snapshot header for native list/retention paths; legacy and incomplete profiles keep the full parser. Direct/wrapped/legacy coverage and canonical count parity tests are included.
+- PR #159: component CLI dispatch checks whether a command needs a detached store before cloning; only the four explicitly listed store-dependent methods receive the snapshot.
+- Both branches are rebased onto the latest observed PR #119 head `e3a85107fab63ae4a9b634c5e530ef191bdbb419`; they remain separate Draft PRs and are not merged.
+- PR #160's previous exact-head Rust run caught Clippy `unnecessary_unwrap`; the checked `Option` path was changed to `if let Some(counts)`. PR #159's previous run reached tests and hit the parent AI Doctor stack-overflow test; the current parent includes heap-boxing at the entry point and test call sites.
+- Exact-head CI after this rebase is pending. No CPU/RSS speedup is claimed without same-device measurement.
+
 ## Qualification state
 
 - No local build or benchmark result is claimed by this pass.
@@ -40,7 +48,7 @@ Last updated: 2026-12-05
 - No Tachyon Core source or binary was modified.
 - No live router configuration, service, package or deployment was changed.
 - No PR was merged and no package was promoted.
-- No files were deleted in this pass: the current integration tree contained no clearly safe temporary/backup/unused candidate.
+- No files were deleted: root `tmp_msg.txt` is absent, and `copyToClipboard.ts` still has live consumers.
 
 ## Immediate next actions
 
