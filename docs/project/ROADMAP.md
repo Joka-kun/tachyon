@@ -1144,3 +1144,13 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Test-quality follow-up: populate non-empty fixtures for every retained projection collection (sources, balancers, outbound groups, servers, profiles, schedules, Telegram) so the parity test proves each copied collection is retained, not merely that empty defaults compile identically.
 - No release, package installation, router configuration change, service restart or deployment.
 
+
+
+## 2026-12-04 21:14 UTC — current parent and architecture-child CI
+
+- Parent PR #99 head: `a86f69655346962db89dc138522ffbd9a99038c0`. It applies the exact rustfmt correction for the active-node RTT expression reported by parent run `47425900652`. That run had ShellCheck/Packager and Frontend/Locale PASS, then stopped at `cargo fmt --all --check`; compilation/tests were not reached.
+- New parent exact-head run `47426558104`: ShellCheck/Packager PASS; Frontend/Locale running; Rust and ARM package gates pending.
+- Architecture child PR #137 head: `7914893e994a650a86d9fbc041d4fcf270469a5a`; it fixes a separate rustfmt-only extra blank line from its prior run. New exact-head run `47426566459`: ShellCheck/Packager PASS; Frontend/Locale running; Rust pending.
+- PR #137 remains based on old parent `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`; rebase only after parent #99 exact-head qualification.
+- Parent #99 Core-config projection remains in place: three read-only section full-store clones removed; 23 mutation/transaction candidate clones retained; full LiveTelemetry clones remain zero.
+- No merge, deletion, package promotion or deployment.
