@@ -4541,9 +4541,15 @@ async fn try_fast_diag_and_ruleset(
             Some((0, format!("{s}\n"), String::new()))
         }
         "doctor" => Some(Box::pin(handle_fast_diag_doctor(rest, state, core)).await),
-        "route_explain" => {
+        "route_explain" | "trace_rules" => {
+            if method == "trace_rules"
+                && let Some(first) = rest.first().map(String::as_str)
+                && first.trim_start().starts_with('{')
+            {
+                return None;
+            }
             let (client_ip, target, port, proto) =
-                parse_route_explain_cli_args("route_explain", rest);
+                parse_route_explain_cli_args(method, rest);
             let d = {
                 let store = state.data.read().await;
                 Box::new(store.core_config_projection())
@@ -23270,7 +23276,9 @@ tls=TLSv1.3
         let state = Arc::new(AppState {
             path: dir.join("tachyon.json"),
             lkg_path: dir.join("tachyon.known_good.json"),
-            data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::factory_defaults()),
+            data: crate::store::StoreDataLock::new(
+                crate::store::RouterStoreData::factory_defaults(),
+            ),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),

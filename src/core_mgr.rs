@@ -3440,7 +3440,10 @@ impl CoreManager {
                     } else if let Ok(mut lkg) =
                         transaction::load_known_good_boxed(&self.state.lkg_path)
                     {
-                        crate::config_history::preserve_live_cached_nodes(&mut lkg, Some(&cur_guard));
+                        crate::config_history::preserve_live_cached_nodes(
+                            &mut lkg,
+                            Some(&cur_guard),
+                        );
                         Some(lkg)
                     } else if !failed_rev_id.trim().is_empty() {
                         crate::config_history::load_revision_store_in(

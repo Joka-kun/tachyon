@@ -425,7 +425,7 @@ async fn execute_readonly_tool(
                 .unwrap_or_else(|e| json!({ "error": e.to_string(), "entries": [] }))
         }
         "explain_route" => {
-            let d = Box::new(state.data.read().await.clone());
+            let d = Box::new(state.data.read().await.core_config_projection());
             let target = args
                 .get("target")
                 .and_then(Value::as_str)

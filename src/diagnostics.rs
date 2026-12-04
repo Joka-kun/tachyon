@@ -12247,6 +12247,15 @@ mod tests {
                 ..Default::default()
             },
         ];
+        store.outbound_sources = vec![OutboundSource {
+            id: "sub_1".to_string(),
+            source_type: "vless".to_string(),
+            server: "proxy.example".to_string(),
+            server_port: 443,
+            username: "must-not-be-needed-for-route-trace".to_string(),
+            password: "must-not-be-needed-for-route-trace".to_string(),
+            ..Default::default()
+        }];
 
         let active = build_route_trace_json(&store, "192.168.1.100", "t.me", "", 443, "tcp", true);
         assert_eq!(active["verdict"], "proxied");
@@ -12295,6 +12304,31 @@ mod tests {
         assert_eq!(
             trace_with_store(&projection, false),
             trace_with_store(&store, false)
+        );
+
+        let engine_response = json!({
+            "outbound": "sel-Main",
+            "resolved_outbound": "proxy-node",
+            "matched_rule": "section: Main"
+        });
+        let mut full_engine_trace = trace_with_store(&store, true);
+        let mut projected_engine_trace = trace_with_store(&projection, true);
+        reconcile_route_trace_with_engine_check(
+            &mut full_engine_trace,
+            &store,
+            &engine_response,
+            true,
+        );
+        reconcile_route_trace_with_engine_check(
+            &mut projected_engine_trace,
+            &projection,
+            &engine_response,
+            true,
+        );
+        assert_eq!(
+            projected_engine_trace,
+            full_engine_trace,
+            "projected route trace must preserve engine reconciliation"
         );
     }
 

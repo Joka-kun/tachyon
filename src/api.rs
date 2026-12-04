@@ -785,15 +785,7 @@ async fn run_route_trace(state: &Arc<AppState>, core: &Arc<CoreManager>, body: &
         .unwrap_or(443) as u16;
     let proto = val.get("protocol").and_then(Value::as_str).unwrap_or("tcp");
     let route_store = state.data.read().await.core_config_projection();
-    let mut res = diagnostics::explain_route_with_engine(
-        core,
-        &route_store,
-        client_ip,
-        target,
-        port,
-        proto,
-    )
-    .await;
+    let mut res = diagnostics::explain_route_with_engine(core, &route_store, client_ip, target, port, proto).await;
     if let Some(obj) = res.as_object_mut() {
         let sec = obj
             .get("matched_section")
