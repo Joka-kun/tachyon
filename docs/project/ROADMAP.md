@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 19:44 UTC
+Last updated: 2026-12-04 19:46 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -29,12 +29,12 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### PR #99 — Pure-Rust telemetry snapshot
 
-- Current branch head: `3c3077310a57fc2d571273f340f3863244c788b1`. Commit `3c30773` adds page-scoped `OutboundSourceListEntry` and `InboundServerListEntry` projections in `render_sources_list` and `render_servers_list`, removing two additional full-store clones while preserving the displayed fields and counts. Current push run `47410531338`: ShellCheck/Packager and Frontend/Locale PASS; rustfmt PASS; Clippy is running. Unit tests, cross-target and package gates have not completed. Previous run `47408638981` on `32f1d75` was cancelled after the newer push; do not count it as a complete qualification. No ARM64 package result is available yet; keep #99 Draft.
+- Current PR #99 head: `3c3077310a57fc2d571273f340f3863244c788b1`. Push run `47410531338`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy and unit tests PASS; musl cross-compilation is in progress; ARMv6/ARMv7 and ARM64 package gates are pending. Previous run `47408638981` was cancelled after the branch advanced; it is not a failure or a complete pass.
 - The typed TelemetryStoreSnapshot copies only identity, display and association data needed for telemetry. Tag-display-only paths do not copy AdGuard inline-rule inputs. Production AdGuard ingestion receives a detached InlineRulesInputSnapshot; store-shaped compatibility adapters remain test-only.
 - Telegram notification consumers now use the snapshot-based map and resolver APIs. Telegram node selection now builds its tag snapshot under a short read lock instead of cloning the full RouterStoreData.
 - Failure history: head 619fed failed Rust compilation because five Telegram call sites still used removed store-shaped helpers; 6c86535 migrated those call sites. Head 6c86535 then failed only rustfmt in src/tg_bot.rs; c3cc11f applied the formatter's output. Head 5ed0ab added the remaining node-selection clone reduction, then its Light Clippy run found the Telegram-only snapshot wrapper dead when `tg-bot` is disabled; `32f1d75` gates the wrapper to the feature that consumes it.
 - Current PR diff spans src/adguard_hosts.rs, src/store.rs, src/tg_bot.rs, src/tg_bot/menus.rs and src/ubus_bridge.rs. The PR description's earlier one-file scope is stale and must be corrected before review.
-- #99 remains substantially behind its intended parents: #91→#99 38/103, #96→#99 43/120 and #90→#99 43/80 (ahead/behind). Standalone CI cannot qualify the combined branch. Reconcile #91 and #96 first, then rebase #99 and resolve the shared `src/store.rs`, `src/adguard_hosts.rs` and `src/tg_bot.rs` changes explicitly.
+- #99 remains based on stale parent SHA `d38745b49600e9b88c718caaaae4d6425ba86c6a`; current #91 head is `a94878361b84fc7bdbdaf034598db48d64acafb6`. Current comparisons: #91→#99 39/103, #96→#99 44/120, #90→#99 44/80 (ahead/behind). Reconcile #99 onto the combined #91+#96 stack only after its own exact-head package CI passes.
 
 ### Other active branches
 
@@ -45,8 +45,8 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### Execution order
 
-1. Finish exact-head qualification run 47410531338 on #99 head 3c307731. The current push run is not yet complete; wait for Rust tests, cross-target and package jobs. In ci.yml, push is the configured event for qualification/product-upstream-* branches; pull_request targets only main/master/product/2.0.
-2. Integrate #91 and #96 on the qualified #90 base; resolve their overlapping files and run combined-head Full/Light CI.
+1. Finish exact-head run `47410531338` on #99 head `3c30773`; verify ARMv6/ARMv7 and ARM64 package artifacts and provenance.
+2. Qualify the combined #91+#96 stack on branch `qualification/product-upstream-snapshot-stack-20261204` (head `253032fbdacc70ab12dbe6ed0c033445e6a90250`), PR #105, push run `47411287623`; do not merge while CI is active.
 3. Rebase #99 onto that combined parent. Resolve source conflicts with minimal hunks; do not copy whole files from main or another stale branch.
 4. Reconcile #93 onto current #84, then combine with #90 only after reviewing the shared ubus_bridge changes.
 5. Rebase #97, #98 and #100 onto current #90 and run exact combined-head CI.
@@ -62,7 +62,7 @@ These are individually qualified, not yet one combined integration head. Current
 
 ## P1 — measured optimization and adoption
 
-- At #99 head `3c30773`, `src/tg_bot/menus.rs` has 52 explicit full-store clones: 29 general read-only sites, 2 device-view snapshots and 21 mutable transaction candidates; it also has 12 full `LiveTelemetry` clones. Commit `3c30773` removes two full-store clones: `render_sources_list` and `render_servers_list` now build page-only DTOs from the fields they display. Keep the 21 checked-transaction candidates. The next low-risk candidate is `render_parental_list`, which uses only profile ID/enabled/label, device-IP count, quota and SafeSearch/DoH flags; check its `parental` feature gate and output parity before changing it. No numeric speedup is claimed.
+- At #99 head `3c30773`, `src/tg_bot/menus.rs` has 52 explicit full-store clones (29 general read-only, 21 mutable transaction candidates, 2 device transaction snapshots) and 12 full `LiveTelemetry` clones. Commit `3c30773` removed two full-store clones from source/server list rendering. Keep the 21 checked-transaction candidates. The next high-value live-data candidate is the six device flows: `collect_devices` reads only `live.lan_devices`, so change its input from `&LiveTelemetry` to `&[LanDevice]`, snapshot that vector only, and keep store writes/candidates unchanged. Add fallback/registry-overlay tests and preserve lock release before awaits. No numeric speedup is claimed.
 - Keep route-explain snapshots complete: the engine path reads DNS/IPv6/firewall/TUN settings and outbound-source metadata.
 - Keep protocol decoder extraction incremental, with explicit imports and golden tests per decoder family.
 - Initial upstream-source check is recorded in `ARCHITECTURE.md`: official Rust `rmcp` is a candidate behind the existing MCP adapter only; `uhttpd-mod-ubus` is an OpenWrt-specific UBUS edge, not a replacement for LuCI/REST/MCP; OpenWrt 25.12 `apk mkpkg` is the reference APK packager. Next gate: exact protocol parity, feature-minimal `cargo tree`, cross-target builds and binary/RAM benchmarks. Retain the Tokio HTTP host and current regex implementation until alternatives demonstrate a net benefit.
@@ -227,3 +227,4 @@ Current ahead/behind comparisons: #91→#99 = 40/103; #96→#99 = 45/120; #90→
 ## 2026-12-04 — exact-head CI progress refresh
 
 Current #99 head remains `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`. ShellCheck/Packager and Frontend/Locale passed. In Rust Check/Test/Pure-Rust Audit, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility have passed. Musl cross-compilation target check is running; frontend artifact download and ARMv6/ARMv7 package qualification have not yet started/completed. Do not mark the exact head fully qualified until the remaining steps and package gate pass.
+\n## 2026-12-04 19:46 UTC — combined stack and remaining live clones\n\n- PR #104 was a temporary qualification bridge from #96 to #91. Its synthetic merge commit `253032fbdacc70ab12dbe6ed0c033445e6a90250` was preserved on branch `qualification/product-upstream-snapshot-stack-20261204`; PR #104 was closed as superseded to avoid duplicate PR churn.\n- PR #105 now tracks the combined #91+#96 stack on top of #90. It is Draft and mergeable. Push run `47411287623` is active; ShellCheck/Packager passed and Frontend/Locale is uploading the generated frontend candidate. Rust and package checks have not yet completed.\n- PR #99 current head `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy and unit tests passed; musl cross-compilation is running. ARMv6/ARMv7 and ARM64 package gates are pending.\n- Static scan of `src/tg_bot/menus.rs` at `3c30773`: 52 full-store clone sites (29 read-only, 21 mutable candidates, 2 device transaction snapshots) and 12 full LiveTelemetry clones. Six device handlers use `collect_devices`, which consumes only `LiveTelemetry.lan_devices`; this is the next safe live-snapshot optimization after the active stack passes.\n- No new source file deletion is justified. `tmp_msg.txt` is absent from the Rust integration tree; do not transplant its legacy-main deletion. The orphan divider asset remains tracked on the integration baseline and is already addressed by the safe cleanup PR path.\n- No merge, release, package promotion, install, router/Core/service change or deployment.\n
