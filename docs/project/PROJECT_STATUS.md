@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 18:21 UTC
+Last updated: 2026-12-04 18:26 UTC
 
 > Snapshot of the GitHub project at the time of this update. Generated PO/POT timestamp commits can move branch heads without changing source behavior; use the exact current PR head before any action.
 
@@ -242,7 +242,7 @@ All listed CI states are point-in-time observations and apply only to the exact 
 
 ### Current branch constraints
 
-- #90/#91 are now retargeted to current #82; #96 still needs parent sync. #93 still needs current #84 sync.
+- #90/#91/#96 are aligned with current #82. #93 remains 13 commits behind current #84 and needs parent-first reconciliation after its current CI.
 - #97/#98/#100 remain based on an older #90 head; #99 remains based on an older #91 head. Parent-first reconciliation and combined-head CI are mandatory.
 - #100's 4/4 run qualifies only its exact current head, not its combined state with current #90.
 - #99's formatting failure on head `842bcc4` is stale; current head `68e5e55` has a new run `47396673342`.
@@ -293,3 +293,18 @@ No merge, release, package promotion, install, router/Core/service write or depl
 - Current code head 50ce05d5b73394408a80fe3027acb0199d556cd4; run 47397367708 has ShellCheck/Packager PASS, Frontend/Locale in progress, Rust pending.
 - Clippy identified two now-unused store-shaped AdGuard telemetry adapters after the caller switched to InlineRulesInputSnapshot. Both adapters were removed; the snapshot entrypoint retains the familiar ingest_core_telemetry_payloads_in name.
 - No runtime benchmark yet; no file deletion, merge, package promotion, install or deployment.
+## 2026-12-04 18:26 UTC — exact-head CI and cleanup update
+
+| PR | Exact head | CI run | Current result |
+|---|---|---|---|
+| #84 | `7badeca9f72532febdb6f10fec7b0721d190be5b` | `47394511412` | 4/4 SUCCESS, including ARM64 package |
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | `47395217062` | Frontend/ShellCheck PASS; ARMv6/ARMv7 package qualification running |
+| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `47395344882` | Frontend/ShellCheck PASS; ARMv6/ARMv7 package qualification running |
+| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | Frontend/ShellCheck PASS; ARMv6/ARMv7 package qualification running |
+| #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `47395592676` | Frontend/ShellCheck PASS; ARMv6/ARMv7 package qualification running |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | 4/4 SUCCESS, including ARM64 package |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | 4/4 SUCCESS, including ARM64 package |
+| #99 | `50ce05d5b73394408a80fe3027acb0199d556cd4` | `47397367708` | ShellCheck/Frontend PASS; Rust Clippy running |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | 4/4 SUCCESS; artifact `15873880853` provenance and payload hashes verified |
+
+#97/#98/#100 are green only for their exact older-parent heads; #99's previous Clippy failure is fixed in a new head but not yet requalified. No merge or deployment.
