@@ -4859,7 +4859,8 @@ fn rollback_config_history_boxed<'a>(
 
         #[cfg_attr(not(feature = "config-history"), allow(unused_mut))]
         let mut target_was_working = is_lkg;
-        let restored: Box<RouterStoreData> = if is_lkg {
+        let restore_base_revision = state.data.revision();
+        let mut restored: Box<RouterStoreData> = if is_lkg {
             match transaction::load_known_good_boxed(&state.lkg_path) {
                 Ok(mut d) => {
                     let cur_guard = state.data.read().await;
@@ -4932,6 +4933,7 @@ fn rollback_config_history_boxed<'a>(
                 }
             }
         };
+        restored.base_revision = restore_base_revision;
 
         let prev_active_id = { state.live.read().await.active_revision_id.clone() };
         if let Err(e) = transaction::commit_transaction_boxed_in_history_dir(
