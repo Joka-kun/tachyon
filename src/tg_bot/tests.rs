@@ -2845,7 +2845,11 @@ fn bot_event_observer_snapshot_excludes_credentials_and_delivery_policy() {
         "main",
         "bal-main-b1"
     ));
-    assert_eq!(is_ru(&snapshot.data), is_ru(&store));
+    assert_eq!(snapshot.ru, is_ru(&store));
+    assert_eq!(
+        snapshot.data.telegram.language,
+        crate::store::TgBotConfig::default().language
+    );
     assert!(!snapshot.data.telegram.enabled);
     assert_eq!(
         snapshot.data.telegram.notify_server_switch,
