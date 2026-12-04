@@ -1183,3 +1183,12 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Parent #99 exact head: `4c5cb822391f2ab53b2caef223ab16d98bc49372`; exact-head run `47427285511` is in progress.
 - PR #137 remains stale-base at `30b46bf`. Its prior compile errors include missing parent-added subscription helper and older test/guard code. Rebase it onto the qualified parent rather than applying parent fixes a second time.
 - The Core config projection semantics and 23 remaining mutation candidate clones are unchanged. No file deletion or deployment.
+
+
+## 2026-12-04 21:20 UTC — Light feature-gate fix
+
+- PR #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`; exact-head run `47427285511`.
+- Previous run `47426558104` passed ShellCheck, Frontend and rustfmt, then Clippy failed in the Light binary because `core_config_projection` was compiled but unused outside `tg-bot`. Current commit gates the method with `cfg(any(feature = "tg-bot", test))`: production Full uses it, production Light omits it, and test builds retain parity coverage.
+- Current run: ShellCheck PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
+- Menu inventory remains 23 transaction snapshots (21 ordinary mutations + 2 device-section/block transactions), with 0 read-only full-store clones and 0 full LiveTelemetry clones.
+- Review follow-up remains: narrow the Telegram part of the projection to `bot_proxy_section` only; production `compile_core_config` does not need bot token, admin IDs, webhook secret or notification settings.
