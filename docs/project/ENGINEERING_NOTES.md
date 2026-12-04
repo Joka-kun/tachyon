@@ -1462,3 +1462,23 @@ Commit `50ce05d5b73394408a80fe3027acb0199d556cd4` removes those obsolete store-s
 ### Branch graph
 
 #90/#91/#96 are aligned with current #82. #93 remains 13 commits behind current #84. #97/#98/#100 remain based on older #90 ancestry, and #99 remains based on older #91 ancestry. Parent-first reconciliation and combined-head CI remain mandatory; no PR has been merged.
+
+
+### Section latency diagnostics: preserve retry behavior and trust only Core reason
+
+The temporary root note `tmp_msg.txt` describes a specific UX contract: a generic `message` such as `An error occurred in the delay test` does not identify a cause and must not be shown as one. Only the explicit Core `reason` field is suitable. A wrapper/network message such as `context deadline exceeded` without `reason` remains the neutral warning/error; do not infer a cause from it.
+
+#### Correct branch-specific behavior
+
+- The current #82 implementation of `runSectionsCheck.ts` contains `probeOutboundWithLiveRetry`: initial probe, retry with a timeout of at least 10 seconds, optional fallback code, and fallback to the last verified positive outbound latency. Preserve this behavior.
+- The selected concrete-outbound path already propagates `reason` returned by `probeOutboundWithLiveRetry`.
+- Two paths dropped the reason: (1) group-latency failure, because `readLatencyReason` was called only inside the success/no-delay branch while `success` is false when `data.message` exists; (2) VPN runtime-available warning, which returned `Connectivity probe failed` without appending the helper's `reason`.
+- PR #103 fixes only those two paths and adapts `readLatencyReason` to accept either a response envelope or an already-extracted data object. It reads `reason` only; it deliberately does not treat `message` as a reason.
+- Group-latency tests must omit the selected outbound's concrete `code` when intending to exercise the group API. If `code` is present, the function correctly chooses the direct proxy path instead. The first #103 test run caught this fixture error; the corrected exact-head run is `47398290924`.
+- PR #83 is now only the deletion of `tmp_msg.txt`. PR #103 carries the behavior and regression tests. Keep these scopes separate.
+
+#### Rejected porting shortcut
+
+Do not replace the #82 branch's entire `runSectionsCheck.ts` with the main-based PR83 version. Those files are not equivalent: the main-based draft omitted the #82 retry/fallback implementation. The full-file copy would have removed retry behavior and changed failure handling. The main-based draft was closed; the corrected fix is a minimal patch on the current #82 implementation.
+
+Current qualification: PR #103 head `6fa4699bbe57ac9b2cf1c56d587b509445638451`, run `47398290924` active; ShellCheck SUCCESS, Frontend/Locale running. Do not mark the change qualified until exact-head Frontend, Rust and package checks finish.
