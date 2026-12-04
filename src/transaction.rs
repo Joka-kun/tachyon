@@ -1147,7 +1147,9 @@ mod tests {
         let (expected, original_label, generation) = {
             let current = state.data.read().await;
             let expected = ExpectedStore::capture(&state, &current).expect("capture");
-            expected.ensure_current(&state, &current).expect("unchanged");
+            expected
+                .ensure_current(&state, &current)
+                .expect("unchanged");
             (
                 expected,
                 current.sections[0].label.clone(),
