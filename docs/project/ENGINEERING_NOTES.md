@@ -2653,3 +2653,10 @@ At the same time:
 - Run `47420168252` on `b7b65a9` stopped at `cargo fmt --all --check`; the log identified formatting only in `prompt_section_input`, `render_server_view`, the menu test module spacing and two notification-policy tuple cases.
 - Applied rustfmt-equivalent edits to `src/tg_bot/menus.rs` and `src/tg_bot/tests.rs`, with no semantic change.
 - Current head `6da93a2aeb4543a23f3727fcc9085478bbae7448`, run `47420741985`: ShellCheck/Packager passed, Frontend/Locale running, Rust pending.
+
+ 
+## 2026-12-04 20:40 UTC — device snapshot review finding
+
+- Static reference scan after `c22b548` found three surviving references to `render_parental_list` (dispatch, parental toggle fallback, guest fallback) but no function definition or moved module.
+- Restored the known-good page projection before `handle_parental_toggle` in commit `7128941`. It uses `ParentalProfileListEntry::from` and keeps the reduced copy behavior.
+- Await parent run `47421209947` for compile/format confirmation; the earlier run was cancelled/pending before Rust checks.
