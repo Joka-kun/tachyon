@@ -1,5 +1,12 @@
 # Tachyon — текущее состояние проекта
 
+## Update: #85 passed Rust and ARMv6/ARMv7 gates — 2026-12-04
+
+- #85 run 47364931873: Frontend PASS, ShellCheck/Packager PASS, Rust Check/Test/Pure-Rust Audit SUCCESS; ARMv6/ARMv7 release package build completed; Qualified product ARM64 package step now building. This is exact #78 commit 0d6221e plus only deletion of assets/readme/divider_stream.svg, so it provides combined source qualification for #78 plus cleanup through ARMv6/ARMv7. Do not equate this with final ARM64 artifact receipt until step and artifact checks finish.
+- #78 own run 47363207451 attempt 2 still reports ARMv6/ARMv7 package step in progress, but #85 equivalent source has passed that job. Keep both records.
+- #84 current head b28bed71c90557eb6f46eb22fac7cddfc37dfc7b, latest run 47366985635 in Clippy; no final result yet.
+- #73 remains separate and in progress.
+
 ## Update: DNS dispatch detection consolidated — 2026-12-04
 
 - #84 latest source head b28bed71c90557eb6f46eb22fac7cddfc37dfc7b (main.rs; prior commits 375eb32, de22fd0, 5e0f54d, 50cbc306). Added dns_selftest_options_start to centralize command recognition and argument offsets; main match now uses one guarded arm. Tests assert direct and nested aliases resolve to offsets 1 and 2, unrelated dns speed-test is not captured, and both dns-selftest/dns are local commands. Corrected earlier Rustfmt and E0308 Arc type issues. Latest CI 47366985635 queued at observation; no PASS claim.
