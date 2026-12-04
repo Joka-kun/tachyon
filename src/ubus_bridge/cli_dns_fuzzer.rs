@@ -1,5 +1,7 @@
 //! execute cli part dns fuzzer command handler extracted from the ubus bridge.
 
+#[cfg(feature = "mcp")]
+use super::requires_full_json;
 use super::{
     AppState, CliExecOutput, CoreManager, build_dns_bench_stats_json, crypto_gen,
     dns_speed_test_error_json, get_json_sections_snapshot, json_sections_store,
@@ -9,8 +11,6 @@ use super::{
 };
 #[cfg(feature = "fuzzer")]
 use super::{apply_desync_strategy_to_store, normalize_fuzzer_start_args, uci_mutex};
-#[cfg(feature = "mcp")]
-use super::requires_full_json;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
