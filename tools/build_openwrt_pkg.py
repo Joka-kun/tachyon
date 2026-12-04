@@ -19,6 +19,8 @@ SYSUPGRADE_KEEP_FILE = (
     "/etc/tachyon/\n"
     "/etc/tachyon-core/\n"
     "/usr/bin/tachyon-core\n"
+    "/etc/tachyon-local-ui/\n"
+    "/etc/tachyon-local-release/\n"
     "/opt/torrserver/\n"
     "/opt/torrserver-silo/\n"
 )

@@ -274,9 +274,9 @@ jobs:
             echo DYNAMIC_BINARY_HOLD
             exit 1
           fi
-          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0.apk" "$out/"
-          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0.ipk" "$out/"
-          printf 'status=QUALIFIED_FOR_OWNER_DEPLOYMENT\nversion=2.0.0\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
+          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.apk" "$out/"
+          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.ipk" "$out/"
+          printf 'status=QUALIFIED_FOR_OWNER_DEPLOYMENT\nversion=2.0.0-ci\napk_filename=tachyon-aarch64-v2.0.0-ci.apk\nipk_filename=tachyon-aarch64-v2.0.0-ci.ipk\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
           printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$(sha256sum "$bin" | cut -d' ' -f1)" >> "$out/build-info.txt"
           rustc -Vv > "$out/toolchain.txt"
           cd "$out"
@@ -286,7 +286,7 @@ jobs:
       - name: Upload qualified ARM64 package artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: product-openwrt-aarch64-2.0.0-${{ github.sha }}
+          name: product-openwrt-aarch64-2.0.0-ci-${{ github.sha }}
           path: ${{ runner.temp }}/product-arm64-candidate
           if-no-files-found: error
           retention-days: 14
