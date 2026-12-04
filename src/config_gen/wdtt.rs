@@ -986,7 +986,6 @@ pub(super) fn parse_wdtt_uri(
     )
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::parse_csqtt_v2_pairs;
