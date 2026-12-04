@@ -755,9 +755,9 @@ The next existing extraction is `ubus_bridge/exit_country.rs` from PR #41. Reapp
 - The old PR #41 run `47342819973` is historical only; it cannot substitute for the new base's CI.
 
 ### Sequencing
-- Beads task `hl4252bdf-vd2` tracks this reapplication and depends on `hl4252bdf-yfv` (PR #39).
+- Beads task `hl4252bdf-vd2` tracks this reapplication and depends on `hl4252bdf-gxe` (PR #44), which depends on `hl4252bdf-yfv` (PR #39).
 - The old PR #41 remains open Draft and must not be merged. Mark it superseded/close only after PR #45 passes full CI and final diff review.
-- UI/static extraction task `hl4252bdf-mee` is blocked by both PR #44 task `hl4252bdf-gxe` and this task `hl4252bdf-vd2`.
+- UI/static extraction task `hl4252bdf-mee` depends on this task `hl4252bdf-vd2`, which depends on PR #44 task `hl4252bdf-gxe`, which in turn depends on PR #39 task `hl4252bdf-yfv`.
 
 ## 17. Diagnostics boundary — PR #44 exact-head CI update
 
@@ -835,3 +835,6 @@ Beads tasks `hl4252bdf-olr`, `hl4252bdf-evi` and `hl4252bdf-3xk` are marked supe
 
 
 Полный план и критерии: ROADMAP.md, текущая архитектурная ревизия.
+
+
+2026-12-04 14:13 UTC: Beads canonical-task reconciliation: `hl4252bdf-vd2` is the canonical task for PR #45 and depends on `hl4252bdf-gxe`; `hl4252bdf-hot` is closed as its duplicate. UI task `hl4252bdf-mee` remains blocked by `vd2` (transitively by `gxe` and `yfv`).
