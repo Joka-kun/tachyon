@@ -1116,3 +1116,10 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Current run: ShellCheck PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
 - Menu inventory remains 23 transaction snapshots (21 ordinary mutations + 2 device-section/block transactions), with 0 read-only full-store clones and 0 full LiveTelemetry clones.
 - Review follow-up remains: narrow the Telegram part of the projection to `bot_proxy_section` only; production `compile_core_config` does not need bot token, admin IDs, webhook secret or notification settings.
+
+
+## 2026-12-04 21:22 UTC — Clippy checkpoint
+
+- Exact-head run `47427285511` on PR #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`: ShellCheck/Packager PASS, Frontend/Locale PASS, rustfmt PASS, Clippy Full/Light PASS.
+- Unit tests are in progress. Service-probe, Pure-Rust musl dependency, MIPS32 atomic, musl cross-target and ARMv6/ARMv7 package steps remain pending.
+- Keep the branch frozen until the exact-head run reaches a terminal state; prior concurrent commits repeatedly cancelled CI before Rust checks.
