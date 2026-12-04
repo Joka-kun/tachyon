@@ -8225,7 +8225,6 @@ fn build_telemetry_tag_display_map_from_snapshot(
     map
 }
 
-
 fn clean_technical_source_stem(stem: &str) -> String {
     let stripped = stem.trim();
     if let Some(after) = stripped.strip_prefix("src_")
@@ -8414,7 +8413,6 @@ fn resolve_telemetry_tag_display_name_from_snapshot(
 
     tag.to_string()
 }
-
 
 fn truncate_telemetry_rule(raw_rule: &str) -> String {
     if raw_rule.len() > 72 {
@@ -9046,7 +9044,6 @@ impl TelemetryStoreSnapshot {
 fn telemetry_store_snapshot(store: &crate::store::RouterStoreData) -> TelemetryStoreSnapshot {
     TelemetryStoreSnapshot::from_store(store)
 }
-
 
 async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
     let store_snap = {
