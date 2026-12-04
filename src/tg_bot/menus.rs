@@ -3369,33 +3369,91 @@ async fn render_sources_list(
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
 }
 
-fn collect_all_source_node_tags(d: &RouterStoreData) -> Vec<String> {
-    let mut tags = Vec::new();
-    for src in &d.outbound_sources {
-        for n in &src.cached_nodes {
-            if !tags.contains(&n.tag) {
-                tags.push(n.tag.clone());
-            }
-        }
-        for (idx, link) in src.proxy_links.iter().enumerate() {
-            if let Some(n) = parse_proxy_uri(link, idx)
-                && !tags.contains(&n.tag)
-            {
-                tags.push(n.tag);
-            }
-        }
-        if src.source_type == "fptn" && !src.fptn_access_token.trim().is_empty() {
-            let sni_val = if !src.fptn_sni.trim().is_empty() {
-                src.fptn_sni.trim()
+struct SourceNodeTagSnapshot {
+    id: String,
+    cached_node_tags: Vec<String>,
+    proxy_links: Vec<String>,
+    fptn_access_token: String,
+    fptn_sni: String,
+    sni: String,
+    fptn_bypass_method: String,
+    fptn_preferred_server: String,
+}
+
+impl From<&OutboundSource> for SourceNodeTagSnapshot {
+    fn from(source: &OutboundSource) -> Self {
+        let is_fptn = source.source_type == "fptn";
+        Self {
+            id: source.id.clone(),
+            cached_node_tags: source
+                .cached_nodes
+                .iter()
+                .map(|node| node.tag.clone())
+                .collect(),
+            proxy_links: source.proxy_links.clone(),
+            fptn_access_token: if is_fptn {
+                source.fptn_access_token.clone()
             } else {
-                src.sni.trim()
+                String::new()
+            },
+            fptn_sni: if is_fptn {
+                source.fptn_sni.clone()
+            } else {
+                String::new()
+            },
+            sni: if is_fptn {
+                source.sni.clone()
+            } else {
+                String::new()
+            },
+            fptn_bypass_method: if is_fptn {
+                source.fptn_bypass_method.clone()
+            } else {
+                String::new()
+            },
+            fptn_preferred_server: if is_fptn {
+                source.fptn_preferred_server.clone()
+            } else {
+                String::new()
+            },
+        }
+    }
+}
+
+fn snapshot_source_node_tags(d: &RouterStoreData) -> Vec<SourceNodeTagSnapshot> {
+    d.outbound_sources
+        .iter()
+        .map(SourceNodeTagSnapshot::from)
+        .collect()
+}
+
+fn collect_all_source_node_tags(sources: &[SourceNodeTagSnapshot]) -> Vec<String> {
+    let mut tags = Vec::new();
+    for source in sources {
+        for tag in &source.cached_node_tags {
+            if !tags.contains(tag) {
+                tags.push(tag.clone());
+            }
+        }
+        for (idx, link) in source.proxy_links.iter().enumerate() {
+            if let Some(node) = parse_proxy_uri(link, idx)
+                && !tags.contains(&node.tag)
+            {
+                tags.push(node.tag);
+            }
+        }
+        if !source.fptn_access_token.trim().is_empty() {
+            let sni_val = if !source.fptn_sni.trim().is_empty() {
+                source.fptn_sni.trim()
+            } else {
+                source.sni.trim()
             };
             for (tag, _) in expand_fptn_token_outbounds(
-                &format!("fptn-{}", src.id),
-                &src.fptn_access_token,
+                &format!("fptn-{}", source.id),
+                &source.fptn_access_token,
                 sni_val,
-                src.fptn_bypass_method.trim(),
-                src.fptn_preferred_server.trim(),
+                source.fptn_bypass_method.trim(),
+                source.fptn_preferred_server.trim(),
             ) {
                 if !tags.contains(&tag) {
                     tags.push(tag);
@@ -3412,10 +3470,20 @@ async fn render_source_view(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-
-    let Some(src) = d.outbound_sources.iter().find(|s| s.id == src_id) else {
+    let (ru, source) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.outbound_sources.iter().find(|source| source.id == src_id).map(|source| {
+                (
+                    source.clone(),
+                    data.settings.core_bin_path.clone(),
+                    snapshot_source_node_tags(&data),
+                )
+            }),
+        )
+    };
+    let Some((src, core_bin_path, source_tag_snapshot)) = source else {
         return render_sources_list(
             state,
             0,
@@ -3423,6 +3491,7 @@ async fn render_source_view(
         )
         .await;
     };
+    let all_tags = collect_all_source_node_tags(&source_tag_snapshot);
 
     let sname = if src.name.trim().is_empty() {
         src.id.as_str()
@@ -3483,7 +3552,7 @@ async fn render_source_view(
             tr(ru, "[не задан]", "[not set]").to_string()
         } else if let Some(dec) = decode_fptn_token_json_with_core_bin(
             &src.fptn_access_token,
-            Some(&d.settings.core_bin_path),
+            Some(&core_bin_path),
         ) {
             let srv_cnt = count_fptn_token_servers(&dec);
             format!("[OK] ({srv_cnt} {})", tr(ru, "серв.", "servers"))
@@ -3520,7 +3589,6 @@ async fn render_source_view(
         }
     }
 
-    let all_tags = collect_all_source_node_tags(&d);
     let mut rows = Vec::new();
     let mut action_row = vec![cb_btn(
         if src.enabled {
@@ -3777,12 +3845,19 @@ async fn handle_src_exit(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let all_tags = collect_all_source_node_tags(&d);
-    let tag = if let Ok(idx) = idx_or_tag.parse::<usize>() {
+    let requested_index = idx_or_tag.parse::<usize>().ok();
+    let (ru, source_tag_snapshot) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            requested_index.map(|_| snapshot_source_node_tags(&data)),
+        )
+    };
+    let tag = if let Some(idx) = requested_index {
+        let all_tags =
+            collect_all_source_node_tags(source_tag_snapshot.as_deref().unwrap_or_default());
         match all_tags.get(idx) {
-            Some(t) => t.clone(),
+            Some(tag) => tag.clone(),
             None => {
                 return render_sources_list(
                     state,
@@ -4063,19 +4138,31 @@ async fn handle_import_subscription_or_uri(
 // =========================================================================
 
 fn resolve_public_host_override<'a>(
-    d: &'a RouterStoreData,
+    configured_host: &'a str,
     srv: &'a InboundServer,
     wan_ip: &'a str,
 ) -> Option<&'a str> {
     if !srv.public_host.trim().is_empty() {
         None
-    } else if !d.settings.server_subscription_host.trim().is_empty() {
-        Some(d.settings.server_subscription_host.trim())
+    } else if !configured_host.trim().is_empty() {
+        Some(configured_host.trim())
     } else if !wan_ip.trim().is_empty() {
         Some(wan_ip.trim())
     } else {
         None
     }
+}
+
+fn router_subscription_store_snapshot(d: &RouterStoreData) -> RouterStoreData {
+    let mut snapshot = RouterStoreData::empty_base();
+    snapshot.settings.server_subscription_host = d.settings.server_subscription_host.clone();
+    snapshot.servers = d
+        .servers
+        .iter()
+        .filter(|server| server.enabled)
+        .cloned()
+        .collect();
+    snapshot
 }
 
 async fn render_servers_list(
@@ -4273,13 +4360,22 @@ async fn handle_srv_toggle(
 }
 
 async fn handle_srv_uri(srv_id: &str, state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let (ru, server, configured_host) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.servers
+                .iter()
+                .find(|server| server.id == srv_id)
+                .cloned(),
+            data.settings.server_subscription_host.clone(),
+        )
+    };
+    let Some(srv) = server else {
         return render_servers_list(state, 0, None).await;
     };
     let (_lan, wan_ip) = detect_router_ips();
-    let host_ov = resolve_public_host_override(&d, srv, &wan_ip);
+    let host_ov = resolve_public_host_override(&configured_host, &srv, &wan_ip);
     let uri = build_server_share_uri(srv, host_ov);
 
     let kb = inline_kb(vec![vec![
@@ -4301,13 +4397,22 @@ async fn handle_srv_uri(srv_id: &str, state: &Arc<AppState>) -> BotReply {
 }
 
 async fn handle_srv_wg(srv_id: &str, state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let (ru, server, configured_host) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.servers
+                .iter()
+                .find(|server| server.id == srv_id)
+                .cloned(),
+            data.settings.server_subscription_host.clone(),
+        )
+    };
+    let Some(srv) = server else {
         return render_servers_list(state, 0, None).await;
     };
     let (_lan, wan_ip) = detect_router_ips();
-    let host_ov = resolve_public_host_override(&d, srv, &wan_ip);
+    let host_ov = resolve_public_host_override(&configured_host, &srv, &wan_ip);
     let conf = build_server_wg_conf(srv, host_ov);
     let safe_name: String = srv
         .id
@@ -4340,9 +4445,24 @@ async fn handle_srv_wg(srv_id: &str, state: &Arc<AppState>) -> BotReply {
 }
 
 async fn handle_srv_sub(state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let enabled_cnt = d.servers.iter().filter(|s| s.enabled).count();
+    let (ru, configured_host, fmt, servers) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.settings.server_subscription_host.clone(),
+            if data.settings.server_subscription_format.trim().is_empty() {
+                "plain".to_owned()
+            } else {
+                data.settings.server_subscription_format.trim().to_owned()
+            },
+            data.servers
+                .iter()
+                .filter(|server| server.enabled)
+                .cloned()
+                .collect::<Vec<_>>(),
+        )
+    };
+    let enabled_cnt = servers.len();
     if enabled_cnt == 0 {
         return render_servers_list(
             state,
@@ -4360,15 +4480,13 @@ async fn handle_srv_sub(state: &Arc<AppState>) -> BotReply {
     }
 
     let (_lan, wan_ip) = detect_router_ips();
-    let host_ov = (!d.settings.server_subscription_host.trim().is_empty())
-        .then_some(d.settings.server_subscription_host.trim())
+    let host_ov = (!configured_host.trim().is_empty())
+        .then_some(configured_host.trim())
         .or((!wan_ip.trim().is_empty()).then_some(wan_ip.as_str()));
-    let fmt = if d.settings.server_subscription_format.trim().is_empty() {
-        "plain"
-    } else {
-        d.settings.server_subscription_format.trim()
-    };
-    let payload = build_router_subscription_payload(&d, host_ov, fmt);
+    let mut subscription_store = RouterStoreData::empty_base();
+    subscription_store.settings.server_subscription_host = configured_host;
+    subscription_store.servers = servers;
+    let payload = build_router_subscription_payload(&subscription_store, host_ov, &fmt);
     let kb = inline_kb(vec![vec![cb_btn(
         tr(ru, "<- Серверы", "<- Servers"),
         "srv_list 0",
@@ -4383,7 +4501,7 @@ async fn handle_srv_sub(state: &Arc<AppState>) -> BotReply {
             ),
             tr(ru, "Активных серверов", "Enabled servers"),
             tr(ru, "Формат", "Format"),
-            escape_html(fmt)
+            escape_html(&fmt)
         ),
         Some(kb),
         "tachyon-subscription.txt",
@@ -5896,6 +6014,80 @@ mod node_page_latency_snapshot_tests {
         assert_eq!(
             snapshot_node_page_latencies(&tags, &latencies),
             vec![Some(12), None, Some(34)]
+        );
+    }
+}
+
+
+#[cfg(test)]
+mod telegram_source_server_projection_tests {
+    use super::*;
+
+    #[test]
+    fn router_subscription_snapshot_matches_full_store_payload() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.server_subscription_host = "https://sub.example.test".to_owned();
+
+        store.servers.push(InboundServer {
+            id: "enabled-vless".to_owned(),
+            enabled: true,
+            label: "Enabled VLESS".to_owned(),
+            protocol: "vless".to_owned(),
+            listen_port: 443,
+            server_uuid: "11111111-1111-4111-8111-111111111111".to_owned(),
+            ..Default::default()
+        });
+        store.servers.push(InboundServer {
+            id: "disabled-trojan".to_owned(),
+            enabled: false,
+            label: "Disabled Trojan".to_owned(),
+            protocol: "trojan".to_owned(),
+            listen_port: 8443,
+            password: "not-exported".to_owned(),
+            ..Default::default()
+        });
+
+        let snapshot = router_subscription_store_snapshot(&store);
+        assert_eq!(snapshot.servers.len(), 1);
+        assert_eq!(
+            snapshot.settings.server_subscription_host,
+            store.settings.server_subscription_host
+        );
+
+        for format in ["plain", "base64", "clash"] {
+            assert_eq!(
+                build_router_subscription_payload(&store, None, format),
+                build_router_subscription_payload(&snapshot, None, format)
+            );
+        }
+    }
+
+    #[test]
+    fn source_tag_snapshot_preserves_cached_then_proxy_link_order() {
+        let source = OutboundSource {
+            id: "source-a".to_owned(),
+            source_type: "subscription".to_owned(),
+            cached_nodes: vec![
+                crate::store::ParsedProxyNode {
+                    tag: "cached-a".to_owned(),
+                    ..Default::default()
+                },
+                crate::store::ParsedProxyNode {
+                    tag: "cached-b".to_owned(),
+                    ..Default::default()
+                },
+            ],
+            proxy_links: vec![
+                "vless://11111111-1111-4111-8111-111111111111@example.test:443?security=tls&type=tcp#link-a"
+                    .to_owned(),
+            ],
+            ..Default::default()
+        };
+        let snapshot = SourceNodeTagSnapshot::from(&source);
+        assert!(snapshot.fptn_access_token.is_empty());
+        assert_eq!(
+            collect_all_source_node_tags(&[snapshot]),
+            vec!["cached-a", "cached-b", "link-a"]
         );
     }
 }
