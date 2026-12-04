@@ -2356,3 +2356,26 @@ A direct Git-tree blob comparison against common base `d38745b49600e9b88c718caaa
 - `src/smart_detect.rs`: keep #105's newer blob; #99 carries the old common-base blob but does not modify this file.
 
 The file-list intersection is not the same as a content conflict. Rebase only after #99 exact-head package gates pass; preserve #105's parent-stack files, apply the clean AdGuard patch, retain #99's menu/store work, and manually reconcile only UBUS and Telegram. Run combined exact-head CI before any promotion.
+
+## 2026-12-04 20:18 UTC — remaining Telegram read-clone inventory
+
+### Exact scan at #99 head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`
+
+- `src/tg_bot/menus.rs`: 41 explicit `state.data.read().await.clone()` sites; 20 read-only and 21 mutable checked transaction candidates.
+- Read-only sites: `handle_fptn_shortcut`, `render_section_view_no_core`, `render_section_view`, `render_section_nodes`, `prompt_section_input`, `prompt_source_fptn_input`, `render_source_view`, `handle_src_exit`, `render_server_view`, `handle_srv_uri`, `handle_srv_wg`, `handle_srv_sub`, `render_server_clients`, `render_devices_list`, `render_device_view`, `handle_dev_section`, `handle_dev_block`, `handle_dev_wol`, `handle_wol_command`, `render_guest_view`.
+- Mutable candidates: `handle_sys_toggle`, `handle_sec_toggle`, `handle_sec_move`, `handle_sec_mode`, `handle_sec_desync`, `handle_sec_cond_toggle`, `handle_sec_list_toggle`, `handle_add_domain_prompt`, `handle_remove_domain_prompt`, `handle_add_ip_prompt`, `handle_update_fptn_prompt`, `handle_update_source_fptn_prompt`, `handle_src_toggle`, `handle_src_delete`, `handle_import_subscription_or_uri`, `handle_srv_toggle`, `handle_srv_create`, `handle_srv_client_toggle`, `handle_parental_toggle`, `handle_guest_toggle`, `handle_schedule_toggle`.
+- LiveTelemetry full-clone sites: `render_section_view_no_core`, `render_section_view`, `render_section_nodes`, `render_source_view`, `render_devices_list`, `render_device_view`, `handle_dev_section`, `handle_dev_block`, `handle_dev_wol`, `handle_wol_command` (10 total).
+
+### Current PR #110 delta
+
+- PR #110 removes full-store copies from `handle_fptn_shortcut`, `prompt_section_input` and `prompt_source_fptn_input` (41→38) and removes the full LiveTelemetry clone from `render_section_nodes` (10→9). It does not yet change the six device flows.
+
+### Next optimization order after #99/#105/#107/#110 CI passes
+
+1. Extend PR #110 with the six device flows: change `collect_devices` to accept an owned `Vec<LanDevice>`, clone only `state.live.read().await.lan_devices` under the lock, drop the guard, then move the vector into the helper. Keep `discover_lan_devices()` fallback outside the lock. Preserve registry metadata overlay, duplicate-IP suppression, routed-section mapping and IP sort. Add deterministic fallback/overlay tests.
+2. Narrow `render_source_view` to only the outbound-source metadata and node-latency values it displays; avoid copying all LiveTelemetry histories.
+3. Build entity-specific projections for `render_server_view`, `render_server_clients`, `handle_srv_uri`, `handle_srv_wg`, `handle_srv_sub`, `handle_src_exit` and `render_guest_view`.
+4. Review section views separately; retain only the store data needed by `resolve_section_outbounds` / `compile_core_config` until a measured projection can preserve behavior.
+5. Keep all 21 mutation candidates on checked transactional snapshots until optimistic conflict/rollback semantics are proven with tests.
+
+Do not add another sibling branch for these changes. Extend the existing PR #110 read-snapshot line after its current exact-head CI finishes, then rerun the complete qualification matrix.
