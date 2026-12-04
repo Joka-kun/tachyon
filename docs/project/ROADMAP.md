@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04
+Last updated: 2026-12-04 17:45 UTC
 
 > This is the active execution plan. Exact branch heads and CI evidence live in `PROJECT_STATUS.md`; architectural decisions and investigation history live in `ENGINEERING_NOTES.md`. Do not keep parallel roadmaps.
 
@@ -75,3 +75,28 @@ Keep the fork close to upstream while reducing unnecessary code, dependencies, a
 4. Rebase and qualify #97/#98/#100 on #90 and #99 on #91.
 5. Run combined-stack CI, then benchmark before further micro-optimization.
 
+
+
+## 2026-12-04 17:45 UTC — consolidated projection base and branch DAG
+
+### Shared inert projection base
+
+- #82 current head `11d53638ee9bb85cf8369fcb3d617b81768d210f`; exact-head run `47389660243` is in progress. It now owns the common private `GlobalSettings::projection_base()`, `RouterStoreData::base_with_settings()` and `RouterStoreData::empty_base()` path. `projection_base()` disables runtime credential generation and platform path/LAN discovery; `base_with_settings()` avoids constructing a default settings object and then replacing it.
+- #101 is closed as superseded. Its only changed file `src/store.rs` was byte-for-byte identical to the current #82 branch blob `2a719cecb4a40022e36a250d44649e678e0aa147`; #82 already contains the implementation and related tests.
+- #97 current head `2e0bf6766272fc1c3867da5644851eb06070b87c`; exact-head run `47390104463` queued. Verified four `GlobalSettings::projection_base()` uses in `diagnostics.rs` and no `GlobalSettings` snapshot fallback to `Default::default()`. It remains based on old #90 and compares 20 ahead / 25 behind current #90.
+
+### Current dependency drift
+
+- #82 → #90: current #90 head `8ef92bf36d326710a1a5f83431d185dd890c2e13`, run `47390061834` active; diverged 49/5.
+- #82 → #91: current #91 head `9cdef0ebcc40faebc7a6cd94226d84fb595cb1e1`, run `47390076285` active; diverged 19/4.
+- #82 → #96: current #96 head `2b1b5e4a503c247c5d8cf01ba9ee11a65ca87ff4`, run `47390090561` active; diverged 33/9.
+- #90 → #97/#98/#100: current heads `2e0bf676`, `b0f70d68` and `ed32099e`; comparisons are diverged 20/25, 17/24 and 2/25.
+- #91 → #99: current #99 head `cc4194e0908666c41478ab0c72617fadfce6f7d9`, run `47390134536` pending; diverged 14/19.
+- #84 → #93: current #93 head `6dfc66fd3ede9e2386a1259b1516956622dcfc48`, run `47389937763` active; diverged 38/3.
+- These are not cosmetic gaps: the branches are substantially diverged. Freeze new PRs and reconcile in dependency order; never infer compatibility from independent green CI.
+
+### Exact-head runs
+
+- #82 `47389660243` active; #90 `47390061834` active; #91 `47390076285` active; #93 `47389937763` active; #96 `47390090561` active; #97 `47390104463` queued; #98 `47390121578` active; #99 `47390134536` pending; #100 `47387932191` active.
+- #100 remains a memory-vs-lock-duration tradeoff; its predecessor passed 4/4, while the credential-redaction-enhanced head still needs exact-head completion.
+- No merges, package promotions, installs, router mutations or service interruptions. No additional safe file deletion has been proven.
