@@ -795,3 +795,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Direct full-store clones in menus: 31 = 8 read-only, 21 checked mutation candidates, 2 device-view snapshots.
 - Current run `47421209947`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending. Run `47420953206` was cancelled after the source branch advanced.
 - PR #99 is 67 ahead / 0 behind its base, and 67 ahead / 144 behind PR #105.
+
+
+## 2026-12-04 20:45 UTC — PR #114 artifact verified; PR #130 source/server projections
+
+- PR #114 head `57d21da5f11592583ebcda968d0bb4c0bcb07b08`, run `47417716239`: **4/4 CI PASS**. Artifact `15888075586` was downloaded and inspected. Build metadata source/tested commit matches the PR head, all six SHA256SUMS entries verify, APK/IPK binaries are byte-identical (5,168,440 bytes; SHA-256 `4c10dce279eeb704ff4338fbee7c9b14ed63da4efb3676ba8f647fc513960f40`), ELF reports AArch64. Artifact not installed or deployed.
+- PR #117 head `94303009e65683bd4bf0a8df7fe51c367f1ba881`, run `47418773116`: source/test/cross-compile gates passed; ARMv6/ARMv7 package build is running.
+- PR #120 head `90b27c1a5b68ea6103d5395bb07a73340f3e889d`, run `47420628181`: ShellCheck, Frontend, formatting, Clippy, tests and cross-compilation passed; ARMv6/ARMv7 package build is running. The earlier Clippy type errors were corrected to the actual telemetry type `u32`.
+- PR #130 head `eda6e34e451439693b91ee454192bcf717c77a53`, based on current #120 head, run `47421371251`: ShellCheck/Packager PASS; Frontend/Locale is running; Rust job pending.
+- PR #130 removes five more full-store clones: selected server projections for URI/WireGuard export, an enabled-server-only subscription projection, selected source + minimal source-tag inputs for source detail, and numeric-index-only tag snapshot for Exit-IP action. At this head there are 30 full-store clone sites and zero full LiveTelemetry clone sites in `menus.rs`.
+- The remaining two read-only full-store clones are the section-view wrappers. Their outbounds are built through `compile_core_config(d)`, which currently depends on the wider store; do not narrow until a safe configuration projection and parity tests are designed. The other 28 full-store clone sites are mutation/transaction candidates and remain intentional.
+- No new files were deleted. No merge, installation or deployment.
