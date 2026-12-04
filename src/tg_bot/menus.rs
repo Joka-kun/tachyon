@@ -4718,9 +4718,9 @@ async fn handle_srv_client_toggle(
 // 6. LAN Devices, WoL, Parental, Guest Wi-Fi & Schedules
 // =========================================================================
 
-fn collect_devices(d: &RouterStoreData, live_devices: &[LanDevice]) -> Vec<LanDevice> {
+fn collect_devices(d: &RouterStoreData, live_devices: Vec<LanDevice>) -> Vec<LanDevice> {
     let mut devices = if !live_devices.is_empty() {
-        live_devices.to_vec()
+        live_devices
     } else {
         discover_lan_devices()
     };
@@ -5850,7 +5850,7 @@ mod device_collection_snapshot_tests {
             },
         ];
 
-        let devices = collect_devices(&store, &live_devices);
+        let devices = collect_devices(&store, live_devices);
         assert_eq!(
             devices.iter().map(|device| device.ip.as_str()).collect::<Vec<_>>(),
             vec!["192.0.2.1", "192.0.2.2", "192.0.2.3"]
