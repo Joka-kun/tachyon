@@ -367,3 +367,16 @@ The resulting code retains the geo module boundary and MIPS32 portable synchroni
 The #99 observer rewrite in `src/tg_bot.rs` and its policy parity test in `src/tg_bot/tests.rs` were deliberately omitted. The qualified #119 parent already has `BotEventObserverStoreSnapshot`, detached live-event/honeypot inputs and a projection that excludes credentials and unrelated store state. The #99 `BotNotificationPolicy` is redundant with the projected Telegram notification flags and existing quiet-hours decision path. This avoids keeping two competing observer implementations.
 
 At the latest checkpoint, #140 ShellCheck/Packager and Frontend/Locale pass; Rust qualification is running. #119 exact-head Rust/package qualification is also running. No runtime speedup is claimed without device benchmarks.
+
+
+## 2026-12-05 — consolidated snapshot state and parent blockers
+
+PR #139 was closed unmerged after exact function-body and test-name comparison against #140. Its Local Doctor, AI Doctor, Leak Check, FakeIP and UBUS Leak Check snapshots are already present in the #119 parent/#140 stack; no unique source change was lost. The #140 source diff remains limited to `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`; diagnostic snapshots are inherited from its parent.
+
+Current refs:
+- #119: `7e68a8abbb34e144eee6403a5c0f33b453fc2f4f`, run `47437289690` (ShellCheck passed; Frontend running; Rust pending).
+- #140: `54cf7a4a5a18a848af7710c146361193569b48af`, run `47437403115` (ShellCheck passed; Frontend running; Rust pending). It is 5 commits ahead / 1 behind current #119 and currently non-mergeable until the parent advances are reconciled.
+- #138: `368c620db08f5265a211559b9f72da1bdfad1f3e`, run `47437228740` (ShellCheck passed; Frontend running).
+- #139: closed unmerged as superseded; branch retained for audit.
+
+The latest #119 observer integration is not yet qualified. Static source review found an undeclared `pending_notifications` variable and a duplicate `return` in `observe_and_notify_events`; PR comment `7425909154` records the issue. The observer projection also appears to duplicate notification-policy flags and quiet-hours strings already held by `BotNotificationPolicy`. Fix these issues and pass exact-head Full/Light CI before treating the observer path as stable.
