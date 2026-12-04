@@ -2343,3 +2343,16 @@ These are planned source changes, not yet committed. Keep them out of active CI 
 - PR #110 exact-head run `47415741780`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe, Pure-Rust/musl and MIPS32 PASS; musl cross-compilation running.
 - PR #105 combined #91+#96 run `47411287623` completed 4/4. Artifact ID `15883471864`; source/tested SHA `253032fbdacc70ab12dbe6ed0c033445e6a90250`; APK/IPK embedded binaries identical and match SHA-256 `ccddfde6667d04356c3a9662a947905f085ec8674dc2542212a8ed7db4148bf7`; all archive SHA256SUMS passed.
 - No PR merged, package promoted, router install, service restart or deployment.
+
+## 2026-12-04 20:16 UTC — verified PR #99 → #105 rebase map
+
+A direct Git-tree blob comparison against common base `d38745b49600e9b88c718caaaae4d6425ba86c6a` refines the earlier changed-file overlap shorthand:
+
+- `src/store.rs`: #99 and #105 already have the identical blob `26a612f03e3fb13d74c7854a53083a9706af947a`; no content conflict.
+- `src/ubus_bridge.rs`: #105 blob `f7c4ba550e5a57cf0b84e0f27fb4b7deb32b933e`, #99 blob `967d70d4d9f8a027e4e696baac1a1fbe086796ba`; true semantic merge needed (intervening #90 UBUS changes + telemetry snapshot).
+- `src/tg_bot.rs`: #105 blob `b30c2865906d582483b899e8fb032b89abb1c8e3`, #99 blob `533935775976cbbf59f03b8e7231e741b224f299`; true semantic merge needed (#96 observer/AI changes + #99 snapshot callers).
+- `src/adguard_hosts.rs`: #105 is still at the common-base blob `fc10efbda3297cbcc3d8aeb9fb872c742cbe376e`; #99's detached-input blob `7cad0036565589961ab4e7e4bbcb591cb61348c5` is a clean patch on that base.
+- `src/tg_bot/menus.rs`: #105 retains common-base blob `12681c7f6d5201a5945723b83b5a9beb2f3d94ce`; #99's projected menu blob `a77e19a57f0efeb6709c657fb56ebf201abc4d0a` is #99-only.
+- `src/smart_detect.rs`: keep #105's newer blob; #99 carries the old common-base blob but does not modify this file.
+
+The file-list intersection is not the same as a content conflict. Rebase only after #99 exact-head package gates pass; preserve #105's parent-stack files, apply the clean AdGuard patch, retain #99's menu/store work, and manually reconcile only UBUS and Telegram. Run combined exact-head CI before any promotion.
