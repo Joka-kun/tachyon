@@ -3466,3 +3466,39 @@ The merge base is 33e61a5d2216928c8a23617a5a1142f6dcdb5e55. #119 is a 153-commit
 - Current code-only head: `1a2ba68751059175ce50a1cd9dbb81349d33be49`; exact-head run `47432938522`.
 - Frontend/Locale and ShellCheck/Packager jobs passed. The Rust qualification job was still building ARMv6/ARMv7 release binaries at the last successful poll; the prior code-bearing head `b87645a3fa73eec425446de133386d70f4d93a3f` passed 4/4 including ARM64 package provenance, but that result is not relabeled as exact-head evidence for the cleanup commit.
 - The feature diff is code-only: `src/config_gen.rs`, `src/store.rs`, `src/tg_bot/menus.rs`. Three temporary branch-local docs copies were removed; canonical docs remain in PR #42.
+
+
+## 2026-12-05 — PR #139 diagnostics and UBUS snapshot port
+
+### Source and branch provenance
+
+- Parent: PR #138 head `1a2ba68751059175ce50a1cd9dbb81349d33be49`.
+- Child: PR #139 head `d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9`, exact base #138 head, compare 2 ahead / 0 behind.
+- Only changed paths: `src/diagnostics.rs` (+894 / -63) and `src/ubus_bridge.rs` (+151 / -49).
+- Source implementations were ported from #97 (diagnostics) and #98 (UBUS leak check), whose own exact-head runs `47393619910` and `47393635533` passed on their older parents. These runs do not qualify the combined branch.
+- Patch application was checked against the exact #138 source. Nineteen of 24 #97 diagnostics hunks applied; five skipped hunks were exclusively three Route Explain changes and two associated Route Explain tests because the current parent has since replaced that code path. All seven #98 UBUS hunks applied exactly.
+- The #97 `src/store.rs` changes were not copied: the current parent already contains byte-compatible `GlobalSettings::projection_base()` and `RouterStoreData::empty_base()`, plus its newer Core-config projection.
+
+### New diagnostic read models
+
+1. **Local Doctor:** `build_doctor_store_snapshot` constructs an inert, field-limited store projection; `DoctorLiveSnapshot` copies scalar state and collection counts rather than cloning full telemetry vectors. The existing report assembly helpers are preserved through a snapshot-aware entrypoint.
+2. **AI Doctor:** `build_ai_doctor_snapshot` copies provider/model/proxy mode, enabled section display strings and the required live counters/PID/uptime. It releases the store guard before acquiring the live guard.
+3. **Leak Check:** `build_leak_check_store_snapshot` copies only the DNS/FakeIP/IPv6/WebRTC settings, the first usable enabled outbound IPv6 candidate and the Telegram notification policy fields. `build_leak_check_snapshot` copies only `core_running` and `nft_table_active` from live telemetry.
+4. **FakeIP probe:** `build_fakeip_probe_store_snapshot` copies the Core config path, FakeIP/IPv6/DNS/Selective-TProxy settings and only the section flags/action fields needed by the probe.
+
+The Local Doctor/Leak Check compatibility projections still use `RouterStoreData` to avoid rewriting a large transitive helper graph. Collections whose only consumer is `is_empty()` are represented by a one-item sentinel. This is a bounded copy reduction, not yet the final ideal typed-DTO architecture; each sentinel use must remain covered by tests and field-use audits.
+
+### UBUS Leak Check
+
+- `LeakCheckSettingsSnapshot` replaces the full `RouterStoreData` copy with the exact settings consumed by the payload finalizer.
+- `first_dns_address` borrows the first string directly from the DNS result instead of cloning the entire address array and its values.
+- The route group is resolved using the optional proxies map while the store guard is held briefly; the guard is released before Core exit-IP probing.
+- Live state is reduced to the single `core_running` boolean.
+- Tests cover settings extraction/default DNS, first-address edge cases, route leaf fallback, and preservation of the base payload including nested IPv6 leak data.
+
+### Qualification and limitations
+
+- Exact child run `47435244396`: ShellCheck/Packager passed; Frontend/Locale was still running; Rust job had not yet appeared at last poll. Parent #138 exact-head run `47432938522`: Frontend and ShellCheck passed; ARMv6/ARMv7 packaging was still running.
+- No claim of runtime percentage improvement. Measure allocation bytes/count, RSS, lock wait/hold and diagnostic p50/p95 on the same target before/after.
+- Store and live snapshots are separate reads and not one atomic cross-store revision. Preserve short guards and explicitly accept eventual consistency or add a revision check.
+- No dependency or schema change; no file deletion; no merge or deployment.
