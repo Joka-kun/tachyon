@@ -180,7 +180,240 @@ jobs:
         if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')) }}
         run: |
           set -euo pipefail
-          if git diff -I "POT-Creation-Date" -I "PO-Revision-Date" --quiet -- fe-app-tachyon/locales luci-app-tachyon/po; then
+          # Ignore only exact gettext date-header lines; a translation containing the keyword must remain visible.
+          if git diff -I '^"POT-Creation-Date: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}[+-][0-9]{4}[\\]n"
+            git checkout -- fe-app-tachyon/locales/*.pot fe-app-tachyon/locales/*.po luci-app-tachyon/po/ 2>/dev/null || true
+          fi
+          if ! git diff --quiet; then
+            echo "Generated frontend or locale files are out of date:" >&2
+            git status --short >&2
+            git diff --stat >&2
+            exit 1
+          fi
+
+  shellcheck:
+    name: ShellCheck & Packager Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify OpenWrt package service hooks
+        run: python3 tools/test_openwrt_service_state.py
+
+      - name: Run ShellCheck on scripts
+        run: |
+          shellcheck --severity=error \
+            build.sh \
+            install.sh \
+            uninstall.sh \
+            openwrt/tachyon.init \
+            entware/S99tachyon \
+            entware/ndm/netfilter.d/100-tachyon.sh \
+            entware/ndm/ifstatechanged.d/100-tachyon.sh \
+            entware/ndm/fs.d/100-tachyon.sh \
+            .githooks/pre-push
+
+      - name: Verify packager script syntax and packaging tests
+        run: |
+          python3 -m py_compile tools/build_openwrt_pkg.py tools/build_entware_pkg.py
+          python3 tools/test_entware_pkg.py
+          python3 tools/test_openwrt_pkg.py
+
+  product_arm64:
+    name: Qualified product ARM64 package
+    needs: [rust, frontend, shellcheck]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact qualified source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.ref_name }}
+          persist-credentials: false
+
+      - name: Verify source identity and native architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch_ref="refs/heads/${GITHUB_REF_NAME}"
+          remote_sha="$(git ls-remote origin "$branch_ref" | cut -f1)"
+          test -n "$remote_sha"
+          test "$(git rev-parse HEAD)" = "$remote_sha"
+          test "$(uname -m)" = aarch64
+          git diff --exit-code
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Build package using existing packager
+        env:
+          TACHYON_TARGETS: "aarch64-unknown-linux-musl:aarch64"
+          TACHYON_BUILD_STD: "0"
+          TACHYON_CARGO_EXTRA_ARGS: "--locked"
+          TACHYON_BUILD_COMMIT: ${{ github.sha }}
+          SKIP_FE_BUILD: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TACHYON_BUILD_COMMIT="$(git rev-parse HEAD)"
+          bash ./build.sh 2.0.0-ci "$RUNNER_TEMP/product-arm64-build"
+          git diff --exit-code
+          cd "$RUNNER_TEMP/product-arm64-build"
+          sha256sum -c SHA256SUMS
+
+      - name: Bind exact package and ELF evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/product-arm64-candidate"
+          mkdir -p "$out"
+          bin=target/aarch64-unknown-linux-musl/release/tachyon
+          LC_ALL=C readelf -h "$bin" > "$out/elf.txt"
+          grep -Eq 'Machine:.*AArch64' "$out/elf.txt"
+          LC_ALL=C readelf -l "$bin" > "$out/program-headers.txt"
+          if grep -q INTERP "$out/program-headers.txt"; then
+            echo DYNAMIC_BINARY_HOLD
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.apk" "$out/"
+          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.ipk" "$out/"
+          printf 'status=QUALIFIED_FOR_OWNER_DEPLOYMENT\nversion=2.0.0-ci\napk_filename=tachyon-aarch64-v2.0.0-ci.apk\nipk_filename=tachyon-aarch64-v2.0.0-ci.ipk\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
+          printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$(sha256sum "$bin" | cut -d' ' -f1)" >> "$out/build-info.txt"
+          rustc -Vv > "$out/toolchain.txt"
+          cd "$out"
+          sha256sum tachyon-*.apk tachyon-*.ipk build-info.txt elf.txt program-headers.txt toolchain.txt > SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Upload qualified ARM64 package artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: product-openwrt-aarch64-2.0.0-ci-${{ github.sha }}
+          path: ${{ runner.temp }}/product-arm64-candidate
+          if-no-files-found: error
+          retention-days: 14
+ -I '^"PO-Revision-Date: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}[+-][0-9]{4}[\\]n"
+            git checkout -- fe-app-tachyon/locales/*.pot fe-app-tachyon/locales/*.po luci-app-tachyon/po/ 2>/dev/null || true
+          fi
+          if ! git diff --quiet; then
+            echo "Generated frontend or locale files are out of date:" >&2
+            git status --short >&2
+            git diff --stat >&2
+            exit 1
+          fi
+
+  shellcheck:
+    name: ShellCheck & Packager Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify OpenWrt package service hooks
+        run: python3 tools/test_openwrt_service_state.py
+
+      - name: Run ShellCheck on scripts
+        run: |
+          shellcheck --severity=error \
+            build.sh \
+            install.sh \
+            uninstall.sh \
+            openwrt/tachyon.init \
+            entware/S99tachyon \
+            entware/ndm/netfilter.d/100-tachyon.sh \
+            entware/ndm/ifstatechanged.d/100-tachyon.sh \
+            entware/ndm/fs.d/100-tachyon.sh \
+            .githooks/pre-push
+
+      - name: Verify packager script syntax and packaging tests
+        run: |
+          python3 -m py_compile tools/build_openwrt_pkg.py tools/build_entware_pkg.py
+          python3 tools/test_entware_pkg.py
+          python3 tools/test_openwrt_pkg.py
+
+  product_arm64:
+    name: Qualified product ARM64 package
+    needs: [rust, frontend, shellcheck]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact qualified source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.ref_name }}
+          persist-credentials: false
+
+      - name: Verify source identity and native architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch_ref="refs/heads/${GITHUB_REF_NAME}"
+          remote_sha="$(git ls-remote origin "$branch_ref" | cut -f1)"
+          test -n "$remote_sha"
+          test "$(git rev-parse HEAD)" = "$remote_sha"
+          test "$(uname -m)" = aarch64
+          git diff --exit-code
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Build package using existing packager
+        env:
+          TACHYON_TARGETS: "aarch64-unknown-linux-musl:aarch64"
+          TACHYON_BUILD_STD: "0"
+          TACHYON_CARGO_EXTRA_ARGS: "--locked"
+          TACHYON_BUILD_COMMIT: ${{ github.sha }}
+          SKIP_FE_BUILD: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TACHYON_BUILD_COMMIT="$(git rev-parse HEAD)"
+          bash ./build.sh 2.0.0-ci "$RUNNER_TEMP/product-arm64-build"
+          git diff --exit-code
+          cd "$RUNNER_TEMP/product-arm64-build"
+          sha256sum -c SHA256SUMS
+
+      - name: Bind exact package and ELF evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/product-arm64-candidate"
+          mkdir -p "$out"
+          bin=target/aarch64-unknown-linux-musl/release/tachyon
+          LC_ALL=C readelf -h "$bin" > "$out/elf.txt"
+          grep -Eq 'Machine:.*AArch64' "$out/elf.txt"
+          LC_ALL=C readelf -l "$bin" > "$out/program-headers.txt"
+          if grep -q INTERP "$out/program-headers.txt"; then
+            echo DYNAMIC_BINARY_HOLD
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.apk" "$out/"
+          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.ipk" "$out/"
+          printf 'status=QUALIFIED_FOR_OWNER_DEPLOYMENT\nversion=2.0.0-ci\napk_filename=tachyon-aarch64-v2.0.0-ci.apk\nipk_filename=tachyon-aarch64-v2.0.0-ci.ipk\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
+          printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$(sha256sum "$bin" | cut -d' ' -f1)" >> "$out/build-info.txt"
+          rustc -Vv > "$out/toolchain.txt"
+          cd "$out"
+          sha256sum tachyon-*.apk tachyon-*.ipk build-info.txt elf.txt program-headers.txt toolchain.txt > SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Upload qualified ARM64 package artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: product-openwrt-aarch64-2.0.0-ci-${{ github.sha }}
+          path: ${{ runner.temp }}/product-arm64-candidate
+          if-no-files-found: error
+          retention-days: 14
+ --quiet -- fe-app-tachyon/locales luci-app-tachyon/po; then
             git checkout -- fe-app-tachyon/locales/*.pot fe-app-tachyon/locales/*.po luci-app-tachyon/po/ 2>/dev/null || true
           fi
           if ! git diff --quiet; then
