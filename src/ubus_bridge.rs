@@ -317,14 +317,6 @@ fn apply_telegram_config_to_sections_map(
 
 /// Synchronize `TgBotConfig` back into `json_sections_store()["telegram"]` without unnecessary flash writes.
 #[cfg(feature = "tg-bot")]
-pub fn sync_telegram_section_to_json(tg: &crate::store::TgBotConfig) {
-    if let Ok(mut store) = json_sections_store().write()
-        && apply_telegram_config_to_sections_map(&mut store, tg)
-    {
-        persist_json_sections(&store);
-    }
-}
-
 #[cfg(feature = "smart-detect")]
 fn apply_user_domains_to_json_obj(
     obj: &mut serde_json::Map<String, Value>,
@@ -14732,12 +14724,14 @@ async fn execute_cli_part_routes_state(
                         if d.telegram.language != lang {
                             let mut candidate = Box::new(d.clone());
                             candidate.telegram.language = lang.to_string();
-                            let tg_copy = candidate.telegram.clone();
                             let _ = Box::pin(transaction::commit_transaction_boxed(
                                 state, candidate, "save",
                             ))
                             .await;
-                            sync_telegram_section_to_json(&tg_copy);
+                            {
+                                let committed = state.data.read().await;
+                                sync_from_store_to_json_and_cache(&committed);
+                            }
                             crate::tg_bot::notify_bot_wakeup();
                         }
                         json!({
@@ -14753,7 +14747,6 @@ async fn execute_cli_part_routes_state(
                         let (running, configured) = if d.telegram.enabled != target {
                             let mut effective = Box::new(d.clone());
                             effective.telegram.enabled = target;
-                            let tg_copy = effective.telegram.clone();
                             let run = crate::tg_bot::is_bot_effectively_running(&effective);
                             let cfgd = !effective.telegram.bot_token.trim().is_empty()
                                 && !effective.telegram.admin_ids.is_empty();
@@ -14761,7 +14754,10 @@ async fn execute_cli_part_routes_state(
                                 state, effective, "save",
                             ))
                             .await;
-                            sync_telegram_section_to_json(&tg_copy);
+                            {
+                                let committed = state.data.read().await;
+                                sync_from_store_to_json_and_cache(&committed);
+                            }
                             (run, cfgd)
                         } else {
                             (
@@ -18719,20 +18715,24 @@ fn merge_json_sections_for_store(
     }
 }
 
-pub fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
+pub fn sync_from_store_to_json_and_cache<G>(store: &G)
+where
+    G: std::ops::Deref<Target = crate::store::RouterStoreData>,
+{
     sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
 }
 
-/// Publish a caller-supplied UCI map only after rebasing it on the current committed store.
-/// This preserves frontend/unknown fields while preventing an older detached map from
-/// overwriting fields changed by a newer transaction.
-pub fn sync_from_store_to_json_and_cache_with_existing(
-    store: &crate::store::RouterStoreData,
-    existing_sections: Map<String, Value>,
-) {
-    let new_map = merge_json_sections_for_store(store, existing_sections);
+/// Publish a caller-supplied UCI map only from a live store guard, rebasing it on the
+/// current committed store. This preserves frontend/unknown fields while preventing an
+/// older detached map from overwriting fields changed by a newer transaction.
+pub fn sync_from_store_to_json_and_cache_with_existing<G>(store: &G, existing_sections: Map<String, Value>)
+where
+    G: std::ops::Deref<Target = crate::store::RouterStoreData>,
+{
+    let current = &**store;
+    let new_map = merge_json_sections_for_store(current, existing_sections);
     set_json_sections_snapshot(new_map);
-    sync_section_cache(store);
+    sync_section_cache(current);
 }
 
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
