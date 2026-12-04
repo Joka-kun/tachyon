@@ -238,3 +238,11 @@ These are mirrored localization catalogs in two separate frontend/package trees.
 - UBUS validation now consumes a Core-only store projection rather than cloning the full persistent store. This is not a file cleanup and adds no dependencies.
 - PR #143 changes only src/tg_bot/menus.rs; it narrows Telegram device view rows and shortens the store/live read-lock overlap. No source, generated asset, locale catalog, test fixture or package input was deleted.
 - No additional cleanup deletion is justified. Retain the already-audited candidates #80/#82 until the integrated parent qualifies and consumer references are rechecked.
+
+
+## 2026-12-05 — transaction revision implementation file audit
+
+- Parent #119 head `6ad097f6c9e641e1ee2121321abdfcfbf190f8aa` changes existing Rust source files only: `src/store.rs`, `src/transaction.rs`, `src/core_mgr.rs`, `src/api.rs`, `src/ubus_bridge.rs`, `src/snapshots.rs` and `src/diagnostics.rs`.
+- No tracked path was added or removed, no generated asset/locale/test fixture/package input was deleted, and no dependency was added.
+- The revision field is process-local and serde-skipped; it does not alter persistent store JSON or package payload format.
+- This change does not establish a new orphan or justify deleting the existing 634 tracked blobs. Preserve the active PO/POT locale mirrors and all package/runtime inputs. Re-run the exact recursive tree audit after CI.
