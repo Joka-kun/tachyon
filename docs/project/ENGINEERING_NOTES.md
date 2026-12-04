@@ -96,6 +96,55 @@ flowchart TD
     end
 ```
 
+### State ownership, stale snapshots and apply receipts
+
+All counts and code observations below are from the read-only source scan of `qualification/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`. Counts are lexical call-site counts, not runtime invocation counts.
+
+#### Current ownership model
+
+- `AppState` owns `RouterStoreData` behind a Tokio `RwLock`; the persisted primary store is `tachyon.json`. `store_generation` exists and is incremented by transaction commits, but the baseline `commit_transaction` API accepts a whole candidate without an expected revision and does not reject a stale snapshot.
+- The UCI/LuCI compatibility path has a second mutable representation: `JSON_SECTIONS_STORE`, guarded by `PURE_UCI_LOCK`, with `LAST_UCI_MTIME_NS` and `PENDING_CORE_RELOAD`. UCI edits are persisted to `config_sections.json` and `/etc/config/tachyon`, then synchronized into `RouterStoreData`. This may be required to preserve LuCI batch set/apply/confirm/revert semantics; it must be modeled as an explicit staging/compatibility adapter, not casually deleted as a duplicate.
+- `transaction::commit_transaction` validates and persists the candidate and generated core configuration. Runtime activation/verification through `CoreManager::apply_or_reload` is performed separately by callers. The "8-phase" transaction description therefore spans multiple modules and call sites rather than one end-to-end operation boundary.
+
+#### Error propagation gaps in the baseline
+
+- `api.rs` contains 31 direct `let _ = core.apply_or_reload().await` call sites. Several follow a successful commit/sync path. These require endpoint-by-endpoint classification; any mutating endpoint that returns success while apply failed is a false-success contract.
+- `ubus_bridge.rs` contains 13 `let _ = sync_uci_to_rust_store_inner(...)` call sites.
+- `persist_json_sections` returns no result and discards the results of JSON and UCI file writes. The static scan found 25 textual occurrences including its definition (24 call sites).
+- These counts are not proof that every ignored result is user-visible failure; background/best-effort paths may be intentional. The required correction is to make the distinction explicit and test every mutation path, not to replace all `let _ =` mechanically.
+
+#### Existing work — do not duplicate
+
+- PR #57 (`qualification/product-stale-candidate-regression-20261204`, head `a2e9131a6e6863451b2bc1729ec40a59591e73ec`) supplies a regression test for two independent edits from the same old snapshot; the test demonstrates the stale-candidate loss scenario.
+- PR #60 (`qualification/product-upstream-checked-subscription-20261204`, head `f895202f05c76268261fb9a576fb68f20dc35dc3`) introduces `ExpectedStore`: generation plus serialized snapshot comparison, checked before compilation and again before publication. This is a compare-and-swap guard, but it is not yet a universal mutation boundary.
+- PR #66 (`qualification/product-upstream-checked-rest-settings-20261204`, head `6feeccf200f6a53bf38b45f03d6839d0f60fcbc9`) applies checked commits to 27 partial REST mutation/merge paths. Full replacement and restore paths remain intentionally distinct and need explicit revision/overwrite semantics.
+- PR #73 (`qualification/product-upstream-source-parse-snapshot-20261204`, head `ae3e46b465e882fae12fd12aa0715357bfc74516`) captures the expected source before asynchronous parsing so a later commit cannot silently overwrite a concurrent edit.
+- PR #79 (`qualification/product-upstream-compat-write-receipts-20261204`, head `6349771359b7dc84176bd169305bd380541a04b7`) makes compatibility persistence distinguish a failed write from a successful write. Its stated scope does not yet solve all caller propagation/reconciliation or stale post-commit mirror publication.
+- These PRs are Draft/open and stacked on different bases. Their code must not be described as integrated into the qualification baseline until the stack is reconciled and exact-head CI passes.
+
+#### Recommended target contract
+
+Use one internal configuration operation coordinator (not another daemon or database):
+
+1. Capture an expected revision/snapshot for partial edits; require explicit overwrite semantics for full replacement/import/restore.
+2. Validate and normalize the candidate without holding broad state locks across I/O.
+3. Persist the canonical store with an explicit receipt.
+4. Generate the derived core configuration from the committed revision.
+5. Apply Core and network changes, then verify health.
+6. Finalize Last Known Good only after verification; otherwise restore or report an explicit recovery-required state.
+7. Return a typed receipt that distinguishes `committed`, `applied`, `verified`, `rolled_back` and `recovery_required`. Preserve existing external JSON contracts through adapters until clients migrate.
+
+Treat `tachyon.json`/ `RouterStoreData` as the candidate canonical state, Core configuration as derived output, and UCI/JSON sections as a versioned compatibility/staging view. Before implementation, prove external UCI edit detection, LuCI batch semantics, rollback, restart recovery and migration behavior.
+
+#### Independent acceptance tests
+
+- Two concurrent partial edits from one revision either both survive through merge semantics or the second receives a conflict; no silent lost update.
+- Injected failure at each write/apply/verify stage never returns a false success and never advances Last Known Good prematurely.
+- A successful disk commit with failed runtime apply reports `committed=true`, `applied=false`, and either a verified rollback or `recovery_required=true`.
+- UCI set/add/delete/changes/apply/confirm/revert behavior matches the supported LuCI client contract.
+- Restart the daemon after each transaction phase and prove deterministic recovery from persisted state and journal/receipt.
+- Full replacement, import and restore routes have explicit revision checks or explicit operator-confirmed overwrite behavior.
+
 ### Ready-made alternatives — initial comparison, no adoption decision
 
 | Area | Existing implementation | Mature/native alternative | Assessment and required proof |
