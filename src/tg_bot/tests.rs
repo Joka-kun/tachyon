@@ -1327,6 +1327,46 @@ fn test_quiet_hours_suppresses_non_critical_keeps_critical() {
     d.telegram.quiet_hours_end = "07".to_string();
 
     let night_secs = 3600; // 01:00
+    let day_secs = 12 * 3600;
+    let policy = BotNotificationPolicy::from_config(&d.telegram);
+    let policy_cases = [
+        (
+            "server_switch",
+            "<b>Переключение узла:</b> Main -> Node",
+            night_secs,
+        ),
+        ("failover", "<b>Failover:</b> backup", night_secs),
+        (
+            "auto_update",
+            "[Tachyon] Tachyon успешно обновлён: 2.0.0-beta.9 -> 2.0.0-beta.10",
+            night_secs,
+        ),
+        (
+            "restart",
+            "<b>Перезапуск ядра:</b> новый PID 123",
+            night_secs,
+        ),
+        ("wan", "<b>WAN:</b> внешний канал восстановлен", night_secs),
+        ("crash", "<b>Сбой ядра:</b> stopped unexpectedly", night_secs),
+        (
+            "dns_leak",
+            "<b>DNS:</b> local resolver unreachable — DNS leak risk",
+            night_secs,
+        ),
+        ("wan", "<b>WAN:</b> потеря связи на внешнем канале", night_secs),
+        (
+            "server_switch",
+            "<b>Переключение узла:</b> Main -> Node",
+            day_secs,
+        ),
+    ];
+    for (kind, text, now) in policy_cases {
+        assert_eq!(
+            policy.should_emit_at(kind, text, now),
+            should_emit_notification_at(&d, kind, text, now),
+            "snapshot notification policy diverged for {kind} at {now}"
+        );
+    }
     assert!(!should_emit_notification_at(
         &d,
         "server_switch",
