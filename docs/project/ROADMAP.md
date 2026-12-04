@@ -55,3 +55,11 @@ Last updated: 2026-12-05
 ## Safety
 
 No merge, release, package promotion, install, deployment, router configuration change, service interruption, force-push, destructive history rewrite or Tachyon Core modification without separate explicit authorization. Never bypass a service-running or workspace-integrity hold.
+
+
+## Next P1 — SOURCE_DATE_EPOCH reproducibility task
+
+- Set a stable package timestamp from the exact source commit in `build.sh` / release workflow; provide a deterministic fallback for source archives and direct packager use.
+- Add a two-build byte-identity test for IPK and APK. Keep the existing Entware repeat-build test.
+- Verify IPK `Installed-Size` semantics against upstream before changing metadata.
+- Evaluate official OpenWrt `ipkg-build` and `apk mkpkg` as pinned compatibility validators before considering a packager replacement. Do not add SDK dependencies or change the packaging contract without a measured benefit.
