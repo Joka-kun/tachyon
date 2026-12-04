@@ -288,3 +288,14 @@ Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: Shel
 - PR #99 head has advanced to `a3bc7f1a04c1a285ad9d4ce7c7a0d648fffdbd01`. It includes a broader section-page projection and borrowed unique-value counters. Static review found a stale reference to removed variable `d` plus duplicate tag-snapshot/map construction in `render_sections_list`; this is a likely compile blocker and must be removed after the active frontend job reaches a stable point.
 - The parental list projection and projection regression tests were independently added to PR #99 by commit `14544270e49d58af00ac27882eb585cbca025860`; the duplicate follow-up PRs #106/#108/#109 were closed without merge to avoid duplicated code. PR #107 remains a separate store-boundary refactor; do not assume it is integrated.
 - Current exact-head CI run `47413538330` on `a3bc7f1`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust job has not yet started. No merge, release, install or deployment.
+
+
+## 2026-12-04 20:00 UTC — section-list projection and compile review
+
+- #99 current head `83fe722cce05bd297f8c5ab108d457b53dfff235`; exact-head run `47413817238` is active. ShellCheck/Packager PASS; Frontend/Locale running; Rust/package gates pending.
+- Direct full-store clones now total 41: 18 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- `render_sections_list` now uses a page-bounded `RoutingSectionListEntry` and a detached tag-display snapshot. New `count_section_lists` / `count_section_domains` use borrowed `HashSet<&str>` entries, avoiding temporary `Vec<String>` allocations and quadratic `contains` checks for count-only display.
+- Added parity tests comparing borrowed counts against the existing ordered collectors, including trimmed and case-sensitive duplicate behavior.
+- Review blocker on current head: `render_section_nodes` still calls tag-display resolution using `tag_snapshot` and `tag_map`, but their declarations were removed by the latest commit. Restore them or complete the intended replacement before Rust CI can pass.
+- The previous four nested fallback awaits have been moved outside the read-guard scopes. `render_section_conditions` still copies all linked condition entries before pagination; bound it to the visible page.
+- Keep #99 Draft; no promotion until exact-head CI is green and the unresolved snapshot references are corrected.
