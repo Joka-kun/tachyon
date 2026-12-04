@@ -5170,7 +5170,12 @@ async fn handle_dev_section(
     let d_snap = Box::new(state.data.read().await.clone());
     let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d_snap);
-    let devices = collect_devices(&d_snap, live_devices);
+    let device_snapshot = DeviceCollectionSnapshot::from_data(&d_snap);
+    let devices = collect_devices(
+        &device_snapshot.registry,
+        &device_snapshot.route_by_ip,
+        live_devices,
+    );
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5229,7 +5234,12 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
     let d_snap = Box::new(state.data.read().await.clone());
     let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d_snap);
-    let devices = collect_devices(&d_snap, live_devices);
+    let device_snapshot = DeviceCollectionSnapshot::from_data(&d_snap);
+    let devices = collect_devices(
+        &device_snapshot.registry,
+        &device_snapshot.route_by_ip,
+        live_devices,
+    );
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
