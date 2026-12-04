@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 21:05 UTC
+Last updated: 2026-12-04 21:14 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -36,7 +36,7 @@ Last updated: 2026-12-04 21:05 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry + Telegram page projections + observer borrow | `651d99343cb7e4f0ab8aaa89c4ef870a20d01087` | `47418764722` | ShellCheck/Packager PASS; Frontend/Locale running; Rust formatting/Clippy/tests and target/package gates pending. Guest view newline regression fixed in this head. |
+| #99 | Pure-Rust telemetry + Telegram projections / observer snapshots | `a86f69655346962db89dc138522ffbd9a99038c0` | `47426558104` | ShellCheck/Packager PASS; Frontend/Locale running; Rust/Clippy/tests/cross-target/package gates pending. Stale base; not mergeable. |
 | #105 | Combined #91 + #96 qualification stack | `253032fbdacc70ab12dbe6ed0c033445e6a90250` | `47411287623` | 4/4 PASS including ARM64 package. Artifact `15883471864` verified: source/tested SHA exact, APK/IPK binary SHA identical and checksums pass. Draft/unmerged. |
 | #107 | Store/platform boundary extraction | `21e569c4ff789d5a5fef00e28df14fb91b6c169a` | `47415696712` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, tests, service-probe, Pure-Rust/musl and MIPS32 PASS; musl cross-compilation running. Draft. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
@@ -1079,3 +1079,13 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Current parent projection inventory: 23 full-store clones in menus, all state-changing/checked mutation paths; zero full LiveTelemetry clones.
 - No merge, file deletion, install, service restart or deployment.
 
+
+| #137 | Geo and portable synchronization boundaries | `7914893e994a650a86d9fbc041d4fcf270469a5a` | `47426566459` | ShellCheck/Packager PASS; Frontend/Locale running; Rust/package pending. Based on stale #99 `30b46bf`; not mergeable. Draft. |
+
+## 2026-12-04 21:14 UTC — current exact-head checkpoint
+
+- #99 head `a86f696`; run `47426558104`: ShellCheck PASS, Frontend/Locale running, Rust and package gates pending.
+- #137 head `791489a`; run `47426566459`: ShellCheck PASS, Frontend/Locale running, Rust and package gates pending; base is stale.
+- #120 closed unmerged as superseded by #99. #110, #123, #130, #134 and #135 remain closed unmerged.
+- #105 and #125 retain 4/4 exact-head qualification on their recorded SHAs; #125 does not include current #99 head.
+- No merge, release, install, service restart or deployment.
