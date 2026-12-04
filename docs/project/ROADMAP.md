@@ -269,3 +269,24 @@ No new source deletion, merge, release, package promotion, install, router/Core/
 - #100's 4/4 success and artifact `15873880853` remain verified for exact source SHA `ab107d3`; package checksums and APK/IPK binary equality pass. It is not promoted because it remains stale against current #90.
 
 Next: finish #90/#91/#93/#96/#99 exact-head CI; only then reconcile #93 to #84, #97/#98/#100 to #90, and #99 to #91, running combined-head CI after each parent-first update. No PR merge, release, install, package promotion, router/Core/service change or deployment occurred.
+
+
+## 2026-12-04 18:30 UTC — integration discipline and latency diagnostics
+
+### Current order
+
+1. **#82 cleanup base:** exact-head run `47390790507` is 4/4 SUCCESS, including ARM64 package. Keep it as the parent integration base until the stack is reconciled.
+2. **#90/#91/#96 snapshots:** finish exact-head CI first. #90 has Rust checks green and ARM64 package in progress; #91/#96 are still in cross-target/package qualification.
+3. **#93 ubus module split:** finish exact-head CI, then reconcile its parent to current #84 before considering it qualified.
+4. **#97/#98/#100 children of #90:** their existing 4/4 green runs are tied to older #90 ancestry. Rebase only after #90 is stable, then rerun the combined heads.
+5. **#99 child of #91:** latest head `7da0cb4`, run `47397849078`; ShellCheck/Frontend green, Rust checks running. Reconcile only after #91 is stable.
+6. **#103 latency reason fix:** child of #82; preserve the current retry/fallback behavior. Run `47398290924` is active after correcting the group-latency test fixture. It changes only the diagnostic source and its tests.
+7. **#83 temporary-note cleanup:** now one-file-only deletion of `tmp_msg.txt`; keep separate from runtime changes.
+
+### Execution discipline
+
+- Stop opening additional optimization PRs until the current parent/child stack has been qualified and consolidated. Prefer adding tightly scoped fixes to the correct current branch.
+- Do not copy entire files between `main` and qualification branches when their implementations differ. Port minimal hunks and preserve branch-specific behavior; the latency work exposed a retry/fallback regression in the main-based draft.
+- Avoid force-pushing active branches or making repeated commits while CI is running. Batch compatible edits, then run exact-head CI once.
+- Do not mark performance work complete from code inspection alone. Require same-device before/after measurements for CPU, allocations, RSS, lock wait/hold time, disk I/O and request latency where applicable.
+- No merge, release, package promotion, install, router/Core/service change or deployment until exact-head CI, ancestry reconciliation and review are complete.
