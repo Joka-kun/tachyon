@@ -83,3 +83,13 @@ No merge, release, package promotion, install, deployment, router configuration 
 - Exact-head run `47429563614` on #138 head `b87645a3fa73eec425446de133386d70f4d93a3f`: ShellCheck/Packager, Frontend/Locale and the complete Rust job are PASS. Rust job steps include formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32, musl cross-targets and ARMv6/ARMv7 release package build.
 - The separate qualified ARM64 package job `145388809171` is running. Exact source identity and native-architecture checks passed; package build and ELF/artifact evidence remain pending.
 - Keep #138 Draft. Parent #99 is retargeted to #119 but remains diverged and dirty (41 ahead / 153 behind from merge base `33e61a5`). Complete parent integration before rebasing this child.
+
+
+## 2026-12-04 21:55 UTC — #138 artifact and integration review
+
+- Previous code-bearing #138 head `b87645a3fa73eec425446de133386d70f4d93a3f` passed exact-head run `47429563614` 4/4. ARM64 artifact `15894500279` independently verified: source/tested SHA binding, AArch64 static ELF, APK/IPK embedded binary equality and SHA256SUMS all pass.
+- After that terminal run, the three duplicate docs were removed from the feature branch. Current head `1a2ba68751059175ce50a1cd9dbb81349d33be49` has the same blob SHAs for `config_gen.rs`, `store.rs` and `tg_bot/menus.rs`; new exact-head run `47432938522` is still in progress. Do not treat the prior artifact as exact-source evidence for the new commit until this rerun completes.
+- PR #119 is the canonical geo/sync implementation: its six source extraction files are byte-identical to the closed #137 branch, and #119 passed 4/4 while #137's remaining differences are CI/.gitignore only. Keep #137 closed.
+- The #99 → #119 graph remains diverged (41/153 from `33e61a5`). #99's 41 unique commits touch five files; three are shared high-risk files (`tg_bot.rs`, `tg_bot/menus.rs`, `tg_bot/tests.rs`), while `config_gen.rs` and `store.rs` are #99-only in that compare. Preserve #119's additional architecture work and port #99 by symbol/contract, not whole-file replacement.
+- Static menu scan: #125 has 41 full-store and 10 full-live clone sites; #119 has 39 and 10; #99 has 23 full-store clones (all checked mutations) and zero full-live clones. This is source-level evidence, not a runtime benchmark.
+- #99's observer avoids full clones by holding data/live read guards across synchronous notification derivation; Core, certificate and outbox I/O occur after release. #119 uses a detached observer projection. Compare allocation cost against lock wait/hold time before choosing the combined observer design.
