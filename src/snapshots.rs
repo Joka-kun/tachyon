@@ -1062,8 +1062,8 @@ pub async fn snapshot_restore(
             .import_from_json_sections(&prof.config_sections);
     }
     prof.store_data.base_revision = base_revision;
-    restore_certs(state, &prof.certs);
     transaction::commit_transaction_with_source(state, prof.store_data.clone(), "snapshot").await?;
+    restore_certs(state, &prof.certs);
     let committed = state.data.read().await.clone();
     let existing_val = Value::Object(prof.config_sections.clone());
     let sections = match crate::store::sync_store_to_json_sections(&committed, Some(&existing_val))
@@ -1758,8 +1758,6 @@ pub async fn snapshot_import(
         let (mut next_store, next_sections) =
             apply_profile_to_state_data(&current_store, current_sections, &prof, mode);
         next_store.base_revision = current_store.base_revision;
-        restore_certs(state, &prof.certs);
-
         if let Ok(mut guard) = import_buffer().lock() {
             guard.clear();
             guard.shrink_to_fit();
@@ -1774,6 +1772,7 @@ pub async fn snapshot_import(
             }));
         }
 
+        restore_certs(state, &prof.certs);
         return ImportOutcome::AppliedState {
             response: json!({
                 "success": true,
