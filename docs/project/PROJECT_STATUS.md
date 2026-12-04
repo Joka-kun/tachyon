@@ -743,3 +743,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Run `47420440058`: ShellCheck PASS; Frontend running; Rust/package pending.
 - Prior PR #127 failed only at parse/format stage because its stale base retained an extra brace already removed by parent commit `15d1d6b`; closed and replaced by rebased PR #128.
 - Parent #99 run `47420168252`: ShellCheck PASS; Frontend running.
+
+
+## 2026-12-04 20:40 UTC — rustfmt repair
+
+- Head `6da93a2aeb4543a23f3727fcc9085478bbae7448`; run `47420741985`.
+- Previous run `47420168252` failed at rustfmt only. The reported formatting diffs were corrected in menus and Telegram tests.
+- Current run: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and package checks pending.
+- Clone inventory unchanged at 35 (12 read-only, 21 checked mutation candidates, 2 device snapshots).
