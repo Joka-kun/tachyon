@@ -353,7 +353,6 @@ struct GuestModeViewSnapshot {
     daily_time_limit: u32,
 }
 
-
 struct SectionConditionListEntry {
     id: String,
     enabled: bool,
@@ -6042,7 +6041,11 @@ mod list_projection_tests {
 
         assert_eq!(
             collect_all_source_node_tags_from_inputs(&inputs),
-            vec!["node-a".to_owned(), "node-b".to_owned(), "node-c".to_owned()]
+            vec![
+                "node-a".to_owned(),
+                "node-b".to_owned(),
+                "node-c".to_owned(),
+            ]
         );
     }
 
@@ -6147,7 +6150,6 @@ mod list_projection_tests {
         assert_eq!(snapshot.client_count, 2);
     }
 }
-
 
 #[cfg(test)]
 mod section_condition_page_projection_tests {
@@ -6321,7 +6323,6 @@ mod section_count_projection_tests {
         );
     }
 }
-
 
 #[cfg(test)]
 mod device_collection_snapshot_tests {
