@@ -32,22 +32,11 @@ function getSubscriptionLatencyState(
  * omits a reason, there is nothing to show, and its generic message is not
  * one: it names no cause.
  */
-function readLatencyReason(response: unknown): string {
-  if (!response || typeof response !== 'object') return '';
-  const envelope = response as { data?: unknown };
-  const data =
-    envelope.data && typeof envelope.data === 'object'
-      ? envelope.data
-      : response;
+function readLatencyReason(data: unknown): string {
+  if (!data || typeof data !== 'object') return '';
   const payload = data as { reason?: unknown; message?: unknown };
   if (typeof payload.reason === 'string' && payload.reason.trim()) {
     return payload.reason.trim();
-  }
-  if (typeof payload.message === 'string' && payload.message.trim()) {
-    const message = payload.message.trim();
-    if (message.toLowerCase() !== 'an error occurred in the delay test') {
-      return message;
-    }
   }
   return '';
 }
@@ -111,7 +100,6 @@ export async function runSectionsCheck() {
             );
           const proxySuccess =
             latencyProxy.success && !latencyProxy.data?.message;
-          const reason = readLatencyReason(latencyProxy);
 
           if (proxySuccess) {
             const delay = latencyProxy.data?.delay;
@@ -143,7 +131,7 @@ export async function runSectionsCheck() {
 
           return {
             state: 'error',
-            latency: `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}${reason ? `: ${reason}` : ''}`,
+            latency: `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}`,
           };
         }
 
@@ -151,7 +139,6 @@ export async function runSectionsCheck() {
           section.code,
         );
         const success = latencyGroup.success && !latencyGroup.data?.message;
-        const reason = readLatencyReason(latencyGroup);
 
         if (success) {
           const latencyValues = Object.values(latencyGroup.data);
@@ -172,15 +159,18 @@ export async function runSectionsCheck() {
           // The core answers a failed latency test with the reason beside the
           // message. "Not responding" on its own leaves the user with nothing
           // to act on; a core without a reason simply shows the message.
+          const reason = readLatencyReason(latencyGroup.data);
           return {
             state: 'error',
-            latency: `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}${reason ? `: ${reason}` : ''}`,
+            latency: reason
+              ? `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}: ${reason}`
+              : `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}`,
           };
         }
 
         return {
           state: 'error',
-          latency: `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}${reason ? `: ${reason}` : ''}`,
+          latency: _('Not responding'),
         };
       }
 
@@ -260,7 +250,6 @@ export async function runSectionsCheck() {
       );
 
       const success = latencyProxy.success && !latencyProxy.data?.message;
-      const reason = readLatencyReason(latencyProxy);
 
       if (success) {
         const delay = latencyProxy.data?.delay;
@@ -285,7 +274,7 @@ export async function runSectionsCheck() {
       if (section.action === 'vpn' && selectedOutbound?.runtimeAvailable) {
         return {
           state: 'warning',
-          latency: `[${selectedOutbound.displayName || section.code}] ${_('Connectivity probe failed')}${reason ? `: ${reason}` : ''}`,
+          latency: `[${selectedOutbound.displayName || section.code}] ${_('Connectivity probe failed')}`,
         };
       }
 
@@ -298,7 +287,7 @@ export async function runSectionsCheck() {
 
       return {
         state: 'error',
-        latency: `${_('Not responding')}${reason ? `: ${reason}` : ''}`,
+        latency: _('Not responding'),
       };
     }
 
