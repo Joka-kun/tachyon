@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 18:26 UTC
+Last updated: 2026-12-04 18:32 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -33,7 +33,7 @@ Last updated: 2026-12-04 18:26 UTC
 - #90, #91 and #96 now all include current #82 head `08bd4145664e8329786c709434af3ec4a9731b42` (60/0, 27/0 and 39/0 ahead/behind). Finish their exact-head CI, then qualify the combined head.
 - #90 defers store/telemetry snapshots until a selected CLI branch needs them, uses narrow snapshots for status-only commands, and uses an inert store base for read-only projections. The core-health payload accepts only `core_running` and `core_version`, avoiding a full `LiveTelemetry` clone for early CLI commands. Current head `5f053de447b6190d7de0873aa7346baa51234f2a`; run `47395217062` is in Rust cross-compilation. Preserve credential-generating `Default` semantics for real store creation.
 - #91 narrows AdGuard/Smart Detect projections. Its recurring Smart Detect worker uses `GlobalSettings::projection_base()` rather than `Default`, avoiding the 10,000-round SHA-256 password-hash loop and random credential generation on each worker snapshot. Current head `05f3590fb8f88445e0eea8f3a4bb176268eaf92e`; run `47395344882` is in Rust cross-compilation.
-- #96 narrows Telegram observer and AI Doctor snapshots. It excludes admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs and webhook secrets. Current head `0ab91d78578ffc4b1df38445f972a9e508140c76` now includes current #82 (39/0); run `47395592676` is in Rust unit tests.
+- #96 narrows Telegram observer and AI Doctor snapshots. It excludes admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs and webhook secrets. Current head `0ab91d78578ffc4b1df38445f972a9e508140c76` now includes current #82 (39/0); run `47395592676` has passed Rust tests and is at ARMv6/ARMv7 package qualification.
 - #97 and #98 are children of older #90 heads; current #90 comparisons are diverged 24/43 and 20/42. #100 is also based on older #90 ancestry (3/43). Rebase only after #90 is stable. #97/#98 now share the `src/store.rs` projection constructor blob `26a612f03e3fb13d74c7854a53083a9706af947a` with #90/#91/#96/#99.
 - #99 is based on older #91 ancestry; current #91 to #99 is diverged 30/33. Current head `71294131774f33e499f62b8ef7f7cce769222047`; run `47398191864` has ShellCheck/Frontend PASS and Rust Clippy in progress. Its typed `TelemetryStoreSnapshot` separates tag-display-only snapshots from the full AdGuard inline-rule snapshot.
 - #99's typed telemetry projection retains only identity/display/association fields and a scalar balancer member count; custom-source JSON is parsed into a tag-only structure. Tag-display-only paths do not copy AdGuard inline rules. The production ingest API now accepts only the detached `InlineRulesInputSnapshot`; store-shaped adapters are test-only.
@@ -91,7 +91,7 @@ No Tachyon Core changes, router configuration changes, service interruption, mer
 - Replaced the two independent `build_default(generate_runtime_secrets, detect_platform_paths)` flags with one private `build_with_runtime_defaults(runtime_defaults)` switch. The only supported modes are projection-only (`false`) and real runtime defaults (`true`); there is no invalid mixed state.
 - `projection_base()` and `RouterStoreData::empty_base()` carry narrow `#[allow(dead_code)]` annotations because their callers are edition/feature-gated and intentionally absent from Light builds. This addresses #98's Clippy `dead_code` failure without weakening linting globally.
 - Real `RouterStoreData::default()` and `factory_defaults()` now call `base_with_settings(GlobalSettings::default())` directly, avoiding construction and immediate disposal of a projection settings object.
-- The common `src/store.rs` blob is now `26a612f03e3fb13d74c7854a53083a9706af947a` across #90/#91/#96/#99.
+- The common `src/store.rs` blob is now `26a612f03e3fb13d74c7854a53083a9706af947a` across #90/#91/#96/#97/#98/#99.
 - #93's final rustfmt issue was only a missing trailing newline in `cli_routes.rs`; corrected. Its latest run has ShellCheck/Frontend PASS and Rust checks running.
 
 ### Latest exact-head CI
