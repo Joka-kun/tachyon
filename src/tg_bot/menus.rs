@@ -301,7 +301,6 @@ struct GuestModeViewSnapshot {
     daily_time_limit: u32,
 }
 
-
 struct SectionConditionListEntry {
     id: String,
     enabled: bool,
@@ -5740,7 +5739,6 @@ mod list_projection_tests {
         assert_eq!(snapshot.daily_time_limit, 90);
     }
 }
-
 
 #[cfg(test)]
 mod section_condition_page_projection_tests {
