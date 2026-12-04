@@ -310,12 +310,16 @@ fn parse_dns_selftest_options(args: &[String], options_start: usize) -> (u64, St
     let mut domain = "example.com".to_string();
     let mut i = options_start;
     while i < args.len() {
-        if args[i] == "--seconds" && let Some(value) = args.get(i + 1) {
+        if args[i] == "--seconds"
+            && let Some(value) = args.get(i + 1)
+        {
             seconds = value.parse::<u64>().unwrap_or(10);
             i += 2;
             continue;
         }
-        if args[i] == "--domain" && let Some(value) = args.get(i + 1) {
+        if args[i] == "--domain"
+            && let Some(value) = args.get(i + 1)
+        {
             domain = value.clone();
             i += 2;
             continue;
