@@ -2088,3 +2088,12 @@ Exact-head push run `47414241455` is active. ShellCheck/Packager and Frontend/Lo
 ### Cleanup boundary
 
 PR #82 still contains only the two verified orphan/stale files and its exact-head run `47390790507` passed 4/4 including qualified ARM64 package. It remains Draft/stacked. Keep `tmp_msg.txt` removal coordinated with PR #103's transferred implementation/tests. No additional file deletion without reference/build/runtime evidence.
+
+
+## 2026-12-04 20:02 UTC — latest Telegram qualification head
+
+- PR #99 head `6e42d8ace13ec452731fe065724dcb588e6eca5d`, run `47414241455`.
+- Commit `6e42d8a` applies rustfmt corrections for the main-menu section count and section-mode marker expression. The exact current head must pass its own CI; the prior rustfmt failure and cancelled runs do not qualify it.
+- `render_section_nodes` has its tag-display snapshot/map declarations restored after a transient intermediate commit removed them while leaving their call sites.
+- Clone inventory remains 41 direct full-store clone sites: 18 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- At inspection, ShellCheck/Packager passed, Frontend/Locale was running, and Rust/package checks were pending.
