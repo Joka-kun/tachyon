@@ -268,3 +268,13 @@ Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: Shel
 - Review blocker: the missing-section fallback in `render_section_modes`, `render_section_desyncs`, `render_section_conditions` and `render_section_lists` executes `render_sections_list(...).await` inside the block holding `state.data.read()`. Move the lookup into an `Option` snapshot, leave the guard scope, then await the fallback. This avoids holding a read guard over an await and prevents writer-preferring RwLock re-entrancy stalls.
 - `render_section_conditions` currently copies row DTOs for all linked conditions before pagination; next refinement should paginate borrowed condition references first and copy only the current page.
 - Keep #99 Draft; do not promote based on sibling checks or prior cancelled runs. No new source commit is being published while the current exact-head workflow is active.
+
+
+## 2026-12-04 19:56 UTC — page DTO consolidation
+
+- #99 current head `14544270e49d58af00ac27882eb585cbca025860`; exact-head push run `47413263277` is active. ShellCheck/Packager passed; Frontend/Locale is running; Rust and package gates are pending.
+- The latest commit centralizes page projections with `From<&InboundServer>`, `From<&OutboundSource>` and `From<&ParentalProfile>`, plus local display/quota helpers. `render_parental_list` now copies only the current page. Focused projection tests were added for all three DTOs.
+- Remaining direct full-store clones: 43 = 20 read-only snapshots, 21 checked mutation candidates, 2 device-view snapshots.
+- Commit `52e8594` moved four missing-section fallbacks outside read-guard scopes. The lock-scope blocker is addressed; `render_section_conditions` still copies all linked condition DTOs before pagination and should be bounded to the current page.
+- Previous exact-head run `47412547664` failed only at rustfmt before Clippy/tests; `47413079113` was cancelled after the lock-scope correction. The current head requires its own completed run.
+- Next: complete current-head CI, then continue with page-bounded server-client and selected-server projections; preserve all checked mutation candidates and device snapshots.
