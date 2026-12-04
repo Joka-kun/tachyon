@@ -56,7 +56,7 @@ The source repository and exact branch commits are the authority. Existing docs,
 | #154 | REST source revision guard and panel-auth field snapshot | api.rs | Source-parse guard must be retained; panel-auth work overlaps #157/#161 |
 | #156 | Telegram observer ring deduplication and copy reduction | tg_bot.rs, tg_bot/tests.rs | Recheck lock order, event ordering, notification behavior and bounded-memory behavior |
 | #157 | Subscription revision and panel-auth write path | api.rs, core_mgr.rs | Candidate for a consolidated subscription/auth integration; compare exact call paths with #153/#154/#161 |
-| #159 | Lazy Store snapshot in component CLI dispatch | ubus_bridge.rs | Current replacement candidate for closed #147; rebase from its old parent and rerun all gates |
+| #167 | Lazy Store snapshot in component CLI dispatch | ubus_bridge.rs | Replayed onto parent HEAD 377f8a4; Draft exact-head CI run 47447517558 has Frontend/Locale and ShellCheck/Packager passing, Rust/Clippy still running |
 | #160 | Snapshot-list metadata fast path | snapshots.rs | Rebase and verify native, wrapped and legacy profile compatibility |
 | #161 | Complete panel-auth compare-and-apply path | api.rs | Compare with #154/#157; preserve one coherent auth snapshot, conflict behavior and save-failure rollback |
 
@@ -64,10 +64,10 @@ All candidates above are Draft and based on earlier PR #119 commits. They must b
 
 ### Duplicate and superseded work
 
-- PR #147 (CLI lazy Store snapshot) is closed; PR #159 is its current parent-first replacement. Do not reopen or duplicate #147.
+- PR #147 and the stale-base PR #159 (CLI lazy Store snapshot) are closed; PR #167 is the current-parent replay. Do not reopen or duplicate the older branches.
 - PR #138 (compact Telegram device projection) is closed without merge; its reviewed implementation was ported into PR #119. Do not re-port the older branch.
 - PR #153 and #157 overlap on subscription refresh. #154, #157 and #161 overlap on panel-auth state. Select one canonical implementation after reviewing the complete current call paths and regression tests.
-- PR #162 was closed without merge after equivalent Clippy cleanup appeared in the parent branch through parallel work. Its initial deletion of blocking lock wrappers was not retained; the current parent uses cfg(test) instead.
+- PR #162 was closed without merge after equivalent Clippy cleanup appeared in the parent branch through parallel work. PR #163 was also closed as a duplicate after all four file blobs matched the parent; PR #166 was closed as stale after the test-only wrapper correction was absorbed into the parent. The initial deletion of blocking lock wrappers was not retained; the current parent uses cfg(test) instead.
 - The older documentation PR #42 targets a stale branch and a second documentation layout. Root ROADMAP.md and docs/development/architecture.md are the single canonical engineering documentation locations; user-facing docs remain unchanged.
 
 ## Source and build facts
@@ -90,7 +90,7 @@ All candidates above are Draft and based on earlier PR #119 commits. They must b
 ### P1 — Reconcile independent optimizations
 
 - [ ] Build one canonical subscription/auth candidate from the reviewed #153/#154/#157/#161 changes; preserve the async source-parse revision guard and complete panel-auth compare-and-apply path without duplicate helpers.
-- [ ] Rebase #159 (CLI lazy snapshot) onto the passing parent and verify every component command alias is classified.
+- [ ] Confirm PR #167 (CLI lazy snapshot) passes exact-head Full/Light CI and verify every component command alias is classified. Rebase only if PR #119 advances before qualification.
 - [ ] Rebase #160 (snapshot metadata) and verify native, wrapped and legacy snapshot compatibility.
 - [ ] Rebase #148 (flow-offload projection) and confirm no store guard is held across probes, filesystem work or nftables commands.
 - [ ] Rebase #156 (observer ring) and preserve event ordering, notification policy and the established store-before-live lock order.
@@ -116,7 +116,7 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 | 2026-12-05 | Reassessed the current Tachyon integration parent from source, manifests, build scripts and exact-head CI. | Parent remains Draft; CI pending. |
 | 2026-12-05 | Detected Clippy blockers, then verified that synchronous lock helpers are used by unit-test fixtures. | Current parent gates them with cfg(test); exact-head CI run 47447294930 is pending. |
 | 2026-12-05 | Reconciled concurrent PR activity and closed duplicate PR #162 without merging it. | Equivalent cleanup exists on the parent; no duplicate implementation retained. |
-| 2026-12-05 | Updated the canonical roadmap and architecture map; kept generated assets and source files intact. | Documentation-only branch; pending parent-first reconciliation. |
+| 2026-12-05 | Replayed the CLI lazy-snapshot patch onto parent HEAD 377f8a4 as PR #167, closed stale PR #159, and verified the parent’s test-only lock wrapper correction. | PR #167 remains Draft; Frontend/Locale and ShellCheck/Packager passed, Rust/Clippy is running. No merge or deployment. |
 
 ## Definition of done
 
