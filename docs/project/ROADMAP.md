@@ -556,3 +556,13 @@ The source-backed call graph is complete. After PR #39 qualifies and #41 is reap
 
 No merge, product promotion, release, deployment, router or Tachyon Core changes.
 
+---
+
+## 2026-12-04 13:53 UTC — следующий Beads task зарегистрирован
+
+- Создана задача `hl4252bdf-mee`: **Tachyon architecture: extract UI/static assets and translations from UBUS Bridge**.
+- Статус: `open`, priority 2.
+- Dependency: `hl4252bdf-mee` depends on `hl4252bdf-yfv` (PortableAtomicU64 / consolidated PR #39).
+- Не начинать до завершения ARM64 qualification PR #39 и переноса/requalification exit-country PR #41 на актуальную base #39.
+- Scope: UI/login/LuCI shell/favicon, subview sanitization, translation PO/JS/ETag, static asset resolution and MIME mapping. HTTP transport/cache headers/304/streaming remain in `api.rs`; shared `file_mtime_ns` remains in parent bridge.
+

@@ -525,3 +525,11 @@ The separate Home Lab AI-Dev project named `VPN` reports `HOLD_INVALID_INDEX_REC
 - Then reapply only exit-country changes from #41 onto #39's current head; retain the optimized #39 `src/geo.rs`, remove root roadmap duplication, align generated locale metadata and rerun full CI.
 - Do not merge #39 or #41 without separate approval. No router/Core/runtime/network changes.
 
+---
+
+## Beads queue — 2026-12-04 13:53 UTC
+
+- `hl4252bdf-mee`: UI/static assets and translations extraction; open, priority 2, blocked by `hl4252bdf-yfv`. This is a future task, not started.
+- `hl4252bdf-yfv`: PortableAtomicU64 / sync_primitives qualification; remains open until PR #39 completes qualified ARM64 package evidence and diff review.
+- PR #41 exit-country work is not yet a Beads-closed task: its CI passed, but its base is the closed #38 branch and it must be reapplied/rebased on #39 after ARM64 qualification.
+
