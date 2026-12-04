@@ -212,3 +212,6 @@ PR #82 exact-head run `47390790507` passed 4/4 jobs, including ARM64 package. It
 
 No PR merged, package promoted, release/install or router/Core/service deployment. No numeric performance gain claimed.
 
+## 2026-12-04 — exact-head CI progress refresh
+
+Current #99 head remains `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`. ShellCheck/Packager and Frontend/Locale passed. In Rust Check/Test/Pure-Rust Audit, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility have passed. Musl cross-compilation target check is running; frontend artifact download and ARMv6/ARMv7 package qualification have not yet started/completed. Do not mark the exact head fully qualified until the remaining steps and package gate pass.
