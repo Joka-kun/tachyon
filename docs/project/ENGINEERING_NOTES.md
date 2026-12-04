@@ -667,3 +667,7 @@ The separate Home Lab AI-Dev project `VPN` still reports `HOLD_INVALID_INDEX_REC
 - No new crates, no unsafe, no new runtime process.
 - DNS wire bytes, parser bounds, FakeIP CIDR checks, RCODE handling, list-update cadence and ruleset path semantics unchanged.
 - No JSON/API/Core protocol, DNS policy, WireGuard, firewall, routing or router config changes.
+
+
+### PR #43 CI progression — 2026-12-04 13:59 UTC
+Run `47346915545` now has Rust Check/Test/Pure-Rust Audit, Frontend CI & Locale Sync, and ShellCheck & Packager Check all SUCCESS. Qualified product ARM64 package job has started; source identity and native architecture checks passed; package build is running, with exact package/ELF evidence binding and artifact upload still pending. The ARM64 job checks out the current branch ref `8902bb3e51350f11107d47da24e9086e2fe02248`; the Rust job ran on code commit `114c5bf8b911cc572961aed65faefb3728a33e49`. Keep PR #43 Draft until the package artifact and exact diff are verified.
