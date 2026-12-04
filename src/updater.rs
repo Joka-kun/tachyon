@@ -42,21 +42,51 @@ const STALE_JOB_SECS: i64 = 300;
 
 static AUTO_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static LIST_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
-// One in-process owner for binary lifecycle operations, including edition switch.
-static BINARY_OPERATION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn try_binary_operation() -> Option<ResetBoolOnDrop<'static>> {
-    try_acquire_flag(&BINARY_OPERATION_IN_FLIGHT)
+// The lock belongs to the installation root, not the configurable data or
+// temporary directory. Never unlink the lock file: another process may hold
+// its inode. Closing the handle releases the OS lock, including on exit.
+pub(crate) fn try_binary_operation() -> Result<std::fs::File, String> {
+    let layout = crate::platform::paths();
+    #[cfg(target_os = "linux")]
+    let dir = layout.root.join("etc/tachyon");
+    #[cfg(not(target_os = "linux"))]
+    let dir = layout.data_dir.clone();
+    try_binary_operation_at(&dir.join(".binary-operation.lock"))
 }
 
-fn try_acquire_flag(flag: &AtomicBool) -> Option<ResetBoolOnDrop<'_>> {
-    if flag
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_ok()
-    {
-        Some(ResetBoolOnDrop(flag))
-    } else {
-        None
+fn try_binary_operation_at(path: &Path) -> Result<std::fs::File, String> {
+    let acquire = || -> std::io::Result<std::fs::File> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        // Installation directory must be administrator-controlled.
+        // Reject non-regular existing paths instead of replacing them.
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if !meta.is_file() => {
+                return Err(std::io::Error::other("lock path is not a regular file"));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        options.open(path)
+    };
+    let file = acquire().map_err(|e| format!("Не удалось открыть блокировку обновления: {e}"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err("Другая операция с бинарными компонентами уже выполняется".to_string())
+        }
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(format!("Не удалось захватить блокировку обновления: {e}"))
+        }
     }
 }
 
@@ -4264,19 +4294,21 @@ pub async fn start_component_action(
     let disp = component_display_name(canon);
     let act = raw_action.trim();
     let binary_guard = if is_binary_install_action(canon, act) {
-        let Some(guard) = try_binary_operation() else {
-            return json!({
-                "success": false,
-                "running": false,
-                "completed": true,
-                "kind": "component",
-                "component": public_component_name(canon),
-                "action": act,
-                "exit_code": 1,
-                "message": "Другая операция с бинарными компонентами уже выполняется",
-            });
-        };
-        Some(guard)
+        match try_binary_operation() {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                return json!({
+                    "success": false,
+                    "running": false,
+                    "completed": true,
+                    "kind": "component",
+                    "component": public_component_name(canon),
+                    "action": act,
+                    "exit_code": 1,
+                    "message": error,
+                });
+            }
+        }
     } else {
         None
     };
@@ -4460,8 +4492,7 @@ pub async fn switch_edition(
     if trimmed != "full" && trimmed != "light" {
         return Err("Укажите редакцию 'full' или 'light'".to_string());
     }
-    let binary_guard = try_binary_operation()
-        .ok_or_else(|| "Другая операция с бинарными компонентами уже выполняется".to_string())?;
+    let binary_guard = try_binary_operation()?;
     let target = normalize_edition(&trimmed);
     let (prev_edition, prev_core_edition) = snapshot_edition_preferences(&core.state).await;
     apply_edition_preferences(&core.state, target, with_core).await?;
@@ -4571,8 +4602,7 @@ pub async fn switch_edition_cli(
     if trimmed != "full" && trimmed != "light" {
         return Err("Expected edition 'full' or 'light'".to_string());
     }
-    let _binary_guard = try_binary_operation()
-        .ok_or_else(|| "Другая операция с бинарными компонентами уже выполняется".to_string())?;
+    let _binary_guard = try_binary_operation()?;
     let target = normalize_edition(&trimmed);
     let (prev_edition, prev_core_edition) = snapshot_edition_preferences(state).await;
     apply_edition_preferences(state, target, with_core).await?;
@@ -5828,7 +5858,7 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
     }
 }
 
-pub(crate) struct ResetBoolOnDrop<'a>(&'a AtomicBool);
+struct ResetBoolOnDrop<'a>(&'a AtomicBool);
 impl Drop for ResetBoolOnDrop<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
@@ -5841,13 +5871,22 @@ mod tests {
 
     #[test]
     fn test_binary_operation_guard_and_job_identity() {
-        let flag = AtomicBool::new(false);
-        let guard = try_acquire_flag(&flag).unwrap();
-        assert!(try_acquire_flag(&flag).is_none());
-        assert!(flag.load(Ordering::SeqCst));
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-binary-operation-{}",
+            crypto_gen::generate_hex(8)
+        ));
+        let path = dir.join("operation.lock");
+        let guard = try_binary_operation_at(&path).unwrap();
+        assert!(try_binary_operation_at(&path).is_err());
         drop(guard);
-        assert!(try_acquire_flag(&flag).is_some());
-        assert!(!flag.load(Ordering::SeqCst));
+        let next = try_binary_operation_at(&path).unwrap();
+        assert!(path.is_file());
+        drop(next);
+        let blocked = dir.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(try_binary_operation_at(&blocked).is_err());
+        assert!(blocked.is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
 
         for action in [
             "install",
