@@ -146,3 +146,31 @@ No Tachyon Core changes, router configuration changes, service interruption, mer
 - Ahead/behind: #90 vs #82 = 55/7; #91 vs #82 = 25/6; #96 vs #82 = 38/11; #97 vs #90 = 23/31; #98 vs #90 = 19/30; #99 vs #91 = 19/25; #93 vs #84 = 42/3; #100 vs #90 = 2/31.
 - #87/#89/#92 remain 32/17/10 ahead and 0 behind current #48; #95 remains diverged 15/4 from current #87.
 - Branch reconciliation remains a separate gate. No PR was merged or promoted; no new branch was created.
+
+## 2026-12-04 17:56 UTC — latest snapshot/parser qualification checkpoint
+
+### Exact-head work in progress
+
+| PR | Current branch head | Latest run | State |
+|---|---|---|---|
+| #90 MCP/route-explain + in-place redaction | c56f7df1368fb7647c444464a76b48f86438ab16 | 47392150661 | ShellCheck/packager PASS; frontend/locale running; Rust not yet reported |
+| #91 AdGuard/Smart Detect projections | b5d3a246337da62b98fde8585e870dc731754810 | 47392185003 | ShellCheck/packager PASS; frontend/locale running; Rust not yet reported |
+| #96 Telegram/AI Doctor projections | 9ff35dba93e486e789d1c0038784a4765a1f210e | 47392200837 | ShellCheck/packager PASS; frontend/locale running; Rust not yet reported |
+| #97 Doctor/Leak/FakeIP projections | 6ad3d3b9f5ee27e637b0f28a156147c7841f59de | 47391559915 | ShellCheck/frontend PASS; Rust unit tests running |
+| #98 UBUS Leak Check projection | 4003163b87b5a43e9482090631c680d4c1fee855 | 47391307191 | Earlier Clippy failure was dead_code for feature-gated projection constructors; method-local lint allowances added; final exact-head confirmation pending |
+| #93 UBUS CLI module split | 8dde49e9e6cb2d3f1cc6fbcedc3ab9af96a7b943 | 47392295844 | Exact-head CI running |
+
+### Completed code-bearing checks, branch-head caveat
+
+- #87 WDTT/CSQTT parser split: run 47386666727 passed all jobs on code-bearing SHA db919d2965d67d54c934400cb3d28c1efa05b254; branch subsequently advanced to 78aad7cced35eed4a287b866cde4dc190d229ad4. Requalify the new branch head before promotion.
+- #89 geo country-detection allocation reduction: run 47386686685 passed on code-bearing SHA dfb102d676b84223d794fddc1218b05ea220b2cf; branch subsequently advanced to 642e206b746e32834ab3239e346b2038c5b45d7a. Requalify the new branch head.
+- #92 incremental HTTP header scan: run 47386836135 passed on code-bearing SHA 1f0dacb12dfd2034d260a112fd4b2288efb9d84c; branch subsequently advanced to 27c67d53dfac9fe21003acc64e3298cebb12a1b9. Requalify the new branch head.
+- #94 geo helpers extraction: run 47378623008 passed on recorded SHA 57e0c0a52968476b40d9986d0d59144378c87a49.
+- #95 proxy URI dispatcher extraction: run 47386479775 passed on code-bearing SHA 2f9186000c51417aaa5e28dd2e7eddc88052509b; branch subsequently advanced to 4ced63b0b4260cf7ad05aad452e4a9076df88c9f. Requalify the new branch head.
+
+### Regression findings and cleanup policy
+
+- An older #97 run failed one new projection test because it expected outbound_sources to be empty. The latest head has a new exact-head run in progress; do not treat the older failure as current, and do not mark the test fixed until the latest Rust job completes.
+- An older #98 run failed Clippy on feature-gated projection constructors. Narrow method-local allowances were added; no global lint suppression. Verify latest exact-head result before marking green.
+- No new deletion is justified by the current audit. Keep generated frontend/locale inputs, packaging files, docs/screenshots and platform-specific modules. Do not use broad cleanup or delete branches.
+- No merge, release, package promotion, install, router/Core/service change or deployment. Structural optimization is not a measured runtime speedup; same-device benchmarks remain required.
