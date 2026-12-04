@@ -1,95 +1,54 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 (UTC)
+Last updated: 2026-12-05
 
-> This file is the short, actionable plan. Exact branch/CI state belongs in PROJECT_STATUS.md; source-backed findings and historical decisions belong in ENGINEERING_NOTES.md and ARCHITECTURE.md.
+> This is the current execution plan, not an append-only activity log. Live branch heads and CI belong in [PROJECT_STATUS.md](PROJECT_STATUS.md); technical evidence and decisions belong in [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md); deletion provenance belongs in [CLEANUP_AUDIT.md](CLEANUP_AUDIT.md). Recheck exact refs before every rebase, merge or promotion.
 
-## Product target and invariants
+## Product and architecture target
 
-- One Tachyon control-plane daemon; the upstream-owned `tachyon-core` remains a separate data-plane process.
-- Keep the existing single-binary deployment model unless measurements prove a simpler alternative.
-- Reuse OpenWrt-native procd, UCI, ubus, nftables and policy-routing mechanisms; retain Entware and firmware-specific adapters.
-- REST, UBUS, MCP and Telegram are adapters over shared domain operations, not independent owners of business state.
-- Preserve config JSON, routing, DNS, WireGuard, firewall, transaction, backup/rollback, upgrade and restart behavior.
-- Keep one authoritative persistent store and one checked mutation/transaction path.
-- Do not add microservices, a second database, another supervisor, frameworks or dependencies without measurable benefit.
-- Never modify or replace Tachyon Core, the live router or its configuration in this project.
+- Keep one Rust control-plane daemon and the separately managed upstream `tachyon-core` data plane.
+- Use native OpenWrt procd/UCI/ubus integration and retain the Entware init boundary.
+- Keep REST, UBUS, MCP and Telegram as thin adapters over shared domain operations.
+- Preserve one canonical state owner, checked mutation transactions and one lifecycle owner for install, backup and rollback.
+- Preserve config JSON, routing, DNS, WireGuard, firewall, UCI/LuCI batch-edit/apply, external UCI-change detection, backup/rollback and restart semantics.
+- Do not add microservices, a database, broker, second supervisor, web framework or speculative abstraction. Do not modify upstream Tachyon Core.
+- Prefer mature existing components only when compatibility, security, target footprint and operational cost are demonstrated.
 
-## Current execution gate
+## P0 — qualify and reconcile the branch graph
 
-### Parent performance branch — PR #99
+1. **Finish PR #99 before changing its source.** Exact head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: Frontend, ShellCheck, formatting, Clippy, tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32, musl cross-targets and ARMv6/ARMv7 packaging passed. The separate ARM64 package job is still running. The PR is Draft and currently not mergeable against its stale base.
+2. **Qualify PR #138 as a child of #99.** Current head `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: ShellCheck and Frontend passed; the Rust job is in progress. The previous Clippy failure was corrected with a struct initializer. Keep Draft until the exact current head completes every gate. Its current diff also contains three project documentation files; keep documentation ownership in PR #42 and resolve this scope overlap before promotion.
+3. **Reconcile #99 with the qualified integration stack.** PR #105 head `253032fbdacc70ab12dbe6ed0c033445e6a90250` passed its four qualification jobs, including ARM64 packaging. PR #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` is based on #105 but contains an earlier #99 parent. Current #99 and #125 share ancestor `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` and have diverged: #99 is 41 commits ahead and 149 behind #125. Do not blindly rebase, cherry-pick or merge. Map the 41 unique commits, overlapping files and side effects first, then build one parent-first qualification stack.
+4. **Reconcile the original #99 base.** Its base branch has advanced to `a94878361b84fc7bdbdaf034598db48d64acafb6`; compared with #99 head `4c5cb82`, the refs diverge 92 commits ahead / 103 behind from merge base `d38745b49600e9b88c718caaaae4d6425ba86c6a`. This is a branch-graph issue, not permission to force-push or rewrite history.
+5. **Rebase PR #137 only after the parent stack is stable.** Current head `7914893e994a650a86d9fbc041d4fcf270469a5a` is based on the superseded #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`; run `47426566459` failed Clippy on stale API/test assumptions. Rebase once onto the reconciled parent and rerun exact-head CI.
+6. Freeze new optimization branches while this graph is unresolved. Close a superseded PR only after verifying that all unique changes are retained. Keep qualification PRs Draft until combined ancestry, review and CI are complete.
 
-- Branch: `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204`.
-- Head: `4c5cb822391f2ab53b2caef223ab16d98bc49372`.
-- Base: `qualification/product-upstream-background-snapshot-optimizations-20261204` at `d38745b49600e9b88c718caaaae4d6425ba86c6a`.
-- Exact-head run `47427285511`: Frontend/Locale, ShellCheck/Packager, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic check, musl cross-compilation and frontend asset handoff passed. Real ARMv6/ARMv7 release packaging is still running.
-- GitHub currently reports the PR as non-mergeable because its base is stale. Keep Draft; do not infer qualification until the package job and artifact checks finish.
+## P1 — architecture and performance
 
-### Telegram device projection — PR #138
+- **Telegram read models:** at #99 head `4c5cb82`, the menu inventory is 23 full-store clones, all in checked mutation/transaction paths (21 regular and 2 device transactions), zero read-only full-store clones and zero full-`LiveTelemetry` clones. Keep transaction snapshots until a separately designed delta-transaction path proves equivalent validation, persistence and rollback behavior.
+- **Device projection (#138):** consolidate registry, route, exclusion and section-display inputs into one detached projection. Clone only the LAN-device vector under its short read lock and move it into the collector. Verify discovery fallback, registry overlays, first-match route precedence, sorting, pagination and callback output parity.
+- **Geo and synchronization (#137):** isolate portable country detection and atomic compatibility in neutral modules, removing the `store -> config_gen` and `platform -> store` dependency edges while preserving compatibility re-exports and MIPS32 behavior.
+- **Next read paths:** narrow AI Doctor and FakeIP probe inputs only after auditing every consumed field, adding non-empty parity fixtures and proving that Core/filesystem awaits occur outside store guards.
+- **Module boundaries:** split large modules only along cohesive ownership boundaries with explicit dependencies and characterization/golden tests. Continue protocol parser and UBUS adapter extraction where callers and side effects are mapped. File length alone is not a reason to split.
+- **Build-versus-adopt:** keep the official Rust `rmcp` SDK as an evaluation candidate behind the existing MCP boundary. Adoption requires protocol parity, a feature-minimal dependency tree, cross-target builds and measured binary/RAM impact. Keep the current Tokio HTTP path and regex implementation until a replacement has a demonstrated net benefit. `uhttpd-mod-ubus` is an OpenWrt UBUS edge, not a replacement for LuCI, REST and MCP. Evaluate `apk mkpkg` against exact package/install parity before replacing the current packager.
+- Do not claim a runtime speedup from source size, clone counts or algorithmic complexity alone. Benchmark the same target device and workload before and after the integrated change.
 
-- Branch: `qualification/product-upstream-telegram-device-projection-r6-20261204`.
-- Head: `b87645a3fa73eec425446de133386d70f4d93a3f`; base is the current #99 head above.
-- The change consolidates duplicate device-view snapshots, builds route/exclusion/label indexes in one pass, and copies only the LAN-device vector from live telemetry. Store and live locks are acquired separately; host discovery and rendering happen after lock release.
-- The Core-config projection now retains only `telegram.bot_proxy_section`, not bot credentials or unrelated Telegram state. Populated parity fixtures cover sources, balancers, outbound groups, servers, profiles, schedules and Telegram values.
-- The previous exact-head run `47428938178` failed Clippy on a test-fixture initializer. Commit `b87645a` fixes that diagnostic. New exact-head run `47429563614` is active: ShellCheck/Packager passed, Frontend/Locale is running, and Rust/package gates are pending.
-- Keep Draft until the new exact-head run and artifact gates complete. No numeric speedup is claimed.
+## P2 — cleanup and maintainability
 
-### Existing qualified integration candidates
-
-- PR #105 head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, run `47411287623`: 4/4 PASS, including ARM64 package provenance.
-- PR #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0`, run `47418416011`: 4/4 PASS. It contains an earlier #99 parent (`33e61a5`), not the current #99 head.
-- PR #119 head `411f4d83271227398341a1663647505361e25280`, run `47421169815`: 4/4 PASS on that exact head. It carries the geo/synchronization extraction on top of the older #125/#99 stack.
-- These green runs qualify only their exact historical heads. They do not qualify the current #99/#138 changes.
-
-### Geo and synchronization boundary — PR #137
-
-- Head: `7914893e994a650a86d9fbc041d4fcf270469a5a`; base is stale #99 head `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`.
-- It extracts country metadata into `src/geo.rs` and portable atomics into `src/sync_primitives.rs`, retaining compatibility re-exports.
-- Run `47426566459` failed compilation against the stale parent API/test shape. GitHub reports the PR non-mergeable. Do not patch stale-base errors one by one; reconcile it against the final parent first.
-- PR #119 already contains an earlier qualified implementation of these boundaries. Compare the exact source delta before choosing the canonical path; do not maintain two copies.
-
-### Branch graph and work-in-progress control
-
-- The repository currently has 59 open PRs and at least 100 listed branches. This is a material maintenance cost.
-- Current comparison: #125 head → current #99 head is diverged (41 commits ahead / 149 behind); #99 → #138 is 11/0; #99 → #137 is diverged (10/14).
-- Freeze new optimization branches and avoid additional sibling PRs until the parent DAG is reconciled. Do not push commits while exact-head CI is running.
-- Keep the upstream mirror `2.0` clean. The Rust integration baseline is `integration/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`, recorded at 90 commits ahead / 0 behind upstream `2.0`. `main` is the historical ucode line, not the Rust 2.0 base.
-
-## Ordered next work
-
-1. Finish #99 run `47427285511`; verify ARMv6/ARMv7 ELF, package payload, checksums and source identity.
-2. Finish #138 run `47429563614`; fix only failures reported on its exact head, then rerun all required gates.
-3. Reconcile current #99 with qualified #125/#105 using commit range-diff and file/symbol-level conflict review. The 41/149 divergence is not a routine fast-forward; do not blind-merge or copy whole files.
-4. Port only the unique, reviewed #99 changes onto the selected integration parent. Re-run Full/Light CI, tests, cross-target builds and package provenance on the combined exact head.
-5. Compare #137 with the already-qualified #119 implementation. Select one canonical geo/sync implementation, port it onto the final parent and rerun exact-head CI.
-6. Integrate #138 only after its parent is stable; preserve first-match route precedence, live-MAC precedence, registry overlays, sorting, exclusions and the six-section button limit.
-7. After the branch graph is stable, benchmark the same router/target, binary, Core, config and workload: CPU, allocations, RSS, lock wait/hold, and p50/p95 request latency.
-8. Resume bounded architecture work only after the parent stack is stable: parser ownership in `config_gen`, UBUS adapter boundaries, and state/update ownership.
-
-## Build-versus-adopt queue
-
-- **MCP:** evaluate the official Rust `rmcp` SDK behind the existing MCP adapter. Preserve Tachyon tool handlers and HTTP/stdio contracts; compare conformance, Full/Light builds, target support, dependency tree, binary size and RAM.
-- **OpenWrt UBUS:** evaluate `uhttpd-mod-ubus` only for the narrow OpenWrt transport edge. It does not replace the embedded LuCI SPA, REST/MCP, UCI batch/apply semantics or non-OpenWrt support.
-- **Packaging:** prototype OpenWrt-native `ipkg-build` / `apk mkpkg` for archive assembly only. Keep product-specific staging, hooks, ELF/ABI checks and provenance validation. Do not replace the separate Entware packager.
-- **HTTP and regex:** retain the current Tokio HTTP host and custom matcher until protocol tests, target benchmarks and total operational cost prove a net benefit from replacement.
-- No candidate is adopted based on popularity or source size alone.
-
-## Cleanup policy
-
-- Keep the already-qualified cleanup stack in the Rust qualification ancestry: obsolete compiled Russian `.lmo`, unreferenced README divider SVG and stale SFTP `.env.example`.
-- `tmp_msg.txt` belongs only to the legacy `main` cleanup PR; do not transplant it into Rust 2.0.
-- Preserve PO/POT locale mirrors: frontend and LuCI packaging consume separate paths. Preserve generated assets, tests, fixtures, docs screenshots, platform adapters and package/install inputs.
-- No new tracked file is proven unused in the current #99/#138 pass. Do not delete, move or archive files based on size, age, basename or duplicate content.
+- The latest exact cleanup tree at #99 head has 632 tracked blobs / 29,419,092 bytes. The only duplicate-content groups are active frontend/LuCI PO/POT locale mirrors. No additional orphan is established.
+- Retain locale catalogs, screenshots, generated Full/Light assets, fixtures, contracts, package/build scripts and OpenWrt/Entware integration files.
+- Remove a file only after checking tracked references, generators, tests, package inputs, install/uninstall scripts and runtime consumers on the exact candidate commit. No bulk deletion by age, basename or size.
+- Keep deletion evidence in [CLEANUP_AUDIT.md](CLEANUP_AUDIT.md).
 
 ## Acceptance gates
 
-- Exact combined-head Full/Light formatting, Clippy, unit/integration tests and feature-gate checks.
-- Pure-Rust dependency audit, MIPS32 atomic compatibility and required musl cross-compilation.
-- Frontend/locale, ShellCheck, package-builder and service-hook tests.
-- ARMv6/ARMv7 and ARM64 package qualification with exact source SHA, payload SHA-256, ELF architecture/static checks, file modes and reproducible metadata.
-- Regression tests for URI parsing, generated Core JSON, REST/UBUS/MCP contracts, transactions, backup/rollback and restart recovery.
-- Same-target before/after benchmarks for every quantitative performance claim.
+- Exact-head Full and Light formatting, Clippy and unit tests.
+- Service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomic compatibility and all required cross-compilation targets.
+- ARMv6/ARMv7 and ARM64 package builds with source SHA, tested SHA, ELF architecture, payload identity and checksum provenance.
+- Frontend/locale, ShellCheck, package-builder and service-hook checks.
+- Regression/golden tests for config JSON, REST/UBUS/MCP contracts, transactions, backup/rollback and restart recovery.
+- Same-device before/after measurements using the same binary configuration, Core version, config, edition, workload and warm-up: CPU, RSS, allocations, lock wait/hold and p50/p95 latency.
 
 ## Safety boundary
 
-No merge, release, package promotion, install, deployment, router configuration change, service interruption or Tachyon Core modification without separate explicit authorization. Never bypass a service or manifest hold. A green parent or sibling run does not qualify a rebased or combined head.
+No upstream Core changes, production router writes, service restarts, package installation, release, promotion, deployment, force-push or destructive history rewrite without explicit authorization. Never bypass a service-running or workspace-integrity hold to make a test pass.
