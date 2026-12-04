@@ -868,3 +868,23 @@ Tachyon Core, router runtime, DNS policy, WireGuard, firewall, routing and produ
 - Проверены GitHub refs: upstream main = fork 2.0 = 0d3109340aad4ccbbce6602b6c9bac3f1a555e13; integration/product-upstream-20261204 = 3820165767c77011d4fcd39957b8ed8322f09f80 (90 ahead / 0 behind, 12 изменённых файлов по compare). Fork main dc2f08a1e26bd716f75df4baad090f338a276c05 содержит legacy ucode; cross-fork compare вернул No common ancestor. Не использовать main как Rust baseline и не переписывать историю.
 - CI PR #43 run 47346915545, source head 114c5bf8b911cc572961aed65faefb3728a33e49: completed SUCCESS; все четыре jobs (Rust, Frontend, ShellCheck, Qualified product ARM64 package) SUCCESS. Проверка содержимого артефакта и привязка ELF/metadata ещё нужны. PR #44 run 47348826446 и PR #45 run 47348663102 всё ещё in_progress на момент проверки.
 - Новый Beads hl4252bdf-2is8: проверить Full/Light asset identity и locked builds. Координировать с hl4252bdf-bgp; не менять production. Основной архитектурный путь #39 → #44/#45 → hl4252bdf-mee остаётся прежним.
+
+
+---
+
+## 2026-12-04 14:14 UTC — first-principles reassessment / ready-made solutions
+
+### Проверенные факты
+- Upstream `Dushnilin/tachyon:main` и fork `2.0` идентичны на `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. Fork `main` (`dc2f08a1e26bd716f75df4baad090f338a276c05`) не имеет общего предка с upstream; содержит legacy ucode, а не актуальный Rust control plane. Integration и qualification base совпадают на `3820165767c77011d4fcd39957b8ed8322f09f80` (+90/-0). Не менять default branch или переписывать историю.
+- Проверены Cargo.toml, src/main.rs, src/platform.rs, openwrt/tachyon.init, frontend package.json, package builder и tests по исходным файлам. Runtime: один Rust daemon и официальный отдельный Core; Cargo features full/light уже существуют. Не вводить новые демоны, плагины или альтернативные ядра.
+- PR #39: 4/4 CI PASS, ready, not merged. PR #44: Rust дошёл до post-cache, ShellCheck/Packager и Frontend/Locale SUCCESS, ARM64 ещё не подтверждён. PR #45: первые 3 jobs SUCCESS, ARM64 build IN_PROGRESS. PR #43: все 4 jobs SUCCESS, включая ARM64 (run 47346915545); остаётся review точного payload и универсальности UI, не выпускать из Draft автоматически. PR #41 superseded; PR #42 canonical docs.
+- Home Lab VPN checkout dirty, admission/index HOLD_INVALID_INDEX_RECEIPT. Не писать в локальный checkout.
+
+### Build vs adopt — исследовательский backlog
+- **P1 / Beads hl4252bdf-jtiy (open)**: сравнить текущий 1095-строчный Python packager с официальным OpenWrt SDK package recipe / штатным APK/IPK tooling. Текущий builder сам реализует архивные форматы, lifecycle hooks, ABI validation и packaging manifest. Не заменять до сравнительного CI на одном exact ELF: payload, mode, ABI, dependencies, install/upgrade/uninstall, enabled/disabled preservation, config migration, rollback, determinism, signatures, CI cost. Сначала эксперимент без изменения runtime. Source: https://github.com/openwrt/openwrt/blob/main/package/Makefile ; SDK wiki при прямом открытии недоступен.
+- **P2**: firmware UI — предпочесть штатные Attended Sysupgrade / owut при наличии и совместимости конкретного target; только read-only discovery, явная board/target validation, без автоматического flash или отдельного firmware worker. Источник: https://github.com/openwrt/asu . Router-local reference остаётся вне payload, пока не доказана универсальность.
+- **P2**: PortableAtomicU64 в #39 — 93 строки, std native atomic + Mutex fallback, без новой dependency; сравнить с https://docs.rs/portable-atomic/latest/portable_atomic/ только если появится измеримый выигрыш. Не блокировать уже квалифицированный PR из-за гипотетической замены.
+- **P2**: оставить существующий procd lifecycle и full/light feature gating; доказать необходимость каждого собственного watchdog/compatibility path до удаления; не переносить сетевую политику в новые сервисы.
+
+### Следующий шаг
+Сначала завершить квалификацию #44/#45 и review #43, затем согласовать интеграцию #39. Параллельное isolated build-vs-adopt исследование jtiy разрешено без production modifications; готовность к замене packager не установлена. Никаких merge, deployment, release, router/Core changes. Performance claims отсутствуют.
