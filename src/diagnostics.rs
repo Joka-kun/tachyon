@@ -12288,8 +12288,14 @@ mod tests {
                 mac_table: &table,
             })
         };
-        assert_eq!(trace_with_store(&projection, true), trace_with_store(&store, true));
-        assert_eq!(trace_with_store(&projection, false), trace_with_store(&store, false));
+        assert_eq!(
+            trace_with_store(&projection, true),
+            trace_with_store(&store, true)
+        );
+        assert_eq!(
+            trace_with_store(&projection, false),
+            trace_with_store(&store, false)
+        );
     }
 
     #[test]
