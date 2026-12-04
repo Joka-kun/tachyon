@@ -1,6 +1,6 @@
 # Tachyon --- текущее состояние проекта
 
-**Обновлено:** 2026-12-04 — актуальное состояние PR #39/#44/#41/#43
+**Обновлено:** 2026-12-04 14:02 UTC — актуальное состояние PR #39/#44/#41/#42/#43
 
 ## Текущий checkpoint — 2026-12-04 (latest GitHub observation)
 
@@ -12,10 +12,10 @@
 
 ### Открытые PR
 - #39 — Ready for review, не слит; полный CI run `47344422726` SUCCESS. Текущий HEAD `0c3c692ccdfecd57941c09895a49e2955e0d82de`, функциональный код проверен на `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; отличие — только generated PO/POT timestamps.
-- #44 — Draft, stacked на #39; HEAD `a7dd56fd2fcec7706262a60d407f662321284043`. CI `47348826446` выполняется; полный PASS не подтверждён. Предыдущие runs `47347961706` и `47348428419` завершились formatting failure.
+- #44 — Draft, stacked на #39; branch HEAD `53a645bb5ef660abc680cc0b9676683fb37580c9`, code parent `a7dd56fd2fcec7706262a60d407f662321284043`. CI `47348826446` выполняется: ShellCheck/Packager и Frontend/Locale PASS; Rust прошёл Clippy/tests/service prerequisites/Pure-Rust/MIPS32/musl, ARMv6/ARMv7 package ещё выполняется; ARM64 job ожидает. Run `47347961706` failed formatting; `47348428419` passed formatting but failed compile due two stale callers in `ubus_bridge.rs`, fixed in `a7dd56f`.
 - #41 — Draft; CI `47342819973` SUCCESS на его текущем HEAD, но PR основан на закрытой ветке #38 и требует переноса diff после интеграции #39.
-- #42 — документационный PR, open/not merged; рабочая ветка `docs/project-source-of-truth-20261204`. Этот checkpoint добавлен в него.
-- #43 — Draft; импорт локальных UI-расширений с конкретного роутера, только reference/audit, не включать в пакет.
+- #42 — документационный PR, open/not merged; рабочая ветка `docs/project-source-of-truth-20261204`, current head `b3ac9a13acaca2e04bbd3530c4e8347856c5dda3`. Этот checkpoint обновляет его.
+- #43 — Draft; импорт локальных UI-расширений с конкретного роутера, только reference/audit, не включать в пакет. Run `47346915545`: Rust/Frontend/ShellCheck PASS; Qualified ARM64 package job выполняется.
 
 ### Архитектурный приоритет
 Следующий активный шаг — PR #44: убрать обратную зависимость `core_mgr -> diagnostics` и ненужную `updater -> diagnostics`, а также обновить два соответствующих caller-а в `ubus_bridge.rs`. Техническая карта и точные SHA зафиксированы в ENGINEERING_NOTES.md.
