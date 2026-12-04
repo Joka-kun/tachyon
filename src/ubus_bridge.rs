@@ -18979,9 +18979,12 @@ mod tests {
         let original = {
             let mut current = state.data.write().await;
             current.settings.disable_quic_mode = "banana".into();
-            current.settings.core_config_path = dir.join("core.json").to_string_lossy().into_owned();
+            current.settings.core_config_path =
+                dir.join("core.json").to_string_lossy().into_owned();
             if current.conditions.is_empty() {
-                current.conditions.push(crate::store::TrafficCondition::default());
+                current
+                    .conditions
+                    .push(crate::store::TrafficCondition::default());
             }
             current.conditions[0].exclude_client_ips = vec!["192.0.2.20".to_string()];
             current.conditions[0].exclude_client_ips.clone()
@@ -18992,7 +18995,10 @@ mod tests {
             .await
             .expect_err("invalid config must reject client bypass edit");
         assert!(err.to_string().contains("disable_quic_mode"));
-        assert_eq!(state.data.read().await.conditions[0].exclude_client_ips, original);
+        assert_eq!(
+            state.data.read().await.conditions[0].exclude_client_ips,
+            original
+        );
         assert_eq!(state.store_generation(), generation);
         assert_eq!(std::fs::read(&state.path).unwrap(), before);
         assert!(!state.lkg_path.exists());
