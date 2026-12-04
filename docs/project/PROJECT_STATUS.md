@@ -38,10 +38,12 @@ Last updated: 2026-12-04
 | #90 JSON copies / lock duration | `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft; old #82 base, diverged 28/2. Run `47381539881`: ShellCheck/Frontend PASS; Rust cross-target checks in progress. Route projection uses `empty_base()`. |
 | #91 AdGuard / Smart Detect snapshots | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft; old #82 base, diverged 5/2. Run `47380505668`: Frontend/ShellCheck PASS; ARMv6/ARMv7 package qualification in progress. |
 | #92 incremental HTTP header scan | `dbb48c7f25dc290c02b697f5f6ba6328df010a99` | `474badac6ce8da9f2d997a36170398a32a27931a` | Draft, old #48 base, diverged 4/2. Run `47376015091` passed 4/4 before base update; rebase and new CI required. |
-| #93 UBUS CLI extraction | `9283f9a19860dbc0642f0d511814c88f07eb48b2` | `4bd6a88800eab6c7be5c60465a629decd08e1d06` | Draft, old #84 base, diverged 9/3. Run `47378354695` passed 4/4; rebase and new CI required. Review broad `use super::*` imports. |
+| #93 UBUS CLI extraction | `7b7e47d08728f0361175beba3dc25fb004a53ebc` | `4bd6a88800eab6c7be5c60465a629decd08e1d06` | Draft, old #84 base, diverged. Run `47382870069` failed at `cargo fmt --check`; ShellCheck/Frontend PASS. Fix formatting, rebase on current #84, then rerun. Review broad `use super::*` imports. |
 | #94 duplicate geo extraction | `57e0c0a52968476b40d9986d0d59144378c87a49` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft duplicate of geo extraction in #39; do not merge separately. |
 | #95 URI dispatcher | `5b84c2fded32477e29064376ed56e193a50ce4c9` | `b96cf3b3e44d007c86165b565decec04cefb0553` | Draft, now unmergeable because #87 was rebased. Code commit `50452c4` adds explicit imports after a rustfmt-only failure on the earlier commit; no run on corrected code SHA observed. |
 | #96 Telegram / AI Doctor snapshots | `86c532508fc7eefaace3cc9289c55b8fada20e86` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft; old #82 base, diverged 4/2. Run `47381610217`: Frontend/ShellCheck PASS; Rust unit tests in progress. Latest commit removes two more full telemetry clones in AI Doctor fallbacks. |
+| #97 Doctor/Leak/FakeIP snapshots | `eeec99353b6e5d07d40b778b074556ee0747578b` | older #90 head `32f02512a21747563db645be098367ffec24384e` | Draft; stale #90 base (current #90 head is `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4`). Run `47383082516` active; ShellCheck PASS, Frontend in progress. Added minimal Doctor/Leak/FakeIP snapshots; corrected selective-TProxy inputs and preserved referenced condition matchers. Rebase after #90 stabilizes. |
+| #98 UBUS leak-check snapshot | `c97feb07de12fa6fef884babbdd92440521fee6d` | older #90 head `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | Draft; stale #90 base (current #90 head is `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4`). Run `47381941389` active; ShellCheck PASS, Frontend in progress. Narrows UBUS leak-check settings snapshot; rebase after #90 stabilizes. |
 
 All PRs above remain unmerged. A successful parent/sibling run is not evidence for a newer or combined HEAD.
 
@@ -50,6 +52,7 @@ All PRs above remain unmerged. A successful parent/sibling run is not evidence f
 - Cleanup: #80 → #82 → #84 is aligned. #93 is based on an older #84 commit; current #84 vs #93 comparison is diverged 9/3.
 - Parser: #48 → #87 → #95, with #89 and #92 as siblings of #87. #87 and #89 are now rebased onto current #48 and mergeable, but their previous green runs predate the rebase. #92 remains based on the old #48 head; #95 remains based on the old #87 head.
 - Performance: #90/#91/#96 are siblings based on old #82 head `6fc20c3019956927bb369460edb88ce31cc999f1`; current #82 head is `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`. Comparisons are 28/2, 5/2 and 4/2 ahead/behind.
+- Latest repository inventory: 52 open PRs and 153 branches. Freeze new PR/branch creation; prioritize rebase, duplicate removal and exact-head CI on existing stacks.
 - Freeze new promotion branches until these stacks are reconciled. Rebase/base changes require fresh combined exact-head CI.
 
 ## State ownership and transaction integrity
