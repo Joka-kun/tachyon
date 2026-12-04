@@ -890,3 +890,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Head `222353b77f2d6c59fe236aec786f78d1273b9975`; run `47423746260`.
 - Formatting-only change in the source-tag test; clone inventory unchanged at 26 (3 read-only, 21 checked mutations, 2 device snapshots).
 - Frontend/Locale and ShellCheck/Packager running; Rust and target/package gates pending.
+
+## 2026-12-04 20:59 UTC — current parent and architecture branch status
+
+- #99 exact head `222353b77f2d6c59fe236aec786f78d1273b9975`, run `47423746260`: Frontend/Locale and ShellCheck/Packager PASS; Rust qualification running; package gates pending.
+- Telegram modules: 26 full-store clone sites remain; no full `LiveTelemetry` clones. Three read-only section renderers remain because outbound resolution currently depends on `compile_core_config`; 21 full-store mutation candidates are retained until transaction semantics are separately redesigned; two device-view snapshots remain.
+- Server subscription export now uses detached enabled-server and host inputs, with an equivalence test for five output formats. The original store-based API remains as a compatibility wrapper.
+- PR #107 (`1fce18fb2a5d33544ee6aac33c22f474b7c5995d`) separates pure geo metadata and portable atomic compatibility into dedicated modules. Its exact run `47423749678`: Frontend/Locale and ShellCheck/Packager PASS, Rust running. The PR currently conflicts with the moving parent in `store.rs`; rebase only after the parent stack stabilizes.
+- Clipboard helper is retained: PRs #122/#124 were closed after CI found two live imports. No unsafe deletion was merged.
+- No merge, release, package promotion, install, router/Core/service change or deployment. Runtime benchmark not yet run.
