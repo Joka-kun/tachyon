@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 20:14 UTC
+Last updated: 2026-12-04 20:16 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -29,7 +29,7 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### PR #99 — Pure-Rust telemetry snapshot
 
-- Current PR #99 head: `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. Exact-head run `47414967746`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit and MIPS32 atomic compatibility PASS; musl cross-compilation is running; frontend artifact and ARMv6/ARMv7 package steps pending.
+- Current PR #99 head: `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. Exact-head run `47414967746`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32 atomic compatibility, musl cross-compilation and frontend artifact download PASS; real ARMv6/ARMv7 package build is running.
 - The typed TelemetryStoreSnapshot copies only identity, display and association data needed for telemetry. Tag-display-only paths do not copy AdGuard inline-rule inputs. Production AdGuard ingestion receives a detached InlineRulesInputSnapshot; store-shaped compatibility adapters remain test-only.
 - Telegram notification consumers now use the snapshot-based map and resolver APIs. Telegram node selection now builds its tag snapshot under a short read lock instead of cloning the full RouterStoreData.
 - Failure history: head 619fed failed Rust compilation because five Telegram call sites still used removed store-shaped helpers; 6c86535 migrated those call sites. Head 6c86535 then failed only rustfmt in src/tg_bot.rs; c3cc11f applied the formatter's output. Head 5ed0ab added the remaining node-selection clone reduction, then its Light Clippy run found the Telegram-only snapshot wrapper dead when `tg-bot` is disabled; `32f1d75` gates the wrapper to the feature that consumes it.
@@ -45,11 +45,11 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### Execution order
 
-1. Finish exact-head run `47414967746` on #99 head `33e61a5`; verify musl cross-compilation, frontend artifact and ARMv6/ARMv7 package provenance.
+1. Finish exact-head run `47414967746` on #99 head `33e61a5`; verify the real ARMv6/ARMv7 release package and final artifact provenance.
 2. PR #105 combined #91+#96 stack on #90 is now fully qualified: run `47411287623` passed 4/4 including native ARM64 package. Preserve Draft/unmerged state until the remaining #99 stack is reconciled.
 3. Rebase #99 onto that combined parent. Resolve source conflicts with minimal hunks; do not copy whole files from main or another stale branch.
 
-4. PR #107 store/platform boundary branch head `21e569c4ff789d5a5fef00e28df14fb91b6c169a` and PR #110 Telegram read-snapshot branch head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b` are both stacked directly on #99 head `33e61a5` (2 ahead / 0 behind each). Their exact-head runs `47415696712` and `47415741780` are active; keep Draft until all gates pass.
+4. PR #107 store/platform boundary branch head `21e569c4ff789d5a5fef00e28df14fb91b6c169a` and PR #110 Telegram read-snapshot branch head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b` are both stacked on #99 head `33e61a5` (2 ahead / 0 behind). Their Full/Light Rust tests, service-probe, Pure-Rust/musl audit and MIPS32 checks passed; musl cross-compilation is running in both. Keep Draft until package gates pass.
 
 4. Reconcile #93 onto current #84, then combine with #90 only after reviewing the shared ubus_bridge changes.
 5. Rebase #97, #98 and #100 onto current #90 and run exact combined-head CI.
@@ -509,3 +509,13 @@ Run `47414967746` on exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` has n
 
 - PR #110 run `47415741780`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility all PASS. musl cross-compilation is in progress; frontend artifact and ARMv6/ARMv7 package steps pending.
 - Parent PR #99 run `47414967746`: all the same source/test/compatibility gates PASS; musl cross-compilation and frontend artifact download PASS; ARMv6/ARMv7 release package build in progress.
+
+## 2026-12-04 20:16 UTC — exact-head qualification progress
+
+- PR #99 head `33e61a5`, run `47414967746`: formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit and MIPS32 atomic compatibility PASS; musl cross-compilation and frontend artifact download PASS; ARMv6/ARMv7 package build running.
+- PR #107 head `21e569c`, run `47415696712`: ShellCheck/Packager, Frontend/Locale, formatting, Clippy, unit tests, service-probe, Pure-Rust/musl and MIPS32 PASS; musl cross-compilation running.
+- PR #110 head `0235f4d`, run `47415741780`: ShellCheck/Packager, Frontend/Locale, formatting, Clippy, unit tests, service-probe, Pure-Rust/musl and MIPS32 PASS; musl cross-compilation running.
+- PR #105 combined #91+#96 stack is fully qualified 4/4, including ARM64 package. Artifact ID `15883471864`; exact source/tested SHA `253032f`, aarch64-musl; APK/IPK embedded binary SHA matched and all package checksums verified.
+- Current #99 inventory is 41 full-store clones and 10 full LiveTelemetry clones. PR #110's stacked head reduces these to 38 and 9 respectively. Six device flows remain the next live snapshot candidate.
+- #99 remains 51 ahead / 144 behind PR #105 from common base `d38745b`; do not merge. Reconcile #99 onto #105 after the exact ARMv6/ARMv7 package run passes, then stack #107/#110 and run combined-head CI.
+- No file deletion, merge, release, package promotion, install or deployment.
