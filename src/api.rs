@@ -55,6 +55,8 @@ async fn send_requires_full(stream: &mut TcpStream) -> anyhow::Result<()> {
     .await
 }
 
+/// Start with a modest per-connection buffer; larger headers grow on demand.
+const INITIAL_REQUEST_BUFFER_BYTES: usize = 8 * 1024;
 const MAX_REQ_BYTES: usize = 2 * 1024 * 1024;
 const SESSION_TTL_SECS: i64 = 86400;
 
@@ -281,7 +283,7 @@ async fn handle_conn(
     peer_ip: &str,
     local_ip: Option<std::net::IpAddr>,
 ) -> anyhow::Result<()> {
-    let mut buf = vec![0u8; 16384];
+    let mut buf = vec![0u8; INITIAL_REQUEST_BUFFER_BYTES];
     let mut total = 0usize;
     let header_end = loop {
         if total >= MAX_REQ_BYTES {
@@ -294,8 +296,9 @@ async fn handle_conn(
         if n == 0 {
             return Ok(());
         }
+        let previous_total = total;
         total += n;
-        if let Some(pos) = find_header_end(&buf[..total]) {
+        if let Some(pos) = find_header_end_incremental(&buf[..total], previous_total) {
             break pos;
         }
     };
@@ -4178,6 +4181,13 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
 }
 
+/// Continue scanning after a previous read, retaining the three-byte overlap needed
+/// to detect a CRLF-CRLF delimiter split across TCP reads.
+fn find_header_end_incremental(buf: &[u8], previous_len: usize) -> Option<usize> {
+    let scan_start = previous_len.saturating_sub(3);
+    find_header_end(buf.get(scan_start..)?).map(|relative_end| scan_start + relative_end)
+}
+
 fn parse_request_line(head: &str) -> (&str, &str, &str) {
     let first_line = head.lines().next().unwrap_or("");
     let mut parts = first_line.split_whitespace();
@@ -5028,6 +5038,24 @@ mod p5_api_contract_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_find_header_end_incremental_handles_every_delimiter_split() {
+        let request = b"GET / HTTP/1.1\r\nHost: router.local\r\n\r\n";
+        let expected_end = request.len();
+
+        for split in 0..request.len() {
+            let mut buffered = request[..split].to_vec();
+            assert_eq!(find_header_end(&buffered), None);
+            let previous_len = buffered.len();
+            buffered.extend_from_slice(&request[split..]);
+            assert_eq!(
+                find_header_end_incremental(&buffered, previous_len),
+                Some(expected_end),
+                "delimiter split at byte {split}"
+            );
+        }
+    }
 
     fn set_telegram_router_name(store: &mut RouterStoreData, name: &str) {
         #[cfg(feature = "tg-bot")]
