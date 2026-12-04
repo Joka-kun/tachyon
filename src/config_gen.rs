@@ -26649,17 +26649,34 @@ pub fn build_router_subscription_payload(
     host_override: Option<&str>,
     format: &str,
 ) -> String {
+    build_router_subscription_payload_from_snapshot(
+        &store.servers,
+        &store.settings.server_subscription_host,
+        host_override,
+        format,
+    )
+}
+
+/// Build a router subscription from the detached server and host settings needed by the exporter.
+/// This keeps read-only adapters from cloning the complete router store.
+#[cfg(feature = "server-inbounds")]
+pub(crate) fn build_router_subscription_payload_from_snapshot(
+    servers: &[InboundServer],
+    subscription_host: &str,
+    host_override: Option<&str>,
+    format: &str,
+) -> String {
     let effective_host = host_override
         .map(str::trim)
         .filter(|h| is_usable_external_sub_host(h))
         .or_else(|| {
-            let sub_host = store.settings.server_subscription_host.trim();
+            let sub_host = subscription_host.trim();
             is_usable_external_sub_host(sub_host).then_some(sub_host)
         })
         .or_else(|| host_override.map(str::trim).filter(|h| !h.is_empty()));
 
     let fmt = format.trim().to_ascii_lowercase();
-    let enabled_servers: Vec<&InboundServer> = store.servers.iter().filter(|s| s.enabled).collect();
+    let enabled_servers: Vec<&InboundServer> = servers.iter().filter(|s| s.enabled).collect();
 
     if matches!(fmt.as_str(), "wireguard" | "amnezia" | "conf" | "wg")
         && let Some(wg_srv) = enabled_servers
@@ -38905,5 +38922,62 @@ proxies:
             relay_a.outbound_json.clone(),
         );
         assert_eq!(outbound_dedup_key(&relay_a), outbound_dedup_key(&exact_dup));
+    }
+}
+
+
+#[cfg(all(test, feature = "server-inbounds"))]
+mod router_subscription_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn detached_server_projection_matches_store_subscription_export() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.server_subscription_host = "subscription.example.com".to_string();
+        store.servers = vec![
+            InboundServer {
+                id: "vless-main".to_string(),
+                enabled: true,
+                protocol: "vless".to_string(),
+                public_host: "node.example.com".to_string(),
+                listen_port: 443,
+                server_uuid: "00000000-0000-4000-8000-000000000001".to_string(),
+                ..Default::default()
+            },
+            InboundServer {
+                id: "disabled".to_string(),
+                enabled: false,
+                protocol: "vless".to_string(),
+                ..Default::default()
+            },
+            InboundServer {
+                id: "wg-main".to_string(),
+                enabled: true,
+                protocol: "wireguard".to_string(),
+                public_host: "wg.example.com".to_string(),
+                listen_port: 51820,
+                ..Default::default()
+            },
+        ];
+
+        let enabled_servers = store
+            .servers
+            .iter()
+            .filter(|server| server.enabled)
+            .cloned()
+            .collect::<Vec<_>>();
+
+        for format in ["plain", "base64", "clash", "json", "wireguard"] {
+            assert_eq!(
+                build_router_subscription_payload(&store, None, format),
+                build_router_subscription_payload_from_snapshot(
+                    &enabled_servers,
+                    &store.settings.server_subscription_host,
+                    None,
+                    format,
+                ),
+                "format: {format}"
+            );
+        }
     }
 }
