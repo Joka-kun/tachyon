@@ -12786,6 +12786,14 @@ IP address       HW type     Flags       HW address            Mask     Device
         store.settings.excluded_ips = vec!["192.168.1.250".to_string()];
         store.settings.routing_strategy = "full_tunnel".to_string();
         store.settings.default_tunnel_section = "sec_proxy".to_string();
+        store.conditions = vec![TrafficCondition {
+            id: "cond_domain".to_string(),
+            enabled: true,
+            name: "Conditional domain".to_string(),
+            condition_type: "atomic".to_string(),
+            domains: vec!["conditional.example".to_string()],
+            ..Default::default()
+        }];
         store.sections = vec![
             RoutingSection {
                 id: "sec_bypass".to_string(),
@@ -12795,6 +12803,16 @@ IP address       HW type     Flags       HW address            Mask     Device
                 connection_type: "bypass".to_string(),
                 user_domains: vec!["example.ru".to_string()],
                 outbound_source_refs: vec!["stale-proxy".to_string()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "sec_condition".to_string(),
+                enabled: true,
+                label: "Conditional Proxy".to_string(),
+                action: "connection".to_string(),
+                connection_type: "proxy".to_string(),
+                outbound_source_refs: vec!["vless-nl".to_string()],
+                condition_refs: vec!["cond_domain".to_string()],
                 ..Default::default()
             },
             RoutingSection {
@@ -12873,7 +12891,7 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert_eq!(prx.selected_outbound, "vless-nl");
 
         // 5. Full tunnel fallback when match_all is off.
-        store.sections[1].match_all = false;
+        store.sections[2].match_all = false;
         let ft = explain_route(&store, "192.168.1.50", "unknown.example.org", 443, "tcp");
         assert_eq!(ft.matched_section_id, "sec_proxy");
         assert_eq!(ft.matched_condition_id, "full_tunnel");
@@ -13418,6 +13436,7 @@ IP address       HW type     Flags       HW address            Mask     Device
             ("192.168.1.250", "youtube.com", 443, "tcp"),
             ("192.168.1.50", "192.168.1.1", 80, "tcp"),
             ("192.168.1.50", "https://sub.example.ru/test", 443, "tcp"),
+            ("192.168.1.50", "conditional.example", 443, "tcp"),
             ("192.168.1.50", "example.com", 443, "tcp"),
         ] {
             let expected =
@@ -13454,6 +13473,41 @@ IP address       HW type     Flags       HW address            Mask     Device
             serde_json::to_value(expected).unwrap(),
             "full-tunnel fallback changed"
         );
+
+        #[cfg(feature = "parental")]
+        {
+            store.profiles = vec![crate::store::ParentalProfile {
+                id: "kids".to_string(),
+                enabled: true,
+                label: "Kids".to_string(),
+                device_ips: vec!["192.168.1.50".to_string()],
+                blocked_domains: vec!["adult.example".to_string()],
+                ..Default::default()
+            }];
+            let snapshot = route_explain_snapshot(&store);
+            let expected = explain_route_with_mac_table(
+                &store,
+                "192.168.1.50",
+                "adult.example",
+                443,
+                "tcp",
+                &table,
+            );
+            let actual = explain_route_with_mac_table(
+                &snapshot,
+                "192.168.1.50",
+                "adult.example",
+                443,
+                "tcp",
+                &table,
+            );
+            assert_eq!(
+                serde_json::to_value(actual).unwrap(),
+                serde_json::to_value(expected).unwrap(),
+                "parental profile route changed"
+            );
+            assert_eq!(expected.matched_condition_id, "blocked_domains");
+        }
     }
 
     #[test]
