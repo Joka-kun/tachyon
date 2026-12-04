@@ -1,5 +1,9 @@
 # Tachyon — текущее состояние проекта
 
+
+## PR #48 — ARM64 artifact provenance HOLD — 2026-12-04 14:30 UTC
+
+PR #48 source checks are progressing, but the ARM64 job in its current base workflow checks out mutable `github.ref_name` and records the resulting branch HEAD, while the artifact name uses the original `github.sha`. Frontend CI has already created generated-only HEAD `474badac6ce8da9f2d997a36170398a32a27931a` after code commit `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`. Do not accept the ARM64 artifact from run `47352624272` as exact-source evidence even if it becomes green. PR #47 carries the immutable `package_source_sha` handoff and payload-byte binding; run `47354132407` is still in progress. The workflow correction must be integrated/rebased with the qualification stack before combined CI and artifact qualification.
 ## Checkpoint 2026-12-04 — диагностический CI транзакций и устранение дублирования
 
 - #47 run 47354132407: frontend SUCCESS, ShellCheck/Packager SUCCESS; Rust unit tests running, ARM64 not started at observation. Do not edit #47 during this run unless failure requires it. No accepted new package.
