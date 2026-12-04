@@ -3322,3 +3322,21 @@ No benchmark has been run. The demonstrated change is narrower copying with pari
 - Static scan of `src/tg_bot/menus.rs`: #125 has 41 full-store clone expressions and 10 full-live clone expressions; #119 has 39 and 10; #99 has 23 full-store clones and zero full-live clones. #99's remaining 23 full-store clones are checked mutation/transaction paths.
 - #99's observer now borrows data and live read guards across synchronous notification derivation, then releases them before Core requests, certificate I/O and outbox writes. #119 uses a detached observer projection. This is an allocation-vs-lock-hold trade-off: measure both wait/hold time and allocations before choosing the combined observer. A narrow DTO built under the lock and processed after release is a possible design, not an assumed improvement.
 - #119's diagnostic branch still contains full-store/live clones in `run_ai_doctor_with_core`, `run_fakeip_probe` and `run_leak_check`; the v4 telemetry DTO does not eliminate those separate paths. Existing #97/#98 read-model implementations should be reviewed and reused rather than reimplemented, after their projection-base overlap is reconciled.
+
+
+## 2026-12-05 — PR #138 exact-head artifact verification and docs deduplication
+
+- Original device-projection source head: b87645a3fa73eec425446de133386d70f4d93a3f; run 47429563614 completed 4/4 PASS. Rust Full/Light, Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl audit, MIPS32, cross-target checks, ARMv6/ARMv7 package build, ShellCheck/Packager and Frontend/Locale all passed.
+- ARM64 artifact ID 15894500279, name product-openwrt-aarch64-2.0.0-ci-b87645a3fa73eec425446de133386d70f4d93a3f, archive SHA-256 852c7c11a75f055ac469094fd6121087f6bd02f2ca0763a96b1e426b6dacd9cf.
+- Downloaded and inspected the artifact ZIP. build-info.txt binds source_commit and tested_source_commit to b87645a; target is aarch64-musl; binary SHA-256 is 6f334c3cebccf1c737fd9ed47bb5be733ad0f96606f92af49efd8342ff516e21. ELF header is 64-bit AArch64; program headers contain no dynamic interpreter; all six artifact entries passed independent sha256sum -c SHA256SUMS.
+- Rust job logs confirm Full/Light OpenWrt APK/IPK and Entware tarballs were built for ARMv6 and ARMv7. These were build outputs in the CI job; the persisted qualification artifact is the ARM64 bundle.
+- The duplicate docs/project/ROADMAP.md, PROJECT_STATUS.md and ENGINEERING_NOTES.md were removed from the #138 branch after the original source-head CI completed. Canonical documentation remains in PR #42.
+- Current #138 branch head is 1a2ba68751059175ce50a1cd9dbb81349d33be49; its diff is code-only and limited to src/config_gen.rs, src/store.rs and src/tg_bot/menus.rs. Exact-head run 47432938522 is in progress; do not infer qualification from the prior head's green run.
+- Current branch graph: 58 open PRs, at least 100 listed branches. #99 targets #119 but is diverged 41 ahead / 153 behind from 33e61a5; #138 is 14 ahead / 0 behind #99. #137 is closed unmerged and #119 is the canonical geo/sync candidate.
+
+### Performance interpretation — avoid overclaiming
+
+- #138 shortens the critical section overlap: it builds the store projection and releases that guard before reading the live LAN-device vector; discovery, registry merge, sorting and rendering run after the read guards are released.
+- This is not a reduction in the number of LAN-vector copies, and it does not prove a runtime speedup. The shared snapshot also constructs detail-only indexes on list/WOL paths.
+- Store and live snapshots are captured separately, so a concurrent write can produce an eventually consistent cross-store view. If strict coherence is required, add an explicit revision check or bounded retry rather than holding both locks across slow work.
+- Keep all 23 checked full-store mutation candidates until a versioned transaction contract rejects stale candidates and regression tests prove that concurrent edits cannot overwrite newer state.
