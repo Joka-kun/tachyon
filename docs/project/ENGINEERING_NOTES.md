@@ -2878,3 +2878,16 @@ Canonical parent: PR #99, exact head `4a9458ae960d1735992cd2c3fc52afe0c831986b`.
 - The MIPS32 audit now permits native 64-bit atomic use only inside `sync_primitives.rs`; on targets without 64-bit atomics the wrapper uses the mutex fallback.
 - PR #137 head `de404fa2411debc096a74c449373e1a486719721` is based on current parent #99 `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`. Exact-head CI is pending; do not promote until formatting, Clippy, tests, service-probe prerequisites, musl audit, MIPS32 check, cross-build and ARM packaging pass.
 - Parent #99 now also includes the page-only section-node latency snapshot and device collection/context snapshots. The next likely high-value read path is `render_source_view`, which still clones the selected `OutboundSource` and full node-latency map; project only view fields and visible-page latencies before changing transaction paths.
+
+
+## 2026-12-04 21:01 UTC — ordered hash membership follow-up
+
+Parent PR #99 exact head: `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`.
+
+- `collect_section_lists` and `collect_section_domains` now maintain a HashSet for membership and a Vec for stable display order. Equality remains trimmed and case-sensitive, matching the prior `Vec::contains` behavior.
+- `candidate_section_group_tags` and `resolve_section_outbounds` use the same ordered-set pattern. Proxy group keys remain sorted before insertion; compiled/source/balancer tags retain their prior precedence and first-seen ordering.
+- Regression tests pin balancer-first then sorted-proxy group order, case-sensitive list/domain uniqueness, and collector/count parity.
+- Device registry reconciliation now seeds a HashSet from existing live device IPs and appends registry-only devices when insertion succeeds. It does not deduplicate existing live records, preserving previous behavior.
+- Static clone inventory remains 26 full-store snapshots / zero full-live snapshots: 23 mutation candidates and 3 complex section views.
+- Exact-head runs `47424264602` and `47424354331` are running on the same SHA. ShellCheck/Packager passed; Frontend/Locale is still in progress; Rust formatting, Clippy, tests, cross-target and package gates are not yet confirmed.
+- The previous exact-head run `47423746260` failed at `cargo fmt --check`; the current head includes the formatting correction. No performance benchmark has been run, so improvements are algorithmic/structural expectations rather than measured speedup claims.
