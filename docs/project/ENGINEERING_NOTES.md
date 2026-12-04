@@ -3655,3 +3655,13 @@ PR #138 head `55b1918339911d51154879290ffa10213402faa5` changes the device colle
 - `registry_only` now reserves `self.registry.len().saturating_sub(devices.len())` capacity to avoid avoidable vector growth.
 - The previous simultaneous data->live read-lock scope is gone. Store and live views can represent adjacent moments; this eventual-consistency trade-off is acceptable for the device UI but must not be reused for mutation/transaction decisions.
 - Exact-head run `47438524513`: ShellCheck/Packager and Frontend/Locale PASS; Rust job queued at last poll.
+
+
+## 2026-12-05 — parent-first integration and device-detail projection
+
+- Current parent PR #119 head: `3746405c03dca31fa2ecee9f19cc3f69df32467e`; exact-head run `47438613573` has ShellCheck/Packager and Frontend/Locale PASS, Rust tests in progress.
+- PR #99's source changes are incorporated into #119. Its separate PR is stale-base/dirty and should be closed only after #119 exact-head qualification.
+- Latest PR #138 head: `55b1918339911d51154879290ffa10213402faa5`. Its latest device snapshot releases the store guard before taking the live snapshot and preallocates registry-only entries.
+- PR #143 ports only `src/tg_bot/menus.rs` from that latest source onto current #119 head. It introduces list-only `DeviceViewEntry` and detail-only `DeviceDetailSnapshot`; exact-head run `47439127978` is pending.
+- Earlier attempts #140 and #142 were closed without merge because the parent incorporated their shared projection code and the latest #138 source superseded their menu implementation. PR #141, #137 and #139 are also closed without merge. Branches are retained for audit.
+- No files were deleted. No upstream Core code, production router or installed package was modified.
