@@ -64,4 +64,7 @@ async function generatePot() {
     console.log(`✅ POT-файл успешно создан: ${outputFile}`);
 }
 
-generatePot().catch(console.error);
+generatePot().catch((err) => {
+    console.error('Ошибка генерации POT файла:', err);
+    process.exitCode = 1;
+});
