@@ -6221,7 +6221,7 @@ mod list_projection_tests {
     #[test]
     fn guest_mode_snapshot_contains_only_fields_used_by_the_view() {
         let mut data = RouterStoreData::empty_base();
-        data.settings.language = "en".to_owned();
+        data.telegram.language = "en".to_owned();
         data.guest_mode.enabled = true;
         data.guest_mode.mode = "all".to_owned();
         data.guest_mode.isolate_lan = false;
@@ -6437,7 +6437,10 @@ mod device_collection_snapshot_tests {
         let from_devices =
             DeviceCollectionSnapshot::from_store_and_devices(&data, &live.lan_devices);
 
-        assert_eq!(from_live.live_devices, from_devices.live_devices);
+        assert_eq!(
+            serde_json::to_value(&from_live.live_devices).expect("serialize live devices"),
+            serde_json::to_value(&from_devices.live_devices).expect("serialize projected devices")
+        );
         assert_eq!(from_live.registry.len(), from_devices.registry.len());
         assert_eq!(from_live.routed_sections, from_devices.routed_sections);
     }
