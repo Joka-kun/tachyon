@@ -298,3 +298,11 @@ No merge, release, package promotion, install, router/Core/service change or dep
 - Treat all above as in progress, not green. The only current evidence is the completed jobs listed in the State column.
 - The current PR #90 source diff has been restored to a small UBUS change after the earlier accidental tail truncation; the new head's Rust checks have not yet started.
 - No additional source deletion or integration action. No merge, release, package promotion, install, router/Core/service change or deployment.
+
+
+## 2026-12-04 18:11 UTC — CLI feature-gate correction
+
+- #90 current head `2232c180298492a1f652a7be4ea8a0c12a485354`, run `47394676099`: ShellCheck/Frontend PASS; Rust Clippy in progress. The previous head `255dd44` failed only rustfmt on `version_ok`; current commit applies rustfmt's one-line form.
+- #93 current head `39250a24a3bead909c7d07fa14b829a194213504`, run `47395048572`: ShellCheck PASS; Frontend/Locale in progress; Rust pending. The routes module EOF newline was restored in `17465da`.
+- Correction to the earlier #93 note: `requires_full_json` is a parent fallback helper, not an MCP-only helper. Child imports are feature-gated to match the fallback call sites: `not(feature = "fuzzer")` in `cli_dns_fuzzer.rs`, and `any(not(feature = "adguard-hosts"), not(feature = "tg-bot"))` in `cli_routes.rs`. This avoids both unresolved imports and unused imports in reduced-feature builds.
+- The current exact-head runs supersede the cancelled intermediate runs; keep both PRs Draft until Rust/Full/Light/cross-target checks complete.
