@@ -2394,3 +2394,19 @@ Do not add another sibling branch for these changes. Extend the existing PR #110
 - The fallback is used for store generation, last telemetry access timestamp and last disk mtime. These are low-frequency metadata operations, not per-packet counters, so the simple blocking fallback is reasonable. It is not lock-free; the fallback ignores the atomic `Ordering` argument, while the mutex provides stronger synchronization. Do not claim it is as fast as native atomics.
 - Exact-head run `47415696712` passed formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and the MIPS32 atomic source guard; musl cross-compilation is in progress. Target/package gates must still complete.
 - The current fallback unit test exercises load/store/fetch_add sequentially and wrapping behavior. Add a multi-threaded increment test before promotion to prove no lost updates under contention; measure on representative MIPS32 hardware if this path becomes hot.
+
+ 
+## 2026-12-04 20:20 UTC — server/guest projection implementation
+
+### Projection boundaries
+- `InboundServerViewSnapshot::from(&InboundServer)` captures only ID, enabled state, display label (trimmed with ID fallback), protocol, listen port, security (empty → `none`), public host, routing mode (empty → `rules`) and client count. It does not clone client vectors or protocol-specific secrets/settings.
+- `InboundServerClientsPage::from_server` computes pagination while holding the store read guard and copies only the visible client slice into `InboundClientListEntry`. Each entry contains only normalized display name (name → ID → `client` fallback), enabled state and upload/download counters. Absolute row index remains `start + offset`, so callback payloads remain `srv_client_tog <server-id> <absolute-index>`.
+- `GuestModeViewSnapshot::from(&GuestModeConfig)` copies only the fields rendered by the screen and uses `.len()` for guest/trusted device vectors; it does not clone either list or other guest policy collections.
+- The three render functions release the read guard before string formatting and Telegram keyboard construction.
+- Added regression tests for server view defaults, client name fallback/counters/page boundaries and guest-mode fields/counts. These are source-added but await exact-head CI.
+
+### Branch and integration
+- PR #113 head `287fb17123f77d80864b06725246cf11844997cc`, one-file diff in `src/tg_bot/menus.rs`, stacked on PR #110 head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b`.
+- Parent PR #99 advanced to `4a95c68a08b459d28dc03dc364eb5588f0173148` with a separate `src/tg_bot.rs` borrowed-store refactor. #110 and #113 still use base `33e61a5`; this parent drift must be reconciled before merging.
+- PR #113 run `47417002551` was pending. PR #110 latest run `47416994005` had Frontend and Rust jobs cancelled with ShellCheck still running. PR #99 run `47417186039` had ShellCheck PASS and Frontend/Locale in progress.
+- No new dependencies, store schema, APIs, transaction changes or file deletions. No numeric speedup claim without controlled benchmark data.
