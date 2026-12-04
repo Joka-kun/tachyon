@@ -3076,11 +3076,26 @@ pub fn sync_staged_entware_assets(
     updated
 }
 
-fn install_binary_durable(extracted_bin: &Path, target_bin: &Path) -> std::io::Result<()> {
-    let bytes = std::fs::read(extracted_bin)?;
-    let _ = crate::platform::write_file_if_changed_durable(target_bin, &bytes)?;
-    set_unix_mode(target_bin, 0o755);
-    Ok(())
+// Share the verified streaming replacement used by backup/rollback. Entware
+// retains its no-op shortcut for an identical executable to limit flash wear.
+fn install_binary_durable(
+    extracted_bin: &Path,
+    target_bin: &Path,
+    skip_identical: bool,
+) -> anyhow::Result<()> {
+    let (sha, size) = snapshots::sha256_file_streaming(extracted_bin)?;
+    if skip_identical && snapshots::binary_matches(target_bin, &sha, size).unwrap_or(false) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(target_bin)?.permissions().mode();
+            if mode & 0o7777 != 0o755 {
+                std::fs::set_permissions(target_bin, std::fs::Permissions::from_mode(0o755))?;
+            }
+        }
+        return Ok(());
+    }
+    snapshots::stream_copy_executable(extracted_bin, target_bin, &sha, size)
 }
 
 pub fn resolve_tachyon_self_bin_path() -> PathBuf {
@@ -3156,34 +3171,6 @@ fn component_error_payload(
         "exit_code": 1,
         "updated_at": store::unix_now_secs(),
     })
-}
-
-fn atomic_swap_binary(extracted_bin: &Path, target_bin: &Path) -> std::io::Result<()> {
-    let tmp_swap = target_bin.with_extension("new");
-    let res = (|| -> std::io::Result<()> {
-        if let Some(parent) = target_bin.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(extracted_bin, &tmp_swap)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tmp_swap, std::fs::Permissions::from_mode(0o755));
-        }
-        // Windows FlushFileBuffers needs a writable handle, not a read-only one.
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&tmp_swap)?
-            .sync_all()?;
-        std::fs::rename(&tmp_swap, target_bin)?;
-        #[cfg(unix)]
-        crate::platform::sync_parent_dir(target_bin);
-        Ok(())
-    })();
-    if res.is_err() {
-        let _ = std::fs::remove_file(&tmp_swap);
-    }
-    res
 }
 
 struct StageReleaseSpec<'a> {
@@ -3733,11 +3720,11 @@ async fn install_core_binary_release(
         ),
     );
     let _ = core.stop().await;
-    let install_res = if crate::platform::is_entware() {
-        install_binary_durable(&extracted_bin, &core_bin_path)
-    } else {
-        atomic_swap_binary(&extracted_bin, &core_bin_path)
-    };
+    let install_res = install_binary_durable(
+        &extracted_bin,
+        &core_bin_path,
+        crate::platform::is_entware(),
+    );
 
     if let Err(e) = install_res {
         let _ = std::fs::remove_dir_all(&stage_dir);
@@ -4079,14 +4066,10 @@ async fn install_tachyon_release(
     let extracted_swap = extracted_bin.clone();
     let target_swap = self_bin_path.clone();
     let swap_res = tokio::task::spawn_blocking(move || {
-        if is_entware {
-            install_binary_durable(&extracted_swap, &target_swap)
-        } else {
-            atomic_swap_binary(&extracted_swap, &target_swap)
-        }
+        install_binary_durable(&extracted_swap, &target_swap, is_entware)
     })
     .await
-    .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+    .unwrap_or_else(|e| Err(e.into()));
     if let Err(e) = swap_res {
         let _ = std::fs::remove_dir_all(&stage_dir);
         return component_error_payload(
@@ -7129,9 +7112,27 @@ arch mipsel-3.4_kn 20
         let target = dir.join("tachyon-core");
         std::fs::write(&staged, b"new-elf-binary").unwrap();
         std::fs::write(&target, b"old-elf-binary").unwrap();
-        atomic_swap_binary(&staged, &target).expect("atomic swap succeeds");
+        install_binary_durable(&staged, &target, false).expect("atomic swap succeeds");
         assert_eq!(std::fs::read(&target).unwrap(), b"new-elf-binary");
-        assert!(!dir.join("tachyon-core.new").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let before = std::fs::metadata(&target).unwrap();
+            assert_eq!(before.permissions().mode() & 0o7777, 0o755);
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+            install_binary_durable(&staged, &target, true).expect("identical install");
+            let after = std::fs::metadata(&target).unwrap();
+            assert_eq!(before.ino(), after.ino());
+            assert_eq!(after.permissions().mode() & 0o7777, 0o755);
+        }
+
+        let blocked = dir.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(install_binary_durable(&staged, &blocked, false).is_err());
+        assert!(blocked.is_dir());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
