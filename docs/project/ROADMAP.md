@@ -26,6 +26,8 @@ Last updated: 2026-12-04
 - #90 current head `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4`; run `47381539881` has ShellCheck/Frontend PASS and Rust cross-target checks in progress. Route projections now use `RouterStoreData::empty_base()` so they do not import legacy files or run migrations. Earlier dead-code Clippy failure was corrected.
 - #91 current head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; run `47380505668` has Frontend/ShellCheck PASS and ARMv6/ARMv7 package qualification in progress. Smart Detect projections also use `empty_base()` instead of side-effectful `Default`.
 - #96 current head `86c532508fc7eefaace3cc9289c55b8fada20e86`; run `47381610217` has Frontend/ShellCheck PASS and Rust unit tests in progress. In addition to Telegram and AI Doctor v4 snapshots, the latest commit removes two more full `LiveTelemetry` clones in AI Doctor read-only fallbacks by borrowing only the required fields.
+- #97 Doctor/Leak/FakeIP snapshots: current head `eeec99353b6e5d07d40b778b074556ee0747578b`, based on older #90 head `32f02512a21747563db645be098367ffec24384e`; run `47383082516` active. It narrows Local Doctor, leak-check and FakeIP probe snapshots. Review found and fixed missing selective-TProxy inputs (`selective_tproxy`, `smart_detect`, `routing_strategy`, section `match_all`/`connection_type`) and restored referenced-condition matcher emptiness data; exact-head CI pending.
+- #98 UBUS leak-check snapshot: current head `c97feb07de12fa6fef884babbdd92440521fee6d`, based on older #90 head `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a`; run `47381941389` active. Narrows settings/live reads around the UBUS leak-check flow. Both #97/#98 must be rebased onto the final #90 head and tested together; their bases are stale.
 - All three remain Draft. Structural copy/lock reductions are not numeric performance claims; require same-device before/after benchmarks after exact-head and combined-base qualification.
 
 ### 3. Cleanup and CLI stack
@@ -42,7 +44,7 @@ Last updated: 2026-12-04
 
 ### 5. Branch policy
 
-- Freeze new parallel qualification branches until the existing stacks are reconciled. Prefer extending one existing stack over opening another branch.
+- Latest repository inventory: 52 open PRs and 153 branches. Freeze new parallel qualification branches until the existing stacks are reconciled. Prefer extending one existing stack over opening another branch.
 - Do not infer combined qualification from parent or sibling PRs. Every promoted stack needs CI on its exact combined HEAD.
 - Keep PRs Draft until their own gates and current base-stack gates pass. No automatic PR merge.
 
