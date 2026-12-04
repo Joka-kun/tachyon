@@ -260,7 +260,15 @@ jobs:
           TACHYON_BUILD_VERSION: '${{ needs.prepare.outputs.version }}'
           TACHYON_BUILD_COMMIT: '${{ github.sha }}'
           TACHYON_TARGETS: '${{ matrix.target }}:${{ matrix.arch }}'
-        run: bash build.sh "${{ needs.prepare.outputs.version }}" dist/release-final
+        run: |
+          set -euo pipefail
+          # Use the same source timestamp for every architecture and edition.
+          # The packagers already honor SOURCE_DATE_EPOCH.
+          test "$(git rev-parse HEAD)" = "$TACHYON_BUILD_COMMIT"
+          SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          [[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]]
+          export SOURCE_DATE_EPOCH
+          bash build.sh "${{ needs.prepare.outputs.version }}" dist/release-final
 
       - name: Upload architecture packages
         uses: actions/upload-artifact@v4
