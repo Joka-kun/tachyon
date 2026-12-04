@@ -804,3 +804,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Parent source view now uses `SourceTagInputSnapshot` and ordered HashSet deduplication; importer parser restored; source-tag regression test added.
 - PR #131 head `716cabe`, run `47421851103`: ShellCheck PASS; Frontend running; Rust/package pending. It narrows the remaining section-node LiveTelemetry copy to visible-page latencies.
 - PR #128 closed; PR #131 supersedes it on the latest parent.
+
+
+## 2026-12-04 20:48 UTC — per-source tag index
+
+- Head `fe626d85a39d0a391948ebccfa36161b7c3b8b4d`; run `47422176923`.
+- Per-source tag deduplication in `render_source_view` now uses a HashSet for cached, proxy-link and FPTN-expanded tags while preserving first-seen order.
+- Clone inventory unchanged: 29 = 6 read-only + 21 checked mutations + 2 device snapshots.
+- Frontend/Locale IN PROGRESS; ShellCheck/Packager QUEUED; Rust/package gates pending.
