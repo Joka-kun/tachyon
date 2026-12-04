@@ -151,3 +151,27 @@ Previous failures and their corrections:
 - Current branch comparisons: #90/#91/#96 vs #82 = 53/7, 24/6, 37/11; #97/#98 vs #90 = 22/29, 19/28; #99 vs #91 = 17/24; #93 vs #84 = 39/3. #87/#89/#92 remain 32/17/10 ahead and 0 behind #48; #95 remains 15/4 diverged from #87.
 - These stacks remain separate and unmerged. Some PRs are marked mergeable despite large divergence; parent-first reconciliation and combined-head CI remain required.
 - No router/Core/service changes, no releases, no installs, no merges and no additional file deletions.
+
+
+## 2026-12-04 17:56 UTC — Rust qualification progress
+
+| PR | Head | Run | Current status |
+|---|---|---|---|
+| #90 | `c56f7df1368fb7647c444464a76b48f86438ab16` | `47392150661` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #91 | `b5d3a246337da62b98fde8585e870dc731754810` | `47392185003` | ShellCheck/Frontend PASS; Rust setup/cache in progress |
+| #93 | `8dde49e9e6cb2d3f1cc6fbcedc3ab9af96a7b943` | `47392295844` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | ShellCheck/Frontend PASS; Rust setup/cache in progress |
+| #97 | `6ad3d3b9f5ee27e637b0f28a156147c7841f59de` | `47391559915` | rustfmt, Clippy, unit tests, musl and MIPS checks PASS; ARMv6/ARMv7 package in progress |
+| #98 | `4003163b87b5a43e9482090631c680d4c1fee855` | `47391307191` | rustfmt, Clippy, unit tests, musl and MIPS checks PASS; ARMv6/ARMv7 package in progress |
+| #99 | `bd62975d50901c64aeeb25d65a5ec3d475675016` | `47392367125` | ShellCheck PASS; Frontend in progress; Rust pending |
+| #100 | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | `47387932191` | 4/4 SUCCESS including ARM64 package |
+
+- #90's preceding rustfmt failure in `ubus_bridge.rs` is corrected in current head.
+- #91's preceding rustfmt failure in `smart_detect.rs` is corrected in current head.
+- #93's preceding compile failure was caused by missing feature-gated `requires_full_json` imports; current head adds matching MCP feature gates.
+- #98's Clippy dead-code failure is corrected with method-local annotations; its Rust checks now pass through cross-target qualification.
+- Repository inventory: **53 open PRs / 155 branches**.
+
+Current DAG comparisons: #90/#91/#96 vs #82 = 55/7, 25/6, 38/11; #97/#98 vs #90 = 23/31, 19/30; #99 vs #91 = 19/25; #93 vs #84 = 42/3; #100 vs #90 = 2/31. #87/#89/#92 remain 32/17/10 ahead and 0 behind #48; #95 remains 15/4 diverged from #87.
+
+No merges, releases, package promotions, installations, router/service changes, Core changes or new deletions.
