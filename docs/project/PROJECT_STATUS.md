@@ -99,3 +99,11 @@ Last checked: 2026-12-05
 - Latest cleanup evidence still finds no additional safe orphan beyond the already documented PR #80/#82 removals. Do not delete generated assets, locale mirrors, test fixtures or package inputs.
 
 No merge, release, package promotion, install, router change, Tachyon Core change, service restart or deployment was performed in this checkpoint.
+
+## 2026-12-04 21:38 UTC — parent #99 exact-head qualification completed
+
+- PR #99 exact head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`, is now **4/4 PASS**. Frontend/Locale, ShellCheck/Packager, rustfmt, Full/Light Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomic compatibility, musl cross-compilation, ARMv6/ARMv7 package build and qualified ARM64 package all completed successfully.
+- Qualified ARM64 artifact: `15893182138`, `product-openwrt-aarch64-2.0.0-ci-4c5cb822391f2ab53b2caef223ab16d98bc49372` (8,392,527 bytes). CI completed source-identity, native-architecture and package/ELF evidence steps before upload.
+- This is exact-head qualification only. PR #99 remains Draft and GitHub reports `mergeable=false / dirty` because its base is still `d38745b49600e9b88c718caaaae4d6425ba86c6a`. Do not merge or infer that the parent DAG is reconciled.
+- PR #138 remains at `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: formatting, Clippy, tests, service-probe, Pure-Rust/musl audit, MIPS32 and musl cross-targets PASS; ARMv6/ARMv7 package build is running. Keep Draft until the final package gate and artifact evidence finish.
+- Next: reconcile #99 parent-first with the qualified #91/#96 combined stack, then rebase/port #138 onto the reconciled parent and run combined exact-head CI. No force-push, merge, package promotion, install or deployment.
