@@ -489,3 +489,14 @@ The separate Home Lab AI-Dev project named `VPN` reports `HOLD_INVALID_INDEX_REC
 - No router installation or deployment.
 - No merge, product promotion or release without explicit approval.
 
+## Latest checkpoint — 2026-12-04: architecture PR consolidation
+
+| PR | Текущее состояние | Актуальное решение |
+|---|---|---|
+| #37 | Closed, duplicate | Geo-boundary изменения включены в #39; отдельно не объединять. |
+| #38 | Closed, duplicate | Дублировал geo + sync_primitives и root ROADMAP; отдельно не объединять. |
+| #39 | Open, Draft, mergeable | Единый qualification PR. Base `qualification/product-upstream-20261204` (`3820165767c77011d4fcd39957b8ed8322f09f80`); head `qualification/product-upstream-portable-atomic-20261204` (`0c3c692ccdfecd57941c09895a49e2955e0d82de`); 13 commits ahead / 0 behind; 11 files (+304/-249). CI run `47344422726` выполняется на code commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`: fmt, Clippy, tests, service prerequisites, Pure-Rust audit, MIPS32 guard, musl, Frontend/Locale и ShellCheck/Packager PASS; ARMv6/ARMv7 package step ещё выполнялся на последней проверке. |
+| #41 | Open, Draft | Отдельный exit-country follow-up, всё ещё stacked на старой базе #38. Не объединять до переноса только exit-country изменений на актуальную базу после #39. |
+| #42 | Open, documentation PR | Каноническая документация; ROADMAP обновлён commit `63d70d95f3aab9d47571d764d1131b406a54e9e3`. |
+
+Текущий HEAD #39 отличается от проверенного code commit только timestamp headers четырёх сгенерированных PO/POT-файлов. PR #39 остаётся Draft до полного CI PASS и проверки точного diff. Никакого merge, product promotion, release, router/Core или deployment не выполнялось.
