@@ -5091,6 +5091,20 @@ pub(crate) async fn sync_remote_plain_lists(
     outcome
 }
 
+/// Resolve the effective directory for downloaded .trs/.srs rule lists.
+/// Keep list storage policy with the updater rather than the diagnostics consumer.
+pub(crate) fn effective_rulesets_dir(settings: &crate::store::GlobalSettings) -> PathBuf {
+    let raw = settings.rulesets_dir.trim();
+    if settings.lite_mode && (raw.is_empty() || raw.starts_with("/etc/tachyon")) {
+        return store::runtime_state_dir().join("rulesets");
+    }
+    if raw.is_empty() {
+        PathBuf::from("/etc/tachyon/rulesets")
+    } else {
+        PathBuf::from(raw)
+    }
+}
+
 pub(crate) async fn sync_missing_remote_plain_lists(
     core: &CoreManager,
     d: &crate::store::RouterStoreData,
@@ -5098,7 +5112,7 @@ pub(crate) async fn sync_missing_remote_plain_lists(
     if cfg!(test) {
         return false;
     }
-    let rulesets_dir = crate::diagnostics::effective_rulesets_dir(&d.settings);
+    let rulesets_dir = effective_rulesets_dir(&d.settings);
     let rulesets_dir_str = rulesets_dir.to_string_lossy().into_owned();
     let missing: Vec<String> = collect_remote_plain_list_urls(d)
         .into_iter()
@@ -5160,7 +5174,7 @@ async fn perform_list_update(core: &Arc<CoreManager>) -> Value {
         let plain_urls = collect_remote_plain_list_urls(&d);
         let px = CoreManager::resolve_lists_download_proxy_url(&core.state, &d);
         (
-            crate::diagnostics::effective_rulesets_dir(&d.settings),
+            effective_rulesets_dir(&d.settings),
             d.settings.github_mirror.clone(),
             names,
             subnets,
