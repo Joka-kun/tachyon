@@ -708,34 +708,35 @@ fn load_snapshot_list_metadata(path: &Path) -> anyhow::Result<SnapshotListMetada
     // Current native profiles carry all list metadata and at least one payload field.
     // For legacy/config_text profiles or incomplete headers, retain the full compatibility parser.
     if header.format.as_deref() == Some(PROFILE_FORMAT)
-        && header.counts.is_some()
         && (header.store_data.is_some() || header.config_sections.is_some())
     {
-        let created_at = if header.created_at > 0 {
-            header.created_at
-        } else {
-            fallback_ts
-        };
-        let name = if header.name.trim().is_empty() {
-            fallback_name.to_string()
-        } else {
-            header.name
-        };
-        let stamp = if header.stamp.trim().is_empty() {
-            unix_secs_to_stamp(created_at)
-        } else {
-            header.stamp
-        };
+        if let Some(counts) = header.counts {
+            let created_at = if header.created_at > 0 {
+                header.created_at
+            } else {
+                fallback_ts
+            };
+            let name = if header.name.trim().is_empty() {
+                fallback_name.to_string()
+            } else {
+                header.name
+            };
+            let stamp = if header.stamp.trim().is_empty() {
+                unix_secs_to_stamp(created_at)
+            } else {
+                header.stamp
+            };
 
-        return Ok(SnapshotListMetadata {
-            engine: header.engine,
-            version: header.version,
-            name,
-            stamp,
-            created_at,
-            counts: header.counts.expect("checked above"),
-            components: header.components,
-        });
+            return Ok(SnapshotListMetadata {
+                engine: header.engine,
+                version: header.version,
+                name,
+                stamp,
+                created_at,
+                counts,
+                components: header.components,
+            });
+        }
     }
 
     let legacy_file = std::fs::File::open(path)?;
