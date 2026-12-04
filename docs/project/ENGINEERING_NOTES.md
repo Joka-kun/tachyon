@@ -2270,3 +2270,9 @@ Run `47414967746` on exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` has n
 - ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 atomic compatibility passed.
 - musl cross-compilation is running. ARMv6/ARMv7 and ARM64 package qualification remain pending.
 - This is not a full package qualification and does not justify merge/promotion yet.
+
+ 
+## 2026-12-04 20:12 UTC — exact-head checks
+
+- PR #99 run `47414967746`: rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 atomic compatibility PASS. Cross-compilation and package gates are still running.
+- PR #110 run `47415741780`: rustfmt PASS; Clippy in progress. This is the first Rust gate for the narrow read-snapshot patch; no test result yet.
