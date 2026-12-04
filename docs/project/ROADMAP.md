@@ -32,6 +32,10 @@ Last updated: 2026-12-05
 
 ## P1 — Reduce copying and simplify hot paths
 
+- [ ] Qualify PR #178: use a dedicated config-validation settings projection (77 compiler/planner inputs from a 229-field GlobalSettings) while retaining the full projection for Telegram and route-trace consumers.
+- [ ] Benchmark validation CPU, peak RSS and allocation counts against the full-settings clone on the same hardware; do not claim a speedup from source-level field counts.
+- [ ] Re-audit the compiler/planner call graph whenever a new GlobalSettings field is consumed; update the projection and its field-level/parity tests in the same change.
+
 - [x] Introduce compact diagnostics and route-explain projections instead of cloning full `RouterStoreData` / `LiveTelemetry` for read-only views.
 - [x] Introduce compact Telegram `DeviceViewEntry` and detail-only indexes; perform discovery, merge and sorting after lock release.
 - [x] Replace device-list index callbacks with stable IP identity and fail closed when the selected device disappears.

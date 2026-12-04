@@ -28,12 +28,22 @@ Last updated: 2026-12-05
 - The AI Doctor v4 entry future is now heap-boxed at the public wrapper and direct async test call sites. This reduces future storage on the constrained stack without increasing the stack size or skipping the test.
 - The new exact-head CI run is pending; no passing test result is claimed yet.
 
+## Parallel optimization — config-validation projection
+
+- PR #178: [perf(validation): narrow config settings snapshot](https://github.com/Joka-kun/tachyon/pull/178), Draft.
+- Branch: `qualification/product-upstream-config-validation-settings-projection-parent119-20261205`.
+- PR #178 is based exactly on parent PR #119 head `e3a85107fab63ae4a9b634c5e530ef191bdbb419`; its one-commit comparison is ahead by one and not behind.
+- The source audit identified 77 transitive settings inputs for config compilation/planning out of 229 `GlobalSettings` fields. The full projection remains intact for Telegram section views and route tracing.
+- The validation handler uses the narrower projection; tests cover all selected fields, excluded UI/session credentials, and full-store versus projected validation parity.
+- PR #178 workflow run `47449494529`: ShellCheck/packager passed; Frontend/Locale was still running at the last check; Rust checks had not yet reported a result.
+- No CPU/RAM/allocation improvement is claimed until same-hardware benchmarks are recorded.
+
 ## Qualification state
 
 - No local build or benchmark result is claimed by this pass.
-- The latest observed CI runs before this documentation commit were still running; they do not qualify the final tree after documentation changes.
-- Documentation commits also require the repository's normal CI/doc checks to complete.
-- Keep PR #119 Draft until all exact-head checks pass and the stacked parent is reconciled.
+- Parent PR #119 exact-head run `47448913835`: Frontend/Locale and ShellCheck/packager passed; the Rust Check/Test/Pure-Rust Audit job was still running after the AI Doctor constrained-stack fix.
+- PR #178 and documentation changes require their own exact-head checks; earlier passing jobs do not qualify later commits.
+- Keep PR #119 and PR #178 Draft until all exact-head checks pass and the stacked parent is reconciled.
 
 ## Safety state
 
