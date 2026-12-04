@@ -715,3 +715,45 @@ Run `47346915545` advanced on source code commit `114c5bf8b911cc572961aed65faefb
 - After PR #44 CI is green, reapply the exit-country extraction onto the current consolidated stack, preserving the #44 helper-owner changes. Keep the existing CI improvement from #41 that ignores timestamp-only POT/PO metadata differences.
 - The UI/static assets extraction task `hl4252bdf-mee` is now additionally blocked by `hl4252bdf-gxe`; do not start it before the exit-country rebase is reviewed.
 - No merge, promotion, release, deployment, router, Tachyon Core runtime, DNS policy, WireGuard, firewall, routing or production configuration changes.
+
+
+
+---
+
+## Latest checkpoint — 2026-12-04 14:06 UTC — consolidated architecture stack
+
+### Repository topology
+- Upstream `Dushnilin/tachyon:main` and fork mirror `Joka-kun/tachyon:2.0` remain identical at `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Qualification base remains `qualification/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`, 90 commits ahead / 0 behind `2.0`.
+- `product` remains divergent from upstream (79 ahead / 143 behind); do not promote it.
+- Documentation remains canonical under `docs/project/` in PR #42. PR #42 is open, non-Draft, documentation-only, mergeable and not merged; this checkpoint updates that branch.
+
+### Active PR / CI matrix
+| PR | State / base | Code head | Latest verified CI |
+|---|---|---|---|
+| #39 | Open, Ready for review; qualification base | `0c3c692ccdfecd57941c09895a49e2955e0d82de` | Run `47344422726`: all 4 jobs SUCCESS, including qualified ARM64 package. Not merged. |
+| #44 | Open Draft; stacked on #39 | `a7dd56fd2fcec7706262a60d407f662321284043` (branch HEAD `53a645bb5ef660abc680cc0b9676683fb37580c9` adds timestamp-only PO/POT metadata) | Run `47348826446`: ShellCheck/Packager and Frontend/Locale SUCCESS; Rust job passed fmt, Clippy, unit tests, service prerequisites, Pure-Rust audit, MIPS32 and musl; ARMv6/ARMv7 packaging IN_PROGRESS. ARM64 is gated on Rust job completion. |
+| #45 | Open Draft; stacked on #39 | `0cdb2421a4accf828c6aadf9db2a1a063c2125b4` | Run `47348663102`: ShellCheck/Packager and Frontend/Locale SUCCESS; Rust job IN_PROGRESS at ARMv6/ARMv7 package build. ARM64 qualification pending. |
+| #43 | Open Draft; qualification base | `114c5bf8b911cc572961aed65faefb3728a33e49` (branch HEAD `8902bb3e51350f11107d47da24e9086e2fe02248` is timestamp-only generated metadata) | Run `47346915545`: Rust, Frontend/Locale and ShellCheck/Packager SUCCESS; qualified ARM64 package build IN_PROGRESS, artifact/evidence binding pending. |
+| #41 | Open Draft; stale base from closed #38 | `2f3d7043a74b5cac2edb0d0190250ee1ac28c021` | Historical run `47342819973` passed, but does not qualify the reapplication. Superseded by PR #45; do not merge #41. |
+| #42 | Open, non-Draft, documentation-only | Updated by this checkpoint | No runtime or router code changes. |
+| #37 / #38 / #40 | Closed, not merged | — | Historical duplicates / superseded branches. |
+
+### Beads dependency graph
+- `hl4252bdf-yfv`: PortableAtomicU64 / consolidated PR #39; remains in progress pending review/integration.
+- `hl4252bdf-gxe`: remove `core_mgr/updater -> diagnostics`; in progress, PR #44; depends on `yfv`.
+- `hl4252bdf-vd2`: reapply exit-country extraction to consolidated base; open, PR #45; depends on `yfv`.
+- `hl4252bdf-mee`: UI/static assets and translations extraction; open and blocked by both `gxe` and `vd2`. Do not start before both architecture PRs pass and their stack is reviewed.
+
+### P0 — finish current qualifications
+1. Complete PR #44 full CI, including ARMv6/ARMv7 and qualified ARM64 package; review the final diff on the exact code head.
+2. Complete PR #45 full CI, including ARMv6/ARMv7 and qualified ARM64 package; verify the preserved HTTP/JSON contract and cache invariants.
+3. Complete PR #43's qualified ARM64 package build, bind exact package/ELF evidence and review that router-local reference sources remain outside APK/IPK payload.
+4. Keep PR #41 as superseded; close it only after PR #45 is fully qualified and reviewed.
+5. No merge, product promotion, release, deployment or router operation without separate approval.
+
+### Next architecture boundary
+After PR #39/#44/#45 have passed exact-head qualification and the stack is reviewed, continue with `hl4252bdf-mee`: extract only UBUS Bridge UI/static assets/translations into `src/ubus_bridge/ui.rs`. Keep HTTP transport, response/cache-control/304 handling and streaming in `api.rs`; retain narrow bridge re-exports and shared `file_mtime_ns`. Do not combine with RPC/file operations.
+
+### Safety invariants
+Tachyon Core, router runtime, DNS policy, WireGuard, firewall, routing and production configuration remain unchanged. No install, restart, reboot, firmware action, merge or deployment was performed.
