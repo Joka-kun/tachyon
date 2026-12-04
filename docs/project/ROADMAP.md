@@ -328,3 +328,13 @@ Exact-head push run `47414241455` is active. ShellCheck/Packager and Frontend/Lo
 ### Cleanup boundary
 
 PR #82 still contains only the two verified orphan/stale files and its exact-head run `47390790507` passed 4/4 including qualified ARM64 package. It remains Draft/stacked. Keep `tmp_msg.txt` removal coordinated with PR #103's transferred implementation/tests. No additional file deletion without reference/build/runtime evidence.
+
+
+## 2026-12-04 20:02 UTC — exact-head formatting correction
+
+- PR #99 current head: `6e42d8ace13ec452731fe065724dcb588e6eca5d`; exact-head push run `47414241455` is active.
+- The latest commit applies the rustfmt changes previously reported by run `47412547664` and fixes the formatting diff in main-menu counts and section-mode marker formatting.
+- Current source inventory remains 41 direct full-store clones: 18 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- The transient missing `tag_snapshot`/`tag_map` declarations in `render_section_nodes` were restored before this head. Current exact-head compile/test qualification is still pending.
+- ShellCheck/Packager PASS; Frontend/Locale is running; Rust and ARM package gates have not yet completed.
+- Current divergence (ahead/behind): #91→#99 = 49/103; #96→#99 = 54/120; #90→#99 = 54/80.
