@@ -2661,8 +2661,7 @@ async fn update_fptn_prompts_normalize_token_and_count_all_servers() {
 }
 
 #[test]
-#[test]
-fn bot_event_observer_snapshot_copies_only_notification_inputs() {
+fn bot_event_observer_snapshot_copies_only_notification_inputs {
     let mut store = crate::store::RouterStoreData::empty_base();
     store.settings.wan_failover_enabled = true;
     store.settings.admin_pass_hash = "do-not-copy".to_string();
@@ -2742,7 +2741,10 @@ fn bot_event_observer_snapshot_copies_only_notification_inputs() {
         snapshot.data.outbound_sources[1].custom_json,
         r#"{"tag":"custom-node"}"#
     );
-    assert_eq!(snapshot.data.servers[0].tls_certificate_path, "/etc/tachyon/cert.pem");
+    assert_eq!(
+        snapshot.data.servers[0].tls_certificate_path,
+        "/etc/tachyon/cert.pem"
+    );
     assert!(snapshot.data.servers[0].server_uuid.is_empty());
     assert_eq!(snapshot.data.sections[0].active_selected_tag, "bal-main-b1");
     assert!(snapshot.data.sections[0].description.is_empty());
@@ -2784,6 +2786,7 @@ fn bot_event_observer_snapshot_copies_only_notification_inputs() {
     );
 }
 
+#[test]
 fn test_event_observer_200_ring_does_not_replay_and_advances_seq() {
     let mut live = crate::store::LiveTelemetry::default();
     for idx in 0..204 {
