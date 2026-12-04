@@ -83,3 +83,13 @@
 - Не дублировать helpers; общие функции выделять отдельно только при наличии нескольких реальных потребителей.
 - Для каждой границы: diff review, fmt, clippy, unit tests (full/light), MIPS32 compatibility, cross-target, package checks.
 - Не менять Tachyon Core, router runtime, DNS, WireGuard или настройки роутера в рамках модульного переноса.
+
+
+### UI/static assets extraction — follow-up to PR #45
+
+- Перенесены login page, LuCI shell, subview validation, embedded PO translation fallback, ETag, MIME lookup и static asset resolution в `src/ubus_bridge/ui.rs`.
+- В `ubus_bridge.rs` сохранён фасадный API через re-export: `serve_login_page`, `serve_luci_shell`, `translations_etag`, `serve_translations_js`, `resolve_static_asset`, `TACHYON_FAVICON_SVG`.
+- Два helper, используемые существующими тестами родительского модуля, доступны только через `pub(super)`; остальные детали UI приватны.
+- Перемещены translation `OnceLock` caches вместе с их единственным потребителем; общий `file_mtime_ns` не дублируется.
+- HTTP routes и все JSON/HTML/ETag/MIME/static-root behavior не переписывались; существующие тесты остаются в родительском test module.
+- Изменение структурное: без новых зависимостей, сервисов, процессов, runtime behavior или Tachyon Core/router изменений. Требуются Full/Light Rust tests, fmt, Clippy и cross-target CI.
