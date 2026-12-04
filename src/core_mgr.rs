@@ -7084,19 +7084,21 @@ impl CoreManager {
         // The background install dispatcher acquires the same owner only for
         // real install actions. Its fallback enters here without holding it.
         let _binary_guard = if matches!(canon, "tachyon" | "sing_box") && action != "check" {
-            let Some(guard) = crate::updater::try_binary_operation() else {
-                return json!({
-                    "ok": false,
-                    "job_id": "",
-                    "result": {
+            match crate::updater::try_binary_operation() {
+                Ok(guard) => Some(guard),
+                Err(error) => {
+                    return json!({
                         "ok": false,
-                        "component": component,
-                        "action": action,
-                        "error": "Другая операция с бинарными компонентами уже выполняется"
-                    }
-                });
-            };
-            Some(guard)
+                        "job_id": "",
+                        "result": {
+                            "ok": false,
+                            "component": component,
+                            "action": action,
+                            "error": error
+                        }
+                    });
+                }
+            }
         } else {
             None
         };
