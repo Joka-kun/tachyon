@@ -379,3 +379,13 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - Commits `41507eb` and `33e61a5` applied the rustfmt changes shown by the CI diff, including the remaining second borrowed-count `if let` and test-module spacing.
 - New exact-head run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale running at last inspection; Rust, cross-target and package gates pending. Do not treat the previous cancelled/format-failed runs as qualification.
 - Parent-stack comparisons at this head: #91 → #99 = 51/103; #96 → #99 = 56/120; #90 → #99 = 56/80. Reconcile parent-first; no merge or promotion.
+
+
+## 2026-12-04 20:06 UTC — repository cleanup inventory and next architecture phase
+
+- Current #99 head: `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`; exact-head run `47414967746` is active. ShellCheck/Packager PASS; Frontend/Locale running; Rust/package gates pending.
+- Telegram menu clone inventory remains 41: 18 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- Tracked-tree scan: 632 blobs; no remaining `.tmp`, `.bak`, `.orig`, `.old`, `.log`, editor swap, or `tmp_*` artifacts were found. The only `.txt` file is `requirements-docs.txt`, which is explicitly installed by the MkDocs CI workflow and must be retained.
+- All remaining `assets/readme/*.svg` files are referenced by README assets; generated LuCI frontend bundles and mirrored locale catalogs remain package/build inputs.
+- Architecture-wide follow-up task created: `hl4252bdf-ngoc` — audit full-store clone hot paths beyond Telegram menus. It depends on the current telemetry integration and Telegram clone audit tasks. Initial read-only candidates include API route tracing, Ubus diagnostic/config payloads, AI Doctor/leak probes, Telegram observer and Telegram ops menus. Transactional candidate clones are excluded until their invariants are traced.
+- No new file deletion or local cleanup was performed. Local archival remains blocked by `CURRENT_MANIFEST_HOLD` and canonical-root review.
