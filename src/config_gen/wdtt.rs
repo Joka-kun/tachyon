@@ -103,24 +103,20 @@ fn parse_csqtt_v2_pairs(query: &str) -> Vec<(String, String)> {
         "v=",
     ];
 
-    // ASCII lowercasing preserves UTF-8 byte length, so offsets remain valid.
-    // Normalize once: lowercasing every remaining suffix at each byte offset
-    // creates quadratic work and repeated temporary allocations on long links.
-    let query_lc = query.to_ascii_lowercase();
+    // Every recognized key is ASCII. Compare bytes directly to avoid a
+    // normalized String allocation while remaining safe for UTF-8 values:
+    // continuation bytes cannot match an ASCII key prefix.
     let bytes = query.as_bytes();
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        if !query.is_char_boundary(i) {
-            i += 1;
-            continue;
-        }
-        let rest_lc = &query_lc[i..];
-        let matched = KNOWN_KEYS.iter().copied().find(|k| {
-            if *k == "v=" && i > 0 {
+        let matched = KNOWN_KEYS.iter().copied().find(|key| {
+            if *key == "v=" && i > 0 {
                 return false;
             }
-            rest_lc.starts_with(k)
+            bytes
+                .get(i..i + key.len())
+                .is_some_and(|candidate| candidate.eq_ignore_ascii_case(key.as_bytes()))
         });
         if let Some(k) = matched {
             spans.push((i, i + k.len()));
@@ -1023,6 +1019,29 @@ mod tests {
             vec![
                 ("host".to_string(), "例え.example".to_string()),
                 ("PASSWORD".to_string(), "secret".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_version_prefix_and_concatenated_keys() {
+        assert_eq!(
+            parse_csqtt_v2_pairs("v=2HOST=example.orgPASSWORD=secret"),
+            vec![
+                ("v".to_string(), "2".to_string()),
+                ("HOST".to_string(), "example.org".to_string()),
+                ("PASSWORD".to_string(), "secret".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn preserves_literal_version_marker_inside_values() {
+        assert_eq!(
+            parse_csqtt_v2_pairs("host=example.orgPASSWORD=containsv=literal"),
+            vec![
+                ("host".to_string(), "example.org".to_string()),
+                ("PASSWORD".to_string(), "containsv=literal".to_string()),
             ]
         );
     }
