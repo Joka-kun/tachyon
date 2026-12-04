@@ -8709,7 +8709,7 @@ fn collect_failover_and_balancer_groups(
     fo_val: Option<&Value>,
     proxies_val: Option<&Value>,
     store_snap: &crate::store::RouterStoreData,
-    balancer_member_counts: &std::collections::HashMap<String, usize>,
+    balancer_member_counts: &[usize],
     tag_display_map: &std::collections::HashMap<String, String>,
     tag_cache: &mut std::collections::HashMap<String, String>,
 ) -> (bool, Vec<Value>) {
@@ -8757,7 +8757,8 @@ fn collect_failover_and_balancer_groups(
     let proxies_map = proxies_val
         .and_then(|v| v.get("proxies"))
         .and_then(Value::as_object);
-    for bal in &store_snap.balancers {
+    debug_assert_eq!(store_snap.balancers.len(), balancer_member_counts.len());
+    for (bal, &est_members) in store_snap.balancers.iter().zip(balancer_member_counts) {
         let bal_id = bal.id.trim();
         if !bal.enabled || bal_id.is_empty() {
             continue;
@@ -8847,10 +8848,6 @@ fn collect_failover_and_balancer_groups(
             } else {
                 bal_id.to_string()
             };
-            let est_members = balancer_member_counts
-                .get(bal_id)
-                .copied()
-                .unwrap_or_default();
             let bal_type = if bal.balancer_type.trim().is_empty() {
                 "urltest"
             } else {
@@ -8916,10 +8913,7 @@ fn enrich_leak_telemetry(
 
 fn telemetry_store_snapshot(
     store: &crate::store::RouterStoreData,
-) -> (
-    crate::store::RouterStoreData,
-    std::collections::HashMap<String, usize>,
-) {
+) -> (crate::store::RouterStoreData, Vec<usize>) {
     let mut snapshot = crate::store::RouterStoreData::empty_base();
     snapshot.settings.static_hosts = store.settings.static_hosts.clone();
     snapshot.sections = store
@@ -8964,8 +8958,7 @@ fn telemetry_store_snapshot(
             }
         })
         .collect();
-    let mut balancer_member_counts =
-        std::collections::HashMap::with_capacity(store.balancers.len());
+    let mut balancer_member_counts = Vec::with_capacity(store.balancers.len());
     snapshot.balancers = store
         .balancers
         .iter()
@@ -8975,7 +8968,7 @@ fn telemetry_store_snapshot(
                 .len()
                 .max(balancer.outbound_group_levels.len())
                 .max(balancer.priority_levels.len());
-            balancer_member_counts.insert(balancer.id.clone(), member_count);
+            balancer_member_counts.push(member_count);
             crate::store::BalancerConfig {
                 id: balancer.id.clone(),
                 enabled: balancer.enabled,
@@ -20032,20 +20025,17 @@ mod tests {
         assert!(snapshot.balancers[0].priority_levels.is_empty());
         assert_eq!(snapshot.balancers[0].balancer_type, "priority");
         assert_eq!(snapshot.balancers[0].mode, "sticky");
-        assert_eq!(balancer_member_counts.get("bal_vpn_Fast"), Some(&2));
+        assert_eq!(balancer_member_counts, vec![2]);
 
-        let full_member_counts: std::collections::HashMap<String, usize> = d
+        let full_member_counts: Vec<usize> = d
             .balancers
             .iter()
             .map(|balancer| {
-                (
-                    balancer.id.clone(),
-                    balancer
-                        .balancer_pool
-                        .len()
-                        .max(balancer.outbound_group_levels.len())
-                        .max(balancer.priority_levels.len()),
-                )
+                balancer
+                    .balancer_pool
+                    .len()
+                    .max(balancer.outbound_group_levels.len())
+                    .max(balancer.priority_levels.len())
             })
             .collect();
         let mut full_tag_cache = std::collections::HashMap::new();
