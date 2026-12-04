@@ -1,5 +1,15 @@
 # Tachyon Fork — Project Status
 
+## Continuation — 2026-12-05 test-only lock accessor correction
+
+- Parent PR #119 HEAD: `9a6c2cdb2c98d74cfbd48e561ad90d4c75b9c2d9`.
+- Parent CI run [47446435514](https://github.com/Joka-kun/tachyon/actions/runs/47446435514) was in progress at the last check; run 47446632505 was cancelled.
+- Previous exact-head run [47445467565](https://github.com/Joka-kun/tachyon/actions/runs/47445467565) failed in Clippy. Frontend/Locale and ShellCheck/Packager passed; Rust tests and ARM64 qualification were skipped.
+- Correction branch: `qualification/product-upstream-clippy-cleanup-parent119-r2-20261205`, created from the exact parent HEAD.
+- The correction restores synchronous store accessors only for unit tests (`#[cfg(test)]`). Production retains async-only access; no runtime behavior or dependencies are added.
+- New branch CI has not yet been observed; do not mark the correction qualified until its exact HEAD completes all required checks.
+
+
 Last updated: 2026-12-05
 
 ## Current integration
