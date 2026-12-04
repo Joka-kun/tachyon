@@ -17,8 +17,7 @@ use crate::core_mgr::CoreManager;
 use crate::crypto_gen::auto_configure_server;
 use crate::store::{
     AppState, InboundClient, InboundServer, LiveTelemetry, OutboundSource, ParentalProfile,
-    ParsedProxyNode,
-    RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
+    ParsedProxyNode, RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
 };
 use crate::sys_info::{
     LanDevice, collect_dnsmasq_status, collect_host_info, count_open_fds, daemon_uptime_secs,
@@ -269,8 +268,7 @@ struct ServerClientsViewSnapshot {
 
 impl ServerClientsViewSnapshot {
     fn from_server(server: &InboundServer, page: usize, ru: bool) -> Self {
-        let (safe_page, total_pages, start, end) =
-            paginate(server.clients.len(), page, PER_PAGE);
+        let (safe_page, total_pages, start, end) = paginate(server.clients.len(), page, PER_PAGE);
         let clients = server.clients[start..end]
             .iter()
             .enumerate()
@@ -5262,11 +5260,7 @@ async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> Bot
     }
     lines.push(format!(
         "<b>{}</b>",
-        tr(
-            snapshot.ru,
-            "Гостевой режим Wi-Fi",
-            "Guest Wi-Fi Mode"
-        )
+        tr(snapshot.ru, "Гостевой режим Wi-Fi", "Guest Wi-Fi Mode")
     ));
     lines.push(format!(
         "{}: {} | {}: <code>{}</code>\n\
