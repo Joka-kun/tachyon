@@ -25,7 +25,7 @@ Code SHA e0934b322cae8a1c6066866c717e6bbb4aa7f636, [Draft PR #51](https://github
 - The parent `config_gen.rs` remains the compiler/URI orchestration module and retains `parse_proxy_uri`, source compilation and all existing call sites. After extraction it is 38,252 lines; the child module is 522 lines including its module header/imports.
 - The child module depends only on existing `serde_json`, Base64, the parent `OutboundSource` type and parent `split_host_port` helper. No crate dependency, public API, protocol JSON contract or Core behavior was changed.
 - Six narrow helpers are visible to the parent via `pub(super)`. The two key-validation helpers used directly by the existing unit tests are imported only under `cfg(test)`. Existing MASQUE regression tests remain in the parent test module and were not rewritten.
-- Exact PR diff is two source paths: `src/config_gen.rs` and `src/config_gen/masque.rs`, +530/-515. No generated locale, frontend, packaging or router files are part of this PR.
+- Exact PR diff is two code-bearing source paths (`src/config_gen.rs` and `src/config_gen/masque.rs`, +530/-515) plus four generated PO/POT files. Their only changes are `POT-Creation-Date` and `PO-Revision-Date` header timestamps (13:30 to 14:19 UTC); message/catalog content is unchanged. Source-bearing commit is `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`; generated-only follow-up is `474badac6ce8da9f2d997a36170398a32a27931a`.
 
 ### CI evidence and correction
 
