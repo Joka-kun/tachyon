@@ -134,7 +134,7 @@ class OpenWrtPackageTest(unittest.TestCase):
             ROOT / "fe-app-tachyon/src/views/settings.ts"
         ).read_text(encoding="utf-8")
         start = settings.index("const ALL_COMPONENTS = [")
-        end = settings.index("\\n  ];", start)
+        end = settings.index("  ];", start)
         components = settings[start:end]
         ids = re.findall(r"id: '([^']+)'", components)
         self.assertEqual(ids, ["tachyon", "tachyon_core", "torrserver", "openwrt"])
