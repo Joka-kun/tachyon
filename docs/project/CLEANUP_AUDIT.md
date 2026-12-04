@@ -19,8 +19,8 @@ Last audited: 2026-12-05
 
 ## Evidence
 
-- Current parent #119 tree (`3746405c03dca31fa2ecee9f19cc3f69df32467e`): 634 blobs / 29,503,143 bytes.
-- Current child #143 tree (`61f36115a18d7c07f04ad032126ec4e4e26e8147`): 634 blobs / 29,505,928 bytes; one existing Rust source file changed, with no path added or removed.
+- Current parent #119 tree (`40221e149460671851e55feec0b5259332435cf4`): 634 blobs / 29,506,095 bytes.
+- Current child #143 tree (`343e3c484ee75f8184a3878f94cd58c0cedbeae4`): 634 blobs / 29,505,745 bytes; one existing Rust source file changed, with no path added or removed.
 - Only two exact duplicate-blob groups were found: the active PO and POT locale mirrors.
 - No additional safe orphan deletion is established by the current tree/reference audit.
 - OpenWrt package builder and Entware package builder are functional build inputs, not disposable files. Evaluate native archive tooling before removing custom packaging code.
