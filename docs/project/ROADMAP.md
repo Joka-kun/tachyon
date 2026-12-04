@@ -627,3 +627,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - This addresses the synchronous filesystem I/O in `queue_plain_outbox_notice_in` reached via `notify_if_enabled`; merely avoiding `await` was not sufficient to guarantee short lock duration.
 - Parent PR #99 has advanced again to `2fc11eedcfbb4da488370a25e4b27afbdcab9a77` (`perf: project Telegram guest and server-client views`). Its previous exact-head runs were cancelled by newer pushes; rebase this follow-up and rerun CI only after the parent head stabilizes.
 - Own push run `47418415280`: ShellCheck/Packager PASS; Frontend/Locale in progress at last inspection; Rust checks pending. No PR opened yet because the parent branch is moving and the branch must be rebased first.
+
+
+## 2026-12-04 20:27 UTC — guest and server-client projections
+
+- #99 current head: `2fc11eedcfbb4da488370a25e4b27afbdcab9a77`; exact-head push run `47418526213`.
+- New source commit removes two more full-store clones: `render_guest_view` now copies only locale/guest-mode scalars, mode text and device counts; `render_server_clients` copies selected server metadata and only the visible client page.
+- Added tests for guest snapshot fields and server-client page boundaries, stable absolute indexes, fallback names and counters.
+- Direct full-store clone inventory: 39 total = 16 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- Current run: ShellCheck/Packager PASS; Frontend/Locale is running. Rust and target/package checks are not yet reported for this head. Earlier run `47417682321` was cancelled after the new commit and does not qualify this head.
+- #99 is 54 commits ahead / 0 behind its base; 54 ahead / 144 behind PR #105 head `253032fbdacc70ab12dbe6ed0c033445e6a90250`.
+- Next: after exact-head CI completes, bound `render_section_conditions` DTO creation to the current page; then project `render_server_view`. Keep mutation/device snapshots untouched.
