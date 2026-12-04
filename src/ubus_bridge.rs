@@ -11238,11 +11238,26 @@ async fn execute_pure_rust_tachyon_cli(
         return res;
     }
 
-    let live = Box::new(state.live.read().await.clone());
-    if let Some(res) = execute_cli_part_early_boxed(method, rest, state, core, &d, &live).await {
+    let early_live = {
+        let live = state.live.read().await;
+        CliEarlyLiveSnapshot {
+            core_running: live.core_running,
+            core_version: live.core_version.clone(),
+        }
+    };
+    if let Some(res) =
+        execute_cli_part_early_boxed(method, rest, state, core, &d, &early_live).await
+    {
         return res;
     }
+
+    let live = Box::new(state.live.read().await.clone());
     execute_cli_part_routes_state_boxed(method, rest, state, core, &d, &live).await
+}
+
+struct CliEarlyLiveSnapshot {
+    core_running: bool,
+    core_version: String,
 }
 
 #[inline(never)]
@@ -11252,7 +11267,7 @@ fn execute_cli_part_early_boxed<'a>(
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
     d: &'a crate::store::RouterStoreData,
-    live: &'a crate::store::LiveTelemetry,
+    live: &'a CliEarlyLiveSnapshot,
 ) -> BoxedCliFuture<'a, Option<CliExecOutput>> {
     Box::pin(execute_cli_part_early(method, rest, state, core, d, live))
 }
@@ -11434,7 +11449,7 @@ async fn execute_cli_part_early(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     d: &crate::store::RouterStoreData,
-    live: &crate::store::LiveTelemetry,
+    live: &CliEarlyLiveSnapshot,
 ) -> Option<CliExecOutput> {
     match method {
         "check_proxy" => {
