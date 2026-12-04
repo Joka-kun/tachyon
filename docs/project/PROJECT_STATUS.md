@@ -725,3 +725,13 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - #99 head `8bed8c3`, run `47419997698`: ShellCheck PASS; Frontend running; Rust/package pending.
 - #127 head `313ebf3`, run `47419891204`: ShellCheck PASS; Frontend running; Rust/package pending.
 - Parent #99 includes prompt/server detail projections and notification outbox dispatch outside store locks. #127 isolates the remaining page-sized LiveTelemetry latency snapshot.
+
+
+## 2026-12-04 20:36 UTC — latest #99 menu batch
+
+- Head `b7b65a9327821e90a019732b2d9955bf7b192576`; run `47420168252`.
+- Full-store clones in menus: 35 = 12 read-only + 21 checked mutation candidates + 2 device snapshots.
+- Four paths now use narrow projections: FPTN shortcut, section prompt, source FPTN prompt and selected-server detail view.
+- The domain-normalization helper and module scope were restored after an intermediate source regression.
+- Latest exact-head run: ShellCheck/Packager and Frontend/Locale in progress; Rust and target/package gates pending.
+- PR #99 remains Draft; 63 ahead / 0 behind base, 63 ahead / 144 behind PR #105.
