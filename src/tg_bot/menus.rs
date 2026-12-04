@@ -5238,7 +5238,7 @@ mod device_callback_identity_tests {
 
     #[test]
     fn device_callback_identity_survives_list_reordering_and_fails_closed() {
-        let rendered = vec![entry("192.168.1.20"), entry("192.168.1.40")];
+        let rendered = [entry("192.168.1.20"), entry("192.168.1.40")];
         let selected_ip = rendered[1].ip.clone();
         let callback = format!("dev_view {selected_ip}");
         let callback_ip = callback.strip_prefix("dev_view ").expect("device callback");
