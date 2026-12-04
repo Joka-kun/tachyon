@@ -37,7 +37,7 @@ Code SHA e0934b322cae8a1c6066866c717e6bbb4aa7f636, [Draft PR #51](https://github
 - P0 next: finish #47 exact-head CI and inspect final artifact bytes, source lineage and package metadata. Then port proven CI to current architecture branches before qualification/promotion. Do not start overlapping UCI/UI refactors until consolidated base. Continue source-only review of UCI cache ownership and universal cards. No router/Core/runtime writes, merge or deployment; local Home Lab source admission HOLD unchanged.
 
 
-## Source-backed review: MASQUE module boundary — 2026-12-04 14:20 UTC
+## Source-backed review: MASQUE module boundary — 2026-12-04 14:26 UTC
 
 ### Baseline and extraction
 
@@ -53,7 +53,7 @@ Code SHA e0934b322cae8a1c6066866c717e6bbb4aa7f636, [Draft PR #51](https://github
 
 - First run `47352239237` failed at `cargo fmt --all --check`; the only reported diff wrapped the signature of `convert_usque_config_to_masque_outbound`. Frontend/Locale and ShellCheck/Packager jobs passed; Rust Clippy/tests and target checks were skipped, and ARM64 was skipped by dependency.
 - Corrected only the rustfmt line wrapping in commit `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`.
-- Rerun `47352624272` is in progress at this checkpoint. Do not claim compilation, tests, MIPS32/musl, ARMv6/ARMv7 or qualified ARM64 success until the run reports all four jobs completed successfully.
+- Rerun `47352624272` is in progress at this checkpoint. Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32 and musl target checks have passed. ARMv6/ARMv7 release package build is still running; qualified ARM64 has not yet started. Do not mark the PR ready until all four workflow jobs complete successfully.
 - Keep PR #48 Draft until exact-head CI and a final diff review pass.
 
 ### Architectural judgment
