@@ -1212,7 +1212,6 @@ fn guess_mime_type(path: &str) -> &'static str {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1220,7 +1219,7 @@ mod tests {
     #[test]
     fn sanitize_luci_subview_rejects_unsafe_paths() {
         assert_eq!(sanitize_luci_subview(Some("sections")), Some("sections"));
-        assert_eq!(sanitize_luci_subview(Some("foo\\"];alert(1);//")), None);
+        assert_eq!(sanitize_luci_subview(Some("foo/bar")), None);
         assert_eq!(sanitize_luci_subview(Some("../etc/passwd")), None);
     }
 
