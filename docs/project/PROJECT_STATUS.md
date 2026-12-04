@@ -175,3 +175,16 @@ Previous failures and their corrections:
 Current DAG comparisons: #90/#91/#96 vs #82 = 55/7, 25/6, 38/11; #97/#98 vs #90 = 23/31, 19/30; #99 vs #91 = 19/25; #93 vs #84 = 42/3; #100 vs #90 = 2/31. #87/#89/#92 remain 32/17/10 ahead and 0 behind #48; #95 remains 15/4 diverged from #87.
 
 No merges, releases, package promotions, installations, router/service changes, Core changes or new deletions.
+
+## 2026-12-04 17:56 UTC — current work queue
+
+- #90 current head c56f7df1368fb7647c444464a76b48f86438ab16, run 47392150661: ShellCheck/packager PASS; frontend/locale in progress; Rust pending.
+- #91 current head b5d3a246337da62b98fde8585e870dc731754810, run 47392185003: ShellCheck/packager PASS; frontend/locale in progress; Rust pending. The previously qualified artifact belongs to an earlier source SHA and is not transferable.
+- #96 current head 9ff35dba93e486e789d1c0038784a4765a1f210e, run 47392200837: ShellCheck/packager PASS; frontend/locale in progress; Rust pending.
+- #97 current head 6ad3d3b9f5ee27e637b0f28a156147c7841f59de, run 47391559915: ShellCheck/frontend PASS; Rust unit tests in progress. An earlier head failed a projection-test assertion about outbound_sources; latest result is not yet known.
+- #98 latest recorded head 4003163b87b5a43e9482090631c680d4c1fee855, run 47391307191: older Clippy failure on feature-gated projection helpers has been addressed with method-local allowances; final latest-head result still needs confirmation.
+- #93 current head 8dde49e9e6cb2d3f1cc6fbcedc3ab9af96a7b943, run 47392295844: exact-head CI running.
+- #87/#89/#92/#95 have prior successful code-bearing runs, but their branches advanced afterward. Their current heads require requalification before any promotion.
+- #94 has successful run 47378623008 on recorded head 57e0c0a52968476b40d9986d0d59144378c87a49.
+
+No new source deletion was made: no additional orphan is proven safe. No merge, release, package promotion, install, router/Core/service change or deployment. Performance gains remain unquantified until matched device benchmarks.
