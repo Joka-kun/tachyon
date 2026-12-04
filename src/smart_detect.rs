@@ -1301,12 +1301,14 @@ fn snapshot_smart_detect_tick_store(data: &RouterStoreData) -> RouterStoreData {
         })
         .collect();
 
+    // Default::default() imports legacy files and runs migrations; a worker projection
+    // must be a side-effect-free empty base.
     RouterStoreData {
         settings,
         sections,
         conditions,
         outbound_sources,
-        ..Default::default()
+        ..RouterStoreData::empty_base()
     }
 }
 
