@@ -5057,6 +5057,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_find_header_end_incremental_handles_single_byte_reads() {
+        let request = b"GET /api/health HTTP/1.1\r\nHost: router.local\r\nX-Test: split\r\n\r\n";
+        let mut buffered = Vec::with_capacity(request.len());
+        let mut previous_len = 0;
+        let mut found = None;
+
+        for byte in request {
+            buffered.push(*byte);
+            found = find_header_end_incremental(&buffered, previous_len);
+            if found.is_some() {
+                break;
+            }
+            previous_len = buffered.len();
+        }
+
+        assert_eq!(found, Some(request.len()));
+    }
+
     fn set_telegram_router_name(store: &mut RouterStoreData, name: &str) {
         #[cfg(feature = "tg-bot")]
         {
