@@ -1968,3 +1968,35 @@ Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: Shel
 
 ### Cleanup discipline
 - PR #82's two-file cleanup remains the only separately verified orphan/stale-file cleanup with exact-head 4/4 CI PASS. PR #83's `tmp_msg.txt` removal stays coordinated with #103. Do not delete further assets or examples based solely on filename; require reference, packaging and runtime checks.
+
+
+## 2026-12-04 19:54 UTC — second Telegram menu projection review
+
+### Current head and evidence
+
+- Source: `src/tg_bot/menus.rs` at #99 head `d07f715a17cdc7d3370bbc7f136144d4300256b9`, blob `5259abf7fa7b5accf1972d5e311b9eff80dfd954`.
+- Exact-head CI run `47412547664`: ShellCheck/Packager passed; Frontend/Locale was running at inspection; Rust and package jobs were pending.
+- The latest commit removes the full-store data clone from `render_main_menu`, `render_system_status`, `render_section_modes`, `render_section_desyncs`, `render_section_conditions`, `render_section_lists`, `render_source_delete_confirm` and `handle_ping_all`. It also removes the two full `LiveTelemetry` clones from main/system status.
+- The remaining direct `state.data.read().await.clone()` inventory is 44 sites: 21 read-only snapshots, 21 mutable checked-transaction candidates and 2 device-view snapshots.
+
+### Lock-scope review blocker
+
+Four new projection blocks use this control flow:
+
+`let data = state.data.read().await;`
+`let Some(section) = data.sections.iter().find(...) else { return render_sections_list(...).await; };`
+
+The fallback await is evaluated before the local read guard is dropped. A nested read can stall behind a queued writer while the outer read guard prevents that writer from proceeding. The safe pattern is:
+
+- acquire the guard;
+- return an `Option<owned snapshot>` from the block;
+- let the guard drop;
+- perform the async fallback outside the block.
+
+Apply this to `render_section_modes`, `render_section_desyncs`, `render_section_conditions` and `render_section_lists`. Do not suppress the issue because Tokio's read guard is Send or because normal tests do not queue a writer.
+
+### Further refinement
+
+`render_section_conditions` currently maps every linked condition into owned tuples, then paginates. Preserve the current order and missing-reference filtering, but first collect borrowed references, paginate, and only then create owned DTOs for the visible page. This bounds allocation to `PER_PAGE` rows.
+
+No code correction has been published by this documentation update. The branch is being updated concurrently; avoid racing another source commit or cancelling its CI. Preserve all checked mutation candidates and the two device snapshots.
