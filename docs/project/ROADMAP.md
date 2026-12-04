@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 19:30 UTC
+Last updated: 2026-12-04 19:32 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -29,7 +29,7 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### PR #99 — Pure-Rust telemetry snapshot
 
-- Current branch head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Exact-head PR run `47407906612` on previous head `5ed0ab88` failed Clippy in the Light build because `telemetry_tag_display_snapshot` is only used by the `tg-bot` feature. Commit `32f1d75` adds the narrow `#[cfg(feature = "tg-bot")]` gate to that wrapper; no global lint suppression was added. Exact-head push run `47408638981`: ShellCheck/Packager PASS, Frontend/Locale PASS, rustfmt PASS; Clippy is in progress. Unit tests, service-probe, Pure-Rust/MIPS/musl and ARMv6/ARMv7 packaging are pending. No qualified ARM64 package job or full PR-event run is visible yet; keep #99 Draft.
+- Current branch head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Exact-head PR run `47407906612` on previous head `5ed0ab88` failed Clippy in the Light build because `telemetry_tag_display_snapshot` is only used by the `tg-bot` feature. Commit `32f1d75` adds the narrow `#[cfg(feature = "tg-bot")]` gate to that wrapper; no global lint suppression was added. Exact-head push run `47408638981`: ShellCheck/Packager PASS, Frontend/Locale PASS, rustfmt PASS and Clippy PASS; unit tests are in progress. Service-probe, Pure-Rust/MIPS/musl and ARMv6/ARMv7 packaging remain pending. No qualified ARM64 package job or full PR-event run is visible yet; keep #99 Draft.
 - The typed TelemetryStoreSnapshot copies only identity, display and association data needed for telemetry. Tag-display-only paths do not copy AdGuard inline-rule inputs. Production AdGuard ingestion receives a detached InlineRulesInputSnapshot; store-shaped compatibility adapters remain test-only.
 - Telegram notification consumers now use the snapshot-based map and resolver APIs. Telegram node selection now builds its tag snapshot under a short read lock instead of cloning the full RouterStoreData.
 - Failure history: head 619fed failed Rust compilation because five Telegram call sites still used removed store-shaped helpers; 6c86535 migrated those call sites. Head 6c86535 then failed only rustfmt in src/tg_bot.rs; c3cc11f applied the formatter's output. Head 5ed0ab added the remaining node-selection clone reduction, then its Light Clippy run found the Telegram-only snapshot wrapper dead when `tg-bot` is disabled; `32f1d75` gates the wrapper to the feature that consumes it.
