@@ -1142,7 +1142,7 @@ mod tests {
             crate::crypto_gen::generate_hex(4)
         ));
         std::fs::create_dir_all(&tmp_dir).expect("mkdir");
-        let state = AppState::load_or_create(&tmp_dir.join("store.json")).expect("load store");
+        let state = AppState::load_or_create(tmp_dir.join("store.json")).expect("load store");
 
         let (expected, original_label, generation) = {
             let current = state.data.read().await;
