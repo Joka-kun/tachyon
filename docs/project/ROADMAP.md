@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 20:08 UTC
+Last updated: 2026-12-04 20:10 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -434,3 +434,12 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - PASS: ShellCheck/Packager and Frontend/Locale. Rust job is in progress at Clippy; unit tests, service-probe, Pure-Rust/musl, MIPS and package steps have not yet completed.
 - The previous rustfmt failure is corrected on this head; the formatting step passed before Clippy started.
 - Keep #99 Draft until the entire exact-head workflow completes and the combined parent branch is reconciled.
+
+
+## 2026-12-04 20:10 UTC — PR #107 rebased and CI restarted
+
+- PR #99 remains at `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager and Frontend/Locale PASS; Clippy PASS; unit tests are running. Cross-target and package gates remain pending.
+- PR #107 is now rebased onto that exact parent. New head `21e569c4ff789d5a5fef00e28df14fb91b6c169a`; run `47415696712` is active. Frontend and ShellCheck jobs are running; Rust and package gates have not yet started.
+- This rebase incorporates the parent's rustfmt corrections, so the prior PR #107 formatting failure on old parent `6e42d8a` is superseded. Only the new exact-head run can qualify it.
+- PR #105 combined #91+#96 remains 4/4 green at `253032f`, including ARM64 package provenance.
+- Next: finish #99 and #107 exact-head runs; create a draft integration qualification of #99 on #105, then add #107 and run CI on the final combined tree. No merge or promotion.
