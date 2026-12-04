@@ -338,3 +338,13 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - The transient missing `tag_snapshot`/`tag_map` declarations in `render_section_nodes` were restored before this head. Current exact-head compile/test qualification is still pending.
 - ShellCheck/Packager PASS; Frontend/Locale is running; Rust and ARM package gates have not yet completed.
 - Current divergence (ahead/behind): #91→#99 = 49/103; #96→#99 = 54/120; #90→#99 = 54/80.
+
+ 
+## 2026-12-04 20:02 UTC — section projection fixes and next safe read paths
+
+- The transient section-list defects found in the prior static review have been corrected in the parent branch: commit `84d54b314421598d936c71b82207e783fc54136a` removes the stale full-store reference from `render_sections_list`; commit `791fe8f2548281c9e22330c44c72465137d6119c` restores the required telemetry tag snapshot/map in `render_section_nodes`; commit `6e42d8ace13ec452731fe065724dcb588e6eca5d` applies rustfmt.
+- Current PR #99 exact head: `6e42d8ace13ec452731fe065724dcb588e6eca5d`, run `47414241455`. ShellCheck/Packager and Frontend/Locale PASS; Rust toolchain setup is in progress. Do not claim Rust or package qualification yet.
+- Clone inventory at the preceding source head `791fe8f`: 41 explicit full-store clones remain in `menus.rs` (30 mutation/transaction candidates, 9 read-only candidates, 2 device-view snapshots) and 10 full `LiveTelemetry` clones. Re-scan after the current stack stabilizes; this is a source inventory, not a runtime benchmark.
+- Next low-risk read-only candidates after exact-head CI: `handle_fptn_shortcut` (needs locale and optional section/source IDs), `prompt_section_input` (locale and one section label), and `prompt_source_fptn_input` (locale and one source label). Replace full-store clones with scalar/string snapshots; preserve section-before-source priority, label fallback and prompt callbacks.
+- A separate candidate is `render_section_nodes`: it clones all of `LiveTelemetry` but uses only `core_running` and visible-page node latencies. A narrow live projection can remove that clone; retain the store snapshot for now because `resolve_section_outbounds` calls `compile_core_config` and reads outbound-source configuration.
+- Do not touch the 30 mutation/transaction candidates until stale-write semantics and generation checks are addressed. No new file deletions; generated locale mirrors are required by the CI contract.
