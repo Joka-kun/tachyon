@@ -1137,6 +1137,50 @@ tmpfs /tmp tmpfs rw 0 0
     }
 
     #[test]
+    fn test_durable_writer_callback_failure_never_publishes_partial_file() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-platform-writer-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("config.json");
+
+        // A failed first write must not create the destination.
+        let result = write_file_durable_with(&target, |file| {
+            file.write_all(b"partial")?;
+            assert!(!target.exists());
+            Err(std::io::Error::other("injected write failure"))
+        });
+        assert!(result.is_err());
+        assert!(!target.exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+
+        std::fs::write(&target, b"old").unwrap();
+        let result = write_file_durable_with(&target, |file| {
+            file.write_all(b"partial")?;
+            assert_eq!(std::fs::read(&target)?, b"old");
+            Err(std::io::Error::other("injected write failure"))
+        });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        write_file_durable_with(&target, |file| {
+            file.write_all(b"new")?;
+            assert_eq!(std::fs::read(&target)?, b"old");
+            file.write_all(b" complete")
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new complete");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn test_bug007_write_durable_retries_on_stale_tmp_collision() {
         let dir = std::env::temp_dir().join(format!("tachyon_bug007_pf_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
