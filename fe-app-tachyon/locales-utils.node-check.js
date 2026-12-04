@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat, utimes } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { writeLocaleIfChanged } from './locales-utils.js';
+import { copyLocaleIfChanged, writeLocaleIfChanged } from './locales-utils.js';
 
 function locale(date, body = 'msgid "Hello"\nmsgstr "Привет"\n') {
     return 'msgid ""\nmsgstr ""\n' +
@@ -34,6 +34,34 @@ test('locale regeneration preserves bytes and mtime only for unchanged content',
         assert.equal(await writeLocaleIfChanged(path, body2), true);
         assert.equal(await readFile(path, 'utf8'), body2);
         await assert.rejects(writeLocaleIfChanged(dir, changed));
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('locale distribution mirrors exact bytes and skips only identical files', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tachyon-locale-copy-'));
+    try {
+        const source = join(dir, 'source.po');
+        const target = join(dir, 'target.po');
+        const original = locale('old');
+        const later = locale('new');
+        await writeFile(source, original);
+        assert.equal(await copyLocaleIfChanged(source, target), true);
+        assert.equal(await readFile(target, 'utf8'), original);
+        await utimes(target, 1000000000, 1000000000);
+        const before = (await stat(target)).mtimeMs;
+        assert.equal(await copyLocaleIfChanged(source, target), false);
+        assert.equal((await stat(target)).mtimeMs, before);
+
+        // The canonical source must be mirrored even for date-only differences.
+        await writeFile(source, later);
+        assert.equal(await copyLocaleIfChanged(source, target), true);
+        assert.equal(await readFile(target, 'utf8'), later);
+        assert.equal(await copyLocaleIfChanged(source, target), false);
+        await assert.rejects(copyLocaleIfChanged(source, dir));
+        await assert.rejects(copyLocaleIfChanged(join(dir, 'missing.po'), target));
+        assert.equal(await readFile(target, 'utf8'), later);
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

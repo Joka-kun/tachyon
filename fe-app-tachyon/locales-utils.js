@@ -32,3 +32,17 @@ export async function writeLocaleIfChanged(path, next) {
     await fs.writeFile(path, next, 'utf8');
     return true;
 }
+
+/** Mirror canonical locale bytes, preserving the destination mtime on an exact match. */
+export async function copyLocaleIfChanged(source, destination) {
+    const next = await fs.readFile(source);
+    let previous;
+    try {
+        previous = await fs.readFile(destination);
+    } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+    }
+    if (previous !== undefined && previous.equals(next)) return false;
+    await fs.writeFile(destination, next);
+    return true;
+}
