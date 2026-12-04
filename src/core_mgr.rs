@@ -7069,7 +7069,7 @@ impl CoreManager {
         action: &str,
         variant: Option<&str>,
     ) -> Value {
-        let Some(_canon) = crate::updater::resolve_known_component(component) else {
+        let Some(canon) = crate::updater::resolve_known_component(component) else {
             return json!({
                 "ok": false,
                 "job_id": "",
@@ -7080,6 +7080,25 @@ impl CoreManager {
                     "error": format!("Unsupported component: {component}")
                 }
             });
+        };
+        // The background install dispatcher acquires the same owner only for
+        // real install actions. Its fallback enters here without holding it.
+        let _binary_guard = if matches!(canon, "tachyon" | "sing_box") && action != "check" {
+            let Some(guard) = crate::updater::try_binary_operation() else {
+                return json!({
+                    "ok": false,
+                    "job_id": "",
+                    "result": {
+                        "ok": false,
+                        "component": component,
+                        "action": action,
+                        "error": "Другая операция с бинарными компонентами уже выполняется"
+                    }
+                });
+            };
+            Some(guard)
+        } else {
+            None
         };
         let job_id = self.state.live.write().await.start_job(
             component,

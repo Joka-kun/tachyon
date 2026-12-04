@@ -42,6 +42,42 @@ const STALE_JOB_SECS: i64 = 300;
 
 static AUTO_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static LIST_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+// One in-process owner for binary lifecycle operations, including edition switch.
+static BINARY_OPERATION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn try_binary_operation() -> Option<ResetBoolOnDrop<'static>> {
+    try_acquire_flag(&BINARY_OPERATION_IN_FLIGHT)
+}
+
+fn try_acquire_flag(flag: &AtomicBool) -> Option<ResetBoolOnDrop<'_>> {
+    if flag
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        Some(ResetBoolOnDrop(flag))
+    } else {
+        None
+    }
+}
+
+fn is_binary_install_action(canon: &str, action: &str) -> bool {
+    match canon {
+        "sing_box" => matches!(
+            action,
+            "install"
+                | "reinstall"
+                | "install_version"
+                | "install_tachyon_core"
+                | "install_stable"
+                | "install_extended"
+                | "install_extended_compressed"
+                | "install_tiny"
+                | "install_lx"
+        ),
+        "tachyon" => matches!(action, "install" | "reinstall" | "install_version"),
+        _ => false,
+    }
+}
 
 pub fn resolve_known_component(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -95,6 +131,17 @@ fn sanitize_job_id(raw: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .take(80)
         .collect()
+}
+
+// Preserve the job file naming alphabet and length limit while preventing
+// same-second requests from sharing a status file or staging directory.
+fn new_component_job_id(prefix: &str, action: &str, now: i64) -> String {
+    let mut safe_action = sanitize_job_id(action);
+    safe_action.truncate(safe_action.len().min(24));
+    format!(
+        "{prefix}-{safe_action}-{now}-{}",
+        crypto_gen::generate_hex(8)
+    )
 }
 
 pub fn split_version_parts(raw: &str) -> (Vec<u64>, Option<&str>) {
@@ -4156,25 +4203,21 @@ async fn run_component_job(
 ) {
     let result = match (canon.as_str(), action.as_str()) {
         (_, "check_update" | "check") => perform_check_update(&core, &canon, Some(&job_id)).await,
-        (
-            "sing_box",
-            "install"
-            | "reinstall"
-            | "install_tachyon_core"
-            | "install_stable"
-            | "install_extended"
-            | "install_extended_compressed"
-            | "install_tiny"
-            | "install_lx",
-        ) => install_core_binary_release(&core, &job_id, &action, None).await,
-        ("sing_box", "install_version") => {
-            install_core_binary_release(&core, &job_id, &action, arg.as_deref()).await
+        ("sing_box", act) if is_binary_install_action("sing_box", act) => {
+            let tag = if act == "install_version" {
+                arg.as_deref()
+            } else {
+                None
+            };
+            install_core_binary_release(&core, &job_id, &action, tag).await
         }
-        ("tachyon", "install" | "reinstall") => {
-            install_tachyon_release(&core, &job_id, &action, None).await
-        }
-        ("tachyon", "install_version") => {
-            install_tachyon_release(&core, &job_id, &action, arg.as_deref()).await
+        ("tachyon", act) if is_binary_install_action("tachyon", act) => {
+            let tag = if act == "install_version" {
+                arg.as_deref()
+            } else {
+                None
+            };
+            install_tachyon_release(&core, &job_id, &action, tag).await
         }
         _ => {
             let sync_res = core.component_action(&canon, &action, arg.as_deref()).await;
@@ -4237,14 +4280,30 @@ pub async fn start_component_action(
     };
     let disp = component_display_name(canon);
     let act = raw_action.trim();
+    let binary_guard = if is_binary_install_action(canon, act) {
+        let Some(guard) = try_binary_operation() else {
+            return json!({
+                "success": false,
+                "running": false,
+                "completed": true,
+                "kind": "component",
+                "component": public_component_name(canon),
+                "action": act,
+                "exit_code": 1,
+                "message": "Другая операция с бинарными компонентами уже выполняется",
+            });
+        };
+        Some(guard)
+    } else {
+        None
+    };
     let now = store::unix_now_secs();
-    let safe_act = sanitize_job_id(act);
     let job_slug = if canon == "sing_box" {
         "tachyon-core"
     } else {
         canon
     };
-    let job_id = format!("comp-{job_slug}-{safe_act}-{now}");
+    let job_id = new_component_job_id(&format!("comp-{job_slug}"), act, now);
     let cur = current_component_version(core, canon).await;
     let initial = json!({
         "success": true,
@@ -4280,6 +4339,7 @@ pub async fn start_component_action(
     let act_c = act.to_string();
     let arg_c = arg.map(str::to_string);
     tokio::spawn(async move {
+        let _binary_guard = binary_guard;
         run_component_job(core_c, jid_c, canon_c, act_c, arg_c).await;
     });
     initial
@@ -4417,12 +4477,14 @@ pub async fn switch_edition(
     if trimmed != "full" && trimmed != "light" {
         return Err("Укажите редакцию 'full' или 'light'".to_string());
     }
+    let binary_guard = try_binary_operation()
+        .ok_or_else(|| "Другая операция с бинарными компонентами уже выполняется".to_string())?;
     let target = normalize_edition(&trimmed);
     let (prev_edition, prev_core_edition) = snapshot_edition_preferences(&core.state).await;
     apply_edition_preferences(&core.state, target, with_core).await?;
 
     let now = store::unix_now_secs();
-    let job_id = format!("comp-edition-{target}-{now}");
+    let job_id = new_component_job_id("comp-edition", target, now);
     let current_ver = store::TACHYON_VERSION.to_string();
     let initial = json!({
         "success": true,
@@ -4461,6 +4523,7 @@ pub async fn switch_edition(
     let jid_c = job_id.clone();
     let target_s = target.to_string();
     tokio::spawn(async move {
+        let _binary_guard = binary_guard;
         let mut core_switched = false;
         if with_core {
             append_job_log(
@@ -4525,12 +4588,14 @@ pub async fn switch_edition_cli(
     if trimmed != "full" && trimmed != "light" {
         return Err("Expected edition 'full' or 'light'".to_string());
     }
+    let _binary_guard = try_binary_operation()
+        .ok_or_else(|| "Другая операция с бинарными компонентами уже выполняется".to_string())?;
     let target = normalize_edition(&trimmed);
     let (prev_edition, prev_core_edition) = snapshot_edition_preferences(state).await;
     apply_edition_preferences(state, target, with_core).await?;
 
     let now = store::unix_now_secs();
-    let job_id = format!("cli-edition-{target}-{now}");
+    let job_id = new_component_job_id("cli-edition", target, now);
     let mut core_result = Value::Null;
     let mut core_switched = false;
     if with_core {
@@ -5780,7 +5845,7 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
     }
 }
 
-struct ResetBoolOnDrop<'a>(&'a AtomicBool);
+pub(crate) struct ResetBoolOnDrop<'a>(&'a AtomicBool);
 impl Drop for ResetBoolOnDrop<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
@@ -5790,6 +5855,44 @@ impl Drop for ResetBoolOnDrop<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_binary_operation_guard_and_job_identity() {
+        let flag = AtomicBool::new(false);
+        let guard = try_acquire_flag(&flag).unwrap();
+        assert!(try_acquire_flag(&flag).is_none());
+        assert!(flag.load(Ordering::SeqCst));
+        drop(guard);
+        assert!(try_acquire_flag(&flag).is_some());
+        assert!(!flag.load(Ordering::SeqCst));
+
+        for action in [
+            "install",
+            "reinstall",
+            "install_version",
+            "install_tachyon_core",
+            "install_stable",
+            "install_extended",
+            "install_extended_compressed",
+            "install_tiny",
+            "install_lx",
+        ] {
+            assert!(is_binary_install_action("sing_box", action));
+        }
+        for action in ["install", "reinstall", "install_version"] {
+            assert!(is_binary_install_action("tachyon", action));
+        }
+        assert!(!is_binary_install_action("sing_box", "backup"));
+        assert!(!is_binary_install_action("sing_box", "check"));
+        assert!(!is_binary_install_action("lists", "install"));
+
+        let action = "x".repeat(100);
+        let first = new_component_job_id("comp-tachyon-core", &action, i64::MAX);
+        let second = new_component_job_id("comp-tachyon-core", &action, i64::MAX);
+        assert_ne!(first, second);
+        assert_eq!(sanitize_job_id(&first), first);
+        assert_eq!(sanitize_job_id(&second), second);
+    }
 
     #[tokio::test]
     async fn test_required_backup_propagates_storage_failure() {
