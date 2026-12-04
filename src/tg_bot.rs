@@ -2115,16 +2115,18 @@ pub(crate) fn collect_clash_node_switch_notifications_at(
                 } else {
                     sec.id.as_str()
                 };
-                let group_label = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
-                    &active_group,
-                    &tag_map,
-                    &tag_snapshot,
-                );
-                let node_label = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
-                    &resolved_node,
-                    &tag_map,
-                    &tag_snapshot,
-                );
+                let group_label =
+                    crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                        &active_group,
+                        &tag_map,
+                        &tag_snapshot,
+                    );
+                let node_label =
+                    crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                        &resolved_node,
+                        &tag_map,
+                        &tag_snapshot,
+                    );
                 let group_suffix =
                     if group_label.is_empty() || group_label.eq_ignore_ascii_case(sec_label) {
                         String::new()
