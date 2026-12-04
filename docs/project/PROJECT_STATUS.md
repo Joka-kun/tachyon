@@ -143,3 +143,7 @@ Current comparisons (ahead/behind): #91→#99 = 39/103; #96→#99 = 44/120; #90�
 - Push workflow run `47408638981`: ShellCheck/Packager SUCCESS; Frontend/Locale was still in progress at last check. This push workflow contains only those two jobs; no full PR event run for `32f1d75` was visible yet. Rust Full/Light, tests, cross-target and ARM64 package qualification remain pending.
 - PR #99 remains Draft. Its changed-file list still spans `src/adguard_hosts.rs`, `src/store.rs`, `src/tg_bot.rs`, `src/tg_bot/menus.rs` and `src/ubus_bridge.rs`; correct the PR description and reconcile the branch against current parents before review or promotion.
 - No merge, release, install, package promotion, router/Core/service change or deployment occurred.
+
+## 2026-12-04 19:29 UTC — CI progress correction for #99
+
+Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit is running. Within the Rust job, `cargo fmt --all --check` has passed and Clippy is running; unit tests, cross-target checks and ARM64 package gate remain pending. The PR is still Draft and not qualified.
