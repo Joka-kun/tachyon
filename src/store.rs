@@ -4063,7 +4063,8 @@ pub struct RouterStoreData {
 }
 
 impl RouterStoreData {
-    /// Creates an inert base for read-only snapshots without runtime credentials or platform probes.
+    /// Creates an inert base for store tests without runtime credentials or platform probes.
+    #[cfg(test)]
     pub fn empty_base() -> Self {
         Self::base_with_settings(GlobalSettings::build_default(false, false))
     }
