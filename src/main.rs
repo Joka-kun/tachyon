@@ -599,10 +599,7 @@ fn main() -> anyhow::Result<()> {
                 Ok(())
             }
             "reload" | "restart" => {
-                {
-                    let d_snap = state.data.read().await;
-                    ubus_bridge::sync_from_store_to_json_and_cache(&d_snap);
-                }
+                ubus_bridge::sync_app_state_to_json_and_cache(&state, None).await;
                 core.apply_or_reload().await
             }
             "daemon" | "serve" | "--daemon" => {
@@ -718,10 +715,7 @@ fn main() -> anyhow::Result<()> {
                 }
                 core.refresh_core_version().await;
                 core.poll_telemetry_and_reconcile(0).await;
-                {
-                    let d_snap = state.data.read().await;
-                    ubus_bridge::sync_from_store_to_json_and_cache(&d_snap);
-                }
+                ubus_bridge::sync_app_state_to_json_and_cache(&state, None).await;
                 core.spawn_background_loop();
                 #[cfg(feature = "adguard-hosts")]
                 adguard_hosts::spawn_adguard_hosts_loop(Arc::clone(&state), Arc::clone(&core));
