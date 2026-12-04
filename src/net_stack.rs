@@ -5865,7 +5865,6 @@ impl FlowOffloadGuardSnapshot {
     }
 }
 
-
 fn compile_fw4_flow_offload_guard_rules(
     snapshot: &FlowOffloadGuardSnapshot,
     ipv6_active: bool,
@@ -5923,8 +5922,8 @@ fn compile_fw4_flow_offload_guard_rules(
     ));
 
     if snapshot.proxy_mode == "tun" {
-        let tun_if = sanitize_iface_name(&snapshot.tun_interface)
-            .unwrap_or_else(|| "tun0".to_string());
+        let tun_if =
+            sanitize_iface_name(&snapshot.tun_interface).unwrap_or_else(|| "tun0".to_string());
         rules.push(format!(
             "iifname \"{tun_if}\" ct state established,related accept comment {comment}"
         ));
