@@ -2660,3 +2660,15 @@ At the same time:
 - Static reference scan after `c22b548` found three surviving references to `render_parental_list` (dispatch, parental toggle fallback, guest fallback) but no function definition or moved module.
 - Restored the known-good page projection before `handle_parental_toggle` in commit `7128941`. It uses `ParentalProfileListEntry::from` and keeps the reduced copy behavior.
 - Await parent run `47421209947` for compile/format confirmation; the earlier run was cancelled/pending before Rust checks.
+
+
+## 2026-12-04 20:43 UTC — device collection snapshot review
+
+- `DeviceCollectionSnapshot::from_store_and_live` copies the live LAN-device vector, only display fields from `device_registry`, and a map of IP to first matching fully-routed section. It does not clone the full store or telemetry object.
+- `collect_devices_from_snapshot` performs device discovery after the store locks are released when the live vector is empty, merges registry-only devices, applies metadata, assigns routes, and sorts by IP as before.
+- `DeviceViewContextSnapshot` adds locale, excluded-IP membership and section display names needed by the detail screen.
+- `render_devices_list`, `render_device_view`, `handle_dev_wol` and `handle_wol_command` now use these projections. WoL copies MAC/interface into owned values before awaiting Core.
+- Regression test `device_collection_snapshot_preserves_registry_and_first_section_route` checks registry-only merge, metadata, and the original first-section-wins routing behavior.
+- The first device commit accidentally removed `render_parental_list` while references remained; review caught it and the next commit restored the page-projected function. Current head includes the definition.
+- Current menu clone inventory: 31 total (8 read-only, 21 checked mutation candidates, 2 device-view snapshots).
+- Exact-head run `47421209947`: ShellCheck/Packager passed; Frontend/Locale running; Rust and package checks pending.
