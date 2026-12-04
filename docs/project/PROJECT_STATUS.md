@@ -310,3 +310,12 @@ Cleanup evidence:
 - PR #99 head `a3bc7f1a04c1a285ad9d4ce7c7a0d648fffdbd01` includes the parental-list projection and the newer section-list projection. Review found a stale `&d` reference and duplicate tag snapshot/map lines in `render_sections_list`; this needs a small corrective commit after the active frontend step stabilizes.
 - Our duplicate projection PRs #106, #108 and #109 were closed without merge because the parent PR #99 independently incorporated the same parental projection. No code from those branches was merged.
 - Run `47413538330`: ShellCheck/Packager PASS; Frontend/Locale running; Rust checks pending. No complete exact-head qualification yet.
+
+
+## 2026-12-04 20:00 UTC — #99 section-list snapshot
+
+- Current head: `83fe722cce05bd297f8c5ab108d457b53dfff235`; run `47413817238` active.
+- ShellCheck/Packager PASS; Frontend/Locale running; Rust/package gates pending.
+- Remaining direct full-store clones: 41 = 18 read-only + 21 checked mutation candidates + 2 device snapshots.
+- `render_sections_list` now uses page DTOs and borrowed HashSet count helpers, with parity tests.
+- Blocking source review: `render_section_nodes` references `tag_snapshot` and `tag_map` after their declarations were removed. PR comment added; current head is not yet compile-qualified.
