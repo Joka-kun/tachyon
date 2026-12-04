@@ -2641,3 +2641,8 @@ At the same time:
 - PR #127's old base included a stale extra closing brace after `prompt_source_fptn_input`; Rustfmt could not parse `menus.rs`, so no code/test qualification occurred on that branch.
 - Parent commit `15d1d6b` restored `normalize_domain_token` and corrected the prompt boundary. PR #128 reapplies only the node-latency projection on top of parent `b7b65a9`.
 - PR #128 run `47420440058`: ShellCheck PASS; Frontend in progress; Rust not yet started. Do not count PR #127's failed parse run as a failure of the node-latency implementation.
+
+
+### Static clone inventory on PR #128 head
+
+- `src/tg_bot/menus.rs` contains 35 explicit full-store clones and 9 explicit full-live clones on PR #128 head `5037707`, compared with 35/10 on its parent `b7b65a9`. This isolates one remaining LiveTelemetry clone removal; it is a source inventory only, not a runtime benchmark.
