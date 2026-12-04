@@ -1,6 +1,6 @@
 # Architecture — Tachyon Fork
 
-Last inspected: 2026-12-04 19:50 UTC
+Last inspected: 2026-12-04 20:01 UTC
 
 ## Scope and evidence
 
@@ -90,8 +90,8 @@ The counts show where review and ownership boundaries are difficult; they do **n
 - Keep the UBUS bridge as a compatibility façade while extracting cohesive CLI/UI/translation groups into private child modules with explicit imports and matching Full/Light feature gates.
 - Separate Core process lifecycle, API transport, subscription work and health/reconcile logic only where ownership becomes independently testable and updatable. Do not create another daemon or supervisor.
 - Keep REST, UBUS, MCP and Telegram as adapters over shared operations. Do not allow adapter-specific persistence paths to become competing state owners.
-- **Read-only Telegram views:** use page-scoped immutable DTOs rather than full `RouterStoreData` clones. In #99 head `3c30773`, `render_sources_list` and `render_servers_list` copy only the fields displayed on the current page; do not introduce a generic snapshot framework. Keep transaction candidates intact and require output-parity tests plus measurements before claiming a runtime gain. No current tests exercise the source/server list projections; add callback-level output-parity coverage before promoting the change.
-- **Live telemetry read boundaries:** the same #99 source scan finds 12 full `LiveTelemetry` clones in `tg_bot/menus.rs`. Six device handlers pass the entire telemetry object to `collect_devices`, although that helper reads only `lan_devices` before applying `device_registry` and section-route metadata. Replace that input with an owned `Vec<LanDevice>` after the active stack is qualified: clone only `live.lan_devices` under the read guard, release it, then move the vector into `collect_devices`. Keep empty-list fallback discovery outside the lock; preserve duplicate-IP suppression, registry overlays, routed-section mapping and IP sorting. The remaining views consume only small core-status scalars or `node_latencies_ms`. Snapshot those fields narrowly and never hold a Tokio read guard across an `await`.
+- **Read-only Telegram views:** use page-scoped immutable DTOs rather than full `RouterStoreData` clones. At #99 head `6e42d8a`, current-page projections cover outbound sources, inbound servers, parental profiles, schedules and routing sections. Section list count-only display uses borrowed `HashSet<&str>` counters instead of allocating ordered `Vec<String>` values; parity tests compare those counts with the existing collectors. DTO tests cover label fallbacks, quota/node/client fields and schedule defaults. Full renderer/callback output parity is still a promotion gate. Keep checked mutation candidates intact; do not introduce a generic snapshot framework.
+- **Live telemetry read boundaries:** the current #99 menu scan finds 10 full `LiveTelemetry` clones in `tg_bot/menus.rs`. Six device handlers still pass the entire telemetry object to `collect_devices`, although that helper reads only `lan_devices` before applying `device_registry` and section-route metadata. After the active stack is qualified, replace that input with an owned `Vec<LanDevice>` cloned under the read guard; release the guard before `collect_devices`. Keep empty-list fallback discovery outside the lock and preserve duplicate-IP suppression, registry overlays, routed-section mapping and IP sorting. Other views consume only small core-status scalars or `node_latencies_ms`; snapshot those fields narrowly and never hold a Tokio read guard across an `await`.
 
 ### P2 — simplify packaging and cleanup using proof
 
