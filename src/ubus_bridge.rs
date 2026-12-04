@@ -8914,8 +8914,72 @@ fn enrich_leak_telemetry(
     leak
 }
 
+fn telemetry_store_snapshot(store: &crate::store::RouterStoreData) -> crate::store::RouterStoreData {
+    let mut snapshot = crate::store::RouterStoreData::default();
+    snapshot.settings.static_hosts = store.settings.static_hosts.clone();
+    snapshot.sections = store
+        .sections
+        .iter()
+        .map(|section| crate::store::RoutingSection {
+            id: section.id.clone(),
+            enabled: section.enabled,
+            label: section.label.clone(),
+            dns_hosts: section.dns_hosts.clone(),
+            outbound_source_refs: section.outbound_source_refs.clone(),
+            balancer_refs: section.balancer_refs.clone(),
+            ..Default::default()
+        })
+        .collect();
+    snapshot.outbound_sources = store
+        .outbound_sources
+        .iter()
+        .map(|source| {
+            let custom_json = if source.source_type == "custom_json" {
+                serde_json::from_str::<Value>(&source.custom_json)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("tag")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|tag| !tag.is_empty())
+                            .map(|tag| json!({ "tag": tag }).to_string())
+                    })
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            crate::store::OutboundSource {
+                id: source.id.clone(),
+                enabled: source.enabled,
+                name: source.name.clone(),
+                source_type: source.source_type.clone(),
+                custom_json,
+                ..Default::default()
+            }
+        })
+        .collect();
+    snapshot.balancers = store.balancers.clone();
+    #[cfg(feature = "server-inbounds")]
+    {
+        snapshot.servers = store
+            .servers
+            .iter()
+            .map(|server| crate::store::InboundServer {
+                id: server.id.clone(),
+                enabled: server.enabled,
+                label: server.label.clone(),
+                ..Default::default()
+            })
+            .collect();
+    }
+    snapshot
+}
 async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
-    let store_snap = state.data.read().await.clone();
+    let store_snap = {
+        let store = state.data.read().await;
+        telemetry_store_snapshot(&store)
+    };
     let tag_display_map = build_telemetry_tag_display_map(&store_snap);
     let mut tag_cache: std::collections::HashMap<String, String> =
         std::collections::HashMap::with_capacity(32);
@@ -19842,7 +19906,7 @@ mod tests {
 
     #[test]
     fn telemetry_tag_display_names_resolve_sections_balancers_and_sources() {
-        let d = crate::store::RouterStoreData {
+        let mut d = crate::store::RouterStoreData {
             sections: vec![
                 crate::store::RoutingSection {
                     id: "vpn".to_string(),
@@ -19887,7 +19951,52 @@ mod tests {
             ..Default::default()
         };
 
+        d.settings.static_hosts = vec!["||global-inline.example^".to_string()];
+        d.settings.github_token = "fixture-token-must-not-be-copied".to_string();
+        d.sections[1].dns_hosts = "||section-inline.example^".to_string();
+        d.outbound_sources[2].subscription_urls = vec![
+            "https://example.invalid/private-subscription".to_string(),
+        ];
+        d.outbound_sources[2].password = "fixture-password-must-not-be-copied".to_string();
+        d.outbound_sources[2].custom_json =
+            r#"{"type":"wireguard","tag":"custom-wg-leaf","password":"fixture"}"#
+                .to_string();
+        #[cfg(feature = "server-inbounds")]
+        d.servers.push(crate::store::InboundServer {
+            id: "inbound-vless".to_string(),
+            enabled: true,
+            label: "VLESS inbound".to_string(),
+            password: "fixture-server-password-must-not-be-copied".to_string(),
+            ..Default::default()
+        });
         let map = build_telemetry_tag_display_map(&d);
+        let snapshot = telemetry_store_snapshot(&d);
+        let snapshot_map = build_telemetry_tag_display_map(&snapshot);
+        assert_eq!(snapshot_map, map, "narrow snapshot must preserve tag labels");
+        assert_eq!(snapshot.settings.static_hosts, d.settings.static_hosts);
+        assert_eq!(snapshot.sections[1].dns_hosts, d.sections[1].dns_hosts);
+        assert!(snapshot.settings.github_token.is_empty());
+        assert!(snapshot.outbound_sources[2].subscription_urls.is_empty());
+        assert!(snapshot.outbound_sources[2].password.is_empty());
+        assert_eq!(snapshot.outbound_sources[2].custom_json, r#"{"tag":"custom-wg-leaf"}"#);
+        assert!(snapshot.sections[1].description.is_empty());
+        assert!(snapshot.conditions.is_empty());
+        assert!(snapshot.outbound_groups.is_empty());
+        #[cfg(feature = "adguard-hosts")]
+        assert_eq!(
+            serde_json::to_value(crate::adguard_hosts::collect_inline_rules(&snapshot)).unwrap(),
+            serde_json::to_value(crate::adguard_hosts::collect_inline_rules(&d)).unwrap(),
+            "AdGuard inline rules must be identical for the narrow telemetry snapshot"
+        );
+        #[cfg(feature = "server-inbounds")]
+        {
+            assert_eq!(snapshot.servers[0].id, "inbound-vless");
+            assert!(snapshot.servers[0].password.is_empty());
+            assert_eq!(
+                resolve_telemetry_tag_display_name("srv-inbound-vless", &snapshot_map, &snapshot),
+                "VLESS inbound"
+            );
+        }
         assert_eq!(
             resolve_telemetry_tag_display_name("sel-vpn", &map, &d),
             "VPN"
