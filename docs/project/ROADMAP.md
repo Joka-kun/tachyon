@@ -528,3 +528,10 @@ CI PASS относится только к указанным точным ко�
 ### Инварианты
 
 Tachyon Core, router runtime, DNS, WireGuard, firewall, маршрутизация, production-конфигурация и работающий роутер не изменялись. Не выполнялись merge, release promotion, package install или deployment.
+
+## Follow-up — закрытие дублирующего PR #38
+
+- PR #38 закрыт как duplicate/superseded после проверки его полного diff: он повторял geo + `PortableAtomicU64` extraction и добавлял корневой `ROADMAP.md`, тогда как каноническая документация ведётся в `docs/project/`.
+- PR #37 также закрыт как duplicate/superseded; обе реализации входят в единый PR #39.
+- PR #41 оставлен открытым Draft как отдельный exit-country follow-up. Его base branch `qualification/product-upstream-20261204-architecture-v1` теперь устарела; не объединять PR #41 до переноса только exit-country изменений на актуальную qualification base после интеграции #39.
+- Ветка PR #41 и её код не изменялись. Никаких merge, deployment, router/Core или network changes не выполнялось.
