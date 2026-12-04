@@ -122,3 +122,14 @@ Commit `5ed0ab88fccfab8834033b8f42725e22b6c0b204` also removes the full-store cl
 Current branch comparisons (ahead/behind): #91→#99 = 38/103; #96→#99 = 43/120; #90→#99 = 43/80. Parent-first reconciliation and combined-head CI remain mandatory. #90/#91/#96 remain 4/4 SUCCESS on their exact heads (runs `47400565214`, `47400725982`, `47400831544` respectively). #103 remains 4/4 SUCCESS on run `47398290924`; #93 remains 4/4 on `47395048572`, with parent synchronization outstanding.
 
 No PR merged, no package promoted, no release/install, and no router/Tachyon Core/service changes or deployment.
+
+## 2026-12-04 19:28 UTC — current #99 feature-gate checkpoint
+
+PR #99 current head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/Clippy, unit tests, cross-target and ARM64 package qualification pending.
+
+Run `47407906612` passed formatting but failed Clippy because `telemetry_tag_display_snapshot` was unused in Light, where `tg_bot` is excluded. Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` correctly gates that helper with `#[cfg(feature = "tg-bot")]`, matching the module declaration in `src/main.rs`; no dead-code suppression was added. The new exact-head run must pass all required jobs.
+
+The menu source inventory found 54 full-store clone sites in `src/tg_bot/menus.rs`: 31 read-only snapshots, 21 mutable transaction candidates and 2 device-view snapshots. These are classified for follow-up, not mass deletion. Mutation candidates retain checked transaction semantics; read-only handlers need field-use and await-boundary review before a narrower projection is proposed.
+
+Current comparisons (ahead/behind): #91→#99 = 39/103; #96→#99 = 44/120; #90→#99 = 44/80. Parent-first reconciliation and combined-head CI remain mandatory. No PR merged, package promoted, release/install or router/Tachyon Core/service deployment.
+
