@@ -55,3 +55,11 @@ Last updated: 2026-12-05
 5. Exact-head CI and package provenance checks pass on the final integrated tree.
 6. Same-device benchmarks demonstrate any claimed CPU/RAM/allocation improvement.
 7. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
+
+## 2026-12-05 — iterative JSON redaction
+
+- PR #170's first Rust test run reported a stack overflow in the AI Doctor mock-server test; the same test passed on the parent #119 CI run. The cause is not yet proven.
+- The AI Doctor path built an owned JSON context, then deep-cloned and recursively traversed it for redaction. The follow-up changes that path to redact the owned context in place and replaces recursive in-place traversal with an explicit work stack.
+- Added a 16,384-level nested-array regression test for the in-place redactor. Exact-head CI is pending; do not claim the AI Doctor stack overflow is fixed until the test rerun passes.
+- Branch: `qualification/product-upstream-ai-redaction-iterative-20261205`, based on parent #119 head `e3a85107fab63ae4a9b634c5e530ef191bdbb419`.
+- Intended effect: avoid the extra context-tree copy and make redaction traversal independent of call-stack depth. Measure allocations/RSS before claiming a quantified gain.
