@@ -2300,14 +2300,175 @@ pub(crate) fn collect_observed_event_notifications(
     (out, emitted_restart)
 }
 
+/// Detached projection for the periodic event observer. It intentionally excludes
+/// credentials, cached proxy nodes, conditions and parental profile details that are
+/// consumed only to derive small counters/maps below.
+struct BotEventObserverStoreSnapshot {
+    data: RouterStoreData,
+    subscription_state: HashMap<String, (i64, String)>,
+    subscription_node_counts: HashMap<String, usize>,
+    parental_blocked: HashMap<String, bool>,
+    smart_detect_domain_count: usize,
+}
+
+impl BotEventObserverStoreSnapshot {
+    fn from_store(store: &RouterStoreData, now: i64) -> Self {
+        let settings = crate::store::GlobalSettings {
+            wan_failover_enabled: store.settings.wan_failover_enabled,
+            ..Default::default()
+        };
+        let telegram = crate::store::TgBotConfig {
+            enabled: store.telegram.enabled,
+            notify_crash: store.telegram.notify_crash,
+            notify_restart: store.telegram.notify_restart,
+            notify_server_switch: store.telegram.notify_server_switch,
+            notify_failover: store.telegram.notify_failover,
+            notify_wan: store.telegram.notify_wan,
+            notify_dns_leak: store.telegram.notify_dns_leak,
+            notify_subscription: store.telegram.notify_subscription,
+            notify_parental: store.telegram.notify_parental,
+            notify_cert: store.telegram.notify_cert,
+            notify_honeypot: store.telegram.notify_honeypot,
+            notify_smart_detect: store.telegram.notify_smart_detect,
+            language: store.telegram.language.clone(),
+            quiet_hours_enabled: store.telegram.quiet_hours_enabled,
+            quiet_hours_start: store.telegram.quiet_hours_start.clone(),
+            quiet_hours_end: store.telegram.quiet_hours_end.clone(),
+            ..Default::default()
+        };
+        let sections = store
+            .sections
+            .iter()
+            .map(|section| crate::store::RoutingSection {
+                id: section.id.clone(),
+                enabled: section.enabled,
+                label: section.label.clone(),
+                active_selected_tag: section.active_selected_tag.clone(),
+                outbound_source_refs: section.outbound_source_refs.clone(),
+                balancer_refs: section.balancer_refs.clone(),
+                ..Default::default()
+            })
+            .collect();
+        let balancers = store
+            .balancers
+            .iter()
+            .map(|balancer| crate::store::BalancerConfig {
+                id: balancer.id.clone(),
+                name: balancer.name.clone(),
+                mode: balancer.mode.clone(),
+                ..Default::default()
+            })
+            .collect();
+        let outbound_sources = store
+            .outbound_sources
+            .iter()
+            .map(|source| {
+                // The display-name index needs only a custom source's tag, not its
+                // potentially credential-bearing full JSON configuration.
+                let custom_json = if source.source_type == "custom_json" {
+                    serde_json::from_str::<Value>(&source.custom_json)
+                        .ok()
+                        .and_then(|value| {
+                            value
+                                .get("tag")
+                                .and_then(Value::as_str)
+                                .map(|tag| json!({ "tag": tag }).to_string())
+                        })
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                crate::store::OutboundSource {
+                    id: source.id.clone(),
+                    name: source.name.clone(),
+                    source_type: source.source_type.clone(),
+                    custom_json,
+                    ..Default::default()
+                }
+            })
+            .collect();
+
+        #[cfg(feature = "server-inbounds")]
+        let servers = store
+            .servers
+            .iter()
+            .map(|server| crate::store::InboundServer {
+                id: server.id.clone(),
+                enabled: server.enabled,
+                label: server.label.clone(),
+                security: server.security.clone(),
+                tls_certificate_path: server.tls_certificate_path.clone(),
+                ..Default::default()
+            })
+            .collect();
+        #[cfg(not(feature = "server-inbounds"))]
+        let servers = Vec::new();
+
+        let mut subscription_state = HashMap::new();
+        let mut subscription_node_counts = HashMap::new();
+        for source in &store.outbound_sources {
+            if source.source_type == "subscription" {
+                subscription_state.insert(
+                    source.id.clone(),
+                    (source.last_updated_unix, source.sub_last_error.clone()),
+                );
+                subscription_node_counts.insert(source.id.clone(), source.cached_nodes.len());
+            }
+        }
+
+        let mut parental_blocked = HashMap::new();
+        for profile in &store.profiles {
+            let blocked = profile.enabled
+                && (profile.paused_until_unix > now
+                    || (profile.daily_quota_minutes > 0
+                        && profile.used_minutes_today >= profile.daily_quota_minutes));
+            parental_blocked.insert(profile.id.clone(), blocked);
+        }
+
+        let smart_detect_domain_count = store
+            .conditions
+            .iter()
+            .filter(|condition| {
+                condition.id.contains("smart")
+                    || condition.name.to_ascii_lowercase().contains("smart")
+            })
+            .map(|condition| condition.user_domains.len())
+            .sum();
+
+        Self {
+            data: RouterStoreData {
+                settings,
+                telegram,
+                sections,
+                balancers,
+                outbound_sources,
+                servers,
+                ..RouterStoreData::empty_base()
+            },
+            subscription_state,
+            subscription_node_counts,
+            parental_blocked,
+            smart_detect_domain_count,
+        }
+    }
+}
+
 async fn observe_and_notify_events(
     obs: &mut BotEventObserver,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) {
-    let d = state.data.read().await.clone();
-    // The observer only needs these fields; avoid cloning throughput, jobs, logs,
-    // incidents, node latency maps and the rest of the full LiveTelemetry snapshot.
+    let now = unix_now_secs();
+    let snapshot = {
+        let store = state.data.read().await;
+        BotEventObserverStoreSnapshot::from_store(&store, now)
+    };
+    let d = snapshot.data;
+    let cur_sub_state = snapshot.subscription_state;
+    let cur_sub_node_counts = snapshot.subscription_node_counts;
+    let cur_parental = snapshot.parental_blocked;
+    let cur_smart_count = snapshot.smart_detect_domain_count;
+    // The observer also snapshots only the live fields it consumes.
     let (core_pid, core_running, wan_healthy, dns_healthy, events, honeypot_hits) = {
         let live = state.live.read().await;
         (
@@ -2319,34 +2480,7 @@ async fn observe_and_notify_events(
             live.honeypot_hits.clone(),
         )
     };
-    let now = unix_now_secs();
     let ru = is_ru(&d);
-
-    let mut cur_sub_state = HashMap::new();
-    for src in &d.outbound_sources {
-        if src.source_type == "subscription" {
-            cur_sub_state.insert(
-                src.id.clone(),
-                (src.last_updated_unix, src.sub_last_error.clone()),
-            );
-        }
-    }
-
-    let mut cur_parental = HashMap::new();
-    for prof in &d.profiles {
-        let blocked = prof.enabled
-            && (prof.paused_until_unix > now
-                || (prof.daily_quota_minutes > 0
-                    && prof.used_minutes_today >= prof.daily_quota_minutes));
-        cur_parental.insert(prof.id.clone(), blocked);
-    }
-
-    let cur_smart_count: usize = d
-        .conditions
-        .iter()
-        .filter(|c| c.id.contains("smart") || c.name.to_ascii_lowercase().contains("smart"))
-        .map(|c| c.user_domains.len())
-        .sum();
 
     if !obs.initialized {
         obs.last_seen_event_seq = events.iter().map(|ev| ev.seq).max().unwrap_or(0);
@@ -2517,12 +2651,7 @@ async fn observe_and_notify_events(
                 };
                 notify_if_enabled(&d, "subscription", &txt);
             } else if ts > prev_ts && err.is_empty() {
-                let nodes_cnt = d
-                    .outbound_sources
-                    .iter()
-                    .find(|s| &s.id == sid)
-                    .map(|s| s.cached_nodes.len())
-                    .unwrap_or(0);
+                let nodes_cnt = cur_sub_node_counts.get(sid).copied().unwrap_or(0);
                 let txt = if ru {
                     format!(
                         "<b>Подписка <code>{}</code>:</b> обновлена (узлов: {nodes_cnt})",
