@@ -6084,7 +6084,11 @@ mod telegram_source_server_projection_tests {
         assert!(snapshot.fptn_access_token.is_empty());
         assert_eq!(
             collect_all_source_node_tags(&[snapshot]),
-            vec!["cached-a", "cached-b", "link-a"]
+            vec![
+                "cached-a".to_owned(),
+                "cached-b".to_owned(),
+                "link-a".to_owned(),
+            ]
         );
     }
 }
