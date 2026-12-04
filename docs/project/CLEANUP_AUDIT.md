@@ -46,3 +46,12 @@ A file is removable only after checking tracked references, generators, tests, b
 - Rechecked cleanup scope while the performance and module-extraction branches continued. No additional unreferenced file was established.
 - Keep removals limited to the already verified compiled `.lmo`, orphan README divider SVG and stale SFTP `.env.example`. Do not delete generated PO/POT locales, Full/Light frontend assets, fixtures, platform adapters, or packaging scripts.
 - PR #94 is closed as a duplicate of the canonical geo extraction. No other branch/file cleanup was performed.
+
+## 2026-12-04 19:50 UTC — integration baseline reconciliation
+
+- Rechecked exact integration baseline `integration/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`: 634 blobs / 29,675,522 bytes.
+- On this integration baseline, `luci-app-tachyon/po/ru/tachyon.ru.lmo`, `assets/readme/divider_stream.svg` and `fe-app-tachyon/.env.example` are still present; `tmp_msg.txt` is absent.
+- PR #80 (head `0779925a6abcdf5900e64699ad1b2927b3097468`) and PR #82 (head `08bd4145664e8329786c709434af3ec4a9731b42`) are both still open Draft. Their previously recorded green exact-head CI applies to those branches, not to the integration baseline; do not describe the deletions as already present in integration.
+- PR #83 (head `3785b40fd671e75efbca6ba7cdb0210cc2ef6aad`) is also open Draft and targets the separate legacy `main` line. `tmp_msg.txt` is absent from the Rust 2.0 integration baseline; do not transplant that deletion.
+- PR #42 documentation branch is open and unmerged. Its removal of the divider asset is not yet applied to the integration baseline. Preserve the separation between documentation work and the cleanup stack.
+- No file was deleted in this continuation. No additional safe orphan deletion was found; integrate the verified cleanup stack on the correct product base and rerun exact-head package CI before treating any candidate as removed.
