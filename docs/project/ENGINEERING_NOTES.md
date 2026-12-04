@@ -2877,7 +2877,7 @@ Canonical parent: PR #99, exact head `4a9458ae960d1735992cd2c3fc52afe0c831986b`.
 - PR #137 is the current rebased candidate for PR #107's architecture extraction. It moves country-code detection into `geo.rs` and `PortableAtomicU64` into `sync_primitives.rs`, preserving public compatibility paths via `config_gen::detect_country_code` and `store::PortableAtomicU64`.
 - The MIPS32 audit now permits native 64-bit atomic use only inside `sync_primitives.rs`; on targets without 64-bit atomics the wrapper uses the mutex fallback.
 - PR #137 head `de404fa2411debc096a74c449373e1a486719721` is based on current parent #99 `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`. Exact-head CI is pending; do not promote until formatting, Clippy, tests, service-probe prerequisites, musl audit, MIPS32 check, cross-build and ARM packaging pass.
-- Parent #99 now also includes the page-only section-node latency snapshot and device collection/context snapshots. The next likely high-value read path is `render_source_view`, which still clones the selected `OutboundSource` and full node-latency map; project only view fields and visible-page latencies before changing transaction paths.
+- Parent #99 now also includes the page-only section-node latency snapshot and device collection/context snapshots. The `render_source_view` full-source/full-latency clone was removed in commit `ea26f13`; the remaining high-value read path is the three complex section views, which still depend on `compile_core_config` and need profiling before a safe snapshot redesign.
 
 
 ## 2026-12-04 21:01 UTC — ordered hash membership follow-up
@@ -2898,3 +2898,13 @@ Parent PR #99 exact head: `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`.
 - For device detail views, keep the store and live read locks in separate scopes. Do not await/acquire the live lock while a store read guard is still held; do not hold both guards during UI projection.
 - The full `RouterStoreData` candidate remains necessary for device mutation handlers that commit/reload. Narrowing those candidates would require a separate transaction-safe design.
 - PR #134 carries the device projection on the #130 stack; formatting, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks passed, ARMv6/ARMv7 package qualification is pending.
+
+## 2026-12-04 21:04 UTC — projection and ordered-membership pass
+
+- `render_source_view` now uses `SourceDetailViewSnapshot` rather than cloning the selected `OutboundSource`. The detail projection retains only ID, enabled/name/type, sanitized subscription hosts, traffic counters, last error, WARP address and endpoint. Cached tags/proxy links/FPTN data come from the dedicated `SourceTagInputSnapshot`; non-FPTN sources no longer copy FPTN token/SNI fields.
+- The source node list is reconstructed from that tag snapshot with the prior semantics: cached tags retain duplicates and order; proxy-link and FPTN-generated tags are appended only once. The global Exit IP index is built once in a HashMap instead of calling `position` for every visible node.
+- Source and section node screens now sample latency only for the visible page. `snapshot_node_latencies` preserves requested order and missing values.
+- `collect_devices_from_snapshot` now uses a HashSet of live IPs to append registry-only devices, avoiding repeated vector scans while retaining live-device overlays. Regression coverage verifies registry metadata overlay and route assignment.
+- `collect_section_lists`, `collect_section_domains`, `candidate_section_group_tags` and `resolve_section_outbounds` now use HashSet membership while retaining output order. Discovered proxy groups are still sorted; configured balancer refs still come first; string matching remains case-sensitive.
+- These are algorithmic/copy-volume improvements, not measured end-to-end speedup. No benchmark or target-device profile has been run.
+- CI: exact current head `c9f1304585d00e7517f4d0b5b88821758ee3c01b`, run `47424795752` in progress. The preceding run failed only formatting in the new outbound predicate; corrected in `c9f1304`. Do not claim Rust tests passed until the current run completes.
