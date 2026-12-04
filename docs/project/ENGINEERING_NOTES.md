@@ -1257,3 +1257,21 @@ Current #99 head is `74a88945669fd5434b55782158455ef6934d781a`; exact-head run `
 The synchronous sys_info::collect_host_info() call remains unchanged and is a separate possible executor-responsiveness investigation. Do not conflate it with the lock-lifetime improvement.
 
 /api/route-trace still uses a full store snapshot intentionally: the current route-only projection is insufficient for engine reconciliation and trace output, which reads outbound-source metadata and DNS/FakeIP, firewall and TUN settings. Replace only after a complete projection and parity tests cover both matcher and Core reconciliation paths.
+
+
+## 26. Parent synchronization and exact-head progress — 2026-12-04 18:13 UTC
+
+- #90 head `5f053de4` merges current #82 head `08bd4145`; merge commit is tree-neutral. Its exact-head run `47395217062` has ShellCheck PASS and Frontend/Locale running; Rust has not started.
+- #91 head `05f3590f` also merges current #82 head `08bd4145`; merge commit is tree-neutral. Run `47395344882` has ShellCheck PASS and Frontend/Locale running; Rust has not started.
+- #96 current head `9ff35dba` has ShellCheck, Frontend and Rust checks PASS; ARM64 package qualification is still in progress.
+- #97 `156517fd` and #98 `8e71835d` have ShellCheck/Frontend PASS; their Rust jobs have advanced to ARMv6/ARMv7 package builds.
+- #100 `ab107d3f` has ShellCheck, Frontend and Rust checks PASS; ARM64 package qualification remains. The previous 4/4 success was on an older head and must not be used to qualify this one.
+- #99 current head `54359f4e` only reformats the telemetry snapshot test call. Run `47395310835` has ShellCheck PASS and Frontend/Locale running; Rust pending.
+- #93 current head `39250a24` / run `47395048572`: ShellCheck/Frontend PASS; Rust Clippy running. `requires_full_json` is a parent fallback helper, with imports gated by missing optional feature call sites, not by MCP.
+
+### Updated DAG
+
+- #82→#90 60/0; #82→#91 27/0; #82→#96 39/0; #90→#97 24/43; #90→#98 20/42; #91→#99 24/33; #90→#100 3/43; #84→#93 52/13 (ahead/behind).
+- The #90/#91 parent merges remove their earlier behind-count relative to #82. Children remain behind their current parents; do not promote them until parent-first rebase and combined-head CI.
+
+No new source deletion or runtime behavior change was introduced in this checkpoint. No merge, release, package promotion, install, router/Core/service change or deployment.
