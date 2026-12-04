@@ -317,8 +317,10 @@ err() { printf '%s\n' "$*" >&2; }
 ok() { :; }
 download_file() {
     case "$1" in
-        package) cp "$FIXTURE" "$2" ;;
-        sums) [ "$MISSING_SUMS" != 1 ] && cp "$MANIFEST" "$2" ;;
+        package)
+            [ "$4:$5" = pkg:strict ] && cp "$FIXTURE" "$2" ;;
+        sums)
+            [ "$4:$5" = sha256:strict ] && [ "$MISSING_SUMS" != 1 ] && cp "$MANIFEST" "$2" ;;
         *) return 1 ;;
     esac
 }
