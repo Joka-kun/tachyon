@@ -1,5 +1,13 @@
 # ROADMAP — Tachyon / Tachyon Core
 
+## Checkpoint 2026-12-04 — CI guard caught source drift; UCI ownership audit
+
+- P0 #47: run 47352929806 on f4a228 failed in frontend generated-commit guard, as designed: unexpected modified fe-app-tachyon/src/tachyon/tabs/dashboard/render.ts after Prettier; 178 test files / 1711 tests PASS and both frontend builds PASS; ShellCheck PASS, Rust/ARM64 cancelled. Do not weaken guard. Fix whitespace on two comment lines in existing #47, commit f9863bf59ab208be86eb7689af210cd605fff397, diff +2/-2 one file. New run 47353603256 pending. Full CI and independent package payload validation still HOLD.
+- P1 UCI owner: source audit on qualification, ubus_bridge blob 8fae52c7af83f43adfc7d92be3a7e309128ffd1f (23542 lines), smart_detect blob 879e14a92b74a4308ce3ef1b59cf0f6d2904ba46. Keep single JSON_SECTIONS_STORE, LAST_UCI_MTIME_NS and cache/persistence/serialization helpers in planned uci_compat.rs; preserve transport facade and PURE_UCI_LOCK, transaction ordering. Existing Beads hl4252bdf-eh3 remains blocked by combined qualified base. No new extraction PR yet.
+- Local isolated Git fixture independently executed this turn: 6/6 PASS (timestamp-only no-op, semantic change/direct child, tracked drift, untracked drift, second child rejected, exact event accepted). Not full CI. Current CI demonstrates real source drift rejection. Future independently verify child diff path allowlist and artifact bytes before acceptance.
+- Next: qualify #47, inspect APK/IPK bytes, consolidate #39/#44/#45 with corrected workflow, repeat combined CI. Then implement UCI compatibility extraction with fixture tests, not state model rewrite. No merge/deployment/Core/router mutation; Home Lab admission remains HOLD.
+
+
 ## Checkpoint: транзакции и воспроизводимость сборки — 2026-12-04
 
 - CI jobs проверены непосредственно: #39 run 47344422726, #44 run 47348826446, #45 run 47348663102 — все 4/4 SUCCESS, включая ARM64. Это отдельные runs, не combined CI и не доказательство package payload binding. #48 MASQUE extraction Draft head `eba8aee7bf6af98f790f90b64cf2e35970d2cde0`; #50 Full/Light assets Draft `01a06a20c365b4eb67b0694b80b596a3436e6024`; #51 locale idempotence Draft `e0934b322cae8a1c6066866c717e6bbb4aa7f636`. Не дублировать.
