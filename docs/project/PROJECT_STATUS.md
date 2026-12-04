@@ -71,6 +71,15 @@ The live PR/CI table is at the top of this file. This older table is retained as
 - `config_gen.rs` combines proxy URI parsing and Tachyon Core configuration compilation. Existing parser extraction PRs should be reviewed and qualified before selecting another boundary.
 - `openwrt/tachyon.init` already uses native `procd` service supervision/respawn. Do not add a second process supervisor.
 
+### State ownership and transaction integrity
+
+- Baseline scan of `qualification/product-upstream-20261204` (`3820165767c77011d4fcd39957b8ed8322f09f80`) found 31 API call sites that explicitly discard `core.apply_or_reload()` results, 13 UBUS bridge call sites that discard `sync_uci_to_rust_store_inner()` results, and a `persist_json_sections()` helper that returns no receipt and discards file-write errors. These are static counts; each call site must be classified as required propagation or intentional best-effort behavior.
+- State is represented by `RouterStoreData`/`tachyon.json` plus a separate UCI/LuCI compatibility staging view (`JSON_SECTIONS_STORE`, `config_sections.json`, `/etc/config/tachyon`, pending reload state). Define the authoritative revision and staging/reconciliation contract before removing any representation.
+- Baseline `commit_transaction` accepts a complete candidate without an expected revision. PR #57 provides a stale-candidate regression; PR #60 adds an `ExpectedStore` compare-and-swap guard; PR #66 covers 27 partial REST mutation paths; PR #73 captures source state before asynchronous parsing. Full replacement/import/restore semantics remain a separate gate.
+- PR #79 adds compatibility persistence receipts, but its own scope leaves broader caller propagation/reconciliation and stale post-commit mirror publication unresolved. None of these Draft PRs is integrated into the qualification base.
+- Runtime apply remains separate from the persistence transaction. A successful store commit and a successful runtime apply must be represented separately; the #88 `changed=true` / `applied=false` fix is a useful contract direction, not proof of end-to-end transaction atomicity.
+- P0 next: reconcile #57 → #60 → #66 → #73 and #79 on one stack; then add typed operation receipts and failure-injection tests for persistence, Core apply, network apply, verification and rollback. Do not add a competing store, lock or transaction framework.
+
 ### Current MCP conformance
 
 - The inspected `/mcp` HTTP route is POST-only and returns JSON. `mcp.rs` advertises `2024-11-05`; the handler does not implement the current Streamable HTTP metadata-header negotiation. The API returns a JSON `{}` body for accepted notifications rather than an empty 202 response.
