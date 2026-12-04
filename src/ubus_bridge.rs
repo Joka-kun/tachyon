@@ -12347,6 +12347,7 @@ async fn handle_config_import(
             "error": format!("Файл конфигурации не найден: {}", src_path.display()),
         });
     }
+    let base_revision = state.data.revision();
     let src_clone = src_path.clone();
     let state_path_clone = state.path.clone();
     let parse_res = tokio::task::spawn_blocking(move || {
@@ -12355,7 +12356,7 @@ async fn handle_config_import(
     .await
     .map_err(|e| format!("Задача разбора конфигурации завершилась с ошибкой: {e}"))
     .and_then(|res| res);
-    let (candidate, normalized_aliases, counts) = match parse_res {
+    let (mut candidate, normalized_aliases, counts) = match parse_res {
         Ok(res) => res,
         Err(err) => {
             return json!({
@@ -12364,6 +12365,7 @@ async fn handle_config_import(
             });
         }
     };
+    candidate.base_revision = base_revision;
     if let Err(e) = transaction::commit_transaction_boxed(state, candidate, "config_import").await {
         return json!({
             "success": false,
@@ -15101,7 +15103,9 @@ async fn execute_cli_part_routes_state(
             json!({ "success": ok, "ok": ok })
         }
         "known_good_restore" => {
-            if let Ok(restored) = transaction::load_known_good(&state.lkg_path) {
+            let base_revision = state.data.revision();
+            if let Ok(mut restored) = transaction::load_known_good(&state.lkg_path) {
+                restored.base_revision = base_revision;
                 if let Err(e) = Box::pin(transaction::commit_transaction_boxed(
                     state,
                     Box::new(restored),
