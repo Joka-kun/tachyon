@@ -110,6 +110,8 @@ jobs:
       contents: write
     name: Frontend CI & Locale Sync
     runs-on: ubuntu-latest
+    outputs:
+      package_source_sha: ${{ steps.package_source.outputs.sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -156,6 +158,7 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add \
@@ -170,6 +173,14 @@ jobs:
           fi
           git commit -m "[skip ci] chore: sync generated frontend assets"
           git push origin "HEAD:${GITHUB_REF_NAME}"
+      - name: Export exact frontend-qualified source
+        id: package_source
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Ensure generated frontend and locale files are committed
         if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')) }}
         run: |
@@ -225,17 +236,17 @@ jobs:
       - name: Checkout exact qualified source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.ref_name }}
+          ref: ${{ needs.frontend.outputs.package_source_sha }}
           persist-credentials: false
 
       - name: Verify source identity and native architecture
         shell: bash
+        env:
+          EXPECTED_SOURCE_SHA: ${{ needs.frontend.outputs.package_source_sha }}
         run: |
           set -euo pipefail
-          branch_ref="refs/heads/${GITHUB_REF_NAME}"
-          remote_sha="$(git ls-remote origin "$branch_ref" | cut -f1)"
-          test -n "$remote_sha"
-          test "$(git rev-parse HEAD)" = "$remote_sha"
+          [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
           test "$(uname -m)" = aarch64
           git diff --exit-code
 
