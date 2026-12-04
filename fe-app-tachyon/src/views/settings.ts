@@ -3773,7 +3773,7 @@ function createComponentsVisibilityWidget(option, section_id) {
         'Core orchestration service and LuCI application',
       ),
       defaultVisible: true,
-      fixed: true,
+      fixed: false,
     },
     {
       id: 'tachyon_core',
@@ -3783,7 +3783,27 @@ function createComponentsVisibilityWidget(option, section_id) {
         'Native proxy routing core engine',
       ),
       defaultVisible: true,
-      fixed: true,
+      fixed: false,
+    },
+    {
+      id: 'torrserver',
+      label: 'TorrServer',
+      desc: _tr(
+        'Менеджер TorrServer: версия и обновления',
+        'TorrServer manager: version and updates',
+      ),
+      defaultVisible: true,
+      fixed: false,
+    },
+    {
+      id: 'openwrt',
+      label: 'OpenWrt',
+      desc: _tr(
+        'Прошивка роутера',
+        'Router firmware',
+      ),
+      defaultVisible: true,
+      fixed: false,
     },
   ];
 
