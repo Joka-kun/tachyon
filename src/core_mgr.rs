@@ -7064,13 +7064,18 @@ impl CoreManager {
     ) -> Value {
         match commit_result {
             Err(err) => {
+                // A failed persistence rollback means disk and in-memory state may diverge.
+                // Never report "unchanged" unless the transaction confirms restoration.
+                let rollback_confirmed = !format!("{err:#}").contains("store rollback failed");
                 let message = format!("Не удалось сохранить конфигурацию Last Known Good: {err:#}");
                 json!({
                     "ok": false,
                     "component": component,
                     "action": "rollback",
-                    "changed": false,
-                    "stage": "commit",
+                    "changed": if rollback_confirmed { Value::Bool(false) } else { Value::Null },
+                    "commit_succeeded": false,
+                    "rollback_confirmed": rollback_confirmed,
+                    "stage": if rollback_confirmed { "commit" } else { "commit_rollback" },
                     "message": message,
                     "error": message
                 })
@@ -9035,12 +9040,30 @@ mod core_mgr_tests {
         );
         assert_eq!(response["ok"], false);
         assert_eq!(response["changed"], false);
+        assert_eq!(response["commit_succeeded"], false);
+        assert_eq!(response["rollback_confirmed"], true);
         assert_eq!(response["stage"], "commit");
         assert!(
             response["error"]
                 .as_str()
                 .is_some_and(|message| message.contains("validation failed"))
         );
+    }
+
+    #[test]
+    fn lkg_rollback_response_reports_unknown_state_when_persistence_rollback_fails() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Err(anyhow::anyhow!(
+                "Transaction commit failed writing core config: disk error; store rollback failed: read-only filesystem"
+            )),
+            None,
+        );
+        assert_eq!(response["ok"], false);
+        assert!(response["changed"].is_null());
+        assert_eq!(response["commit_succeeded"], false);
+        assert_eq!(response["rollback_confirmed"], false);
+        assert_eq!(response["stage"], "commit_rollback");
     }
 
     #[test]
