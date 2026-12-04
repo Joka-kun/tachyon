@@ -125,3 +125,10 @@ No merge, release, package promotion, install, router change, Tachyon Core chang
 - PR #138 exact head `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: core Rust gates through MIPS32 passed; musl cross-compilation is in progress, ARMv6/ARMv7 and package gates pending.
 - PR #42 documentation branch remains open, unmerged and mergeable; its exact head changes as the living documentation is updated. It remains the canonical documentation migration.
 - No merge, rebase, deletion, installation, service restart, router write, release or deployment was performed.
+
+## 2026-12-04 21:43 UTC — package gate and tracked-tree audit
+
+- #99 exact-head run `47427285511`: **4/4 PASS** on `4c5cb822391f2ab53b2caef223ab16d98bc49372`, including ARMv6/ARMv7 and qualified ARM64 package jobs. ARM64 artifact: `15893182138`. PR remains Draft and dirty/non-mergeable against its old base.
+- #138 exact-head run `47429563614` on `b87645a3fa73eec425446de133386d70f4d93a3f`: all checks through musl cross-compilation PASS; ARMv6/ARMv7 package build remains in progress. Keep Draft.
+- Recursive tree comparison was complete (not truncated): #99 = 632 blobs / 29,419,092 bytes; #138 = 635 blobs / 30,047,260 bytes. The only path additions on #138 are the three project documentation copies (ENGINEERING_NOTES, PROJECT_STATUS, ROADMAP); there are no path removals and no temporary, backup, cache or build-output artifacts.
+- The documentation copies should be consolidated into canonical PR #42 after parent rebase, not maintained independently or deleted before their content is safely inherited.
