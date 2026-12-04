@@ -2774,8 +2774,7 @@ fn bot_event_observer_snapshot_copies_only_notification_inputs() {
     assert_eq!(snapshot.smart_detect_domain_count, 2);
 
     let expected_tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&store);
-    let actual_tag_snapshot =
-        crate::ubus_bridge::telemetry_tag_display_snapshot(&snapshot.data);
+    let actual_tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&snapshot.data);
     let expected_tags =
         crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&expected_tag_snapshot);
     let actual_tags =
