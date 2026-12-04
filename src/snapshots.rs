@@ -2750,7 +2750,10 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert_eq!(stage_client_transfer_ticket(&mut candidate, &ticket), (1, 0));
+        assert_eq!(
+            stage_client_transfer_ticket(&mut candidate, &ticket),
+            (1, 0)
+        );
         let before = std::fs::read(&state.path).unwrap();
         {
             let mut current = state.data.write().await;
