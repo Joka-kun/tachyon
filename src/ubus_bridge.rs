@@ -8911,6 +8911,11 @@ fn enrich_leak_telemetry(
     leak
 }
 
+#[derive(serde::Deserialize)]
+struct TelemetryCustomSourceTag {
+    tag: Option<String>,
+}
+
 fn telemetry_store_snapshot(
     store: &crate::store::RouterStoreData,
 ) -> (crate::store::RouterStoreData, Vec<usize>) {
@@ -8934,16 +8939,12 @@ fn telemetry_store_snapshot(
         .iter()
         .map(|source| {
             let custom_json = if source.source_type == "custom_json" {
-                serde_json::from_str::<Value>(&source.custom_json)
+                serde_json::from_str::<TelemetryCustomSourceTag>(&source.custom_json)
                     .ok()
-                    .and_then(|value| {
-                        value
-                            .get("tag")
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .filter(|tag| !tag.is_empty())
-                            .map(|tag| json!({ "tag": tag }).to_string())
-                    })
+                    .and_then(|value| value.tag)
+                    .map(|tag| tag.trim().to_owned())
+                    .filter(|tag| !tag.is_empty())
+                    .map(|tag| json!({ "tag": tag }).to_string())
                     .unwrap_or_default()
             } else {
                 String::new()
@@ -19983,7 +19984,7 @@ mod tests {
             vec!["https://example.invalid/private-subscription".to_string()];
         d.outbound_sources[2].password = "fixture-password-must-not-be-copied".to_string();
         d.outbound_sources[2].custom_json =
-            r#"{"type":"wireguard","tag":"custom-wg-leaf","password":"fixture"}"#.to_string();
+            r#"{"type":"wireguard","tag":" custom-wg-leaf ","password":"fixture","unused":{"large":"payload"}}"#.to_string();
         #[cfg(feature = "server-inbounds")]
         d.servers.push(crate::store::InboundServer {
             id: "inbound-vless".to_string(),
