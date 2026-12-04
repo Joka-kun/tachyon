@@ -1788,8 +1788,7 @@ impl Default for GlobalSettings {
         let mut settings = Self::empty_base();
         #[cfg(target_os = "linux")]
         {
-            settings.source_network_interfaces =
-                vec![crate::platform::detect_default_lan_iface()];
+            settings.source_network_interfaces = vec![crate::platform::detect_default_lan_iface()];
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -16585,3 +16584,4 @@ config section 'discord_tcp'
         assert!(!settings.source_network_interfaces.is_empty());
     }
 }
+
