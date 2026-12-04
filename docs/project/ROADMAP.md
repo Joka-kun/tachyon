@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 19:27 UTC
+Last updated: 2026-12-04 19:30 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -29,10 +29,10 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### PR #99 — Pure-Rust telemetry snapshot
 
-- Current branch head: `5ed0ab88fccfab8834033b8f42725e22b6c0b204`. Exact-head run `47407906612` is active: ShellCheck/Packager and Frontend/Locale passed; Rust Check/Test/Pure-Rust Audit is running `cargo clippy`. Do not mark #99 qualified until unit tests, cross-target checks and package jobs complete.
+- Current branch head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Exact-head PR run `47407906612` on previous head `5ed0ab88` failed Clippy in the Light build because `telemetry_tag_display_snapshot` is only used by the `tg-bot` feature. Commit `32f1d75` adds the narrow `#[cfg(feature = "tg-bot")]` gate to that wrapper; no global lint suppression was added. Push run `47408638981` has ShellCheck/Packager PASS and Frontend/Locale in progress, but it is not the full four-job PR workflow. Full exact-head Rust/Full/Light/package qualification remains pending.
 - The typed TelemetryStoreSnapshot copies only identity, display and association data needed for telemetry. Tag-display-only paths do not copy AdGuard inline-rule inputs. Production AdGuard ingestion receives a detached InlineRulesInputSnapshot; store-shaped compatibility adapters remain test-only.
 - Telegram notification consumers now use the snapshot-based map and resolver APIs. Telegram node selection now builds its tag snapshot under a short read lock instead of cloning the full RouterStoreData.
-- Failure history: head 619fed failed Rust compilation because five Telegram call sites still used removed store-shaped helpers; 6c86535 migrated those call sites. Head 6c86535 then failed only rustfmt in src/tg_bot.rs; c3cc11f applied the formatter's output. Head 5ed0ab adds the remaining node-selection clone reduction.
+- Failure history: head 619fed failed Rust compilation because five Telegram call sites still used removed store-shaped helpers; 6c86535 migrated those call sites. Head 6c86535 then failed only rustfmt in src/tg_bot.rs; c3cc11f applied the formatter's output. Head 5ed0ab added the remaining node-selection clone reduction, then its Light Clippy run found the Telegram-only snapshot wrapper dead when `tg-bot` is disabled; `32f1d75` gates the wrapper to the feature that consumes it.
 - Current PR diff spans src/adguard_hosts.rs, src/store.rs, src/tg_bot.rs, src/tg_bot/menus.rs and src/ubus_bridge.rs. The PR description's earlier one-file scope is stale and must be corrected before review.
 - #99 remains substantially behind its intended parents: #91→#99 38/103, #96→#99 43/120 and #90→#99 43/80 (ahead/behind). Standalone CI cannot qualify the combined branch. Reconcile #91 and #96 first, then rebase #99 and resolve the shared `src/store.rs`, `src/adguard_hosts.rs` and `src/tg_bot.rs` changes explicitly.
 
@@ -45,7 +45,7 @@ These are individually qualified, not yet one combined integration head. Current
 
 ### Execution order
 
-1. Finish exact-head run 47407906612 on #99 head 5ed0ab88. Inspect any failure before editing.
+1. Obtain full exact-head PR CI for #99 head 32f1d759. Push-only run 47408638981 is insufficient; verify Rust Full/Light, tests, cross-target checks and ARM64 package before marking qualified.
 2. Integrate #91 and #96 on the qualified #90 base; resolve their overlapping files and run combined-head Full/Light CI.
 3. Rebase #99 onto that combined parent. Resolve source conflicts with minimal hunks; do not copy whole files from main or another stale branch.
 4. Reconcile #93 onto current #84, then combine with #90 only after reviewing the shared ubus_bridge changes.
