@@ -1641,6 +1641,65 @@ mod tests {
     }
 
     #[test]
+    fn smart_detect_status_config_preserves_public_fields() {
+        let data = RouterStoreData {
+            settings: crate::store::GlobalSettings {
+                smart_detect: true,
+                smart_detect_mode: "plus".to_string(),
+                smart_detect_section: "main".to_string(),
+                smart_detect_sections: vec!["main".to_string()],
+                smart_detect_expand_to_root: true,
+                smart_detect_exclude: vec!["skip.example".to_string()],
+                smart_detect_exclude_lists: vec!["hagezi_pro".to_string()],
+                ai_persistent_smart_detect: true,
+                ..Default::default()
+            },
+            sections: vec![{
+                let mut section = mk_section("main", "connection", "connection", &["source-a"]);
+                section.label = "Main VPN".to_string();
+                section.user_domains = vec!["learned.example".to_string(), " ".to_string()];
+                section
+            }],
+            outbound_sources: vec![OutboundSource {
+                id: "source-a".to_string(),
+                enabled: true,
+                source_type: "vless".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let status = build_smart_detect_status_config(&data);
+        assert_eq!(status["ok"], true);
+        assert_eq!(status["enabled"], true);
+        assert_eq!(status["mode"], "plus");
+        assert_eq!(status["target_section"], "main");
+        assert_eq!(status["configured_sections"], json!(["main"]));
+        assert_eq!(status["resolved_targets"], json!(["main"]));
+        assert_eq!(
+            status["eligible_sections"],
+            json!([{
+                "id": "main",
+                "label": "Main VPN",
+                "action": "connection",
+                "connection_type": "connection"
+            }])
+        );
+        assert_eq!(status["expand_to_root"], true);
+        assert_eq!(status["exclude"], json!(["skip.example"]));
+        assert_eq!(status["exclude_lists"], json!(["hagezi_pro"]));
+        assert_eq!(status["persistent"], true);
+        assert_eq!(
+            status["detected_domains"],
+            json!([{
+                "domain": "learned.example",
+                "section_id": "main",
+                "section_label": "Main VPN"
+            }])
+        );
+    }
+
+    #[test]
     fn target_resolution_never_picks_block_direct_or_desync_and_respects_explicit_target() {
         let mut data = RouterStoreData {
             outbound_sources: vec![
