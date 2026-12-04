@@ -5826,7 +5826,50 @@ pub fn fw4_tproxy_input_include_path() -> PathBuf {
         .join(TPROXY_INPUT_INCLUDE_FILE)
 }
 
-fn compile_fw4_flow_offload_guard_rules(store: &RouterStoreData, ipv6_active: bool) -> Vec<String> {
+/// Minimal immutable input required to compile and synchronize the fw4 flow-offload guard.
+/// Deliberately excludes unrelated global settings and every collection in RouterStoreData.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FlowOffloadGuardSnapshot {
+    proxy_mode: String,
+    tun_interface: String,
+    fakeip_enabled: bool,
+    fakeip_inet4_range: String,
+    fakeip_inet6_range: String,
+    ipv6_mode: String,
+    ipv6_leak_guard: bool,
+    enable_ipv6: bool,
+}
+
+impl FlowOffloadGuardSnapshot {
+    pub(crate) fn from_settings(settings: &GlobalSettings) -> Self {
+        Self {
+            proxy_mode: settings.proxy_mode.clone(),
+            tun_interface: settings.tun_interface.clone(),
+            fakeip_enabled: settings.fakeip_enabled,
+            fakeip_inet4_range: settings.fakeip_inet4_range.clone(),
+            fakeip_inet6_range: settings.fakeip_inet6_range.clone(),
+            ipv6_mode: settings.ipv6_mode.clone(),
+            ipv6_leak_guard: settings.ipv6_leak_guard,
+            enable_ipv6: settings.enable_ipv6,
+        }
+    }
+
+    fn ipv6_active(&self, wan6_available: bool) -> bool {
+        crate::store::resolve_effective_ipv6_state_from_values(
+            &self.ipv6_mode,
+            self.ipv6_leak_guard,
+            self.enable_ipv6,
+            wan6_available,
+        )
+        .is_active()
+    }
+}
+
+
+fn compile_fw4_flow_offload_guard_rules(
+    snapshot: &FlowOffloadGuardSnapshot,
+    ipv6_active: bool,
+) -> Vec<String> {
     let comment = "\"Tachyon: skip flow offload\"";
     let mut rules = vec![
         format!(
@@ -5839,17 +5882,17 @@ fn compile_fw4_flow_offload_guard_rules(store: &RouterStoreData, ipv6_active: bo
             "meta mark & {BYPASS_FWMARK} != 0 ct state established,related accept comment {comment}"
         ),
     ];
-    if store.settings.proxy_mode == "tun" {
+    if snapshot.proxy_mode == "tun" {
         rules.push(format!(
             "meta mark & 0x00002022 != 0 ct state established,related accept comment {comment}"
         ));
     }
 
-    if store.settings.fakeip_enabled {
-        let fakeip4 = if store.settings.fakeip_inet4_range.trim().is_empty() {
+    if snapshot.fakeip_enabled {
+        let fakeip4 = if snapshot.fakeip_inet4_range.trim().is_empty() {
             "198.18.0.0/15"
         } else {
-            store.settings.fakeip_inet4_range.trim()
+            snapshot.fakeip_inet4_range.trim()
         };
         rules.push(format!(
             "ip daddr {fakeip4} ct state established,related accept comment {comment}"
@@ -5858,10 +5901,10 @@ fn compile_fw4_flow_offload_guard_rules(store: &RouterStoreData, ipv6_active: bo
             "ip saddr {fakeip4} ct state established,related accept comment {comment}"
         ));
         if ipv6_active {
-            let fakeip6 = if store.settings.fakeip_inet6_range.trim().is_empty() {
+            let fakeip6 = if snapshot.fakeip_inet6_range.trim().is_empty() {
                 "fc00::/18"
             } else {
-                store.settings.fakeip_inet6_range.trim()
+                snapshot.fakeip_inet6_range.trim()
             };
             rules.push(format!(
                 "ip6 daddr {fakeip6} ct state established,related accept comment {comment}"
@@ -5879,8 +5922,8 @@ fn compile_fw4_flow_offload_guard_rules(store: &RouterStoreData, ipv6_active: bo
         "meta l4proto {{ tcp, udp }} th sport 53 ct state established,related accept comment {comment}"
     ));
 
-    if store.settings.proxy_mode == "tun" {
-        let tun_if = sanitize_iface_name(&store.settings.tun_interface)
+    if snapshot.proxy_mode == "tun" {
+        let tun_if = sanitize_iface_name(&snapshot.tun_interface)
             .unwrap_or_else(|| "tun0".to_string());
         rules.push(format!(
             "iifname \"{tun_if}\" ct state established,related accept comment {comment}"
@@ -5894,7 +5937,15 @@ fn compile_fw4_flow_offload_guard_rules(store: &RouterStoreData, ipv6_active: bo
 }
 
 pub fn compile_fw4_flow_offload_guard(store: &RouterStoreData, ipv6_active: bool) -> String {
-    let rules = compile_fw4_flow_offload_guard_rules(store, ipv6_active);
+    let snapshot = FlowOffloadGuardSnapshot::from_settings(&store.settings);
+    compile_fw4_flow_offload_guard_snapshot(&snapshot, ipv6_active)
+}
+
+fn compile_fw4_flow_offload_guard_snapshot(
+    snapshot: &FlowOffloadGuardSnapshot,
+    ipv6_active: bool,
+) -> String {
+    let rules = compile_fw4_flow_offload_guard_rules(snapshot, ipv6_active);
     let mut out = String::from("# Managed by Tachyon - do not edit manually\n");
     // Reverse order because `ruleset-post` runs `insert rule` at chain index 0 sequentially.
     for rule in rules.into_iter().rev() {
@@ -5983,7 +6034,8 @@ pub fn fw4_forward_guard_ordered_before_offload(
         return true;
     }
 
-    let expected = compile_fw4_flow_offload_guard_rules(store, ipv6_active);
+    let snapshot = FlowOffloadGuardSnapshot::from_settings(&store.settings);
+    let expected = compile_fw4_flow_offload_guard_rules(&snapshot, ipv6_active);
     for expected_rule in &expected {
         let Some(index) = guards.iter().position(|(rule, after)| {
             if *after {
@@ -6067,13 +6119,18 @@ async fn read_fw4_input_chain_listing() -> Option<String> {
 }
 
 pub async fn sync_fw4_flow_offload_guard(store: &RouterStoreData) {
+    let snapshot = FlowOffloadGuardSnapshot::from_settings(&store.settings);
+    sync_fw4_flow_offload_guard_snapshot(&snapshot).await;
+}
+
+/// Synchronize the flow-offload guard from a compact settings snapshot.
+/// The caller can release AppState locks before the WAN probe, filesystem and nftables I/O.
+pub(crate) async fn sync_fw4_flow_offload_guard_snapshot(snapshot: &FlowOffloadGuardSnapshot) {
     let wan6_cache = tokio::task::spawn_blocking(crate::store::probe_wan6_runtime_state)
         .await
         .ok()
         .unwrap_or_default();
-    let ipv6_state =
-        crate::store::resolve_effective_ipv6_state(&store.settings, wan6_cache.wan6_available);
-    let ipv6_active = ipv6_state.is_active();
+    let ipv6_active = snapshot.ipv6_active(wan6_cache.wan6_available);
     let include_path = fw4_flow_offload_include_path();
     let root_configured = std::env::var("TACHYON_FW4_INCLUDE_ROOT")
         .ok()
@@ -6083,7 +6140,7 @@ pub async fn sync_fw4_flow_offload_guard(store: &RouterStoreData) {
         if let Some(parent) = include_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let content = compile_fw4_flow_offload_guard(store, ipv6_active);
+        let content = compile_fw4_flow_offload_guard_snapshot(snapshot, ipv6_active);
         if let Err(e) = crypto_gen::write_file_if_changed(&include_path, content.as_bytes()) {
             eprintln!("[tachyon] failed to persist flow offload guard include: {e:#}");
         }
@@ -6093,7 +6150,7 @@ pub async fn sync_fw4_flow_offload_guard(store: &RouterStoreData) {
         for h in collect_fw4_flow_offload_handles(&listing) {
             let _ = writeln!(batch, "delete rule inet fw4 forward handle {h}");
         }
-        for rule in compile_fw4_flow_offload_guard_rules(store, ipv6_active)
+        for rule in compile_fw4_flow_offload_guard_rules(snapshot, ipv6_active)
             .into_iter()
             .rev()
         {
@@ -9735,7 +9792,8 @@ table inet fw4 {
             for fakeip in [false, true] {
                 store.settings.fakeip_enabled = fakeip;
                 for ipv6 in [false, true] {
-                    let rules = compile_fw4_flow_offload_guard_rules(&store, ipv6);
+                    let snapshot = FlowOffloadGuardSnapshot::from_settings(&store.settings);
+                    let rules = compile_fw4_flow_offload_guard_rules(&snapshot, ipv6);
                     let valid = |lines: &[String], before: usize| {
                         let text = lines[..before]
                             .iter()
@@ -9763,6 +9821,65 @@ table inet fw4 {
                     changed[0] = changed[0].replace(" accept ", " drop ");
                     assert!(!valid(&changed, changed.len()));
                     assert!(!valid(&rules, rules.len() - 1));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flow_offload_snapshot_preserves_ipv6_resolution_and_guard_inputs() {
+        let mut store = RouterStoreData::default();
+        for mode in ["tun", "tproxy"] {
+            for fakeip_enabled in [false, true] {
+                for ipv6_mode in ["auto", "off", "dual_stack", "tunnel_over_v4", "unknown"] {
+                    for ipv6_leak_guard in [false, true] {
+                        for enable_ipv6 in [false, true] {
+                            for wan6_available in [false, true] {
+                                store.settings.proxy_mode = mode.to_owned();
+                                store.settings.fakeip_enabled = fakeip_enabled;
+                                store.settings.fakeip_inet4_range = "198.18.0.0/15".to_owned();
+                                store.settings.fakeip_inet6_range = "fc00::/18".to_owned();
+                                store.settings.tun_interface = "tun-test0".to_owned();
+                                store.settings.ipv6_mode = ipv6_mode.to_owned();
+                                store.settings.ipv6_leak_guard = ipv6_leak_guard;
+                                store.settings.enable_ipv6 = enable_ipv6;
+
+                                let snapshot =
+                                    FlowOffloadGuardSnapshot::from_settings(&store.settings);
+                                assert_eq!(snapshot.proxy_mode, store.settings.proxy_mode);
+                                assert_eq!(snapshot.tun_interface, store.settings.tun_interface);
+                                assert_eq!(snapshot.fakeip_enabled, store.settings.fakeip_enabled);
+                                assert_eq!(
+                                    snapshot.fakeip_inet4_range,
+                                    store.settings.fakeip_inet4_range
+                                );
+                                assert_eq!(
+                                    snapshot.fakeip_inet6_range,
+                                    store.settings.fakeip_inet6_range
+                                );
+                                assert_eq!(snapshot.ipv6_mode, store.settings.ipv6_mode);
+                                assert_eq!(
+                                    snapshot.ipv6_leak_guard,
+                                    store.settings.ipv6_leak_guard
+                                );
+                                assert_eq!(snapshot.enable_ipv6, store.settings.enable_ipv6);
+
+                                let expected_ipv6 = crate::store::resolve_effective_ipv6_state(
+                                    &store.settings,
+                                    wan6_available,
+                                )
+                                .is_active();
+                                assert_eq!(snapshot.ipv6_active(wan6_available), expected_ipv6);
+                                assert_eq!(
+                                    compile_fw4_flow_offload_guard(&store, expected_ipv6),
+                                    compile_fw4_flow_offload_guard_snapshot(
+                                        &snapshot,
+                                        expected_ipv6
+                                    )
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }

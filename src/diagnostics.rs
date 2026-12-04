@@ -3595,9 +3595,9 @@ fn qf_capture_blackbox<'a>(
 
 #[inline(never)]
 fn qf_sync_flow_offload(
-    snap: &RouterStoreData,
+    snapshot: &net_stack::FlowOffloadGuardSnapshot,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
-    Box::pin(net_stack::sync_fw4_flow_offload_guard(snap))
+    Box::pin(net_stack::sync_fw4_flow_offload_guard_snapshot(snapshot))
 }
 
 #[inline(never)]
@@ -4025,8 +4025,11 @@ async fn apply_quick_fix_single(
                         .to_string(),
                 );
             }
-            let store_snapshot = Box::new(state.data.read().await.clone());
-            qf_sync_flow_offload(&store_snapshot).await;
+            let flow_snapshot = {
+                let store = state.data.read().await;
+                net_stack::FlowOffloadGuardSnapshot::from_settings(&store.settings)
+            };
+            qf_sync_flow_offload(&flow_snapshot).await;
             Ok("Защитные правила Flow Offloading (10-tachyon-offload.nft) установлены".to_string())
         }
         "disable_flow_offloading" => {
