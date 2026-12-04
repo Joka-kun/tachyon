@@ -1496,3 +1496,28 @@ Current qualification: PR #103 head `6fa4699bbe57ac9b2cf1c56d587b509445638451`, 
 - Current PR #99 head `71294131774f33e499f62b8ef7f7cce769222047` keeps the production entry point as `ingest_core_telemetry_payloads_with_inputs_in(&InlineRulesInputSnapshot, ...)`. The store-shaped `ingest_core_telemetry_payloads_in(&RouterStoreData, ...)` and tracked adapter are restored only under `#[cfg(test)]`; the UBUS production call passes the detached snapshot directly.
 - Run `47398191864`: ShellCheck/Frontend SUCCESS, Rust Clippy in progress. Current #91→#99 comparison is 30/33 ahead/behind. Do not rebase until #91 qualifies.
 - No production full-store adapter was reintroduced, no benchmark or runtime gain is claimed, and no merge/deployment occurred.
+
+
+## 30. PR #99 dead-code and feature-gate cleanup — 2026-12-04 18:35 UTC
+
+### Clippy findings and corrections
+
+- Run `47398191864` on head `71294131774f33e499f62b8ef7f7cce769222047` failed Clippy for four concrete issues: `unused_mut` in `TelemetryStoreSnapshot::from_store`, dead wrappers `build_telemetry_tag_display_map` and `resolve_telemetry_tag_display_name`, and a dead `telemetry_tag_display_snapshot` adapter.
+- Commit `58ce4e9294ab30a05371d40407cb656aa441aec0` removed the three unused wrappers and replaced conditional mutation with a cfg-safe struct-update construction: the AdGuard-enabled build injects `inline_rules`, while the build without that feature returns the display snapshot unchanged.
+- The switch-history-only caller was then changed in commit `f2b44fc193e2a4d602561eb32d81fe6cf20f06de` to call `TelemetryStoreSnapshot::from_store_for_tag_display` directly. This preserves the feature-gated path without keeping an otherwise dead helper in default builds.
+- No `allow(dead_code)` or broad lint suppression was introduced.
+
+### AdGuard detached-input boundary
+
+- Production ingestion uses `ingest_core_telemetry_payloads_with_inputs_in(&InlineRulesInputSnapshot, ...)`; the UBUS caller passes the detached inline-rule projection.
+- Store-shaped convenience wrappers `ingest_core_telemetry_payloads_in(&RouterStoreData, ...)` and `ingest_core_telemetry_payloads_tracked_in(&RouterStoreData, ...)` remain only under `#[cfg(test)]`, preserving existing ingestion tests without reintroducing a production full-store dependency.
+- The intermediate Clippy failure on run `47397367708` was test-build breakage after those adapters were removed; the subsequent head restored them as test-only wrappers. Run `47398191864` then exposed the dead display wrappers/conditional mut addressed above.
+
+### Current exact-head CI and branch state
+
+- #90 `5f053de4` / `47395217062`, #91 `05f3590f` / `47395344882`, #93 `39250a24` / `47395048572`, and #96 `0ab91d78` / `47395592676`: 4/4 SUCCESS including ARM64 package.
+- #97 `156517fd` / `47393619910`, #98 `8e71835d` / `47393635533`, and #100 `ab107d3f` / `47392969543`: 4/4 SUCCESS on exact heads, but they remain based on older parent heads and require combined-head CI.
+- #99 `f2b44fc193e2a4d602561eb32d81fe6cf20f06de` / `47399220566`: ShellCheck PASS; Frontend running; Rust pending.
+- #96 is aligned with current #82 (39/0). #93 is 13 commits behind current #84. #99 is 32/33 diverged from current #91.
+- #103 is a separate diagnostics-only draft; no backend runtime changes are included in its current five-file diff.
+- No source file was deleted, no PR merged, and no package/install/router/Core/service deployment was performed.
