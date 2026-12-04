@@ -2773,19 +2773,24 @@ fn bot_event_observer_snapshot_copies_only_notification_inputs() {
     assert_eq!(snapshot.parental_blocked.get("kids"), Some(&true));
     assert_eq!(snapshot.smart_detect_domain_count, 2);
 
-    let expected_tags = crate::ubus_bridge::build_telemetry_tag_display_map(&store);
-    let actual_tags = crate::ubus_bridge::build_telemetry_tag_display_map(&snapshot.data);
+    let expected_tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&store);
+    let actual_tag_snapshot =
+        crate::ubus_bridge::telemetry_tag_display_snapshot(&snapshot.data);
+    let expected_tags =
+        crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&expected_tag_snapshot);
+    let actual_tags =
+        crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&actual_tag_snapshot);
     assert_eq!(actual_tags, expected_tags);
     assert_eq!(
-        crate::ubus_bridge::resolve_telemetry_tag_display_name(
+        crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
             "custom-node",
             &actual_tags,
-            &snapshot.data,
+            &actual_tag_snapshot,
         ),
-        crate::ubus_bridge::resolve_telemetry_tag_display_name(
+        crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
             "custom-node",
             &expected_tags,
-            &store,
+            &expected_tag_snapshot,
         )
     );
     assert!(is_per_flow_balancer_group(
