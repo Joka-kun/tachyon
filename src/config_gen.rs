@@ -30,7 +30,9 @@ use self::masque::{
 #[cfg(test)]
 use self::masque::{is_valid_masque_private_key_b64, is_valid_masque_public_key_b64};
 pub(crate) use self::uri_common::url_decode_percent;
-pub(super) use self::uri_common::{decode_b64_flex, parse_query_params, split_host_port, url_decode};
+pub(super) use self::uri_common::{
+    decode_b64_flex, parse_query_params, split_host_port, url_decode,
+};
 use self::wdtt::parse_wdtt_uri;
 use self::wdtt::{
     WdttParams, WdttUriOverrides, apply_wdtt_uri_overrides, build_wdtt_outbound_value,
