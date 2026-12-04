@@ -3129,3 +3129,39 @@ Source diff on `qualification/product-upstream-telegram-device-projection-r6-202
 - Required A/B metrics: CPU, allocations, RSS, lock wait/hold and p50/p95 latency with identical target, binary, Core, config, workload and warm-up.
 - PR #138 changes existing Rust and documentation files only; it adds no new runtime dependency, schema, process or tracked artifact. No new file deletion is justified.
 - Keep all checked transaction candidates, active localization mirrors, generated UI assets, fixtures and package inputs until a separate proof-based audit establishes otherwise.
+
+
+## 2026-12-04 21:32 UTC — device snapshot review and next read-only clone candidates
+
+### PR #138 source review
+
+The current candidate consolidates `DeviceCollectionSnapshot` and the former detail-view context. Its read path now:
+
+1. Copies the device registry fields actually rendered by the Telegram device screens.
+2. Builds first-match route mapping, exclusions, section labels and the first six visible section buttons while traversing routing sections once.
+3. Releases the store read guard before acquiring the live-state guard and cloning only `lan_devices`.
+4. Moves the owned LAN-device vector into collection, overlays registry metadata, preserves live MAC precedence, then sorts by IP.
+
+The two device mutation handlers still clone a full candidate because they modify routing-section state and pass it through `commit_and_reload`; those snapshots retain checked transaction semantics and are not read-only clone targets.
+
+The unified snapshot is also constructed by collection-only list/WOL paths, which do not consume exclusions, section labels or section buttons. This introduces some extra map/set work compared with the former narrower collection snapshot. It is a review/benchmark question, not yet a demonstrated regression: keep the simpler shared model unless matched-device measurements or profiling show material cost. Do not split it merely to optimize source appearance.
+
+### Exact CI correction
+
+- #138 head `047332055c74433fa94e019fb825f1e372db2805`, run `47428938178`, failed Clippy with `field_reassign_with_default` in the test-only Core projection parity fixture.
+- Head `b87645a3fa73eec425446de133386d70f4d93a3f` initializes `TgBotConfig` with a struct update expression. On run `47429563614`, formatting and Clippy passed; unit tests were still running at this checkpoint.
+- Do not claim #138 qualified until its current exact-head run reaches a terminal state and all target/package gates pass.
+
+### Bounded future projection audit — not yet implemented
+
+A source read of the current #99 parent identifies two remaining high-value read-only clone candidates in `src/diagnostics.rs`:
+
+- `run_ai_doctor_with_core` clones all `RouterStoreData` and all `LiveTelemetry` at lines 4121–4122. The output path consumes only provider/model/proxy-mode strings, enabled section label/type pairs, and the live scalar fields for Core running/PID/uptime/RSS, firewall-table activity, active connections and traffic totals. A narrow detached summary DTO can avoid copying unrelated credentials, collections and telemetry. Preserve the existing data-then-live read order and release both guards before host-info collection, knowledge search, report formatting or any await.
+- `run_fakeip_probe` clones all `RouterStoreData` at line 9757. The output path consumes FakeIP enablement/ranges, Core config path, local DNS endpoint inputs and effective IPv6 state. Its `selective_tproxy_active` dependency also checks the selective-TProxy/proxy/FakeIP/Smart-Detect/routing-strategy settings and whether any enabled section has `match_all` with a non-direct/non-bypass/non-hosts action and connection type. Prefer a small explicit probe snapshot or precomputed boolean; do not clone the full store or blindly clone all `GlobalSettings`.
+- `format_fakeip_probe_payload` is also called from the UBUS bridge. Any narrowed input contract must cover both the REST and UBUS call paths and preserve identical JSON fields/semantics.
+
+These are audit findings and next-step candidates only; no implementation or performance gain is claimed. They should be scheduled after the current PR DAG is reconciled, not placed on a new branch while branch creation is frozen.
+
+### Documentation ownership
+
+PR #42 remains the canonical documentation migration. PR #138 currently contains branch-local copies of ROADMAP, PROJECT_STATUS and ENGINEERING_NOTES. Keep one maintained source and consolidate those copies after the code branch is rebased onto the accepted documentation base.
