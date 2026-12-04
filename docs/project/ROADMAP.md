@@ -18,40 +18,43 @@ Last updated: 2026-12-04
 
 ### 1. Сначала согласовать существующие стеки, новые ветки не создавать
 
-- **Cleanup stack #80 → #82.** #80 head: `0779925a6abcdf5900e64699ad1b2927b3097468`. #82 head: `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`, base точно совпадает с #80 head. На #82 ShellCheck PASS, Frontend ещё выполняется; полного exact-head Rust/ARM64 результата пока нет.
-- **Performance stack #90 / #91 / #96.** Все три PR основаны на прежнем cleanup head `6fc20c3019956927bb369460edb88ce31cc999f1`, тогда как #82 уже продвинут до `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`. Сначала согласовать base, затем выполнить combined exact-head CI.
-- **CLI stack #93.** PR #93 основан на #84 (`4bd6a88800eab6c7be5c60465a629decd08e1d06`). Не объединять его с #90 механически: оба направления меняют UBUS/API границы, нужен проверенный combined head.
-- **URI stack #48 → #87 → #95; HTTP #92.** Текущий #48 head — `2f6194e9fb687caed05e97c09a578e4256c9219a`, но #87 и #92 всё ещё основаны на старом #48 head `474badac6ce8da9f2d997a36170398a32a27931a`. GitHub отмечает #87 и #92 как not mergeable; обновить базу/разрешить расхождение до дальнейшего продвижения. #95 построен поверх #87 и ждёт согласования родителя.
-- **#94 не продвигать:** его geo extraction дублирует #39/#89; использовать одну оптимизированную реализацию из существующего стека.
-- **Транзакции:** сначала согласовать #57 → #60 → #66 → #73 и #79. Не создавать конкурирующий store/transaction engine и не заменять ignored results массово без классификации side effects.
+- **Cleanup #80 → #82 → #84 → #93.** #80 exact-head run `47375805717` passed 4/4, including ARM64 package. #82 current head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` is based on current #80 head; run `47379867917` is active (ShellCheck PASS, Frontend in progress; Rust/ARM64 pending). #84 run `47373433526` passed 4/4 and its artifact `15860744410` was independently checked. #93 is based on #84; reconcile the full stack before promotion.
+- **Performance #90 / #91 / #96.** All three branches were based on the older cleanup head `6fc20c3019956927bb369460edb88ce31cc999f1`, while #82 now points to `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`. Reconcile bases and run combined-head CI. #91's earlier head `d8b39d2630b904fd040c40009e5ac28857b07588` passed 4/4, but the current head has advanced to `d38745b49600e9b88c718caaaae4d6425ba86c6a` and needs fresh qualification.
+- **CLI #93.** Current head `9283f9a19860dbc0642f0d511814c88f07eb48b2`, based on #84. Run `47378354695`: Frontend/ShellCheck and Rust checks passed; ARMv6/ARMv7 package gate remains active. This is structural only; its child modules still use `use super::*`. Reconcile with #90 because both affect UBUS/diagnostics surfaces.
+- **URI #48 → #87 → #95; HTTP #92.** #87 current head `b96cf3b3e44d007c86165b565decec04cefb0553`, code-bearing SHA `f7126d4e477d8b9b3a4144d2d621ebf139cbdede`; run `47377349206` has passed Rust/Frontend/ShellCheck and is at ARM64 package qualification. #95 current head `5b84c2fded32477e29064376ed56e193a50ce4c9`, code SHA `50452c48c26e2d2c3639e6d8e97269e3693c66be`; run `47380474142` has Frontend/ShellCheck PASS and Rust unit tests in progress. #87/#95 inherit the old #48 base; #95 must wait for #87 reconciliation.
+- **HTTP #92.** Code SHA `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7`; current head `dbb48c7f25dc290c02b697f5f6ba6328df010a99` differs only by generated PO/POT timestamps. Run `47376015091` completed 4/4 SUCCESS including ARM64 package, but its old #48 base is still not mergeable.
+- **Geo #89 / duplicate #94.** #89 code SHA `ca21a24c09196ede72d53d7764a8164112cf3372`; current head `08b966b03d1ca13d2c2b8bd17ba826ded7b11953` is locale-only. Run `47376023912` completed 4/4 SUCCESS including ARM64 package. #94 duplicates the geo boundary already in #39; do not merge it separately.
+- **Rollback #88.** Current head `a5d8cda3aa373a8b1377f3f687f0c84d67998b74`; run `47379344906` active on code-bearing SHA `be0806f76c434576d679410b9c79049443d9c3a1` (current head differs only by generated locale timestamps). ShellCheck/Frontend passed; Rust ARMv6/ARMv7 packaging is in progress.
+- **Transactions:** reconcile #57 → #60 → #66 → #73 and #79 before any competing store refactor. Do not mechanically replace ignored results; classify persistence/apply/rollback side effects first.
 
-### 2. Точные CI-гейты и текущие блокеры
+### 2. Current exact-head qualification
 
-| PR | Текущий HEAD | Состояние проверок | Следующее действие |
-|---|---|---|---|
-| #82 cleanup | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Run `47379867917`: Frontend/ShellCheck SUCCESS; Rust musl cross-target in progress; package pending | Дождаться exact-head CI |
-| #90 JSON/MCP/route snapshots | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | Run `47380386891`: Frontend/ShellCheck SUCCESS; Rust Clippy in progress. Route snapshot still calls side-effectful `RouterStoreData::default()` | Replace projection tail with `RouterStoreData::empty_base()`, add no-seed regression, then exact-head CI |
-| #91 AdGuard/Smart Detect | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Previous HEAD `d8b39d2` passed 4/4; current `empty_base()` correction is in run `47380505668` (Frontend/ShellCheck SUCCESS; Rust setup in progress) | Add no-seed regression and rerun exact-head; then reconcile on current cleanup stack |
-| #93 UBUS CLI modules | `9283f9a19860dbc0642f0d511814c88f07eb48b2` | Frontend/ShellCheck PASS; Rust job in progress | Проверить Full/Light, CLI output parity и imports |
-| #96 Telegram/AI Doctor snapshots | `a64f2fcb034f0a68f93c8d4c642b97455a2` | Frontend/ShellCheck PASS; Rust job in progress | Дождаться Full/Light и package gates |
-| #87 WDTT/CSQTT | branch HEAD `b96cf3b3e44d007c86165b565decec04cefb0553` (generated locale child) | Code SHA `f7126d4e477d8b9b3a4144d2d621ebf139cbdede`; run `47377349206`: Rust/Frontend/ShellCheck pass, ARM64 package in progress. Base still stale/not mergeable | Finish package, reconcile on current #48, rerun combined CI |
-| #92 incremental HTTP scan | branch HEAD `dbb48c7f25dc290c02b697f5f6ba6328df010a99` (generated locale child) | Code SHA `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7`; run `47376015091` passed 4/4 including qualified ARM64 package; base still stale | Reconcile on current #48 and rerun combined CI |
-| #95 URI dispatcher | `d2debc8c86b5c4fc8fb516b4cab2e22397989a03` | Check runs отсутствуют; parent #87 не квалифицирован | Не продвигать до #87 |
-| #94 geo duplicate | `57e0c0a52968476b40d9986d0d59144378c87a49` | Дублирует #39/#89 | Закрыть/снять с продвижения после сверки стека |
-| #42 docs | live head смотреть в PR | Open, не merged; документационные изменения | Обновлять только эту docs-ветку |
+| PR | Current branch HEAD / code SHA | Evidence and next gate |
+|---|---|---|
+| #80 | `0779925a6abcdf5900e64699ad1b2927b3097468` | Run `47375805717` 4/4 SUCCESS, including ARM64 package |
+| #82 | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Run `47379867917`: ShellCheck PASS, Frontend in progress; Rust/ARM64 pending |
+| #84 | `4bd6a88800eab6c7be5c60465a629decd08e1d06` | Run `47373433526` 4/4 SUCCESS; artifact `15860744410` source/payload hashes verified |
+| #87 | HEAD `b96cf3b3e44d007c86165b565decec04cefb0553`; code `f7126d4e477d8b9b3a4144d2d621ebf139cbdede` | Run `47377349206`: Rust, Frontend, ShellCheck, tests and cross-target checks PASS; ARM64 package in progress |
+| #88 | HEAD `a5d8cda3aa373a8b1377f3f687f0c84d67998b74`; code `be0806f76c434576d679410b9c79049443d9c3a1` | Run `47379344906`: ShellCheck/Frontend PASS; ARMv6/ARMv7 package in progress |
+| #89 | HEAD `08b966b03d1ca13d2c2b8bd17ba826ded7b11953`; code `ca21a24c09196ede72d53d7764a8164112cf3372` | Run `47376023912` 4/4 SUCCESS including ARM64; old #48 base still requires reconciliation |
+| #90 | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | Run `47380386891`: ShellCheck/Frontend PASS; Clippy in progress after previous Light-feature dead-code failure was corrected |
+| #91 | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Run `47380505668`: ShellCheck PASS, Frontend in progress; previous head `d8b39d2` passed 4/4 but does not qualify this newer head |
+| #92 | HEAD `dbb48c7f25dc290c02b697f5f6ba6328df010a99`; code `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7` | Run `47376015091` 4/4 SUCCESS including ARM64; old #48 base still requires reconciliation |
+| #93 | `9283f9a19860dbc0642f0d511814c88f07eb48b2` | Run `47378354695`: Frontend/ShellCheck and Rust checks PASS; ARMv6/ARMv7 package in progress |
+| #95 | HEAD `5b84c2fded32477e29064376ed56e193a50ce4c9`; code `50452c48c26e2d2c3639e6d8e97269e3693c66be` | Run `47380474142`: Frontend/ShellCheck PASS; Rust unit tests in progress; prior rustfmt import-order failure fixed |
+| #96 | `a64f2fcb034f0a68f93c8d4c642b97455a2a4609` | Run `47378947452`: Frontend/ShellCheck PASS; ARMv6/ARMv7 package qualification in progress |
 
-**Правило:** PASS родителя или соседнего PR не квалифицирует combined head. Автоматические locale/format commits могут менять HEAD и отменять предыдущие workflow runs. Перед каждым продвижением фиксировать exact code SHA, exact branch HEAD и соответствующий CI run.
-
+**Правило:** generated PO/POT commits могут менять HEAD без изменения продуктового кода. Всегда записывать code SHA отдельно от branch HEAD. PASS отдельного PR не квалифицирует combined head. Новые ветки не создавать до согласования #48/#82/#84 DAG.
 ## P1 — архитектура и производительность
 
-1. **Сокращение копирований и блокировок.** #90 уменьшает JSON clones, redaction allocations и read-lock lifetime; #91/#96 сужают worker/telemetry snapshots. Это structural improvements, а не измеренный speedup. Запрещено использовать `RouterStoreData::default()` для проекций: он импортирует legacy-файлы, может seed-ить defaults и запускает миграции. #91 исправлен через `empty_base()` в `d38745b`; #90 ещё должен заменить конструктор и добавить тест, что пустой вход не порождает seeded sections. После стабилизации веток выполнить одинаковый workload benchmark на одном устройстве: p50/p95 latency, CPU, peak RSS, одинаковые Core binary/config/edition/warm-up/window.
-2. **UBUS CLI.** #93 выносит около 3.6k строк из `ubus_bridge.rs` в четыре private submodules. Каждый модуль пока использует `use super::*`; это скрытая зависимость от родителя. Заменить wildcard на минимальные явные imports, сохранить command dispatch/result parity и Full/Light builds. Не считать файловое разделение runtime-оптимизацией.
-   - **AI Doctor follow-up (#96).** Помимо нового узкого v4 snapshot, в execute_readonly_tool остаются два полных LiveTelemetry clone: fallback get_core_health читает 4 поля, get_config_diff — 3. После текущего exact-head CI решить, включать ли это в #96 или вынести в небольшой follow-up; source review comment #96 ID 7418113287. Не менять JSON contract.
-3. **URI compiler.** #95 выносит около 1,028 строк dispatcher в `config_gen/proxy_uri.rs`, но `config_gen.rs` остаётся крупным монолитом (~1.37 MB / 36,139 lines на просмотренной ветке). Dispatcher использует `use super::*`, а protocol decoders остаются в parent. Сначала явные imports; затем переносить отдельные protocol families небольшими PR с golden tests и сохранением совместимого `parse_proxy_uri` entry point.
-4. **WDTT/CSQTT.** #87 уже показывает более узкую модель модуля с явными imports и тестами сканера CSQTT. Сначала устранить drift базы и получить exact-head CI.
-5. **Альтернативы.** Проверять готовые решения как PoC, а не внедрять по популярности:
-   - OpenWrt `ipkg-build` / `apk mkpkg` — только для archive assembly; сохранить staging, scripts, metadata, ABI и payload verification до доказанной эквивалентности.
-   - Rust MCP SDK `rmcp` 3.12.1 — проверить feature graph, adapter к существующему Tokio HTTP host, conformance, cross-target, binary size и RAM; не считать Tower service drop-in replacement.
+1. **Сокращение копирований и блокировок (#90/#91/#96).** #90 убирает повторные JSON tree copies, заимствует MCP params и сокращает read-lock lifetime; #91 сужает AdGuard/Smart Detect snapshots; #96 сужает LiveTelemetry для Telegram/AI Doctor. Это structural improvements, не измеренный speedup. После согласования баз выполнить same-device workload benchmark: p50/p95 latency, CPU, peak RSS, одинаковые Core binary/config/edition/warm-up/window.
+2. **UBUS CLI (#93).** Вынесено около 3.6k строк из `ubus_bridge.rs` в четыре private modules. Это упрощает навигацию, но не ускоряет runtime. Заменить `use super::*` на минимальные явные imports, проверить command-output parity и Full/Light builds.
+3. **URI compiler (#95).** Dispatcher (~1,028 строк) вынесен в `config_gen/proxy_uri.rs`; текущая версия использует явный список imports и сохраняет публичный `parse_proxy_uri` через re-export. Protocol decoders пока остаются в parent. Следующий шаг — отдельные protocol-family modules с golden tests, только после квалификации #87 и согласования #48.
+4. **WDTT/CSQTT (#87).** Сохранять explicit imports и byte-oriented CSQTT key scan; тестировать concatenated keys, UTF-8 byte offsets, version prefixes и literal `v=` values. Не объединять со старым #48 base.
+5. **Telegram observer follow-up (#96).** В `observe_and_notify_events` остаётся полный `RouterStoreData` clone. Сначала описать точные reads: language, Telegram flags, WAN failover, subscription status/cache counts, parental quota, Smart Detect count, active section tags, outbound selection and TLS certificate paths. Затем typed projection + output-parity tests; не держать lock во время Core requests/notifications.
+6. **Альтернативы — только через PoC и измерения.**
+   - OpenWrt `ipkg-build` / `apk mkpkg` — только archive assembly; сохранить staging, scripts, metadata, ABI и payload verification до доказанной эквивалентности.
+   - Rust MCP SDK `rmcp` 3.12.1 — проверить feature graph, adapter к существующему Tokio HTTP host, conformance, cross-target, binary size и RAM; Tower service не drop-in replacement.
    - `uhttpd-mod-ubus` — только OpenWrt adapter; не заменяет REST/MCP и Entware targets.
    - Hyper/Axum и `regex-lite` — только после fuzzing, compatibility и resource benchmarks.
 
