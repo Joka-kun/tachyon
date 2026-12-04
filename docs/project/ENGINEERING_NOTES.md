@@ -1053,3 +1053,15 @@ This is a defensible reduction in avoidable CPU/randomness/path-probe work. It i
 - Avoid churn from timestamp-only generated locale commits; distinguish code-bearing SHA from generated-asset-only commits.
 - Keep cleanup evidence-based. Current audit found no additional safe orphan beyond the already removed legacy .lmo, divider SVG and stale SFTP example. Do not delete referenced assets, locale mirrors, package inputs, screenshots or platform modules.
 - Do not merge stacked PRs until parent-first DAG reconciliation and combined-head CI. Do not deploy or change router/Core/services. No numeric performance claim without same-device A/B.
+
+## 24. Follow-up exact-head CI refresh — 2026-12-04 18:03 UTC
+
+- #90: c56f7df failed rustfmt because src/ubus_bridge.rs ended inside conntrack_parser_skips_fakeip_marks_and_core_client_sockets. Commit e65ec78 restores the truncated CLI test tail. The current head is 72e1010d44420bcfb491330e36703924fd37d7d8; run 47393350714 has ShellCheck PASS and frontend/locale in progress. Rust is pending.
+- #91: current head cafabf175b8149fa95de490e403d4f4988c127a7; run 47392537075 has ShellCheck/frontend PASS and Rust unit tests running. The older qualified ARM64 artifact is not evidence for this newer head.
+- #93: prior head 8dde49e failed rustfmt because requires_full_json import was below the main super import in cli_dns_fuzzer.rs. Current file has the cfg-gated import before the grouped import. Current head 73ca15adbdc2d101c3d33f016873d97acb547bad; run 47393371690 has ShellCheck PASS and frontend/locale in progress.
+- #96: head 9ff35dba93e486e789d1c0038784a4765a1f210e, run 47392200837; ShellCheck/frontend PASS, ARMv6/ARMv7 package step running.
+- #97: head 6ad3d3b9f5ee27e637b0f28a156147c7841f59de, run 47391559915; ShellCheck/frontend PASS, ARMv6/ARMv7 package step running. The earlier failed assertion is not a result for the latest head.
+- #98: head 4003163b87b5a43e9482090631c680d4c1fee855, run 47391307191; ShellCheck/frontend PASS, ARMv6/ARMv7 package step running. Earlier Clippy needless_borrow and Light-build dead_code issues are not blocking this latest recorded run.
+- #99: head 74a88945669fd5434b55782158455ef6934d781a, run 47393320060; ShellCheck PASS, frontend/locale in progress.
+- #87/#89/#92/#95 each have one generated-only follow-up commit after the successful code-bearing SHA. GitHub compare confirms only four PO/POT timestamp metadata files changed; no Rust/runtime source changed. Do not repeat timestamp-only locale commits.
+- No new deletions, merges, releases, package promotions, installs or router/Core/service changes. Structural improvements are not measured runtime gains; same-device benchmarks are still required.
