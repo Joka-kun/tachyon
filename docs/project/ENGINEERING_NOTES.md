@@ -1569,3 +1569,22 @@ Commit `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` changes only `src/tg_bot.rs`:
 - Current #91 head is `a94878361b84fc7bdbdaf034598db48d64acafb6`; #99 is 36 commits ahead / 103 behind it. #99 also overlaps #96 in `src/tg_bot.rs`. Reconcile #91/#96 before #99, resolve the shared file explicitly, and run combined-head Full/Light CI.
 - No benchmark was run. No speedup is claimed; measure same-device p50/p95 latency, CPU, peak RSS and lock wait/hold time under identical workloads before quantifying benefit.
 - No PR merge, release, package promotion, install, router/Core/service change or deployment occurred.
+
+
+## 2026-12-04 19:23 UTC — PR #99 rustfmt follow-up
+
+### Exact-head formatting failures
+
+- Run `47399220566` on `f2b44fc193e2a4d602561eb32d81fe6cf20f06de` stopped at `cargo fmt --all --check` in `src/ubus_bridge.rs`. Rustfmt requested removal of redundant blank lines around `clean_technical_source_stem`, `truncate_telemetry_rule` and `build_pure_rust_core_telemetry`; Clippy, unit tests and package qualification were skipped. The later branch snapshot no longer contains those three whitespace discrepancies.
+- Run `47407046163` on `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` again stopped at `cargo fmt --all --check`, this time in `src/tg_bot.rs`. Rustfmt required line-breaking the `group_label` and `node_label` assignments around `resolve_telemetry_tag_display_name_from_snapshot`. No compiler, unit-test or package result was produced by that run.
+
+### Minimal correction
+
+- Commit `c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6` changes only `src/tg_bot.rs` and applies the exact rustfmt layout from run `47407046163`.
+- The correction changes no expressions, arguments, control flow, notification text, event state, API or configuration. It is formatting-only; it does not itself prove the snapshot migration compiles or passes tests.
+
+### Current qualification and branch graph
+
+- Exact-head run `47407602484` on `c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6` is active. At last inspection, ShellCheck/Packager passed and Frontend/Locale was in progress; Rust and qualified package results were not yet available.
+- Current comparisons (ahead/behind): #90→#91 = 28/0; #90→#96 = 40/0; #91→#99 = 37/103; #96→#99 = 42/120; #90→#99 = 42/80. Reconcile #91 and #96 on the qualified #90 base before integrating #99; inspect overlapping changes in `src/store.rs`, `src/adguard_hosts.rs`, `src/tg_bot.rs` and `src/ubus_bridge.rs` rather than copying whole files.
+- Keep PR #99 Draft until exact-head CI and combined-head CI pass. No merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred. No runtime speedup is claimed without matched-device benchmarks.
