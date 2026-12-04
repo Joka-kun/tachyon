@@ -2886,7 +2886,6 @@ fn normalize_domain_token(raw: &str) -> Option<String> {
     Some(clean)
 }
 
-
 async fn handle_add_domain_prompt(
     sec_id: &str,
     input: &str,
@@ -3230,7 +3229,6 @@ async fn prompt_source_fptn_input(chat_id: i64, state: &Arc<AppState>, src_id: &
         kb,
     )
 }
-
 
 async fn handle_update_source_fptn_prompt(
     src_id: &str,
