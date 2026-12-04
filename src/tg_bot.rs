@@ -1205,7 +1205,6 @@ pub(crate) fn should_emit_notification_at(
     )
 }
 
-#[derive(Clone)]
 struct BotNotificationPolicy {
     enabled: bool,
     notify_crash: bool,
@@ -2402,7 +2401,7 @@ async fn observe_and_notify_events(
     let now = unix_now_secs();
     let (notification_policy, ru, pending_notifications, clash_poll, cert_paths) = {
         // Borrow the live store instead of cloning RouterStoreData and LiveTelemetry.
-        // No await is allowed in this scope: both read guards are released before I/O.
+        // Keep the work synchronous while the guards are held; release both before I/O.
         let d = state.data.read().await;
         let live = state.live.read().await;
         let ru = is_ru(&d);
