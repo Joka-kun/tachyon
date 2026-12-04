@@ -457,10 +457,13 @@ async fn run_quick_fix_reply(
         return render_fix_menu(ru);
     }
 
+    let revision_before = state.data.revision();
     let res = Box::pin(diagnostics::apply_quick_fix(state, core, fix_id)).await;
     if res.is_ok() {
-        let committed = state.data.read().await;
-        ubus_bridge::sync_from_store_to_json_and_cache(&committed);
+        if state.data.revision() != revision_before {
+            let committed = state.data.read().await;
+            ubus_bridge::sync_from_store_to_json_and_cache(&committed);
+        }
         notify_bot_wakeup();
     }
     let text = match res {
