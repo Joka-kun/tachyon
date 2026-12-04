@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 19:20 UTC
+Last updated: 2026-12-04 19:23 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -35,7 +35,7 @@ Last updated: 2026-12-04 19:20 UTC
 - #91 narrows AdGuard/Smart Detect projections. Its recurring Smart Detect worker uses `GlobalSettings::projection_base()` rather than `Default`, avoiding the 10,000-round SHA-256 password-hash loop and random credential generation on each worker snapshot. Current head `a94878361b84fc7bdbdaf034598db48d64acafb6`; run `47400725982` passed 4/4. Its current head is the intended parent for #99 reconciliation.
 - #96 narrows Telegram observer and AI Doctor snapshots. It excludes admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs and webhook secrets. Current head `152bf7fe77f32b03e183742ec966da9914937da5`; run `47400831544` passed 4/4. It overlaps #99 in `src/tg_bot.rs`; combine and test both changes before promotion.
 - #97, #98 and #100 remain based on older #90 ancestry. Against current #90 head `b0d79e0`, comparisons are #97 24 ahead / 52 behind, #98 20/51, and #100 3/52. Their earlier exact-head CI is green but does not qualify a rebased or combined head.
-- #99 is based on an older #91 head. Current head `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351`; run `47407046163` is in progress (ShellCheck passed, Frontend/Locale running, Rust not yet reported). Against current #91 head `a948783`, it is 36 ahead / 103 behind. It now migrates Telegram notification label lookups to the typed telemetry snapshot API; it overlaps #96 in `src/tg_bot.rs` and must be reconciled with #96 before combined qualification.
+- #99 is based on an older #91 head. Current head `c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6`; run `47407602484` is in progress (ShellCheck passed, Frontend/Locale running, Rust not yet reported). Against current #91 head `a948783`, it is 37 ahead / 103 behind. The previous compile regression was fixed in `6c86535`; a subsequent rustfmt-only failure was corrected in `c3cc11f`. It now uses the typed telemetry snapshot API in Telegram notifications and overlaps #96 in `src/tg_bot.rs`; parent reconciliation remains mandatory.
 - #99's typed telemetry projection retains only identity/display/association fields and a scalar balancer member count; custom-source JSON is parsed into a tag-only structure. Tag-display-only paths do not copy AdGuard inline rules. The production ingest API now accepts only the detached `InlineRulesInputSnapshot`; store-shaped adapters are test-only.
 
 ### 4. Integration order
@@ -353,3 +353,10 @@ No PR merge, release, package promotion, install, router/Tachyon Core/service mo
 - New exact-head run `47407046163` on `6c86535` is still running: ShellCheck/Packager passed; Frontend/Locale is in progress; Rust and package results are not yet available. Do not mark #99 qualified yet.
 - Current DAG: #84→#93 = 52/13; #90→#97 = 24/52, #90→#98 = 20/51, #90→#100 = 3/52; #91→#99 = 36/103 (ahead/behind). #93/#90 overlap in `src/ubus_bridge.rs`; #96/#99 overlap in `src/tg_bot.rs`.
 - No PR merge, release, package promotion, install, router/Core/service change, deployment or new source deletion. No quantitative speedup is claimed without matched-device benchmarks.
+
+## 2026-12-04 19:23 UTC — PR #99 formatting correction and requalification
+
+- PR #99 commit `6c86535` fixed the five unresolved telemetry helper calls from run `47402215434` by migrating Telegram notification consumers to the typed snapshot API.
+- Exact-head run `47407046163` on `6c86535` then failed only `cargo fmt --all --check` in the two snapshot resolver assignments in `src/tg_bot.rs`. Commit `c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6` applies the rustfmt line wrapping.
+- New exact-head run `47407602484` on `c3cc11f` is in progress: ShellCheck/Packager passed; Frontend/Locale is running; Rust and package results are pending.
+- Current #91→#99 comparison is 37 ahead / 103 behind. Do not rebase or merge while the current exact-head run is active; after it passes, reconcile #91/#96 first and rerun combined-head CI.
