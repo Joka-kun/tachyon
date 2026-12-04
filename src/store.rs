@@ -1819,7 +1819,6 @@ impl GlobalSettings {
     }
 }
 
-
 impl Default for GlobalSettings {
     fn default() -> Self {
         Self::build_default(true, true)
