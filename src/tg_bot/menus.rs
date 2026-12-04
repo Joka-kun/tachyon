@@ -4936,8 +4936,28 @@ struct DeviceViewEntry {
     active_sessions: usize,
 }
 
-impl DeviceCollectionSnapshot {
-    fn from_store(data: &RouterStoreData) -> Self {
+struct DeviceSectionCollectionInput {
+    id: String,
+    fully_routed_ips: Vec<String>,
+    detail: Option<DeviceSectionDetailInput>,
+}
+
+struct DeviceSectionDetailInput {
+    label: String,
+    excluded_ips: Vec<String>,
+}
+
+/// Clone-only read inputs captured while data -> live guards are held.
+/// Hash indexes and display projections are built only after both guards are dropped.
+struct DeviceCollectionInput {
+    ru: bool,
+    registry: Vec<(String, DeviceRegistryEntrySnapshot)>,
+    sections: Vec<DeviceSectionCollectionInput>,
+    include_details: bool,
+}
+
+impl DeviceCollectionInput {
+    fn from_store(data: &RouterStoreData, include_details: bool) -> Self {
         let registry = data
             .device_registry
             .iter()
@@ -4952,20 +4972,86 @@ impl DeviceCollectionSnapshot {
             })
             .collect();
 
-        let mut routed_section_by_ip = HashMap::new();
-        for section in &data.sections {
-            for ip in &section.fully_routed_ips {
-                routed_section_by_ip
-                    .entry(ip.clone())
-                    .or_insert_with(|| section.id.clone());
-            }
-        }
+        let sections = data
+            .sections
+            .iter()
+            .map(|section| DeviceSectionCollectionInput {
+                id: section.id.clone(),
+                fully_routed_ips: section.fully_routed_ips.clone(),
+                detail: include_details.then(|| DeviceSectionDetailInput {
+                    label: section.label.clone(),
+                    excluded_ips: section.excluded_ips.clone(),
+                }),
+            })
+            .collect();
 
         Self {
             ru: is_ru(data),
             registry,
-            routed_section_by_ip,
+            sections,
+            include_details,
         }
+    }
+
+    fn into_snapshots(self) -> (DeviceCollectionSnapshot, Option<DeviceDetailSnapshot>) {
+        let mut registry = HashMap::with_capacity(self.registry.len());
+        for (ip, meta) in self.registry {
+            registry.insert(ip, meta);
+        }
+
+        let mut routed_section_by_ip = HashMap::new();
+        let mut detail = self.include_details.then(|| DeviceDetailSnapshot {
+            excluded_ips: HashSet::new(),
+            section_labels: HashMap::new(),
+            visible_sections: Vec::with_capacity(6),
+        });
+
+        for section in self.sections {
+            for ip in section.fully_routed_ips {
+                routed_section_by_ip
+                    .entry(ip)
+                    .or_insert_with(|| section.id.clone());
+            }
+
+            if let Some(section_detail) = section.detail
+                && let Some(detail) = detail.as_mut()
+            {
+                let display_name = if section_detail.label.trim().is_empty() {
+                    section.id.clone()
+                } else {
+                    section_detail.label.trim().to_owned()
+                };
+                detail
+                    .section_labels
+                    .entry(section.id.clone())
+                    .or_insert_with(|| display_name.clone());
+                detail.excluded_ips.extend(section_detail.excluded_ips);
+                if detail.visible_sections.len() < 6 {
+                    detail.visible_sections.push(DeviceSectionButtonEntry {
+                        id: section.id,
+                        display_name,
+                    });
+                }
+            }
+        }
+
+        (
+            DeviceCollectionSnapshot {
+                ru: self.ru,
+                registry,
+                routed_section_by_ip,
+            },
+            detail,
+        )
+    }
+}
+
+impl DeviceCollectionSnapshot {
+    #[cfg(test)]
+    fn from_store(data: &RouterStoreData) -> Self {
+        DeviceCollectionInput::from_store(data, false)
+            .into_snapshots()
+            .0
     }
 
     fn project_live_devices(&self, live_devices: &[LanDevice]) -> Vec<DeviceViewEntry> {
@@ -5046,35 +5132,17 @@ impl DeviceCollectionSnapshot {
 }
 
 impl DeviceDetailSnapshot {
+    #[cfg(test)]
     fn from_store(data: &RouterStoreData) -> Self {
-        let mut excluded_ips = HashSet::new();
-        let mut section_labels = HashMap::new();
-        let mut visible_sections = Vec::with_capacity(6);
-
-        for section in &data.sections {
-            section_labels
-                .entry(section.id.clone())
-                .or_insert_with(|| section_display_name(section).to_owned());
-            excluded_ips.extend(section.excluded_ips.iter().cloned());
-
-            if visible_sections.len() < 6 {
-                visible_sections.push(DeviceSectionButtonEntry {
-                    id: section.id.clone(),
-                    display_name: section_display_name(section).to_owned(),
-                });
-            }
-        }
-
-        Self {
-            excluded_ips,
-            section_labels,
-            visible_sections,
-        }
+        DeviceCollectionInput::from_store(data, true)
+            .into_snapshots()
+            .1
+            .expect("detail input requested")
     }
 }
 
-/// Capture store and live projections under the existing data -> live lock order.
-/// Discovery, registry merging and sorting happen only after both guards are released.
+/// Capture only raw registry/section inputs and LAN telemetry under the established
+/// data -> live lock order. Build indexes, project entries and perform discovery afterward.
 async fn collect_device_snapshot(
     state: &AppState,
     include_details: bool,
@@ -5083,40 +5151,46 @@ async fn collect_device_snapshot(
     Option<DeviceDetailSnapshot>,
     Vec<DeviceViewEntry>,
 ) {
-    let (snapshot, detail_snapshot) = {
+    let (input, live_devices) = {
         let data = state.data.read().await;
+        let live = state.live.read().await;
         (
-            DeviceCollectionSnapshot::from_store(&data),
-            include_details.then(|| DeviceDetailSnapshot::from_store(&data)),
+            DeviceCollectionInput::from_store(&data, include_details),
+            live.lan_devices.clone(),
         )
     };
 
-    let devices = collect_device_entries(state, &snapshot).await;
+    let (snapshot, detail_snapshot) = input.into_snapshots();
+    let devices = collect_device_entries(&snapshot, live_devices);
     (snapshot, detail_snapshot, devices)
 }
 
-/// Snapshot store data first, then release its guard before reading live telemetry.
-/// Discovery, registry merging and sorting run after releasing the live guard. Store and live
-/// snapshots are intentionally independent; never hold both locks across slow work.
-async fn collect_device_entries(
+/// Mutation handlers still need a full checked candidate. Capture that candidate and the
+/// LAN vector at one data -> live read point; all projection work follows after both guards.
+async fn collect_device_mutation_snapshot(
     state: &AppState,
-    snapshot: &DeviceCollectionSnapshot,
-) -> Vec<DeviceViewEntry> {
-    let live_entries = {
+) -> (Box<RouterStoreData>, DeviceCollectionSnapshot, Vec<DeviceViewEntry>) {
+    let (candidate, live_devices) = {
+        let data = state.data.read().await;
         let live = state.live.read().await;
-        if live.lan_devices.is_empty() {
-            None
-        } else {
-            Some(snapshot.project_live_devices(&live.lan_devices))
-        }
+        (Box::new(data.clone()), live.lan_devices.clone())
     };
 
-    let projected = match live_entries {
-        Some(entries) => entries,
-        None => {
-            let discovered = discover_lan_devices();
-            snapshot.project_live_devices(&discovered)
-        }
+    let input = DeviceCollectionInput::from_store(&candidate, false);
+    let (snapshot, _) = input.into_snapshots();
+    let devices = collect_device_entries(&snapshot, live_devices);
+    (candidate, snapshot, devices)
+}
+
+fn collect_device_entries(
+    snapshot: &DeviceCollectionSnapshot,
+    live_devices: Vec<LanDevice>,
+) -> Vec<DeviceViewEntry> {
+    let projected = if live_devices.is_empty() {
+        let discovered = discover_lan_devices();
+        snapshot.project_live_devices(&discovered)
+    } else {
+        snapshot.project_live_devices(&live_devices)
     };
 
     snapshot.finish_devices(projected)
@@ -5372,10 +5446,8 @@ async fn handle_dev_section(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> BotReply {
-    let d_snap = Box::new(state.data.read().await.clone());
-    let snapshot = DeviceCollectionSnapshot::from_store(&d_snap);
+    let (mut candidate, snapshot, devices) = collect_device_mutation_snapshot(state).await;
     let ru = snapshot.ru;
-    let devices = collect_device_entries(state, &snapshot).await;
 
     let Some(idx) = find_device_index_by_ip(&devices, ip) else {
         return render_devices_list(
@@ -5386,8 +5458,6 @@ async fn handle_dev_section(
         .await;
     };
     let device_ip = devices[idx].ip.clone();
-    let mut candidate = d_snap;
-
     for s in &mut candidate.sections {
         s.fully_routed_ips.retain(|x| x != &device_ip);
         s.excluded_ips.retain(|x| x != &device_ip);
@@ -5431,10 +5501,8 @@ async fn handle_dev_section(
 }
 
 async fn handle_dev_block(ip: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
-    let d_snap = Box::new(state.data.read().await.clone());
-    let snapshot = DeviceCollectionSnapshot::from_store(&d_snap);
+    let (mut candidate, snapshot, devices) = collect_device_mutation_snapshot(state).await;
     let ru = snapshot.ru;
-    let devices = collect_device_entries(state, &snapshot).await;
 
     let Some(idx) = find_device_index_by_ip(&devices, ip) else {
         return render_devices_list(
@@ -5445,8 +5513,6 @@ async fn handle_dev_block(ip: &str, state: &Arc<AppState>, core: &Arc<CoreManage
         .await;
     };
     let device_ip = devices[idx].ip.clone();
-    let mut candidate = d_snap;
-
     for s in &mut candidate.sections {
         s.fully_routed_ips.retain(|x| x != &device_ip);
         s.excluded_ips.retain(|x| x != &device_ip);
