@@ -1,6 +1,16 @@
 //! execute cli part components command handler extracted from the ubus bridge.
 
-use super::*;
+use super::{
+    AppState, CliExecOutput, CoreManager, DAEMON_MODE, build_service_health_targets,
+    build_ubus_ai_doctor_payload, handle_reload_with_disk_sync, infer_domain_route_type,
+    json_sections_store, next_job_seq, persist_json_sections, probe_service_target,
+    resolve_subscription_cli_target, run_full_ubus_leak_check, sanitize_job_slug,
+    sync_from_store_to_json_and_cache, sync_section_cache, crypto_gen, diagnostics,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::process::Command;
 
 pub(super) async fn execute_cli_part_components(
     method: &str,
