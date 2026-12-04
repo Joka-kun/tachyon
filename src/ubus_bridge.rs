@@ -4731,7 +4731,8 @@ fn build_core_health_check_payload(
         "/etc/init.d/tachyon-core".to_string()
     };
     let installed = tachyon_core_binary_installed();
-    let version_ok = installed && !core_version.is_empty() && core_version != "not installed";
+    let version_ok =
+        installed && !core_version.is_empty() && core_version != "not installed";
     let service_exist = Path::new(&core_init_path).exists() || plat.init_script.exists();
     let mut missing_ports: Vec<String> = Vec::new();
     let mut active_ports: Vec<String> = Vec::new();
@@ -11232,8 +11233,7 @@ async fn execute_pure_rust_tachyon_cli(
     if let Some(res) = execute_cli_lightweight_methods(method, rest, state).await {
         return res;
     }
-    // Dispatch branches with narrower state needs before allocating full snapshots.
-    // The match arms are disjoint; keep components before routes for shared start/stop aliases.
+    // Resolve commands that do not need store/live state before allocating snapshots.
     if let Some(res) = execute_cli_part_dns_fuzzer_boxed(method, rest, state, core).await {
         return res;
     }
