@@ -3340,3 +3340,27 @@ No benchmark has been run. The demonstrated change is narrower copying with pari
 - This is not a reduction in the number of LAN-vector copies, and it does not prove a runtime speedup. The shared snapshot also constructs detail-only indexes on list/WOL paths.
 - Store and live snapshots are captured separately, so a concurrent write can produce an eventually consistent cross-store view. If strict coherence is required, add an explicit revision check or bounded retry rather than holding both locks across slow work.
 - Keep all 23 checked full-store mutation candidates until a versioned transaction contract rejects stale candidates and regression tests prove that concurrent edits cannot overwrite newer state.
+
+
+## 23. #99/#119 menu projection convergence review — 2026-12-04 21:57 UTC
+
+### Byte-level/function-level overlap review
+
+The current #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372` and #119 head `411f4d83271227398341a1663647505361e25280` were compared at the source-function level:
+
+- The `ServerClientListEntry` / `ServerClientsViewSnapshot` definitions are byte-identical.
+- `render_server_clients`, `render_guest_view` and `handle_parental_toggle` are byte-identical.
+- #99 adds `ServerDetailViewSnapshot`; its `render_server_view` reads only the server fields needed by the screen. The #119 version still clones the complete `RouterStoreData`. Preserve the #99 implementation.
+- #99's `menus.rs` contains the newer device/source/section projections. Do not layer #119's server/guest projection commit on top as a second implementation.
+- In `store.rs`, retain #119's portable-atomic extraction/re-export and add #99's `core_config_projection()`. In `config_gen.rs`, retain the #119 geo boundary while adding #99's detached subscription payload helper and projection parity tests.
+- Preserve #99's `BotNotificationPolicy`, borrowed observer snapshot and focused notification-policy tests in `tg_bot.rs` / `tg_bot/tests.rs`.
+
+This is a source-selection map, not a merged result. The combined head still requires Full/Light, Clippy, tests, cross-target and package qualification.
+
+### PR #138 snapshot cost review
+
+Current #138 head at the last observation: `1a2ba68751059175ce50a1cd9dbb81349d33be49`, 14 commits ahead / 0 behind #99; exact-head run `47432938522` is active.
+
+The unified `DeviceCollectionSnapshot::from_store()` builds registry and route maps plus `excluded_ips`, `section_labels` and `visible_sections`. However, `render_devices_list`, `handle_dev_wol` and `handle_wol_command` consume only locale and device collection; the three detail-only collections are used by `render_device_view`. This is a concrete avoidable allocation cost on list/WoL paths. Keep the shared collection projection small and construct a detail context only for `render_device_view`, unless a matched-device benchmark shows the unified snapshot is cheaper.
+
+The sequential store/live reads also permit a configuration update between the two snapshots. State whether the UI is intentionally eventually consistent or add a revision/coherence check. Do not hold locks across discovery, formatting or Core calls.
