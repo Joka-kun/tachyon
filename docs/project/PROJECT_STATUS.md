@@ -34,7 +34,7 @@ Last updated: 2026-12-04 19:30 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry snapshot | `5ed0ab88fccfab8834033b8f42725e22b6c0b204` | `47407906612` | ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Clippy running; unit tests/cross-target/package pending. Keep Draft. |
+| #99 | Pure-Rust telemetry snapshot | `32f1d759fb2146004c9e9447049aac54cb45f1a4` | `47408638981` | Push-only run: ShellCheck/Packager PASS; Frontend/Locale in progress. Full PR Rust Full/Light, tests, cross-target and ARM64 package qualification pending; keep Draft. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
 | #103 | Latency failure reasons | 78dd19baf37f24f6ba7e03fc9c9817c25d0dda90 | 47398290924 | 4/4 on recorded exact head |
 
