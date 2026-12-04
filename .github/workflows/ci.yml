@@ -211,9 +211,6 @@ jobs:
         if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')) }}
         run: |
           set -euo pipefail
-          if false; then
-            git checkout -- fe-app-tachyon/locales/*.pot fe-app-tachyon/locales/*.po luci-app-tachyon/po/ 2>/dev/null || true
-          fi
           if ! git diff --quiet; then
             echo "Generated frontend or locale files are out of date:" >&2
             git status --short >&2
