@@ -1727,3 +1727,7 @@ The current Telegram menu implementation calls snapshot and label-resolution hel
 ### Performance claim boundary
 
 The change removes a full `RouterStoreData` clone in Telegram node selection and uses a narrow display snapshot. It still copies the fields required for display labels. No zero-copy or numeric runtime improvement is claimed; measure allocations, lock hold time, CPU and p50/p95 latency on the same target device before quantifying.
+
+## 2026-12-04 19:29 UTC — CI progress correction for #99
+
+Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`: ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit is running. Within the Rust job, `cargo fmt --all --check` has passed and Clippy is running; unit tests, cross-target checks and ARM64 package gate remain pending. The PR is still Draft and not qualified.
