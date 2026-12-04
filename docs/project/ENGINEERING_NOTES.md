@@ -2335,3 +2335,11 @@ These are planned source changes, not yet committed. Keep them out of active CI 
 
 - The narrow read-snapshot change passed rustfmt, Clippy and unit tests on exact head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b`, as well as service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility. Cross-compilation is in progress.
 - Parent #99 has passed the same gates plus musl cross-compilation and frontend artifact download; ARMv6/ARMv7 release packaging remains in progress.
+
+## 2026-12-04 20:16 UTC — package qualification progress
+
+- PR #99 exact-head run `47414967746`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomic compatibility, musl cross-compilation and frontend artifact download PASS. Real ARMv6/ARMv7 release package build is running.
+- PR #107 exact-head run `47415696712`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe, Pure-Rust/musl and MIPS32 PASS; musl cross-compilation running.
+- PR #110 exact-head run `47415741780`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe, Pure-Rust/musl and MIPS32 PASS; musl cross-compilation running.
+- PR #105 combined #91+#96 run `47411287623` completed 4/4. Artifact ID `15883471864`; source/tested SHA `253032fbdacc70ab12dbe6ed0c033445e6a90250`; APK/IPK embedded binaries identical and match SHA-256 `ccddfde6667d04356c3a9662a947905f085ec8674dc2542212a8ed7db4148bf7`; all archive SHA256SUMS passed.
+- No PR merged, package promoted, router install, service restart or deployment.
