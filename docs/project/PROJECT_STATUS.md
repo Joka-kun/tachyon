@@ -49,7 +49,7 @@ Source scan of the integration baseline `qualification/product-upstream-20261204
 | #80 legacy LMO cleanup | Run 47363633622 — 4/4 PASS |
 | #82 cleanup stacked on #80 | Run 47365236027 — 4/4 PASS |
 | #84 DNS self-test dedup, now stacked on #82 | Head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; run 47373433526: Frontend and ShellCheck SUCCESS; Rust checks still in progress at musl cross-compilation; package gate not yet reported |
-| #87 WDTT/CSQTT extraction | Current code-bearing HEAD `300bf115a04cd10649a34cc63fc57389b92a7b6b`; run 47374915622 active on exact head; ShellCheck SUCCESS, Rust and Frontend jobs in progress. Parser imports shared base64/URI helpers directly from `uri_common` |
+| #87 WDTT/CSQTT extraction | Current code-bearing HEAD `56c493d21096aeba91a9f2466c9e86fe4561e9a2`; run 47375227763 active on exact head; ShellCheck SUCCESS, Rust and Frontend jobs in progress. `wdtt.rs` imports `uri_common` directly; five helper tests and plain-input decoder fast path added |
 | #88 manual rollback receipts | Code-bearing SHA `2ce53732463564c163570483ec02c67694a2f383`; run 47370522160 — all 4 jobs SUCCESS. ARM64 artifact `product-openwrt-aarch64-2.0.0-ci-2ce53732463564c163570483ec02c67694a2f383.zip` (artifact ID `15859443278`) includes exact source SHA, static AArch64 ELF, package SHA and toolchain evidence. Not installed or deployed |
 | #89 geo allocation reduction | Code-bearing SHA and current HEAD `33a1a62ae794a0073af5c66ad838a445db24f207`; run 47374800652 active on exact head; ShellCheck SUCCESS, Rust Clippy and Frontend in progress. No qualification or runtime benchmark yet |
 | #74 service-probe boundary | Draft; no exact-head workflow run observed |
