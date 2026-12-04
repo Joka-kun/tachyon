@@ -356,30 +356,16 @@ The next narrow candidate is the UBUS check_fakeip CLI path: it is dispatched on
 
 
 
+
+
 ## Current parent-first projection stack — 2026-12-05
 
-The current parent is PR #119 head `3746405c03dca31fa2ecee9f19cc3f69df32467e`, based on #125. Its observer integration includes both `BotEventObserverStoreSnapshot` and `BotNotificationPolicy`; an earlier intermediate head `7e68a8a` had a malformed observer merge (undeclared notification queue and duplicate return), which was corrected by `538053a` and formatted in `3746405`. The current exact-head run `47438613573` has passed ShellCheck/Packager and Frontend/Locale; Rust unit tests are running. Do not treat the parent as qualified until all target/package gates finish.
+Current parent PR #119 head is `40221e149460671851e55feec0b5259332435cf4`, based on #125. Its latest observer refactor keeps `BotNotificationPolicy` separate from `BotEventObserverStoreSnapshot`; the switch-notification flag is passed explicitly rather than duplicating policy data in the observer snapshot. Exact-head run `47439516589` has passed ShellCheck/Packager and Frontend/Locale; Rust unit tests are running.
 
-The current device-detail child is PR #143, head `61f36115a18d7c07f04ad032126ec4e4e26e8147`, based on #119 `3746405`. It changes only `src/tg_bot/menus.rs`, porting the latest PR #138 menu source `55b1918339911d51154879290ffa10213402faa5`. The latest source separates list and detail data: `DeviceCollectionSnapshot` owns registry/routing metadata, `DeviceViewEntry` holds only list fields, and `DeviceDetailSnapshot` holds detail-only exclusions/section indexes. Store-derived data is captured under the store read lock; the lock is released before a separate live LAN-device read. Discovery fallback, registry reconciliation, sorting and rendering occur outside the locks. The latest source also preallocates registry-only entries based on remaining capacity.
+Current device-detail child PR #143 head is `343e3c484ee75f8184a3878f94cd58c0cedbeae4`, based on #119 `40221e1`. Its source is the latest PR #138 menu revision `55b1918339911d51154879290ffa10213402faa5`. The branch is one source file, `src/tg_bot/menus.rs`, and includes a non-force two-parent update onto the latest parent. It keeps `DeviceCollectionSnapshot` for routing/registry state, `DeviceViewEntry` for list rows and `DeviceDetailSnapshot` for detail-only indexes. Store-derived data is captured and the store guard released before a separate live LAN-device read; discovery, registry reconciliation, sorting and rendering run after guards are released. Registry-only additions are preallocated.
 
-PR #138 remains the source branch, not the integration base. It has newer lock-scope and preallocation improvements than the earlier #142 attempt. PR #143 is the clean parent-first port; its exact-head run `47439127978` is pending (ShellCheck and Frontend running, Rust not yet started). PR #138 run `47438524513` has passed ShellCheck/Packager and Frontend/Locale; Rust tests are running.
+PR #143 exact-head run `47439898570` has passed ShellCheck/Packager and Frontend/Locale; Rust toolchain setup is in progress. Source PR #138 run `47438524513` has passed ShellCheck/Packager and Frontend/Locale; ARMv6/ARMv7 packaging is in progress. PR #99 exact-head run `47427285511` passed all four jobs including ARM64, and its changes are incorporated into #119. Close #99/#138 as superseded only after #119/#143 exact-head qualification succeeds.
 
-PR #99's telemetry/config/store/observer work is already represented in #119. PR #140 and #142 were closed without merge because they were earlier or redundant parent-first ports; PR #141 was also closed as superseded. PR #137 and #139 remain closed without merge. Their branches are retained for audit. No files or branches were deleted.
+PRs #137, #139, #140, #141 and #142 are closed without merge; branches retained for audit. #140/#142 were earlier, less complete parent-first ports. No files or branches were deleted.
 
-The next bounded optimization after #119/#143 qualification is UBUS `handle_config_validate`: reuse `core_config_projection()` after widening the feature gate, with Full/Light validation-report and compiled-JSON parity tests. Keep the observer-policy simplification separate until notification parity covers every category and quiet-hours boundary. No runtime speedup is claimed without same-device benchmarks.
-
-### Compact Telegram LAN-device projection — PR #119 candidate, 2026-12-05
-
-The current architecture candidate uses a narrow read model for Telegram LAN-device screens:
-
-- `DeviceCollectionSnapshot` retains language, registry MAC/custom-name values and first-match route-by-IP mapping.
-- `DeviceViewEntry` projects only fields needed by list/detail rendering rather than cloning full `LanDevice` records.
-- `DeviceDetailSnapshot` contains exclusions, section labels and the six visible section buttons, and is built only for detail screens.
-- List/detail paths preserve the data→live lock order and project live fields while the guards are held; filesystem discovery, registry-only merging and sorting occur after release.
-- Mutation paths preserve checked full-store candidates and use a separate live read to build the compact device list.
-
-The new design removes unnecessary full-record copies and detail-only indexes from list/WoL paths. It is structurally simpler, but target-side allocation/latency measurements remain required before claiming a measured performance gain.
-
-### Observer policy boundary refinement — 2026-12-05
-
-`BotEventObserverStoreSnapshot` no longer copies notification toggles or quiet-hours configuration. It retains only the language needed for domain message formatting and the store-derived fields used for event detection. `BotNotificationPolicy` is captured separately from the source Telegram config and owns delivery/quiet-hours decisions. The production Clash notification classifier receives `notify_server_switch` explicitly; the legacy direct-config wrapper is test-only.
+The next bounded optimization after #119/#143 qualification is UBUS `handle_config_validate`: reuse `core_config_projection()` after widening the feature gate, with Full/Light validation-report and compiled-JSON parity tests. No runtime speedup is claimed without same-device benchmarks.
