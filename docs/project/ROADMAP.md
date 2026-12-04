@@ -483,12 +483,13 @@ Run `47414967746` on exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` has n
 - PR #110 run `47415741780` on head `0235f4d`: ShellCheck/Packager, Frontend/Locale and rustfmt PASS; Clippy is in progress; unit tests and target/package gates pending.
 
 
-## Next Telegram read-only candidates after PR #110
+## Telegram read-only projection queue
 
-- `render_server_clients`: snapshot server ID/label/total and only the visible page's client fields; avoid cloning every server and all unrelated store state.
-- `render_server_view`: snapshot the displayed server scalars and client count only; no need to clone all servers or client records.
-- `render_guest_view`: snapshot locale, guest-mode scalar settings and guest/trusted device counts; avoid copying device vectors.
-- Defer `render_device_view` and `render_source_view`: they join data from multiple store/live collections and need a separate field-use/consistency review before narrowing.
+- PR #114 implements the three next read-path projections on top of #110: `render_server_clients` copies only the visible page's display/usage fields; `render_server_view` copies only the fields displayed for one server; `render_guest_view` copies scalar settings and device counts, not guest/trusted address lists.
+- The server-client DTO deliberately excludes UUIDs, passwords and WireGuard private keys. Toggle callbacks retain the original absolute client index and pagination semantics.
+- Remaining multi-collection views are `render_device_view` and `render_source_view`; keep them separate until their exact field dependencies and consistency requirements are mapped.
+- Six device-related paths still clone full `LiveTelemetry` even though `collect_devices` reads only `lan_devices`: list, detail, section assignment, block, WoL action and WoL command. Next safe candidate: pass a cloned `Vec<LanDevice>`/slice into `collect_devices`, keeping host discovery outside the read lock.
+- Do not convert checked mutation candidates into detached partial writes. Their full candidate snapshots are intentional transaction boundaries.
 
 ## 2026-12-04 20:14 UTC — current qualification stack and Telegram read projections
 
@@ -568,3 +569,16 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Parent PR #99 advanced to head `4a95c68a08b459d28dc03dc364eb5588f0173148`, adding borrowed store/live telemetry handling in `src/tg_bot.rs`; run `47417186039` has ShellCheck PASS and Frontend/Locale in progress. PRs #110/#113 still reference older base head `33e61a5`; reconcile the stack before any merge.
 - PR #107 head `21e569c4`, run `47415696712`: Frontend and ShellCheck PASS; Rust qualification in progress. It also remains based on older parent `33e61a5`.
 - No new files deleted. Existing cleanup findings unchanged: generated locale mirrors are required; do not remove uncertain files without a complete import/package/runtime proof.
+
+
+## 2026-12-04 20:18 UTC — PR #114: Telegram detail projections
+
+- PR #114 head `4a599ab593368a28cd9da892689399210631834f` is stacked directly on PR #110 head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b`; it changes only `src/tg_bot/menus.rs`.
+- `render_server_view` now snapshots the displayed server fields and client count; `render_server_clients` snapshots only the current page and omits client credentials/private keys; `render_guest_view` snapshots scalar settings and guest/trusted device counts.
+- Added projection tests for server display defaults, client name/id fallbacks and traffic counters, and guest device counts/settings.
+- Static inventory at #114 head: 35 full `RouterStoreData` clone sites (6 read-only/view, 29 mutation/transaction) and 9 full `LiveTelemetry` clone sites. Compared with #99 head inventory 41/10, the stacked #110+#114 path has removed 6 full-store copies and 1 full-live copy. This is structural evidence, not a measured runtime speedup.
+- PR #114 run `47417097960`: ShellCheck/Packager PASS; Frontend/Locale is still running; Rust job has not yet reported a result. Exact-head qualification is pending.
+- PR #110 run `47415741780`: source/test/compatibility gates passed through musl cross-compilation and frontend artifact; real ARMv6/ARMv7 package build is running. A later run `47416994005` has its Rust job cancelled and must not be used as qualification.
+- PR #99 run `47414967746` was cancelled during package qualification. Do not retain earlier statements that it completed ARMv6/ARMv7 packaging; restart a fresh exact-head run when its branch is ready for promotion.
+- Cleanup audit remains unchanged: the verified cleanup stack is inherited from #90/#105; no additional safe orphan deletion was found and this continuation removed no files.
+- No PR merged, release/package promoted, installed or deployed.
