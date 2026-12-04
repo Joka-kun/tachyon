@@ -666,11 +666,92 @@ struct SnapshotProfileHeader {
     config_sections: Option<serde::de::IgnoredAny>,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
 enum SnapshotProfileHeaderEnvelope {
     Wrapped { profile: SnapshotProfileHeader },
     Direct(SnapshotProfileHeader),
+}
+
+// Keep this envelope deserializer streaming. Serde's #[serde(untagged)] derive
+// first buffers the whole value in ContentVisitor, which defeats IgnoredAny for
+// large store/config payloads. Wrapped profiles are parsed with the normal
+// struct deserializer; direct profiles collect only their small metadata fields.
+impl<'de> Deserialize<'de> for SnapshotProfileHeaderEnvelope {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct EnvelopeVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for EnvelopeVisitor {
+            type Value = SnapshotProfileHeaderEnvelope;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a direct snapshot header or a wrapped profile")
+            }
+
+            fn visit_map<M>(self, mut map: M) -> Result<Self::Value, M::Error>
+            where
+                M: serde::de::MapAccess<'de>,
+            {
+                let mut direct_fields = Map::new();
+                let mut seen_direct_fields = std::collections::HashSet::new();
+                let mut duplicate_direct_field: Option<String> = None;
+                let mut wrapped_profile: Option<SnapshotProfileHeader> = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "profile" => {
+                            let profile = map.next_value::<Option<SnapshotProfileHeader>>()?;
+                            if let Some(profile) = profile {
+                                if wrapped_profile.is_some() {
+                                    duplicate_direct_field
+                                        .get_or_insert_with(|| "profile".to_string());
+                                }
+                                wrapped_profile = Some(profile);
+                            }
+                        }
+                        "store_data" | "config_sections" => {
+                            if !seen_direct_fields.insert(key.clone()) {
+                                duplicate_direct_field.get_or_insert_with(|| key.clone());
+                            }
+                            let present =
+                                map.next_value::<Option<serde::de::IgnoredAny>>()?.is_some();
+                            direct_fields.insert(
+                                key,
+                                if present { Value::Bool(true) } else { Value::Null },
+                            );
+                        }
+                        "format" | "engine" | "version" | "name" | "stamp" | "created_at"
+                        | "counts" | "components" => {
+                            if !seen_direct_fields.insert(key.clone()) {
+                                duplicate_direct_field.get_or_insert_with(|| key.clone());
+                            }
+                            direct_fields.insert(key, map.next_value::<Value>()?);
+                        }
+                        _ => {
+                            let _: serde::de::IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+
+                if let Some(profile) = wrapped_profile {
+                    return Ok(SnapshotProfileHeaderEnvelope::Wrapped { profile });
+                }
+
+                if let Some(field) = duplicate_direct_field {
+                    return Err(<M::Error as serde::de::Error>::custom(format!(
+                        "duplicate field `{field}`"
+                    )));
+                }
+
+                let direct = serde_json::from_value(Value::Object(direct_fields))
+                    .map_err(<M::Error as serde::de::Error>::custom)?;
+                Ok(SnapshotProfileHeaderEnvelope::Direct(direct))
+            }
+        }
+
+        serde::Deserializer::deserialize_map(deserializer, EnvelopeVisitor)
+    }
 }
 
 struct SnapshotListMetadata {
@@ -2612,8 +2693,12 @@ mod tests {
         let wrapped_path = tmp.join("wrapped.json");
         std::fs::write(
             &wrapped_path,
-            serde_json::to_vec(&json!({ "profile": native_profile }))
-                .expect("serialize wrapped profile"),
+            serde_json::to_vec(&json!({
+                "created_at": "ignored outer wrapper metadata",
+                "store_data": { "outer_unused_payload": "ignored by the envelope probe" },
+                "profile": native_profile
+            }))
+            .expect("serialize wrapped profile"),
         )
         .expect("write wrapped profile");
         let wrapped = load_snapshot_list_metadata(&wrapped_path).expect("read wrapped header");

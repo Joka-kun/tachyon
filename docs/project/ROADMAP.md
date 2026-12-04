@@ -25,8 +25,6 @@ Last updated: 2026-12-05
 - [x] Remove avoidable full-store clones from REST mirror synchronization and use the current committed snapshot for UBUS/CoreManager synchronization.
 - [ ] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
 - [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
-- [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
-- [ ] Re-run the full Full/Light test suites with `RUST_MIN_STACK=524288` and confirm the AI Doctor tool-loop regression passes.
 - [ ] Run exact-head CI after the latest code and documentation commits: formatting, Clippy, Full/Light tests, service-probe, pure-Rust musl, MIPS32, cross-target and qualified package provenance.
 - [ ] Reconcile the stacked PR base with the current architecture parent before considering promotion.
 
@@ -36,8 +34,7 @@ Last updated: 2026-12-05
 - [x] Introduce compact Telegram `DeviceViewEntry` and detail-only indexes; perform discovery, merge and sorting after lock release.
 - [x] Replace device-list index callbacks with stable IP identity and fail closed when the selected device disappears.
 - [x] Keep mutation candidates as versioned full-store snapshots; do not weaken transaction checks to optimize read-only paths.
-- [ ] Qualify metadata-only Serde parsing for native snapshot listing and retention; preserve the full compatibility fallback and verify canonical count parity on the exact head (PR #160).
-- [ ] Qualify lazy component CLI dispatch so commands that do not need a detached store avoid the full `RouterStoreData` clone; retain the explicit store-dependent command allow-list and tests (PR #159).
+- [ ] Qualify metadata-only Serde parsing for native snapshot listing and retention; preserve legacy fallback and verify output parity on the exact PR head.
 - [ ] Continue auditing remaining full-store clones in API, UBUS, diagnostics, subscription and Telegram paths; distinguish required mutation snapshots from read-only projections.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
@@ -46,8 +43,8 @@ Last updated: 2026-12-05
 
 - [ ] Recheck generated artifacts, duplicated resources and obsolete compatibility code against build/package manifests.
 - [ ] Remove a file only after proving it is not referenced by source, scripts, packaging, CI, docs, tests or downstream consumers.
-- [x] Confirmed root `tmp_msg.txt` is already absent from the current integration tree.
-- [x] Retained `copyToClipboard.ts` because modal/dashboard consumers are live; migrate both before reconsidering deletion.
+- [x] Confirmed root `tmp_msg.txt` is absent from the current integration tree.
+- [x] Retained `copyToClipboard.ts`: live modal/dashboard consumers remain; migrate both before reconsidering deletion.
 
 ## Exit criteria
 
@@ -58,3 +55,10 @@ Last updated: 2026-12-05
 5. Exact-head CI and package provenance checks pass on the final integrated tree.
 6. Same-device benchmarks demonstrate any claimed CPU/RAM/allocation improvement.
 7. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
+
+## 2026-12-05 — streaming snapshot-header envelope
+
+- PR #160's metadata-only snapshot fast path used a Serde `untagged` envelope. The repository pins `serde_derive` 1.0.229; its untagged derive uses `ContentVisitor` to buffer the whole input before variant deserialization, which defeats the intended `IgnoredAny` allocation reduction for large payloads. Reference: https://github.com/serde-rs/serde/blob/v1.0.229/serde_derive/src/de/enum_untagged.rs.
+- The follow-up replaces the untagged enum with a streaming `MapAccess` visitor. Direct profiles collect only small metadata values and skip payload fields with `IgnoredAny`; wrapped profiles deserialize their inner header as a normal struct, also avoiding untagged buffering.
+- Added a wrapped-profile regression fixture with unrelated outer metadata and payload to verify wrapper precedence and compatibility.
+- Follow-up branch: `qualification/product-upstream-snapshot-streaming-envelope-20261205`, based on the latest observed PR #160 head `b110fb73cfd9fb96e6430c86aec8fb97e329470c`. Exact-head CI is pending; no allocation or CPU improvement is claimed until measured.

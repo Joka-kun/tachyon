@@ -21,20 +21,20 @@ Last updated: 2026-12-05
 - Reordered snapshot/import/reset mirror publication so the JSON/UCI map and derived section cache are updated while the committed store is guarded.
 - Preserved stable IP-based Telegram device callback identity and fail-closed behavior.
 
-## Latest integration CI blocker — AI Doctor stack
+## Follow-up optimization in progress
 
-- Parent PR #119 workflow run `47447294930` passed Frontend CI, ShellCheck/packager checks, Full/Light Clippy and Full/Light test compilation.
-- The full unit-test run then aborted with a stack overflow in `ai_doctor::tests::test_ai_doctor_v4_tool_calling_loop_and_redaction_against_mock_server` under `RUST_MIN_STACK=524288`.
-- The AI Doctor v4 entry future is now heap-boxed at the public wrapper and direct async test call sites. This reduces future storage on the constrained stack without increasing the stack size or skipping the test.
-- The new exact-head CI run is pending; no passing test result is claimed yet.
+- Existing PR #160 remains the dedicated snapshot-metadata branch; it is being advanced onto the current PR #119 head `377f8a4788bb55539ed3a11f8f6db636f67d828c` rather than duplicated.
+- Native snapshot listing and retention use a metadata-only Serde header; large `store_data` and `config_sections` payloads are skipped as allocated values, while legacy/incomplete formats retain the full parser.
+- Added direct/wrapped/legacy coverage and a parity test against the full parser for a canonical native profile.
+- The previous PR #160 CI attempt stopped at rustfmt before Clippy/tests; this follow-up includes the formatting correction. Exact-head CI is pending.
+- No CPU/RSS improvement is claimed: the JSON stream is still read and validated; the intended reduction is payload materialization and heap allocation.
 
-## Parallel follow-up optimizations
+## Snapshot metadata streaming follow-up
 
-- PR #160: metadata-only snapshot header for native list/retention paths; legacy and incomplete profiles keep the full parser. Direct/wrapped/legacy coverage and canonical count parity tests are included.
-- PR #159: component CLI dispatch checks whether a command needs a detached store before cloning; only the four explicitly listed store-dependent methods receive the snapshot.
-- Both branches are rebased onto the latest observed PR #119 head `e3a85107fab63ae4a9b634c5e530ef191bdbb419`; they remain separate Draft PRs and are not merged.
-- PR #160's previous exact-head Rust run caught Clippy `unnecessary_unwrap`; the checked `Option` path was changed to `if let Some(counts)`. PR #159's previous run reached tests and hit the parent AI Doctor stack-overflow test; the current parent includes heap-boxing at the entry point and test call sites.
-- Exact-head CI after this rebase is pending. No CPU/RSS speedup is claimed without same-device measurement.
+- Dedicated follow-up branch: `qualification/product-upstream-snapshot-streaming-envelope-20261205`, stacked on PR #160.
+- Replaced the untagged envelope with a streaming `MapAccess` visitor after confirming Serde 1.0.229's untagged derive buffers the full value through `ContentVisitor`.
+- Direct and wrapped profile metadata remain supported; large payload fields are skipped during the header probe, and wrapped profiles use a normal struct deserializer.
+- Added a wrapper regression fixture with unrelated outer metadata/payload. Exact-head CI is pending; performance gains are not yet quantified.
 
 ## Qualification state
 
@@ -48,7 +48,7 @@ Last updated: 2026-12-05
 - No Tachyon Core source or binary was modified.
 - No live router configuration, service, package or deployment was changed.
 - No PR was merged and no package was promoted.
-- No files were deleted: root `tmp_msg.txt` is absent, and `copyToClipboard.ts` still has live consumers.
+- No files were deleted: `tmp_msg.txt` is already absent, and `copyToClipboard.ts` still has live consumers.
 
 ## Immediate next actions
 
