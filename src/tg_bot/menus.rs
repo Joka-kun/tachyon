@@ -5269,9 +5269,9 @@ async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> Bot
         )
     ));
     lines.push(format!(
-        "{}: {} | {}: <code>{}</code>\n\\
-         {}: {} | Block Admin: {}\n\\
-         {}: {} | {}: {}\n\\
+        "{}: {} | {}: <code>{}</code>\n\
+         {}: {} | Block Admin: {}\n\
+         {}: {} | {}: {}\n\
          {}: {} Mbps | {}: {} min",
         tr(snapshot.ru, "Статус", "Enabled"),
         status_badge(snapshot.enabled),
@@ -5615,6 +5615,7 @@ mod list_projection_tests {
         assert_eq!(no_quota.display_name(), "fallback-id");
         assert_eq!(no_quota.quota_label(), "-");
     }
+
     #[test]
     fn server_clients_snapshot_copies_only_the_requested_page_and_preserves_indexes() {
         let clients = (0..7)
@@ -5690,7 +5691,6 @@ mod list_projection_tests {
         assert_eq!(snapshot.bandwidth_limit_mbps, 25);
         assert_eq!(snapshot.daily_time_limit, 90);
     }
-
 }
 
 #[cfg(test)]
