@@ -4,6 +4,7 @@
 
 ## Документы
 
+- [ARCHITECTURE.md](ARCHITECTURE.md) — source-backed current architecture, module boundaries, coupling findings and target design.
 - [ROADMAP.md](ROADMAP.md) — приоритеты, этапы, зависимости, критерии завершения и следующие действия.
 - [PROJECT_STATUS.md](PROJECT_STATUS.md) — подтверждённое состояние upstream, веток, PR, CI и ограничений.
 - [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md) — технические аудиты, архитектурные решения, инварианты, риски и планы тестирования.
