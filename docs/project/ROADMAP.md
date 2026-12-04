@@ -663,3 +663,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Parent PR #99 advanced to `5aac0948f1155deae4194478d72b1605d38ac386`; its new exact-head run `47418986875` is queued. Previous run `47417682321` had ShellCheck/Packager and Frontend/Locale PASS but Rust was cancelled after another branch update. Do not infer qualification.
 - PR #110 remains at `0235f4d`, based on old parent `33e61a5`; latest runs were cancelled. PRs #114/#116/#117 also depend on this older base chain. Rebase/integrate only after #99's current exact-head CI completes.
 - A separate device-snapshot branch `qualification/product-upstream-telegram-device-projections-20261204` exists at `f0de12acabd7953f78b49b211a0395d6abb4f92a`, parented directly on #110. It contains a broader compact registry/section snapshot and a HashSet-backed device merge; it is not currently an open PR. Review and reconcile it with PR #117 before choosing one device implementation.
+
+ 
+## 2026-12-04 20:31 UTC — parent branch absorbed two follow-up optimizations
+
+- PR #99 now contains commit `2fc11eedcfbb4da488370a25e4b27afbdcab9a77`: page-sized server-client projection and scalar/count-only guest Wi-Fi view snapshot. This supersedes the next candidates recorded earlier for those two functions.
+- PR #99 also contains commit `5aac0948f1155deae4194478d72b1605d38ac386`: a small notification policy snapshot and deferred outbox writes, so notification filesystem I/O occurs after store read guards are released. Our duplicate PR #121 was closed without merge. Commit `05e2a62ca586731a0f6aaffe2d03c32cb8190e5e` adds parity tests for the snapshot policy.
+- PR #99 current head `05e2a62ca586731a0f6aaffe2d03c32cb8190e5e`, run `47419277697`: Frontend/Locale in progress; ShellCheck queued; Rust and package gates pending.
+- PR #110 remains unique for FPTN shortcut/prompt projections and page-scoped LiveTelemetry reads. Its own exact-head run `47415741780` passed all four jobs including ARM package, but its base SHA is still `33e61a5`; the parent has advanced to `05e2a62`. Keep Draft and rebase/requalify on the latest parent before integration.
+- PR #121 notification-lock follow-up closed as duplicate of #99 commit `5aac094`; no code from that duplicate branch was merged.
