@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:34 UTC
+Last updated: 2026-12-04 19:33 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -31,6 +31,7 @@ Last updated: 2026-12-04 19:34 UTC
 | #90 | Narrow CLI snapshots / JSON-copy and lock reduction | b0d79e07132e3f937ca3cffb9f388db954648e53 | 47400565214 | 4/4 SUCCESS, including ARM64 package |
 | #91 | AdGuard and Smart Detect snapshots | a94878361b84fc7bdbdaf034598db48d64acafb6 | 47400725982 | 4/4 SUCCESS, including ARM64 package |
 | #96 | Telegram observer and AI Doctor snapshots | 152bf7fe77f32b03e183742ec966da9914937da5 | 47400831544 | 4/4 SUCCESS, including ARM64 package |
+| #87 | WDTT/CSQTT URI parser | 78aad7cced35eed4a287b866cde4dc190d229ad4 | — | Current head has CI workflow + locale changes; previous package run 47381880033 was cancelled. Exact-head qualification pending. |
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
@@ -42,7 +43,7 @@ A passing parent or sibling run does not qualify a rebased or combined head. All
 
 ## PR #99 — current implementation and blockers
 
-Current head is `5ed0ab88fccfab8834033b8f42725e22b6c0b204`. Exact-head run `47407906612` is active: ShellCheck/Packager and Frontend/Locale passed; Rust Check/Test/Pure-Rust Audit is running `cargo clippy`. Unit tests, cross-target checks and package qualification have not yet reported.
+Current head is `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Exact-head run `47408638981` is active: ShellCheck/Packager and Frontend/Locale passed; Rust Check/Test/Pure-Rust Audit is running unit tests. Cross-target, musl/MIPS and package qualification are pending.nd Frontend/Locale passed; Rust Check/Test/Pure-Rust Audit is running `cargo clippy`. Unit tests, cross-target checks and package qualification have not yet reported.
 
 - src/ubus_bridge.rs defines the typed TelemetryStoreSnapshot and snapshot-based tag display map/resolver.
 - Tag-display-only paths avoid copying AdGuard inline-rule inputs. Full telemetry attaches the detached InlineRulesInputSnapshot only where ingestion needs it.
@@ -68,9 +69,9 @@ Current comparisons are ahead / behind:
 - #84 → #90: 61/0.
 - #90 → #91: 28/0.
 - #90 → #96: 40/0.
-- #91 → #99: 38/103.
-- #96 → #99: 43/120.
-- #90 → #99: 43/80.
+- #91 → #99: 39/103.
+- #96 → #99: 44/120.
+- #90 → #99: 44/80.
 - #84 → #93: 52/13.
 - #90 → #97: 24/52; #90 → #98: 20/51; #90 → #100: 3/52.
 
@@ -147,3 +148,13 @@ Current comparisons (ahead/behind): #91→#99 = 39/103; #96→#99 = 44/120; #90�
 ## 2026-12-04 19:29 UTC — CI progress correction for #99
 
 Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `47408638981`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility PASS. Musl cross-compilation is in progress; frontend artifact download and ARMv6/ARMv7 package build are pending. No qualified ARM64 package job is visible. The PR remains Draft and unqualified.
+
+
+## 2026-12-04 19:33 UTC — exact-head refresh
+
+- #90/#91/#96 current heads each have 4/4 SUCCESS, including ARM64 package qualification: runs `47400565214`, `47400725982`, `47400831544`.
+- #99 current head is `32f1d759fb2146004c9e9447049aac54cb45f1a4`; run `47408638981` has ShellCheck/Packager and Frontend/Locale PASS, with Rust unit tests in progress. The previous compile failure on `619fed3` is corrected by migrating the Telegram observer to the typed display snapshot API. Keep Draft until exact-head Rust, cross-target and package jobs complete.
+- #99 remains diverged: #91→#99 39/103, #96→#99 44/120, #90→#99 44/80. Parent-first reconciliation and combined-head CI are still mandatory.
+- #87 current head `78aad7cced35eed4a287b866cde4dc190d229ad4` includes a 24-line CI rerun-safety change and generated locale metadata beyond the code-bearing parser commit. Previous run `47381880033` was cancelled during package qualification; current-head CI is not established.
+- #100 and #103 remain green on their recorded heads, but their branch-parent alignment is not sufficient for promotion.
+- No PR merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred.
