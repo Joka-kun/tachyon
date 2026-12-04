@@ -1,5 +1,18 @@
 # Engineering Notes --- Tachyon optimization
 
+## Architecture reassessment: build vs adopt — 2026-12-04
+
+### Evidence
+- `Cargo.toml` blob `a05f8b0b9da882dc652159ed5a9cee0a329af37f`: nine direct Rust dependencies, Full default + eleven feature flags; release opt-level=z, LTO, strip. `src/main.rs` blob `8f2624472c2234384151d8d73adeb8ab7ef70d9b`: feature-gated modules, CLI forwarded to local daemon via HTTP/JSON-RPC `/ubus`, local token; no separate services needed for interface consolidation by default.
+- `src/sync_primitives.rs` blob `7c1c1d7660e45295dc2340f7ca57da675c286837`: native u64 atomics or Mutex fallback, load/store/fetch_add, existing single-threaded wraparound test. `src/platform.rs` blob `cf57f6f2514f76c179a7b32cbe1b6f0e4708af25`: OpenWrt/Entware detection, paths, nftables/iptables selection; reuse this boundary, avoid NC-1012-specific platform logic.
+
+### Alternatives and decision (provisional)
+A: upstream-oriented single binary, minimal patches, existing Full/Light and platform adapters; preferred pending qualification. B: use mature libraries only for demonstrably costly/problematic custom primitives; `portable-atomic` supports targets with CAS (https://docs.rs/portable-atomic/latest/portable_atomic/), Rust std documents lack of AtomicU64 on 32-bit MIPS (https://doc.rust-lang.org/std/sync/atomic/index.html). Current 3-operation wrapper is small; adoption not yet justified, compare concurrency semantics, cross-target builds, binary footprint and lock contention first. C: native OpenWrt service lifecycle via existing procd/ubus (https://github.com/openwrt/procd); compare current watchdog with procd supervision before removal: network health, LKG and rollback are distinct from process supervision. Keep Entware compatibility; do not make new mandatory FFI/runtime dependencies or move traffic/DNS outside Tachyon Core. No custom microservices, no second routing engine. Evaluate existing UI/update mechanisms before copying local #43 assets into production.
+
+### Verification
+Inspect committed source/diffs, package contents, actual dependency graph (`cargo tree --locked -e features`), compile all feature/target combinations supported by CI, compare configuration/API contracts and reproducible install/upgrade/rollback fixtures, measure RSS/PSS/CPU, binary/package size and independent component updates. Current inspection is partial; no benchmark or runtime test executed here. Do not equate module extraction with measurable performance gain.
+
+
 **Обновлено:** 2026-12-04 — добавлен план Smart Detect/Ubus compatibility boundary
 
 ## 1. Общий подход
