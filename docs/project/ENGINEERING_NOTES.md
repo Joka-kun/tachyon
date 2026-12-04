@@ -402,7 +402,7 @@ Source inspected at branch head `d2debc8c86b5c4fc8fb516b4cab2e22397989a03`:
 
 ### Remaining AI Doctor and Telegram snapshot copies
 
-- The two read-only AI Doctor `LiveTelemetry` clones in `execute_readonly_tool` (the `get_core_health` error fallback and `get_config_diff`) were replaced in current PR #96 head `86c532508fc7eefaace3cc9289c55b8fada20e86` with borrowed read guards and borrowed JSON fields, preserving the response shape. This addresses discussion comment `7418113287`; exact-head CI run `47381610217` is active (ShellCheck PASS; Frontend in progress; Rust not yet reported).
+- The two read-only AI Doctor `LiveTelemetry` clones in `execute_readonly_tool` (the `get_core_health` error fallback and `get_config_diff`) were replaced in current PR #96 head `86c532508fc7eefaace3cc9289c55b8fada20e86` with borrowed read guards and borrowed JSON fields, preserving the response shape. This addresses discussion comment `7418113287`; confirmation was posted on PR #96 (comment ID `7418306890`). Exact-head CI run `47381610217` is active (ShellCheck PASS; Frontend in progress; Rust not yet reported).
 - A separate full `RouterStoreData` clone remains in Telegram `observe_and_notify_events` (around line 2308). This observer reads several independent configuration groups, so map exact reads first, then build a typed projection with output-parity tests; do not keep the read lock during Core requests/notifications. This remains a follow-up, not part of the current telemetry-only patch.
 
 ### Cleanup result
