@@ -1070,3 +1070,15 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Exact-head run `47425049361`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS at last inspection; Rust and target/package gates not yet confirmed.
 - Tree audit at the exact head: 632 tracked blobs / 29,419,341 bytes; only the two known PO/POT locale-mirror duplicate groups. No new safe orphan or generated artifact was found.
 - No file deletion, merge, package promotion, install, service restart, router change or deployment. Next: qualify exact-head CI, then inspect mutation candidate boundaries without weakening stale-state/transaction checks.
+
+
+## 2026-12-04 21:07 UTC — Core config projection removes final read-only menu clones
+
+- Current #99 head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`; exact-head push run `47425049361`.
+- Three section screens now call `RouterStoreData::core_config_projection()` rather than cloning the full store.
+- The projection retains exactly the fields read by `compile_core_config_with_rt_dir`: settings, sections, conditions, outbound sources, balancers, outbound groups, servers, profiles, schedules and Telegram config.
+- It omits UI/runtime-only guest mode, device registry and applied migration markers. A parity test compares generated Core config from the full store and the projection.
+- Review requested non-empty fixture values for every copied collection; the current parity test only populates sections/conditions plus UI-only markers, so the test should be expanded before accepting this abstraction.
+- Direct full-store clone inventory in menus: 23 = 0 read-only, 21 checked mutation candidates, 2 device-view snapshots. Full `LiveTelemetry` clone inventory: zero.
+- Exact-head run `47425049361`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
+- #99 is 86 ahead / 0 behind its base, and 86 ahead / 144 behind PR #105.
