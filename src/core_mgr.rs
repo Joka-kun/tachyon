@@ -6036,7 +6036,10 @@ impl CoreManager {
                 );
                 return Err(e);
             }
-            crate::ubus_bridge::sync_from_store_to_json_and_cache(&candidate);
+            {
+                let committed = self.state.data.read().await;
+                crate::ubus_bridge::sync_from_store_to_json_and_cache(&committed);
+            }
             if core_reload_needed
                 && !self.is_manually_stopped()
                 && let Err(err) = boxed_fut(|| self.apply_or_reload()).await
