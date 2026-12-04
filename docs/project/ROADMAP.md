@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 21:01 UTC
+Last updated: 2026-12-04 21:05 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -1045,3 +1045,14 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - PR #130 exact-head run `47422263081`: formatting, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks PASS; ARMv6/ARMv7 release packaging remains in progress.
 - PR #134 exact-head run `47423039811`: ShellCheck/Packager, Frontend/Locale, formatting, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks PASS; ARMv6/ARMv7 release packaging remains in progress.
 - PR #119 completed all checks including ARM64 package qualification. PR #120 and #123 also completed all checks including ARM64 package qualification; #123 is a parallel device projection implementation pending consolidation with #134.
+
+
+## 2026-12-04 21:05 UTC — core-config read projection
+
+- Parent PR #99 head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
+- Added `RouterStoreData::core_config_projection()`, which copies the complete set of fields consumed by `compile_core_config` but omits UI/runtime-only `guest_mode`, `device_registry` and `applied_migrations`.
+- All three complex section screens now compile outbound state from this detached projection rather than cloning the full store. This avoids copying the potentially large LAN registry while preserving the config compiler's input shape.
+- Added a parity test that compiles both the full store and the projection with non-default section/condition state and populated UI-only fields, then asserts identical Core JSON.
+- Static inventory is now 23 full-store clone sites in `menus.rs`; all 23 are checked mutation/transaction candidates. There are zero full-store clones in read-only screens and zero full-`LiveTelemetry` clone sites.
+- Exact-head CI run `47425049361` is in progress. ShellCheck/Packager PASS; Frontend/Locale is running; Rust formatting, Clippy, tests, cross-target and package gates are not yet confirmed.
+- Next: qualify the parity test in Full and Light builds, then retain the transaction snapshots unless a separate safe transaction API is designed. No merge, installation or deployment.
