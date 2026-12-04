@@ -1,5 +1,14 @@
 # ROADMAP — Tachyon / Tachyon Core
 
+## Checkpoint: единый atomic writer и подтверждение локализации — 2026-12-04
+
+- #51 exact source 858a5979f745cf042b7e3ce555d1a9dc2c799b2d, CI 47353517308, frontend job 145112022673: прочитан полный журнал; node:test 3/3 PASS, including real locale scripts, # fail 0; Generated frontend assets already match source. Frontend and ShellCheck/Packager SUCCESS; Rust in progress at observation, ARM64 not yet qualified. This proves generator/distribution fixture plus real CI no-op, not two full release builds. Beads hl4252bdf-vbl0 updated.
+- #54 and #56 are duplicate sibling implementations on #52 (both edit same platform.rs writer and snapshots.rs stream_copy_executable; same atomic sibling create_new/fsync/rename/hash/size/chmod design, different helper names). #56 has extra failed-rename fixture. Prefer #56 subject to review/CI, do not integrate both; do not close or merge automatically. Beads hl4252bdf-f4dh and hl4252bdf-8u92 updated.
+- #56 new commit 1848248d36abf90a1986fea55afc4635431bfc4e, only src/platform.rs blob 5ef62dfa90694b4997f60ff93a73772ef52a0c6e: test_durable_writer_callback_failure_never_publishes_partial_file. Direct generic writer fixture injects failure after partial write with absent/existing destination, checks old bytes remain visible during callback, verifies cleanup, successful write only published after callback returns. No production code change, no dependency. Read-back confirmed. CI 47354730455 in_progress; Rust test not executed locally, no PASS claim. Parent fsync remains best effort; pair binary/meta.json crash atomicity and concurrent same-target backup are separate questions.
+- #57 is test-only stale candidate reproduction on #39 (head changed in parallel to 4f0c5935509ae970f3527ff5ca1d6ed3f951ff4f); do not claim lost update reproduced until actual Rust result. #47 latest parallel head a411a83e6fb1cd7037729cc8ce23c02e14049f50. #50/#53/#55 share build/packager area, require combined CI; #54/#56 overlap, choose one. No duplicate PR created.
+- Next: P0 exact-head #47/#50 provenance and artifact verification, #51 Rust/ARM64, #53/#55 reproducibility/output isolation; P1 #52 → one of #54/#56, #57 diagnostic result before any semantics fix, #39/#44/#45/#48 consolidation with explicit merge approval. UCI extraction remains blocked. No Core/upstream/router changes, merge, release or deployment. No measured RAM/CPU win.
+
+
 ## Checkpoint 2026-12-04 — диагностический CI транзакций и устранение дублирования
 
 - #47 run 47354132407: frontend SUCCESS, ShellCheck/Packager SUCCESS; Rust unit tests running, ARM64 not started at observation. Do not edit #47 during this run unless failure requires it. No accepted new package.
