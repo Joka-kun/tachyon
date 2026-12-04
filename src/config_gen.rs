@@ -39186,8 +39186,10 @@ mod core_config_projection_parity_tests {
         assert_eq!(projection.schedules[0]["id"], "projection-schedule");
         #[cfg(feature = "tg-bot")]
         {
-            let mut expected_telegram = crate::store::TgBotConfig::default();
-            expected_telegram.bot_proxy_section = "projection-section".to_owned();
+            let expected_telegram = crate::store::TgBotConfig {
+                bot_proxy_section: "projection-section".to_owned(),
+                ..Default::default()
+            };
             assert_eq!(projection.telegram, expected_telegram);
         }
         #[cfg(not(feature = "tg-bot"))]
