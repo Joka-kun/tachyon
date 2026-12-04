@@ -1780,3 +1780,9 @@ This is meaningful exact-head evidence after the Light-only dead-code correction
 - The snapshot is detached and intentionally small, but it still copies the fields required for display-name resolution. Do not describe it as zero-copy.
 - No new dependencies, Core changes, routing/DNS policy changes, configuration schema changes, router writes or deployment.
 - No quantitative speedup is claimed. Same-device before/after allocation, RSS, CPU and latency measurements remain required before making a performance claim.
+
+## 2026-12-04 19:34 UTC — PR #99 cross-target progress
+
+- Exact-head push run `47408638981` on `32f1d759fb2146004c9e9447049aac54cb45f1a4`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit on musl targets and MIPS32 64-bit atomic compatibility all passed.
+- The Rust job is currently running musl cross-compilation. Frontend asset download and ARMv6/ARMv7 release package build are pending. The push run has no qualified ARM64 package job and no `pull_request` event run was returned for this SHA.
+- Keep #99 Draft and unqualified until the full required PR-event and artifact/package matrix completes.
