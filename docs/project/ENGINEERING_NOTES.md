@@ -2803,3 +2803,12 @@ CI: PR #134 run `47422519204` has ShellCheck PASS, Frontend running, Rust pendin
 - Regression test `page_node_latency_snapshot_preserves_visible_order_and_missing_values` covers present/missing/present values and their order.
 - Full LiveTelemetry clones remain zero in `menus.rs`; full RouterStoreData clones remain 27 (4 read-only, 21 checked mutation candidates, 2 device snapshots).
 - Exact-head run `47422959913`: ShellCheck/Packager passed; Frontend/Locale running; Rust and target/package gates pending.
+
+
+## 2026-12-04 20:57 UTC — router subscription snapshot
+
+- `build_router_subscription_payload_from_snapshot(servers, subscription_host, host_override, format)` contains the original export logic; `build_router_subscription_payload(store, ...)` delegates to it, preserving the existing public API.
+- `handle_srv_sub` snapshots enabled `InboundServer` values and only the two subscription settings plus locale. WAN IP detection and payload generation occur after the read guard drops.
+- Parity test compares the wrapper and detached helper for plain, base64, Clash, JSON and WireGuard formats with enabled/disabled server entries.
+- Remaining direct `RouterStoreData` clones in `menus.rs`: 26 (3 read-only section views, 21 checked mutation candidates, 2 device-view snapshots). No full `LiveTelemetry` clones remain.
+- Current exact-head run `47423523291`: Frontend/Locale running, ShellCheck/Packager passed, Rust pending.
