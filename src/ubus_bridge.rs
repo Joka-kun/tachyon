@@ -6878,7 +6878,7 @@ async fn handle_clash_get_switch_history(
                 let store = state.data.read().await;
                 telemetry_store_snapshot(&store)
             };
-            let tag_map = build_telemetry_tag_display_map(&store_snap);
+            let tag_map = build_telemetry_tag_display_map_from_snapshot(&store_snap);
             let mut tag_cache: std::collections::HashMap<String, String> =
                 std::collections::HashMap::new();
             let enriched: Vec<Value> = events
@@ -8073,7 +8073,7 @@ fn clean_balancer_display_id(section_id: &str, raw_bal_id: &str) -> String {
     raw.to_string()
 }
 
-pub(crate) fn build_telemetry_tag_display_map(
+fn build_telemetry_tag_display_map_from_snapshot(
     d: &TelemetryStoreSnapshot,
 ) -> std::collections::HashMap<String, String> {
     const SOURCE_PREFIXES: &[&str] = &[
@@ -8225,6 +8225,13 @@ pub(crate) fn build_telemetry_tag_display_map(
     map
 }
 
+pub(crate) fn build_telemetry_tag_display_map(
+    store: &crate::store::RouterStoreData,
+) -> std::collections::HashMap<String, String> {
+    let snapshot = telemetry_store_snapshot(store);
+    build_telemetry_tag_display_map_from_snapshot(&snapshot)
+}
+
 fn clean_technical_source_stem(stem: &str) -> String {
     let stripped = stem.trim();
     if let Some(after) = stripped.strip_prefix("src_")
@@ -8235,7 +8242,7 @@ fn clean_technical_source_stem(stem: &str) -> String {
     stripped.to_string()
 }
 
-pub(crate) fn resolve_telemetry_tag_display_name(
+fn resolve_telemetry_tag_display_name_from_snapshot(
     raw_tag: &str,
     display_map: &std::collections::HashMap<String, String>,
     d: &TelemetryStoreSnapshot,
@@ -8371,7 +8378,7 @@ pub(crate) fn resolve_telemetry_tag_display_name(
         && peer_num >= 1
     {
         let base_tag = &tag[..paren_idx];
-        let base_label = resolve_telemetry_tag_display_name(base_tag, display_map, d);
+        let base_label = resolve_telemetry_tag_display_name_from_snapshot(base_tag, display_map, d);
         if peer_num == 1 {
             return base_label;
         }
@@ -8414,6 +8421,15 @@ pub(crate) fn resolve_telemetry_tag_display_name(
     tag.to_string()
 }
 
+pub(crate) fn resolve_telemetry_tag_display_name(
+    raw_tag: &str,
+    display_map: &std::collections::HashMap<String, String>,
+    store: &crate::store::RouterStoreData,
+) -> String {
+    let snapshot = telemetry_store_snapshot(store);
+    resolve_telemetry_tag_display_name_from_snapshot(raw_tag, display_map, &snapshot)
+}
+
 fn truncate_telemetry_rule(raw_rule: &str) -> String {
     if raw_rule.len() > 72 {
         let mut end = 69;
@@ -8438,14 +8454,14 @@ fn resolve_telemetry_tag_cached(
     if let Some(cached) = cache.get(tag) {
         return cached.clone();
     }
-    let resolved = resolve_telemetry_tag_display_name(tag, display_map, d);
+    let resolved = resolve_telemetry_tag_display_name_from_snapshot(tag, display_map, d);
     cache.insert(tag.to_string(), resolved.clone());
     resolved
 }
 
 /// Batch-resolve a slice of telemetry tags with per-call memoization.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn resolve_telemetry_tags_batch(
+fn resolve_telemetry_tags_batch(
     tags: &[String],
     display_map: &std::collections::HashMap<String, String>,
     d: &TelemetryStoreSnapshot,
@@ -9034,7 +9050,7 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
         let store = state.data.read().await;
         telemetry_store_snapshot(&store)
     };
-    let tag_display_map = build_telemetry_tag_display_map(&store_snap);
+    let tag_display_map = build_telemetry_tag_display_map_from_snapshot(&store_snap);
     let mut tag_cache: std::collections::HashMap<String, String> =
         std::collections::HashMap::with_capacity(32);
     let (
@@ -20028,7 +20044,7 @@ mod tests {
         });
 
         let snapshot = telemetry_store_snapshot(&store);
-        let map = build_telemetry_tag_display_map(&snapshot);
+        let map = build_telemetry_tag_display_map_from_snapshot(&snapshot);
         assert_eq!(
             snapshot.outbound_sources[2].custom_tag.as_deref(),
             Some("custom-wg-leaf")
@@ -20060,46 +20076,46 @@ mod tests {
         {
             assert_eq!(snapshot.servers[0].id, "inbound-vless");
             assert_eq!(
-                resolve_telemetry_tag_display_name("srv-inbound-vless", &map, &snapshot),
+                resolve_telemetry_tag_display_name_from_snapshot("srv-inbound-vless", &map, &snapshot),
                 "VLESS inbound"
             );
         }
         assert_eq!(
-            resolve_telemetry_tag_display_name("sel-vpn", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot("sel-vpn", &map, &snapshot),
             "VPN"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("bal-vpn-bal_vpn_Fast", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot("bal-vpn-bal_vpn_Fast", &map, &snapshot),
             "Fast"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("iface-src_iface_awg_de", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot("iface-src_iface_awg_de", &map, &snapshot),
             "AWG Germany"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("desync-src_dpi", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot("desync-src_dpi", &map, &snapshot),
             "Video"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("custom-wg-leaf", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot("custom-wg-leaf", &map, &snapshot),
             "Remote Router"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("🇫🇮 RU | FL | Helsinki", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot("🇫🇮 RU | FL | Helsinki", &map, &snapshot),
             "🇫🇮 RU | FL | Helsinki"
         );
         // Dynamic fallback even when the balancer entry is absent from store.
         assert_eq!(
-            resolve_telemetry_tag_display_name("bal-vpn-bal_vpn_Reserve", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot("bal-vpn-bal_vpn_Reserve", &map, &snapshot),
             "Reserve"
         );
         // Indexed AWG config and fallback technical tag cleanup.
         assert_eq!(
-            resolve_telemetry_tag_display_name("awgconf-src_rtest-1", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot("awgconf-src_rtest-1", &map, &snapshot),
             "rtest #2"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name("awgconf-src_rtest", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot("awgconf-src_rtest", &map, &snapshot),
             "rtest"
         );
     }
@@ -23211,7 +23227,7 @@ tls=TLSv1.3
             ..Default::default()
         };
         let snapshot = telemetry_store_snapshot(&store);
-        let display_map = build_telemetry_tag_display_map(&snapshot);
+        let display_map = build_telemetry_tag_display_map_from_snapshot(&snapshot);
 
         // Varied tag distributions: skewed (hot repeat), uniform mixed, and all-unique
         let skewed: Vec<String> = (0..120)
@@ -23240,7 +23256,7 @@ tls=TLSv1.3
             let batch = resolve_telemetry_tags_batch(&batch_tags, &display_map, &snapshot);
             let direct: Vec<String> = batch_tags
                 .iter()
-                .map(|t| resolve_telemetry_tag_display_name(t, &display_map, &snapshot))
+                .map(|t| resolve_telemetry_tag_display_name_from_snapshot(t, &display_map, &snapshot))
                 .collect();
             assert_eq!(batch, direct);
         }
