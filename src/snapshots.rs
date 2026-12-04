@@ -2057,12 +2057,25 @@ pub fn rollback_binary(
         .ok_or_else(|| anyhow::anyhow!("Компонент '{component}' не поддерживает откат версии"))?;
     let meta = read_backup_meta(data_dir, norm)
         .ok_or_else(|| anyhow::anyhow!("Резервная копия для '{norm}' не найдена"))?;
+    rollback_binary_from_meta(data_dir, norm, target_bin_path, &meta)?;
+    Ok(meta)
+}
+
+/// Restore only the binary matching the supplied backup identity. Automatic
+/// rollback passes the receipt captured before this update, not mutable metadata.
+pub(crate) fn rollback_binary_from_meta(
+    data_dir: &Path,
+    component: &str,
+    target_bin_path: &Path,
+    meta: &BinaryBackupMeta,
+) -> anyhow::Result<()> {
+    let norm = normalize_backup_component(component)
+        .ok_or_else(|| anyhow::anyhow!("Компонент '{component}' не поддерживает откат версии"))?;
     let src_bin = backups_dir(data_dir).join(norm).join("binary");
     if !binary_matches(&src_bin, &meta.sha256, meta.size)? {
         anyhow::bail!("Контрольная сумма резервной копии '{norm}' повреждена");
     }
-    stream_copy_executable(&src_bin, target_bin_path, &meta.sha256, meta.size)?;
-    Ok(meta)
+    stream_copy_executable(&src_bin, target_bin_path, &meta.sha256, meta.size)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -2657,6 +2670,27 @@ mod tests {
         assert!(stream_copy_executable(&src, &blocked, &sha, size).is_err());
         assert!(blocked.is_dir());
         assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 3);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_rollback_receipt_rejects_replaced_backup() {
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon-rollback-receipt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let source = tmp.join("source");
+        let target = tmp.join("target");
+        std::fs::write(&source, b"version1").unwrap();
+        std::fs::write(&target, b"installed").unwrap();
+        let first = backup_binary(&tmp, "tachyon-core", &source, "1.0.0").unwrap();
+        std::fs::write(&source, b"version2").unwrap();
+        let second = backup_binary(&tmp, "tachyon-core", &source, "2.0.0").unwrap();
+
+        assert!(rollback_binary_from_meta(&tmp, "tachyon-core", &target, &first).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"installed");
+        rollback_binary_from_meta(&tmp, "tachyon-core", &target, &second).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"version2");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

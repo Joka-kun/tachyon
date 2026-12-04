@@ -3574,13 +3574,12 @@ async fn create_required_backup(
     component: &'static str,
     binary: &Path,
     current: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<snapshots::BinaryBackupMeta> {
     let dir = data_dir.to_path_buf();
     let src = binary.to_path_buf();
     let version = current.to_owned();
     tokio::task::spawn_blocking(move || snapshots::backup_binary(&dir, component, &src, &version))
-        .await??;
-    Ok(())
+        .await?
 }
 
 async fn install_core_binary_release(
@@ -3655,25 +3654,28 @@ async fn install_core_binary_release(
     }
 
     let data_dir = snapshots::data_dir_for_state(&core.state);
-    if staged.backup_enabled && core_bin_path.is_file() {
+    let backup = if staged.backup_enabled && core_bin_path.is_file() {
         append_job_log(
             job_id,
             Some("backup"),
             &format!("[INFO] Создание резервной копии текущей версии ({current})..."),
         );
-        if let Err(e) =
-            create_required_backup(&data_dir, "tachyon-core", &core_bin_path, &current).await
-        {
-            let _ = std::fs::remove_dir_all(&stage_dir);
-            return component_error_payload(
-                canon,
-                action,
-                job_id,
-                &current,
-                format!("Не удалось создать резервную копию; обновление отменено: {e}"),
-            );
+        match create_required_backup(&data_dir, "tachyon-core", &core_bin_path, &current).await {
+            Ok(meta) => Some(meta),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&stage_dir);
+                return component_error_payload(
+                    canon,
+                    action,
+                    job_id,
+                    &current,
+                    format!("Не удалось создать резервную копию; обновление отменено: {e}"),
+                );
+            }
         }
-    }
+    } else {
+        None
+    };
 
     append_job_log(
         job_id,
@@ -3728,28 +3730,77 @@ async fn install_core_binary_release(
         "[INFO] Запуск обновлённого ядра...",
     );
     if let Err(e) = core.start().await {
-        append_job_log(
-            job_id,
-            Some("rollback"),
-            &format!("[WARN] Ошибка запуска нового ядра ({e}), выполняю откат..."),
-        );
-        let dd = data_dir.clone();
-        let dst = core_bin_path.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            snapshots::rollback_binary(&dd, "tachyon-core", &dst)
-        })
-        .await;
-        let _ =
-            crypto_gen::write_file_if_changed(&core_ver_path, format!("{current}\n").as_bytes());
-        let _ = core.start().await;
-        core.refresh_core_version().await;
-        return component_error_payload(
-            canon,
-            action,
-            job_id,
-            &current,
-            format!("Новое ядро не запустилось ({e}); выполнен откат на {current}"),
-        );
+        let (installed_version, changed, rollback_status, message) = if let Some(backup) = backup {
+            append_job_log(
+                job_id,
+                Some("rollback"),
+                &format!("[WARN] Ошибка запуска нового ядра ({e}), выполняю откат..."),
+            );
+            let dd = data_dir.clone();
+            let dst = core_bin_path.clone();
+            let restored_version = backup.version.clone();
+            let rollback = tokio::task::spawn_blocking(move || {
+                snapshots::rollback_binary_from_meta(&dd, "tachyon-core", &dst, &backup)
+            })
+            .await
+            .unwrap_or_else(|err| Err(err.into()));
+
+            match rollback {
+                Err(err) => (
+                    target_ver.clone(),
+                    true,
+                    "failed",
+                    format!("Новое ядро не запустилось ({e}); ошибка отката: {err}"),
+                ),
+                Ok(()) => {
+                    if let Err(err) = crypto_gen::write_file_if_changed(
+                        &core_ver_path,
+                        format!("{restored_version}\n").as_bytes(),
+                    ) {
+                        append_job_log(
+                            job_id,
+                            Some("rollback"),
+                            &format!("[WARN] Не удалось записать версию: {err}"),
+                        );
+                    }
+                    let restart = core.start().await;
+                    core.refresh_core_version().await;
+                    match restart {
+                        Ok(()) => (
+                            restored_version.clone(),
+                            false,
+                            "binary_restored_started",
+                            format!(
+                                "Новое ядро не запустилось ({e}); резервный бинарник {restored_version} восстановлен, запуск выполнен"
+                            ),
+                        ),
+                        Err(err) => (
+                            restored_version.clone(),
+                            false,
+                            "binary_restored_restart_failed",
+                            format!(
+                                "Новое ядро не запустилось ({e}); бинарник восстановлен, повторный запуск не удался: {err}"
+                            ),
+                        ),
+                    }
+                }
+            }
+        } else {
+            (
+                target_ver.clone(),
+                true,
+                "not_attempted",
+                format!(
+                    "Новое ядро не запустилось ({e}); резервная копия для этого обновления отсутствует, откат не выполнялся"
+                ),
+            )
+        };
+        let mut result =
+            component_error_payload(canon, action, job_id, &installed_version, message);
+        result["changed"] = json!(changed);
+        result["latest_version"] = json!(target_ver);
+        result["rollback_status"] = json!(rollback_status);
+        return result;
     }
 
     write_installed_build_entry(
