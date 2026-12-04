@@ -676,4 +676,146 @@ describe('runSectionsCheck', () => {
       }),
     );
   });
+
+  it('shows the core reason when a group latency check fails', async () => {
+    mocks.getDashboardSections.mockResolvedValue({
+      success: true,
+      data: [
+        {
+          withTagSelect: true,
+          code: 'main-out',
+          sectionName: 'main',
+          displayName: 'Main',
+          outbounds: [
+            {
+              code: 'main-1-out',
+              displayName: 'Selected',
+              latency: 0,
+              type: 'VLESS',
+              selected: true,
+            },
+          ],
+        },
+      ],
+    });
+    mocks.getClashApiGroupLatency.mockResolvedValue({
+      success: true,
+      data: {
+        message: 'An error occurred in the delay test',
+        reason: 'connection refused',
+      },
+    });
+
+    await expect(runSectionsCheck()).rejects.toThrow(
+      'Rule outbounds checks failed',
+    );
+
+    expect(mocks.getClashApiGroupLatency).toHaveBeenCalledWith('main-out');
+    expect(mocks.updateCheckStore).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        state: 'error',
+        items: [
+          {
+            state: 'error',
+            key: 'Main',
+            value: '[Selected] Not responding: connection refused',
+          },
+        ],
+      }),
+    );
+  });
+
+  it('does not present a generic group latency message as the cause', async () => {
+    mocks.getDashboardSections.mockResolvedValue({
+      success: true,
+      data: [
+        {
+          withTagSelect: true,
+          code: 'main-out',
+          sectionName: 'main',
+          displayName: 'Main',
+          outbounds: [
+            {
+              code: 'main-1-out',
+              displayName: 'Selected',
+              latency: 0,
+              type: 'VLESS',
+              selected: true,
+            },
+          ],
+        },
+      ],
+    });
+    mocks.getClashApiGroupLatency.mockResolvedValue({
+      success: true,
+      data: {
+        message: 'An error occurred in the delay test',
+      },
+    });
+
+    await expect(runSectionsCheck()).rejects.toThrow(
+      'Rule outbounds checks failed',
+    );
+
+    expect(mocks.updateCheckStore).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        state: 'error',
+        items: [
+          {
+            state: 'error',
+            key: 'Main',
+            value: '[Selected] Not responding',
+          },
+        ],
+      }),
+    );
+  });
+
+  it('shows the core failure reason in VPN probe warnings', async () => {
+    mocks.getDashboardSections.mockResolvedValue({
+      success: true,
+      data: [
+        {
+          withTagSelect: false,
+          code: 'AWG-out',
+          sectionName: 'AWG',
+          displayName: 'AWG',
+          action: 'vpn',
+          latencyTestTimeout: '10000',
+          outbounds: [
+            {
+              code: 'AWG-out',
+              displayName: 'awg1',
+              latency: 0,
+              type: 'Direct',
+              selected: true,
+              runtimeAvailable: true,
+            },
+          ],
+        },
+      ],
+    });
+    mocks.getClashApiProxyLatency.mockResolvedValue({
+      success: true,
+      data: {
+        message: 'An error occurred in the delay test',
+        reason: 'TLS handshake failed',
+      },
+    });
+
+    await expect(runSectionsCheck()).resolves.toBeUndefined();
+
+    expect(mocks.updateCheckStore).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        state: 'warning',
+        items: [
+          {
+            state: 'warning',
+            key: 'AWG',
+            value: '[awg1] Connectivity probe failed: TLS handshake failed',
+          },
+        ],
+      }),
+    );
+  });
 });
