@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 18:02 UTC
+Last updated: 2026-12-04 18:06 UTC 18:02 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -241,3 +241,44 @@ No PR was merged or promoted. No release, installation, router write, service in
 - #93's prior Clippy failures were unused requires_full_json imports. The fuzzer fallback import is now gated by mcp AND not(fuzzer); the routes fallback import by mcp AND not(adguard-hosts). This matches the cfg-gated call sites without lint suppression.
 - #97/#98 previous failing/cancelled runs are stale; current exact-head runs 47393619910/47393635533 are in progress. Do not mark either green until their Rust jobs finish.
 - No new source deletions, merge, release, package promotion, install, router/Core/service change or deployment.
+
+
+## 2026-12-04 18:06 UTC — exact-head checkpoint and next optimization sequence
+
+### Current qualification heads
+
+| PR | Current head | Latest exact-head run | State |
+|---|---|---|---|
+| #90 | `255dd444fd2c55d2616b7b3515fa439f14f487d2` | `47394118859` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #91 | `cafabf175b8149fa95de490e403d4f4988c127a7` | `47392537075` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
+| #93 | `f80364be84b40b2a5d7f09bd161aa92b2f01a9ad` | `47394203652` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | ShellCheck/Frontend PASS; Rust unit tests in progress |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | ShellCheck/Frontend PASS; Rust unit tests in progress |
+| #99 | `74a88945669fd5434b55782158455ef6934d781a` | `47393320060` | ShellCheck/Frontend PASS; musl cross-compilation in progress |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
+
+### Branch graph: do not merge on green component CI
+
+- Current #82 head: `08bd4145664e8329786c709434af3ec4a9731b42`; current #84 head: `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`.
+- Ahead/behind comparisons: #82→#90 58/7; #82→#91 26/6; #82→#96 38/11; #90→#97 24/34; #90→#98 20/33; #91→#99 20/26; #90→#100 3/34; #84→#93 45/3.
+- #90/#91/#96 still target an older #82 base. #93 still targets an older #84 base. #97/#98/#100 and #99 are children of older #90/#91 heads. Reconcile one parent at a time after the parent's exact-head CI passes, then rerun combined-head CI.
+- Keep Draft status. Freeze new qualification branches until this DAG is reconciled; do not delete branches as part of file cleanup.
+
+### New source-backed changes
+
+- #91 removes the rustfmt-only EOF discrepancy in `smart_detect.rs`; its current exact-head run is still active.
+- #93 now gates the MCP helper import by the actual feature combination in `cli_dns_fuzzer.rs`; exact-head CI is active. The module extraction remains structural, not a claimed runtime speedup.
+- #97/#98 reuse `RouterStoreData::base_with_settings(GlobalSettings::default())` directly in normal constructors. This avoids constructing an inert projection base only to replace its settings, while retaining full runtime defaults.
+- #100 releases the live telemetry read guard before sending the HTTP response. JSON serialization still occurs while the guard is held; benchmark lock duration before claiming lower writer wait.
+- #100's earlier head `ed32099e94f5ccc510f579c9741e24cace7b95c4` passed 4/4, but current head `ab107d3` adds a telemetry change and must pass its own run.
+
+### Next work after this queue stabilizes
+
+1. Reconcile #82 → #90/#91/#96 and #84 → #93; then reconcile #90 → #97/#98/#100 and #91 → #99.
+2. Audit remaining full-store clones by semantics. Preserve candidate clones used by checked transactions; prioritize read-only paths only after confirming required fields and output parity.
+3. API follow-up candidates: `commit_and_sync` clones a committed store only to call a helper that accepts `&RouterStoreData`; removing the clone would hold the read guard during JSON/cache synchronization, so measure writer wait first. `run_route_trace` also clones the full store, but the current route projection omits `outbound_sources` and `settings.proxy_mode`, both read by engine reconciliation; extend the projection and parity tests before reuse.
+4. Keep cleanup evidence-based. The current audit establishes no additional safe orphan beyond the already documented candidates. No broad deletion, no history rewrite.
+5. No numeric performance claim without same-device p50/p95, CPU, peak RSS and lock-duration measurements under identical workload/configuration.
+
+No merge, release, package promotion, install, router/Core/service change or deployment was performed.
