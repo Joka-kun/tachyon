@@ -1789,6 +1789,7 @@ impl Default for GlobalSettings {
     fn default() -> Self {
         let mut settings = Self::empty_base();
         let salt = crypto_gen::generate_hex(8);
+        settings.admin_user = "admin".to_string();
         settings.admin_pass_hash = crypto_gen::hash_password("admin", &salt);
         settings.admin_pass_salt = salt;
         settings.session_secret = crypto_gen::generate_hex(32);
@@ -12271,6 +12272,7 @@ mod tests {
         assert!(empty.server_subscription_token.is_empty());
 
         let configured = GlobalSettings::default();
+        assert_eq!(configured.admin_user, "admin");
         assert!(!configured.admin_pass_hash.is_empty());
         assert!(!configured.admin_pass_salt.is_empty());
         assert!(!configured.session_secret.is_empty());
