@@ -152,7 +152,7 @@ Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyo
 
 ### 6.6 Background-worker snapshots (#91)
 
-[PR #91](https://github.com/Joka-kun/tachyon/pull/91), exact head `d8b39d2630b904fd040c40009e5ac28857b07588`, is based on the same #82 cleanup stack as #90. Run `47375390184`: Frontend and ShellCheck/Packager SUCCESS; Rust formatting and Clippy SUCCESS; unit tests and subsequent cross-checks still running.
+[PR #91](https://github.com/Joka-kun/tachyon/pull/91), exact head `d8b39d2630b904fd040c40009e5ac28857b07588`, is based on the same #82 cleanup stack as #90. Run `47375390184`: Frontend/ShellCheck, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS atomics and musl cross-target checks SUCCESS; ARMv6/ARMv7 package build in progress.
 
 - AdGuard host-list update and telemetry ingestion now capture only global `static_hosts` and enabled-section `dns_hosts` into `InlineRulesInputSnapshot`, rather than cloning the full `RouterStoreData`.
 - DNS-block-stat display clones only `device_registry` plus live LAN devices, not the complete store.
@@ -268,7 +268,7 @@ Required regression tests: concurrent partial edits from one revision must merge
 - AdGuard/hosts update captures only active URLs and inline-rule inputs before network fetch; DNS telemetry uses detached rule inputs; DNS block stats copies only device registry and LAN-device fields.
 - Smart Detect worker uses a narrow configuration snapshot and four-field live telemetry snapshot rather than full RouterStoreData/LiveTelemetry copies.
 - Smart Detect status now builds the public JSON payload from borrowed store state and releases the store guard before reading runtime state; it no longer clones the full store.
-- Regression tests cover worker snapshot matching and public status fields. Exact head `d8b39d2630b904fd040c40009e5ac28857b07588`; CI run `47375390184` active; Frontend and ShellCheck PASS, Rust cross-compilation in progress.
+- Regression tests cover worker snapshot matching and public status fields. Exact head `d8b39d2630b904fd040c40009e5ac28857b07588`; CI run `47375390184` active; Frontend/ShellCheck, formatting, Clippy, tests and musl cross-target checks PASS; ARMv6/ARMv7 package build in progress.
 - Source was ported from upstream PRs #675/#678 only after confirming the fork files matched the upstream PR bases by blob SHA and upstream main had no intervening edits to those files.
 
 ### Performance evidence and limits
