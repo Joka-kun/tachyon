@@ -1403,3 +1403,35 @@ PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The re
 - Current #99 head `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8`; run `47396036028` has ShellCheck PASS and Frontend/Locale in progress. The previous run `47395310835` failed only rustfmt in the test block; the current branch contains the formatted calls.
 - #96 now includes current #82 (39/0); run `47395592676` is at Rust unit tests. #100 exact current head `ab107d3fbc969070fc43e66385296146f1a6720d` passed run `47392969543` 4/4 including ARMv6/ARMv7 package.
 - No quantitative performance claim yet; same-device latency, CPU, peak RSS and lock-wait measurements remain required. No deletion, merge, release, install, router/service write or Core change.
+
+## 30. Typed telemetry snapshot and feature-fallback correction — 2026-12-04 18:21 UTC
+
+### #99 — typed, purpose-specific snapshots
+
+- Replaced generic `serde_json::Value` parsing of `OutboundSource.custom_json` with `TelemetryCustomSourceTag { tag: Option<String> }`. Unknown nested fields are ignored by Serde; only the tag string is allocated and trimmed. The snapshot keeps `custom_tag: Option<String>` directly instead of serializing a reduced JSON string.
+- `TelemetryStoreSnapshot` now has purpose-specific owned records for routing sections, outbound sources, balancers and (when enabled) inbound servers. It no longer needs to construct a partial `RouterStoreData` or copy unrelated fields.
+- `TelemetryStoreSnapshot::from_store_for_tag_display()` skips `InlineRulesInputSnapshot::from_store()`. The history/tag-label helpers need display identities only, not global static hosts or section DNS-host inputs.
+- `TelemetryStoreSnapshot::from_store()` still adds the AdGuard inline-rule snapshot for `build_pure_rust_core_telemetry`; the full telemetry consumer therefore retains required behavior.
+- Existing parity tests cover custom tag whitespace, section/source/balancer/inbound display names, balancer member counts, secret omission and full-snapshot AdGuard input parity. A separate explicit assertion for tag-only snapshot parity is still a useful follow-up.
+- No benchmark or numeric speedup claim yet. The code removes unnecessary JSON-tree construction and AdGuard-input cloning on tag-only call sites; measure on the same device before quantifying.
+
+### #93 — feature boundary for disabled-edition responses
+
+- `requires_full_json()` returns the generic requires-full-edition response; it does not depend on MCP. Removed the `#[cfg(feature = "mcp")]` gate so Light builds can compile the fallback branches.
+- `cli_dns_fuzzer` imports the helper only when `feature = "fuzzer"` is absent. `cli_routes` imports it when AdGuard Hosts or Telegram is absent. This matches the actual fallback call sites and avoids Clippy unused-import failures in Full builds.
+- Exact-head run `47395048572` passed Frontend/ShellCheck and progressed through Rust checks to ARMv6/ARMv7 packaging; package step remains in progress.
+
+### Parent synchronization
+
+- #84 merge commit `7badeca9f72532febdb6f10fec7b0721d190be5b` includes current #82 `08bd414` (8/0).
+- #90 merge commit `5f053de447b6190d7de0873aa7346baa51234f2a` includes current #82 (60/0).
+- #91 merge commit `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` includes current #82 (27/0).
+- #96 merge commit `0ab91d78578ffc4b1df38445f972a9e508140c76` includes current #82 (39/0). These are feature-branch parent-sync merge commits, not PR merges.
+- #82 and #100 are 4/4 SUCCESS. #84 has Frontend/ShellCheck/Rust PASS and ARM64 package queued. #90/#91/#93/#96 are in ARMv6/ARMv7 package qualification. #97 is in ARM64 packaging; #98 is in ARMv6/ARMv7 packaging. #99 exact-head run `47396673342` is at Frontend/Locale; Rust has not started.
+- Remaining DAG: #93 vs #84 52/13; #97/#98/#100 vs #90 24/43, 20/42, 3/43; #99 vs #91 27/33. Parent-first reconciliation remains mandatory.
+
+### Safety and measurement
+
+- No PR was merged. No release, package promotion, installation, router write, service interruption, Core change or deployment occurred.
+- No further deletion is justified. Preserve translations, generated assets, package inputs, screenshots and referenced modules.
+- No quantitative performance claim without same-device p50/p95 latency, CPU, peak RSS and lock-hold measurements under identical configuration/workload.
