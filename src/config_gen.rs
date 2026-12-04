@@ -38105,7 +38105,7 @@ proxies:
                     enabled: true,
                     primary_refs: vec!["src_fixture".into()],
                     filter_mode: "include".into(),
-                    include_prefixes: vec!["NodeA".into()],
+                    include_regex: vec!["^NodeA$".into()],
                     ..Default::default()
                 },
             ],
@@ -38120,7 +38120,7 @@ proxies:
         assert_eq!(service, &["NodeA".to_string()]);
 
         let mut empty = store.clone();
-        empty.outbound_groups[1].include_prefixes = vec!["NoMatch".into()];
+        empty.outbound_groups[1].include_regex = vec!["^NoMatch$".into()];
         let empty_prepared = PreparedSources::build(&empty);
         assert!(empty_prepared.raw_group_tag_map["service_fixture"].is_empty());
         assert_eq!(&empty_prepared.raw_group_tag_map["global_fixture"], global);
@@ -38208,11 +38208,19 @@ proxies:
             .iter()
             .position(|r| r["outbound"] == "block" && r["rule_set"] == json!([tag]))
             .expect("native ads block");
-        if let Some(catchall_idx) = rules.iter().position(|r| r["outbound"] == "FixtureNode") {
-            assert!(block_idx < catchall_idx);
-        } else {
-            assert_eq!(cfg["route"]["final"], "FixtureNode");
-        }
+        let catchall_idx = rules
+            .iter()
+            .position(|r| {
+                r["outbound"] == "FixtureNode"
+                    && r.as_object().is_some_and(|obj| {
+                        obj.keys().all(|k| k == "outbound" || k == "action")
+                    })
+            })
+            .expect("unconditional catchall rule");
+        assert!(
+            block_idx < catchall_idx,
+            "ads block must precede catchall: {rules:?}"
+        );
 
         let mut disabled = store;
         disabled.sections[1].enabled = false;
