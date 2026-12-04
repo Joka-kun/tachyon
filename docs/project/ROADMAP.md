@@ -51,3 +51,12 @@ Last updated: 2026-12-05
 ## Safety
 
 No merge, release, package promotion, install, deployment, router configuration change, service interruption, force-push, destructive history rewrite or Tachyon Core modification without separate explicit authorization. Never bypass a service-running or workspace-integrity hold.
+
+## 2026-12-04 21:45 UTC — PR #99 retargeted to architecture stack #119
+
+- PR #99 base is now `qualification/product-upstream-architecture-stack-20261204`, exact base head `411f4d83271227398341a1663647505361e25280` (PR #119). The PR head remains `4c5cb822391f2ab53b2caef223ab16d98bc49372`.
+- Exact comparison #119 → #99 is `diverged`: #99 is 41 commits ahead and 153 behind; merge base is `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. The current compare reports five changed paths: `src/config_gen.rs`, `src/store.rs`, `src/tg_bot.rs`, `src/tg_bot/menus.rs`, `src/tg_bot/tests.rs`.
+- PR #119 remains Draft, clean/mergeable on #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0`; it contains an earlier #99 snapshot at `33e61a5`, plus the geo/synchronization architecture work. It does not contain the latest #99 head.
+- #99 exact-head CI remains 4/4 PASS on `4c5cb822...`, but GitHub reports the retargeted PR dirty/non-mergeable. Do not merge or replace any of the five files wholesale.
+- This is a real history reconciliation task: rebase/port the 41 unique commits onto #119 with symbol-level conflict resolution, preserving #119's geo/synchronization boundaries and the newer #99 telemetry/snapshot work. Re-run complete combined Full/Light and package qualification after the resulting head is created.
+- PR #138 remains a child of #99 and must wait for the parent integration. Do not rebase #138 independently onto #119 or create another branch.
