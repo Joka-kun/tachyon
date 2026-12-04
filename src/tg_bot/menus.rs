@@ -2128,6 +2128,9 @@ async fn render_section_nodes(
         }
     }
 
+    let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&d);
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
+
     let (safe_page, total_pages, start, end) = paginate(nodes.len(), page, PER_PAGE);
     let mut lines = Vec::new();
     if let Some(n) = notice {
