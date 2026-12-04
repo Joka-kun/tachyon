@@ -299,64 +299,6 @@ struct GuestModeViewSnapshot {
     daily_time_limit: u32,
 }
 
-struct ServerClientListEntry {
-    index: usize,
-    enabled: bool,
-    display_name: String,
-    up: u64,
-    down: u64,
-}
-
-impl ServerClientListEntry {
-    fn from_client(index: usize, client: &InboundClient) -> Self {
-        let display_name = if !client.name.trim().is_empty() {
-            client.name.trim().to_owned()
-        } else if !client.id.trim().is_empty() {
-            client.id.trim().to_owned()
-        } else {
-            "client".to_owned()
-        };
-
-        Self {
-            index,
-            enabled: client.enabled,
-            display_name,
-            up: client.up,
-            down: client.down,
-        }
-    }
-}
-
-struct ServerClientsViewSnapshot {
-    ru: bool,
-    server_id: String,
-    server_label: String,
-    client_count: usize,
-    safe_page: usize,
-    total_pages: usize,
-    clients: Vec<ServerClientListEntry>,
-}
-
-impl ServerClientsViewSnapshot {
-    fn from_server(server: &InboundServer, page: usize, ru: bool) -> Self {
-        let (safe_page, total_pages, start, end) = paginate(server.clients.len(), page, PER_PAGE);
-        let clients = server.clients[start..end]
-            .iter()
-            .enumerate()
-            .map(|(offset, client)| ServerClientListEntry::from_client(start + offset, client))
-            .collect();
-
-        Self {
-            ru,
-            server_id: server.id.clone(),
-            server_label: server.label.clone(),
-            client_count: server.clients.len(),
-            safe_page,
-            total_pages,
-            clients,
-        }
-    }
-}
 
 struct ServerDetailViewSnapshot {
     id: String,
@@ -412,17 +354,6 @@ impl ServerDetailViewSnapshot {
     }
 }
 
-struct GuestModeViewSnapshot {
-    ru: bool,
-    enabled: bool,
-    mode: String,
-    isolate_lan: bool,
-    block_router_admin: bool,
-    guest_device_count: usize,
-    trusted_device_count: usize,
-    bandwidth_limit_mbps: u32,
-    daily_time_limit: u32,
-}
 
 const COMMUNITY_LIST_CATALOG: &[&str] = &[
     "youtube",
@@ -6298,80 +6229,6 @@ mod list_projection_tests {
     }
 
     #[test]
-    fn server_clients_snapshot_copies_only_the_requested_page_and_preserves_indexes() {
-        let clients = (0..7)
-            .map(|index| InboundClient {
-                id: format!("client-{index}"),
-                name: if index == 6 {
-                    "  ".to_owned()
-                } else {
-                    format!(" Client {index} ")
-                },
-                enabled: index % 2 == 0,
-                up: index as u64 * 1024,
-                down: index as u64 * 2048,
-                ..Default::default()
-            })
-            .collect();
-        let server = InboundServer {
-            id: "server-1".to_owned(),
-            label: "Edge".to_owned(),
-            clients,
-            ..Default::default()
-        };
-
-        let snapshot = ServerClientsViewSnapshot::from_server(&server, 1, true);
-        assert!(snapshot.ru);
-        assert_eq!(snapshot.server_id, "server-1");
-        assert_eq!(snapshot.server_label, "Edge");
-        assert_eq!(snapshot.client_count, 7);
-        assert_eq!(snapshot.safe_page, 1);
-        assert_eq!(snapshot.total_pages, 2);
-        assert_eq!(snapshot.clients.len(), 1);
-        assert_eq!(snapshot.clients[0].index, 6);
-        assert_eq!(snapshot.clients[0].display_name, "client-6");
-        assert!(snapshot.clients[0].enabled);
-        assert_eq!(snapshot.clients[0].up, 6 * 1024);
-        assert_eq!(snapshot.clients[0].down, 6 * 2048);
-    }
-
-    #[cfg(feature = "parental")]
-    #[test]
-    fn guest_mode_snapshot_contains_only_fields_used_by_the_view() {
-        let mut data = RouterStoreData::empty_base();
-        data.telegram.language = "en".to_owned();
-        data.guest_mode.enabled = true;
-        data.guest_mode.mode = "all".to_owned();
-        data.guest_mode.isolate_lan = false;
-        data.guest_mode.block_router_admin = false;
-        data.guest_mode.guest_devices = vec!["192.0.2.1".to_owned()];
-        data.guest_mode.trusted_devices = vec!["192.0.2.2".to_owned()];
-        data.guest_mode.bandwidth_limit_mbps = 25;
-        data.guest_mode.daily_time_limit = 90;
-
-        let guest = &data.guest_mode;
-        let snapshot = GuestModeViewSnapshot {
-            ru: is_ru(&data),
-            enabled: guest.enabled,
-            mode: guest.mode.clone(),
-            isolate_lan: guest.isolate_lan,
-            block_router_admin: guest.block_router_admin,
-            guest_device_count: guest.guest_devices.len(),
-            trusted_device_count: guest.trusted_devices.len(),
-            bandwidth_limit_mbps: guest.bandwidth_limit_mbps,
-            daily_time_limit: guest.daily_time_limit,
-        };
-
-        assert!(!snapshot.ru);
-        assert!(snapshot.enabled);
-        assert_eq!(snapshot.mode, "all");
-        assert!(!snapshot.isolate_lan);
-        assert!(!snapshot.block_router_admin);
-        assert_eq!(snapshot.guest_device_count, 1);
-        assert_eq!(snapshot.trusted_device_count, 1);
-        assert_eq!(snapshot.bandwidth_limit_mbps, 25);
-        assert_eq!(snapshot.daily_time_limit, 90);
-    }
     #[test]
     fn server_detail_projection_preserves_display_fields_and_defaults() {
         let server = InboundServer {
