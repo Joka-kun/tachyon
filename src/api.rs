@@ -754,8 +754,14 @@ async fn handle_conn(
     .await
 }
 
-async fn sync_committed_store_to_json(state: &Arc<AppState>) {
+async fn sync_committed_store_to_json(
+    state: &Arc<AppState>,
+    replacement_sections: Option<serde_json::Map<String, Value>>,
+) {
     let committed = state.data.read().await;
+    if let Some(sections) = replacement_sections {
+        ubus_bridge::set_json_sections_snapshot(sections);
+    }
     ubus_bridge::sync_from_store_to_json_and_cache(&committed);
 }
 
@@ -764,7 +770,7 @@ async fn commit_and_sync(
     candidate: RouterStoreData,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
     let plan = transaction::commit_transaction(state, candidate).await?;
-    sync_committed_store_to_json(state).await;
+    sync_committed_store_to_json(state, None).await;
     Ok(plan)
 }
 
@@ -773,11 +779,12 @@ async fn commit_and_sync_replacement(
     candidate: RouterStoreData,
     expected_revision: u64,
     source: &str,
+    replacement_sections: Option<serde_json::Map<String, Value>>,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
     let plan =
         transaction::commit_transaction_replacement(state, candidate, expected_revision, source)
             .await?;
-    sync_committed_store_to_json(state).await;
+    sync_committed_store_to_json(state, replacement_sections).await;
     Ok(plan)
 }
 
@@ -1124,7 +1131,15 @@ async fn dispatch_api(
                 }
                 candidate.outbound_sources[src_idx].last_updated_unix = unix_now_secs();
             }
-            match commit_and_sync_replacement(state, candidate, base_revision, "api_store").await {
+            match commit_and_sync_replacement(
+                state,
+                candidate,
+                base_revision,
+                "api_store",
+                None,
+            )
+            .await
+            {
                 Ok(plan) => {
                     for sid in &subs_to_refresh {
                         let _ = core.refresh_subscription_source(sid).await;
@@ -2529,18 +2544,18 @@ async fn dispatch_api(
                 if !config_sections.is_empty() {
                     candidate.import_from_json_sections(&config_sections);
                 }
+                let replacement_sections =
+                    (!config_sections.is_empty()).then_some(config_sections);
                 return match commit_and_sync_replacement(
                     state,
                     candidate,
                     base_revision,
                     "restore",
+                    replacement_sections,
                 )
                 .await
                 {
                     Ok(plan) => {
-                        if !config_sections.is_empty() {
-                            ubus_bridge::set_json_sections_snapshot(config_sections);
-                        }
                         let _ = snapshots::restore_certs(state, &prof.certs);
                         let _ = core.apply_or_reload().await;
                         send_json(
@@ -2556,10 +2571,18 @@ async fn dispatch_api(
                 };
             }
 
-            let Ok(mut candidate) = serde_json::from_slice::<RouterStoreData>(body) else {
+            let Ok(candidate) = serde_json::from_slice::<RouterStoreData>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid backup JSON"})).await;
             };
-            match commit_and_sync_replacement(state, candidate, base_revision, "restore").await {
+            match commit_and_sync_replacement(
+                state,
+                candidate,
+                base_revision,
+                "restore",
+                None,
+            )
+            .await
+            {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
