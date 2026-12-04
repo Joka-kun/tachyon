@@ -135,7 +135,21 @@ Next: validate #44 timestamp delta and #47 CI, resolve sibling stack in qualific
 - Next: qualify #47 and independently inspect package metadata/payload SHA, integrate corrected qualification workflow into architecture stack before product promotion. Preserve prior source admission HOLD. No merge, Core change, router writes, release or deployment.
 
 
-**Обновлено:** 2026-12-04 — текущий qualification stack #39/#44/#45
+**Обновлено:** 2026-12-04 14:27 UTC — latest package-provenance checkpoint
+
+## Последний checkpoint — 2026-12-04 14:27 UTC
+
+- PR #39: Draft; code CI полный PASS, но artifact 15848391345 имеет доказанный metadata/payload SHA mismatch. Новый artifact требуется после PR #47.
+- PR #44: Draft; CI 47348826446 SUCCESS all 4 jobs, включая ARM64; artifact 15850599819 provisional, payload identity не подтверждена.
+- PR #45: Draft; CI 47348663102 SUCCESS all 4 jobs, включая ARM64; artifact 15850616830 имеет подтверждённый payload mismatch.
+- PR #43: Draft; CI all 4 jobs SUCCESS, но artifact 15849572187 имеет подтверждённый payload mismatch; router-local changes остаются reference-only.
+- PR #47: Draft; CI workflow correction. HEAD 5b66667c1c8b85e4b939904d1c198ce80bfefd0e, run 47353874639 in progress: ShellCheck PASS, Rust fmt PASS, Clippy/unit tests и Frontend ещё выполняются. Предыдущий run 47352929806 остановлен на корректном fail-closed guard из-за Prettier-изменения render.ts; новый commit проверяет и восстанавливает только formatter-only churn.
+- PR #42: документация open/not merged. PR #46 закрыт unmerged. PR #41 obsolete-base, не использовать.
+- Beads: #39/#44/#45/#47 открыты; UI task #mee заблокирован #44/#45.
+- Следующий gate: полный CI #47 и доказательство APK == IPK == source binary == metadata hash; затем отдельное согласование интеграции workflow correction и повторной ARM64-квалификации #39/#44/#45.
+- Без изменений Tachyon Core, router runtime/configuration, DNS policy, WireGuard, firewall или routing. Без merge/deployment.
+
+
 
 ## Текущий checkpoint — 2026-12-04 (latest GitHub observation)
 
