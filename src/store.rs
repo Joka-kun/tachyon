@@ -11917,16 +11917,15 @@ impl StoreDataLock {
         }
     }
 
-    // Used by synchronous config-history paths and test fixtures when no Tokio
-    // runtime is available. These accessors are feature-gated at their call sites.
-    #[allow(dead_code)]
+    // Synchronous lock access is intentionally available only to unit-test fixtures.
+    #[cfg(test)]
     pub fn blocking_read(&self) -> StoreDataReadGuard<'_> {
         StoreDataReadGuard {
             guard: self.inner.blocking_read(),
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn blocking_write(&self) -> StoreDataWriteGuard<'_> {
         StoreDataWriteGuard {
             guard: self.inner.blocking_write(),
