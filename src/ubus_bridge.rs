@@ -15734,7 +15734,10 @@ fn clear_uci_rollback_baseline() {
 }
 
 async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreManager>) -> bool {
-    let saved = uci_rollback_slot().lock().ok().and_then(|mut guard| guard.take());
+    let saved = uci_rollback_slot()
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
     if let Some((_token, pre_sections, pre_store)) = saved {
         if let Err(error) = transaction::commit_transaction(state, pre_store.clone()).await {
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
