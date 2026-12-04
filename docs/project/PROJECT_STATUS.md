@@ -718,3 +718,10 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #117 run `47418773116`: source/test/cross-compile gates PASS; ARMv6/ARMv7 package build in progress.
 - PR #120 earlier run `47419354539`: Clippy failed on a DTO type mismatch (`u64` vs source `u32`); fixed in `206bf2a4d5e198a3f6574ed48fe00fdf078ec126`. Fresh run `47420094105`: ShellCheck/Packager PASS, Frontend/Locale running, Rust pending.
 - PR #120 is still based on the current #117 head; no rebase drift. All changes remain in stacked Draft PRs.
+
+ 
+## 2026-12-04 20:37 UTC — latest CI
+
+- #99 head `8bed8c3`, run `47419997698`: ShellCheck PASS; Frontend running; Rust/package pending.
+- #127 head `313ebf3`, run `47419891204`: ShellCheck PASS; Frontend running; Rust/package pending.
+- Parent #99 includes prompt/server detail projections and notification outbox dispatch outside store locks. #127 isolates the remaining page-sized LiveTelemetry latency snapshot.
