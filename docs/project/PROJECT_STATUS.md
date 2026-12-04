@@ -30,6 +30,17 @@ Last updated: 2026-12-04
 - Qualification source tree: 634 blobs / 29,675,522 bytes. Two exact duplicate blob groups are PO/POT locale mirrors consumed from different packaging paths.
 - Rust source under `src/`: 31 files, 6,779,698 bytes. Top five source files account for 59.2%; these are cohesion-review signals, not proof of runtime cost or fork divergence.
 
+## State ownership and transaction integrity
+
+Source scan of the integration baseline `qualification/product-upstream-20261204` (`3820165767c77011d4fcd39957b8ed8322f09f80`):
+
+- `api.rs`: 31 direct call sites discard `core.apply_or_reload()` results.
+- `ubus_bridge.rs`: 13 call sites discard `sync_uci_to_rust_store_inner()` results.
+- `persist_json_sections()` returns no result and discards JSON/UCI file-write errors (25 textual occurrences including the definition).
+- The baseline transaction API accepts whole candidate snapshots without an expected revision. #57 adds a stale-candidate regression; #60 adds `ExpectedStore` compare-and-swap; #66 adopts it for 27 partial REST mutation paths; #73 captures source state before async parsing; #79 adds compatibility persistence receipts. These are separate stacked/open changes, not yet integrated into the baseline.
+- `RouterStoreData`/`tachyon.json` and the UCI/LuCI staging mirror need explicit ownership and reconciliation semantics. Runtime apply/verification is separate from persistence commit; responses need to distinguish persisted, applied, verified, rolled back and recovery-required states.
+- Do not create a competing transaction/store refactor. Reconcile #57 → #60 → #66 → #73 and #79 first; then add endpoint-level failure-injection and restart-recovery tests. Static counts are investigation signals; classify each best-effort call before changing it.
+
 ## Current PR and CI state
 
 | Work | Current evidence |
@@ -37,10 +48,10 @@ Last updated: 2026-12-04
 | #78 build consolidation | Run 47363207451 — 4/4 PASS |
 | #80 legacy LMO cleanup | Run 47363633622 — 4/4 PASS |
 | #82 cleanup stacked on #80 | Run 47365236027 — 4/4 PASS |
-| #84 DNS self-test dedup, now stacked on #82 | Head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; run 47373433526 in progress; ShellCheck passed, Frontend in progress |
-| #87 WDTT/CSQTT extraction | Code-bearing SHA `cc2ebada8baac39aebafeb60269920bb4d3c6b9b`; run 47371924064 cancelled after ShellCheck/Frontend passed; Rust/ARM64 incomplete, rerun required |
-| #88 manual rollback receipts | Code-bearing SHA `2ce53732463564c163570483ec02c67694a2f383`; run 47370522160 in progress; Rust/ShellCheck/Frontend passed, ARM64 package in progress |
-| #89 geo allocation reduction | Code SHA `2d0c58efc1852191d5f040cb3c950573f88ffc46`; run 47371848455 cancelled; no qualification or runtime benchmark |
+| #84 DNS self-test dedup, now stacked on #82 | Head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; run 47373433526: Frontend and ShellCheck SUCCESS; Rust checks still in progress at musl cross-compilation; package gate not yet reported |
+| #87 WDTT/CSQTT extraction | Current code-bearing HEAD `f25cbf425638a3c050964fab3a283c0f22c4a4a2`; run 47374204626 active; ShellCheck SUCCESS; Rust and Frontend jobs in progress. Earlier run 47371924064 was cancelled |
+| #88 manual rollback receipts | Code-bearing SHA `2ce53732463564c163570483ec02c67694a2f383`; run 47370522160: Rust, ShellCheck and Frontend SUCCESS; qualified ARM64 package build still in progress |
+| #89 geo allocation reduction | Code-bearing SHA `33a1a62ae794a0073af5c66ad838a445db24f207`; current HEAD `689474373bb472d1f14ff9c78ce2c717a19eb298` is generated locale sync only; run 47372848423 active, ShellCheck/Frontend SUCCESS and Rust cross-target/package checks in progress. No qualification or runtime benchmark yet |
 | #74 service-probe boundary | Draft; no exact-head workflow run observed |
 
 Generated PO/POT timestamp-only commits can make the branch HEAD differ from the code-bearing SHA. Always record both and inspect the exact workflow run. None of these PRs is merged or deployed.
