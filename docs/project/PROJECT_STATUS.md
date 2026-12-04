@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 20:05 UTC
+Last updated: 2026-12-04 20:06 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -36,7 +36,7 @@ Last updated: 2026-12-04 20:05 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry + Telegram list projections | `6e42d8ace13ec452731fe065724dcb588e6eca5d` | `47414241455` | ShellCheck/Packager PASS; Frontend/Locale running; Rust, cross-target and package gates pending on this exact head. Earlier runs were cancelled after branch advances. Keep Draft. |
+| #99 | Pure-Rust telemetry + Telegram list projections | `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` | `47414967746` | ShellCheck/Packager PASS; Frontend/Locale in progress; Rust, cross-target and package gates pending. Previous exact head failed rustfmt; latest two commits apply formatter output. Keep Draft. |
 | #105 | Combined #91 + #96 qualification stack | `253032fbdacc70ab12dbe6ed0c033445e6a90250` | `47411287623` | ShellCheck/Packager, Frontend/Locale and Rust Check/Test/Pure-Rust Audit PASS; ARM64 package build in progress. Draft, mergeable; no promotion. |
 | #107 | Store/platform boundary extraction | `8ba3e828738c57c55a919a41366c243086016fa3` | `47414301496` | ShellCheck/Packager PASS; Frontend/Locale running; Rust/package pending. Base is current #99 head; 2 ahead / 0 behind. Keep Draft. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
@@ -413,3 +413,16 @@ PRs #106/#108/#109 are closed as superseded; parental-profile projection and foc
 - README showcase SVGs are referenced; generated frontend/LuCI and locale artifacts are build inputs. Existing cleanup PRs #82/#83 remain the only evidenced file removals in this workstream.
 - New follow-up task `hl4252bdf-ngoc` tracks read-only full-store clone audit outside Telegram menus, blocked on current integration/menu work.
 - No local files deleted; cleanup helper remains on `CURRENT_MANIFEST_HOLD`.
+
+
+## 2026-12-04 20:06 UTC — exact parent and telemetry status
+
+### PR #105
+- Combined #91+#96 head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, run `47411287623`: 4/4 PASS including ShellCheck/Packager, Frontend/Locale, Rust Full/Light, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomics, musl cross-compilation, ARMv6/ARMv7 and native ARM64 package qualification.
+- ARM64 artifact ID `15883471864`; source identity, APK/IPK payload equality, ELF AArch64/static validation and SHA256SUMS passed. Keep PR Draft/unmerged; artifact is not promoted or installed.
+
+### PR #99
+- Current head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager PASS; Frontend/Locale running; Rust and package jobs pending.
+- Run `47414241455` on prior head `6e42d8a` failed only formatting. Commits `41507eb` and `33e61a5` apply rustfmt output. Only a completed exact-head run qualifies.
+- Current branch divergence from #105: 49 ahead / 144 behind from common base `d38745b`. Parent-first rebase and combined exact-head CI remain mandatory.
+- No merge, release, package promotion, install, router/Core/service change or deployment.
