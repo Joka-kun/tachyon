@@ -985,3 +985,45 @@ This is a defensible reduction in avoidable CPU/randomness/path-probe work. It i
 - Inventory: 53 open PRs / 155 branches.
 - Ahead/behind comparisons: #90 vs #82 53/7; #91 vs #82 24/6; #96 vs #82 37/11; #97 vs #90 22/29; #98 vs #90 19/28; #99 vs #91 17/24; #93 vs #84 39/3. #87/#89/#92 are 32/17/10 ahead and 0 behind #48; #95 diverges 15/4 from #87.
 - No merge, release, package promotion, install, router write, service interruption, Tachyon Core change or additional file deletion.
+
+
+## 23. Rust CI corrections and current package gates — 2026-12-04 17:56 UTC
+
+### PR #93 — feature-gated MCP helper
+
+- Run `47391013765` failed with 15 `E0425` errors for `requires_full_json` in `cli_dns_fuzzer.rs` and `cli_routes.rs`. The helper had been removed from the common import list to satisfy Clippy in reduced-feature builds, but its call sites are present in MCP builds.
+- Corrected the feature boundary: parent helper is now `#[cfg(feature = "mcp")] pub(super) fn requires_full_json`; both child modules import it only under `#[cfg(feature = "mcp")]`.
+- Fuzzer helpers/UCI mutex remain under `feature = "fuzzer"`; inbound and Telegram helpers remain under `server-inbounds` and `tg-bot`.
+- Current head `8dde49e`, run `47392295844`: ShellCheck PASS; Frontend in progress; Rust pending. Do not treat the previous failed run as current-head evidence.
+
+### PR #90/#91 formatting corrections
+
+- #90 run `47391252379` reported two rustfmt changes in `src/ubus_bridge.rs`: wrap the borrowed Core-health payload call and keep the `version_ok` boolean expression on one line. Current head `c56f7df` contains those formatter changes; run `47392150661` is active.
+- #91 run `47391267396` reported an extra blank line at EOF in `smart_detect.rs`. The current branch was refreshed; head `b5d3a24`, run `47392185003` has ShellCheck/Frontend PASS and Rust setup/cache in progress.
+
+### PR #97/#98 package progress
+
+- #97 current head `6ad3d3b`, run `47391559915`: Frontend/ShellCheck, formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl and MIPS checks all PASS. ARMv6/ARMv7 release package build is in progress.
+- #98 current head `4003163`, run `47391307191`: Frontend/ShellCheck, formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl and MIPS checks all PASS. ARMv6/ARMv7 release package build is in progress.
+- The shared projection base avoids runtime secret generation and platform probing in these recurring read-only paths. No speedup percentage is claimed without device measurements.
+
+### PR #100 — bootstrap lock-duration trade-off
+
+- PR #100 exact head `ed32099`, run `47387932191` completed 4/4 SUCCESS including ARM64 package build.
+- It removes full `RouterStoreData` and `LiveTelemetry` clones from `GET /api/bootstrap`; the response still requires the full store/live payload.
+- Important trade-off: `redact_store_for_bootstrap(&store)` serializes the full store to JSON while holding the store read guard, and `json!(&*live)` serializes live telemetry while holding its read guard. This reduces intermediate copies but may lengthen lock hold time compared with cloning then serializing after guard release.
+- Keep #100 unpromoted until same-device benchmarks compare p50/p95 bootstrap latency, store/live read-lock duration, CPU and peak RSS under concurrent writes. Credential redaction now also covers `yacd_secret_key` and `github_token`.
+
+### Exact-head queue and DAG
+
+- #90 `c56f7df` / `47392150661`: ShellCheck PASS; Frontend running; Rust pending.
+- #91 `b5d3a24` / `47392185003`: ShellCheck/Frontend PASS; Rust setup/cache in progress.
+- #93 `8dde49e` / `47392295844`: ShellCheck PASS; Frontend running; Rust pending.
+- #96 `9ff35db` / `47392200837`: ShellCheck/Frontend PASS; Rust setup/cache in progress.
+- #97 `6ad3d3b` / `47391559915`: Rust checks through musl/MIPS PASS; ARMv6/ARMv7 packaging in progress.
+- #98 `4003163` / `47391307191`: Rust checks through musl/MIPS PASS; ARMv6/ARMv7 packaging in progress.
+- #99 `bd62975` / `47392367125`: ShellCheck PASS; Frontend running; Rust pending.
+- #100 `ed32099` / `47387932191`: 4/4 SUCCESS including ARM64 package.
+
+- Inventory: 53 open PRs / 155 branches. DAG ahead/behind: #90 vs #82 55/7; #91 25/6; #96 38/11; #97 vs #90 23/31; #98 19/30; #99 vs #91 19/25; #93 vs #84 42/3; #100 vs #90 2/31. #87/#89/#92 are 32/17/10 ahead and 0 behind #48; #95 diverges 15/4 from #87.
+- No merge, release, package promotion, install, router write, service interruption, Tachyon Core change or additional deletion.
