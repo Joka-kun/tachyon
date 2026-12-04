@@ -4376,7 +4376,7 @@ async fn handle_srv_uri(srv_id: &str, state: &Arc<AppState>) -> BotReply {
     };
     let (_lan, wan_ip) = detect_router_ips();
     let host_ov = resolve_public_host_override(&configured_host, &srv, &wan_ip);
-    let uri = build_server_share_uri(srv, host_ov);
+    let uri = build_server_share_uri(&srv, host_ov);
 
     let kb = inline_kb(vec![vec![
         cb_btn(
@@ -4413,7 +4413,7 @@ async fn handle_srv_wg(srv_id: &str, state: &Arc<AppState>) -> BotReply {
     };
     let (_lan, wan_ip) = detect_router_ips();
     let host_ov = resolve_public_host_override(&configured_host, &srv, &wan_ip);
-    let conf = build_server_wg_conf(srv, host_ov);
+    let conf = build_server_wg_conf(&srv, host_ov);
     let safe_name: String = srv
         .id
         .chars()
