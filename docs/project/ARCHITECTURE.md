@@ -265,7 +265,7 @@ The architecture decision remains a single-process control plane with a separate
 
 ### Telegram device projection
 
-PR #138 consolidates the overlapping device collection/detail snapshots into one immutable store projection. It builds first-match route-by-IP, excluded-IP, section-label and visible-section indexes in one pass. The existing narrow `Vec<LanDevice>` copy is retained; the structural change is that the store projection and live-vector read use separate lock scopes, and discovery/reconciliation/sorting/rendering occur after releasing the guards. The vector-copy count is not shown to decrease. Route/block mutation handlers retain their checked full-store candidates.
+The read path should acquire both read guards in the established `data` → `live` order, clone only raw registry/section inputs and `LiveTelemetry.lan_devices`, then release both guards. Build route/exclusion/label indexes, merge and sort devices, and render only after both guards are dropped. Use the small collection projection for list/WoL and build detail-only indexes only for `render_device_view`.
 
 The Core-config projection now copies only `telegram.bot_proxy_section` from Telegram configuration. Bot credentials, webhook secret, admin IDs and unrelated bot state are not part of the compiler input. Populated Full/Light-compatible fixtures verify that retained collections survive projection and that full-store and projected-store Core JSON match.
 
@@ -293,7 +293,7 @@ The code-bearing head `b87645a3fa73eec425446de133386d70f4d93a3f` passed exact-he
 
 After that run completed, the three duplicate documentation files were removed from the feature branch. Current head `1a2ba68751059175ce50a1cd9dbb81349d33be49` is code-identical: blob SHAs for `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs` match the code-bearing head. New exact-head run `47432938522` is in progress; keep the PR Draft until it reaches terminal success.
 
-The projection uses one detached `DeviceCollectionSnapshot` for the Telegram device list, detail, section assignment, block and Wake-on-LAN paths. It contains registry overlay fields, first-match route-by-IP, exclusions, section labels and the first six visible sections. Read-only handlers snapshot store inputs, release the store guard, then copy only `LiveTelemetry.lan_devices`; discovery, reconciliation, sorting and rendering run after guards are released. The two state-changing device handlers retain checked full-store candidates and commit through `commit_and_reload`.
+The read path should acquire both read guards in the established `data` → `live` order, clone only raw registry/section inputs and `LiveTelemetry.lan_devices`, then release both guards. Build route/exclusion/label indexes, merge and sort devices, and render only after both guards are dropped. Use the small collection projection for list/WoL and build detail-only indexes only for `render_device_view`.
 
 The unified projection preserves source order for first-route precedence and visible sections. Tests cover registry-only devices, live MAC precedence, exclusions, sorting and the six-button limit. It adds no dependency or store-schema change.
 
