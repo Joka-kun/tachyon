@@ -897,13 +897,13 @@ fn collect_inline_rules_from_inputs<'a>(
 }
 
 #[derive(Debug, Clone, Default)]
-struct InlineRulesInputSnapshot {
+pub(crate) struct InlineRulesInputSnapshot {
     global_static_hosts: Vec<String>,
     sections: Vec<(String, String)>,
 }
 
 impl InlineRulesInputSnapshot {
-    fn from_store(store: &RouterStoreData) -> Self {
+    pub(crate) fn from_store(store: &RouterStoreData) -> Self {
         let sections = store
             .sections
             .iter()
@@ -925,7 +925,7 @@ impl InlineRulesInputSnapshot {
         }
     }
 
-    fn parse(&self) -> ParsedInlineRules {
+    pub(crate) fn parse(&self) -> ParsedInlineRules {
         collect_inline_rules_from_inputs(
             &self.global_static_hosts,
             self.sections
@@ -2687,20 +2687,20 @@ fn parse_json_entry_dns_block(
     ))
 }
 
-/// Extract new DNS block events from core logs, `/tachyon/logs/recent`, `/tachyon/flight`,
-/// and `/connections`, deduplicating against already-seen log/record keys.
-pub fn ingest_core_telemetry_payloads_in(
+/// Extract new DNS block events using a detached inline-rule input snapshot.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ingest_core_telemetry_payloads_with_inputs_in(
     rt_dir: &Path,
-    store: &RouterStoreData,
+    inline_inputs: &InlineRulesInputSnapshot,
     live_recent_logs: &[String],
     logs_json: Option<&Value>,
     flight_json: Option<&Value>,
     conns_json: Option<&Value>,
     now_unix: i64,
 ) -> anyhow::Result<usize> {
-    ingest_core_telemetry_payloads_tracked_in(
+    ingest_core_telemetry_payloads_tracked_with_inputs_in(
         rt_dir,
-        store,
+        inline_inputs,
         live_recent_logs,
         logs_json,
         flight_json,
@@ -2710,28 +2710,6 @@ pub fn ingest_core_telemetry_payloads_in(
     .map(|(added, _)| added)
 }
 
-fn ingest_core_telemetry_payloads_tracked_in(
-    rt_dir: &Path,
-    store: &RouterStoreData,
-    live_recent_logs: &[String],
-    logs_json: Option<&Value>,
-    flight_json: Option<&Value>,
-    conns_json: Option<&Value>,
-    now_unix: i64,
-) -> anyhow::Result<(usize, usize)> {
-    let inline_inputs = InlineRulesInputSnapshot::from_store(store);
-    ingest_core_telemetry_payloads_tracked_with_inputs_in(
-        rt_dir,
-        &inline_inputs,
-        live_recent_logs,
-        logs_json,
-        flight_json,
-        conns_json,
-        now_unix,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
 fn ingest_core_telemetry_payloads_tracked_with_inputs_in(
     rt_dir: &Path,
     inline_inputs: &InlineRulesInputSnapshot,
@@ -2753,6 +2731,53 @@ fn ingest_core_telemetry_payloads_tracked_with_inputs_in(
         conns_json,
         now_unix,
         telemetry_sync_state(),
+    )
+}
+
+/// Store-shaped convenience adapter retained only for ingestion tests.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn ingest_core_telemetry_payloads_in(
+    rt_dir: &Path,
+    store: &RouterStoreData,
+    live_recent_logs: &[String],
+    logs_json: Option<&Value>,
+    flight_json: Option<&Value>,
+    conns_json: Option<&Value>,
+    now_unix: i64,
+) -> anyhow::Result<usize> {
+    ingest_core_telemetry_payloads_tracked_in(
+        rt_dir,
+        store,
+        live_recent_logs,
+        logs_json,
+        flight_json,
+        conns_json,
+        now_unix,
+    )
+    .map(|(added, _)| added)
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn ingest_core_telemetry_payloads_tracked_in(
+    rt_dir: &Path,
+    store: &RouterStoreData,
+    live_recent_logs: &[String],
+    logs_json: Option<&Value>,
+    flight_json: Option<&Value>,
+    conns_json: Option<&Value>,
+    now_unix: i64,
+) -> anyhow::Result<(usize, usize)> {
+    let inline_inputs = InlineRulesInputSnapshot::from_store(store);
+    ingest_core_telemetry_payloads_tracked_with_inputs_in(
+        rt_dir,
+        &inline_inputs,
+        live_recent_logs,
+        logs_json,
+        flight_json,
+        conns_json,
+        now_unix,
     )
 }
 
