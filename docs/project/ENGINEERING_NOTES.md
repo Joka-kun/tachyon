@@ -3602,3 +3602,33 @@ A potentially simpler implementation is a small versioned wrapper around the can
 
 - #138 advanced to `586d07f9085d6aeddc127638e5ef47409c5796fd` with a test-only `#[cfg(test)]` annotation in `src/tg_bot/menus.rs`. It does not overlap #139's two modified files.
 - #139 remains at `d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9`; the parent moved two commits after its original base. The current comparison is 2 ahead / 2 behind with no changed-path overlap and GitHub reports mergeable. Do not rewrite the head while its CI is active.
+
+
+## 2026-12-05 — PR #139 closure and #119 observer source review
+
+### Why PR #139 was closed
+
+PR #139 (`d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9`) was closed unmerged after comparing its implementation with PR #140 head `490597d73ab32f8c2d777a546aa1df4e08263e7b`:
+
+- `build_doctor_store_snapshot`, `DoctorLiveSnapshot`, `assemble_doctor_report_with_platform_snapshot`, `build_ai_doctor_snapshot`, `AiDoctorSnapshot`, `build_leak_check_store_snapshot`, `build_leak_check_snapshot`, `LeakCheckSnapshot`, `build_fakeip_probe_store_snapshot`, `run_fakeip_probe` and `run_leak_check` were byte-identical.
+- UBUS `LeakCheckSettingsSnapshot`, `first_dns_address`, `finalize_ubus_leak_check_payload` and `run_full_ubus_leak_check` were byte-identical.
+- All snapshot-specific test names from #139 were present in #140; #140 also retained two Route Explain projection tests.
+- Thus #139 added no unique behavior to the current parent-first stack. Its branch remains available for audit; no source change was discarded.
+
+### Current #119 observer review
+
+The latest #119 head is `7e68a8abbb34e144eee6403a5c0f33b453fc2f4f`. It now contains `BotNotificationPolicy` and queues notification events before performing network/filesystem checks. This source is not yet qualified.
+
+Static inspection of `src/tg_bot.rs` found:
+1. `pending_notifications` is used from the event, WAN, DNS, subscription, parental, smart-detect and certificate paths, but no declaration exists in the current file.
+2. The initialization branch contains `return;        return;`, leaving an unreachable duplicate return.
+3. `BotEventObserverStoreSnapshot::from_store` and `BotNotificationPolicy::from_config` both copy notification flags and quiet-hours values. The observer's projected `data.telegram` appears to be used only for language after policy extraction; retain only the language field in that projection if the full call-site audit confirms it.
+
+A top-level PR comment `7425909154` records the compile/Clippy blockers and the redundant projection copies. No commit was made to #119 while its exact-head CI was active.
+
+### Live qualification snapshot
+
+- #119 head `7e68a8a`, run `47437289690`: ShellCheck/Packager PASS; Frontend/Locale running; Rust not yet reported.
+- #140 head `54cf7a4`, run `47437403115`: ShellCheck/Packager PASS; Frontend/Locale running; Rust not yet reported. Previous #140 head `490597d`, run `47436957561`, failed Clippy; latest commit removed a duplicate `#[test]` attribute.
+- #119 base branch advanced one commit after #140's recorded base `e851fc7`. Compare current #119 `7e68a8a` to #140 `54cf7a4`: 5 ahead / 1 behind, merge base `e851fc7`, changed paths remain the three #140 source files. GitHub reports #140 non-mergeable until parent-first reconciliation.
+- #138 head `368c620`, run `47437228740`: ShellCheck PASS; Frontend running.
