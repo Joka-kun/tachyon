@@ -577,3 +577,15 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 
 ### Cleanup
 - No additional deletions. The 632-file audit found no clear tmp/backup/build artifacts; locale copies are generated CI mirrors. Keep deletion scope conservative.
+
+
+## 2026-12-04 20:18 UTC — current Telegram projection stack
+
+- PR #114 head `4a599ab593368a28cd9da892689399210631834f`, base PR #110 head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b`; exact-head run `47417097960` is in progress. ShellCheck/Packager PASS; Frontend/Locale is running; Rust job has not yet reported.
+- PR #114 changes only `src/tg_bot/menus.rs`: server detail projection, page-only server-client projection without credentials, guest-mode scalar/count projection, and regression tests.
+- Static scan of PR #114 head: 35 full-store clone sites (6 read-only, 29 mutation/transaction) and 9 full LiveTelemetry clone sites. These counts describe source structure, not measured performance.
+- PR #110 exact-head run `47415741780` remains in progress at the ARMv6/ARMv7 package build after source/test/compatibility gates and musl cross-compilation passed. Run `47416994005` has a cancelled Rust job and is not qualification evidence.
+- PR #99 run `47414967746` is now cancelled during package qualification. Its previous package-in-progress status is superseded; no completed package result is claimed.
+- PR #105 combined #91+#96 remains the only currently recorded fully qualified stack in this line: run `47411287623`, 4/4 jobs, native ARM64 package artifact and checksum verification. It remains Draft/unmerged.
+- Next candidate: replace six device-handler full LiveTelemetry clones with a narrow `lan_devices` snapshot. Preserve full-store candidate clones in mutation/transaction paths; no partial-write refactor without concurrency/rollback proof.
+- No additional file deletion, merge, package promotion, install, router/Core/service change or deployment.
