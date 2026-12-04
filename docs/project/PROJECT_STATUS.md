@@ -147,3 +147,16 @@ All PRs above remain unmerged. A successful parent/sibling run is not evidence f
 | #94 | Closed | Duplicate geo extraction; canonical implementation is in #39/#89. |
 
 All active PRs remain Draft. No merge, release or router deployment has occurred.
+
+
+## Follow-up status — 2026-12-04
+
+| PR | Latest head | Latest exact-head CI |
+|---|---|---|
+| #90 | `1d50cfb72b5eb7e5cfb165d7ef08068b841d65f8` | `47388446721` queued; prior `47387684122` failed formatting only. |
+| #93 | `79e9699471e939d3cf823eba63c9c881663928d8` | `47388440761` pending after feature-gated explicit imports. |
+| #96 | `94ff86a29607841047f9e948baf2807e1c6857de` | `47388640329` active; previous formatting-only issue corrected. |
+| #97 | `9a009847cee28ca0df7964350963b47cfbacc28e` | `47388393386` active after formatting correction. |
+| #98 | `a790daa3a7d937fdf0b9407293969824c28cbc8e` | `47388491973` active after formatting correction; base reconciliation remains. |
+
+These are Draft component branches. Earlier green runs do not qualify newer heads.
