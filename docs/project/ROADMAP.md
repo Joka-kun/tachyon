@@ -949,3 +949,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #107 geo/synchronization boundary extraction head `1fce18fb2a5d33544ee6aac33c22f474b7c5995d`, run `47423749678`: Frontend/Locale PASS; ShellCheck/Packager PASS; Rust qualification running. It extracts pure country metadata into `src/geo.rs` and portable 64-bit atomic support into `src/sync_primitives.rs`; compatibility re-exports retain existing store API. It is currently dirty against the moving parent because both branches changed `store.rs`; rebase/merge after parent and child exact-head CI finish.
 - Invalid clipboard-helper deletion PRs #122 and #124 were closed after frontend CI proved live imports from modal and dashboard. Keep the helper until both consumers are migrated.
 - No merge, package promotion, install, router change, service restart or deployment.
+
+
+## 2026-12-04 21:01 UTC — ordered HashSet deduplication and rustfmt repair
+
+- Current #99 head: `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`; exact-head push run `47424264602`.
+- `collect_section_lists`, `collect_section_domains`, `candidate_section_group_tags` and `resolve_section_outbounds` now use HashSet-backed duplicate detection while retaining the existing Vec insertion order.
+- Added tests for balancer candidate ordering, case-sensitive trimmed list/domain uniqueness and output parity.
+- The previous exact-head run `47423746260` failed at rustfmt; the new commit includes the rustfmt corrections for config_gen.rs and menus.rs. Run `47424264602` must qualify the exact head.
+- Full-store clone inventory remains 26 = 3 read-only section screens, 21 checked mutation candidates, 2 device-view snapshots. Full LiveTelemetry clones remain zero in menus.
+- Current run: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
+- #99 is 81 ahead / 0 behind its base, and 81 ahead / 144 behind PR #105.
