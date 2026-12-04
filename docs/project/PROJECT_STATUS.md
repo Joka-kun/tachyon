@@ -352,3 +352,28 @@ No merge, release, package promotion, install, router/Core/service write or depl
 | #103 | `78dd19baf37f24f6ba7e03fc9c9817c25d0dda90` | `47398290924` | ShellCheck PASS; Frontend running; Rust/package pending |
 
 #97/#98/#100 remain based on older #90 ancestry; #99 remains based on older #91. Green exact-head CI does not qualify combined parent/child state. No PR merged, no package promoted, and no deployment.
+
+## 2026-12-04 19:20 UTC — verified continuation checkpoint
+
+Repository: `Joka-kun/tachyon`. Canonical engineering docs remain in branch `docs/project-source-of-truth-20261204` under PR #42 (open, non-Draft, mergeable; not merged).
+
+### Exact-head CI
+
+- #90 head `b0d79e07132e3f937ca3cffb9f388db954648e53`, run `47400565214`: 4/4 SUCCESS.
+- #91 head `a94878361b84fc7bdbdaf034598db48d64acafb6`, run `47400725982`: 4/4 SUCCESS.
+- #96 head `152bf7fe77f32b03e183742ec966da9914937da5`, run `47400831544`: 4/4 SUCCESS.
+- #93 head `39250a24a3bead909c7d07fa14b829a194213504`, run `47395048572`: 4/4 SUCCESS on exact head; parent synchronization remains.
+- #97 head `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0`, run `47393619910`: 4/4 SUCCESS on older-parent head only.
+- #98 head `8e71835dc22eb2db7c793b5a215704ef00f2db05`, run `47393635533`: 4/4 SUCCESS on older-parent head only.
+- #99 current head `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351`, run `47407046163`: ShellCheck/Packager SUCCESS; Frontend/Locale in progress at last inspection; Rust and ARM64 not yet reported.
+- #100 head `ab107d3fbc969070fc43e66385296146f1a6720d`, run `47392969543`: 4/4 SUCCESS on older-parent head only; ancestry reconciliation remains.
+- #103 head `78dd19baf37f24f6ba7e03fc9c9817c25d0dda90`, run `47398290924`: 4/4 SUCCESS.
+
+### PR #99 recovery and branch state
+
+Run `47402215434` on previous head `619fed312c6cdd62a82f7503ccca2692e3d3053c` failed in Rust compilation because `src/tg_bot.rs` still called five removed store-based telemetry display helpers. Commit `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` updates both Telegram switch-notification paths to use `telemetry_tag_display_snapshot`, `build_telemetry_tag_display_map_from_snapshot`, and `resolve_telemetry_tag_display_name_from_snapshot`. New run `47407046163` is the current exact-head qualification and remains pending.
+
+Branch comparisons: #84→#90 = 61/0; #90→#91 = 28/0; #90→#96 = 40/0; #91→#99 = 36/103; #96→#99 = 41/120; #90→#99 = 41/80 (ahead/behind). #99 requires parent-first reconciliation with #91 and #96; standalone CI is not sufficient for promotion.
+
+No PR merged, no package promoted, no release/install, and no router/Tachyon Core/service changes or deployment.
+
