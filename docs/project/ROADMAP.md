@@ -729,3 +729,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - The earlier GitHub code-search result was incomplete and the helper is not exported from the helpers barrel, but direct imports exist. The file is not orphaned. Keep it; no deletion reached the base branch.
 - Update cleanup method: require import-graph/dependency scan and build evidence, not search-index absence or barrel-export absence. Do not treat frontend files absent from the barrel as unused.
 - PR #117 still has ShellCheck/Frontend PASS and Rust qualification in progress at last inspection.
+
+
+## 2026-12-04 20:36 UTC — CI correction and package progress
+
+- PR #114 run `47417716239`: Rust Check/Test/Pure-Rust Audit completed successfully; qualified ARM64 package job is now running. This is after the server/guest projection changes and their tests.
+- PR #117 run `47418773116`: ShellCheck, Frontend, formatting, Clippy, tests and cross-compilation passed; real ARMv6/ARMv7 package build is running.
+- PR #120 run `47419354539` failed at Clippy due to the actual telemetry latency map being `HashMap<String, u32>`, while the new snapshot helper had been typed as `u64`. Corrected both helper signatures to `u32` in commit `206bf2a4d5e198a3f6574ed48fe00fdf078ec126`. New exact-head run `47420094105` is in progress; ShellCheck/Packager passed, Frontend/Locale is running, Rust pending.
+- No behavioral workaround or numeric conversion was added: the snapshot helper now uses the source field's actual type.
+- #110 artifact remains verified and is not installed. No PR merged or deployed.
