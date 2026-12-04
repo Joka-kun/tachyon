@@ -65,7 +65,7 @@ These are individually qualified, not yet one combined integration head. Current
 - In #99 `src/tg_bot/menus.rs`, static scan finds 54 full-store clones: 31 general read-only sites, 2 device-view snapshots and 21 mutable transaction candidates; the same file has 12 full `LiveTelemetry` clones. Keep mutation candidates; classify read-only paths by fields and awaits before introducing narrow projections.
 - Keep route-explain snapshots complete: the engine path reads DNS/IPv6/firewall/TUN settings and outbound-source metadata.
 - Keep protocol decoder extraction incremental, with explicit imports and golden tests per decoder family.
-- Evaluate mature alternatives before custom code: official Rust rmcp for MCP only after adapter, feature, cross-target and RAM checks; uhttpd-mod-ubus only as an OpenWrt-specific adapter; native ipkg-build and apk mkpkg for package assembly. Retain the current Tokio HTTP host and regex implementation until alternatives pass compatibility and resource benchmarks.
+- Initial upstream-source check is recorded in `ARCHITECTURE.md`: official Rust `rmcp` is a candidate behind the existing MCP adapter only; `uhttpd-mod-ubus` is an OpenWrt-specific UBUS edge, not a replacement for LuCI/REST/MCP; OpenWrt 25.12 `apk mkpkg` is the reference APK packager. Next gate: exact protocol parity, feature-minimal `cargo tree`, cross-target builds and binary/RAM benchmarks. Retain the Tokio HTTP host and current regex implementation until alternatives demonstrate a net benefit.
 - Do not claim a speedup from fewer clones alone. Use the same target device, binary/Core, configuration, edition, workload, warm-up and measurement window.
 
 ## P2 — cleanup and maintainability
