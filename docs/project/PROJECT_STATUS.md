@@ -1,6 +1,39 @@
 # Tachyon — текущее состояние проекта
 
 
+## Independent ARM64 artifact verification — 2026-12-04
+
+### Deployment qualification HOLD
+The source/test CI runs below completed successfully, but their ARM64 artifacts are **not deployment-qualified**. I downloaded each artifact ZIP, extracted `usr/bin/tachyon` independently from APK and IPK, and compared the payload hashes with `build-info.txt`.
+
+| PR | Artifact ID | `build-info binary_sha256` | Actual APK/IPK payload SHA-256 |
+|---|---:|---|---|
+| #39 | `15848391345` | `8d5da8c94cc7f7a21668ccbba2d984915015ef0a88e894d653f19163c1856993` | `da2956ad264a33838412941d002159d19b93e3aec5b17ebc68a7265f300f2d17` |
+| #43 | `15849572187` | `08e7ab9073ce8569cb75d440e7154aba46e1c3da8e53d580cd3c2fe0b7094187` | `40a84b3097896bce596db9aaec6234409ed97c8e007bc9698dde96ccf7a3cdfb` |
+| #44 | `15850599819` | `d3a2aa40bdcbb5f28e6f905d1f9dc99e04a1f5ed9a0ac4c6cc04eee167472126` | `085a232e2e28ae43301c1d0bffecf64a79fcc99252fe518f8b71b0dde5740ea0` |
+| #45 | `15850616830` | `69407e5704558e764a261d266bc6ebb0bd43f8f4a78f4904397020a15c7d3c81` | `c5bddb7d164c0c5b6125d8a0e622ec54c780921fba85f17bd76da4e5ec70610d` |
+
+For each artifact, APK and IPK payload binaries are byte-identical to each other. In every case, however, the metadata SHA differs from the actual packaged binary SHA. The `status=QUALIFIED_FOR_OWNER_DEPLOYMENT` field in these old artifacts must therefore be disregarded. Comments recording the quarantine were added to PRs #39, #43, #44 and #45. No artifact was installed or distributed.
+
+### Root cause and correction
+- `build.sh` defaults to `TACHYON_EDITIONS="full light"` and builds both editions into the same target path.
+- The packager stores the full binary in APK/IPK; the later light build overwrites `target/aarch64-unknown-linux-musl/release/tachyon`.
+- The old workflow hashed/readelf'd that overwritten target file rather than the binary inside the package.
+- Artifact names also used the triggering `github.sha` while the package job checked out a generated-frontend-updated branch HEAD. This caused source-name / `build-info.source_commit` mismatches on #39, #43 and #44; #45's name/source commit happened to match, but its binary SHA was still wrong.
+- PR #47 is the single correction candidate: `TACHYON_EDITIONS=full`; pass exact frontend-qualified source SHA to the ARM64 job; check direct-parent lineage when generated assets add one commit; extract `usr/bin/tachyon` from APK and IPK; compare APK == IPK == full target binary; derive `binary_sha256`, ELF and program-header evidence from the extracted package binary.
+
+### Current PR #47 state
+- Current head: `a411a83e6fb1cd7037729cc8ce23c02e14049f50`; branch `qualification/product-upstream-arm64-package-payload-binding-20261204`; Draft, mergeable.
+- Run `47354763600` is active on this exact head. Frontend, Rust and ShellCheck/Packager jobs have started; ARM64 package job has not yet produced an artifact.
+- Earlier attempts on older heads were cancelled or failed and do not qualify the current head.
+- The `render.ts` adjustment in the current branch is whitespace-only relative to qualification base. Frontend preflight now runs `prettier --check src`; keep the generated-frontend commit restricted to generated outputs.
+- Do not mark #47 complete until full CI passes and a newly downloaded artifact independently satisfies source SHA, packaged binary SHA, APK/IPK equality and ELF evidence.
+
+### Current branch disposition
+PRs #39, #44 and #45 are Draft again pending artifact requalification. Their source/test CI results remain useful, but the previous ARM64 artifacts are quarantined. PR #43 remains Draft and its artifact is also quarantined. Do not merge/promote/release these candidates until the #47 correction is integrated into the combined qualification stack and new artifacts are verified.
+
+
+
 ## PR #48 CI progress — 2026-12-04 14:33 UTC
 
 Run `47352624272`: Rust Check/Test/Pure-Rust, Frontend/Locale and ShellCheck/Packager are SUCCESS (3/4 jobs). Rust includes PASS for formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32, musl and ARMv6/ARMv7 package build. ARM64 job has started, but its artifact remains provenance-HOLD: current #48 base workflow checks out mutable branch HEAD after the frontend generated commit, while artifact name uses the original event SHA. PR #47's latest run `47354763600` is in progress on head `a411a83e6fb1cd7037729cc8ce23c02e14049f50`; do not accept #48 ARM64 evidence until the immutable source handoff is integrated and combined CI is rerun.
