@@ -121,3 +121,11 @@ No additional file deletion is justified by this pass. No Tachyon Core, router, 
 - The current source narrows the Core-config projection to `telegram.bot_proxy_section` only. Device collection uses one `DeviceCollectionSnapshot` and preserves route precedence, registry overlays, sorting, exclusions and the six-section display limit.
 - Static audit found next bounded clone-reduction candidates in `run_ai_doctor_with_core`, `run_fakeip_probe` and `run_leak_check`; the larger `build_doctor_report` snapshot requires a separate field/side-effect audit.
 - No new tracked deletion candidate was proven. No file was deleted, moved or archived; no runtime benchmark, merge, package promotion or deployment was performed.
+
+## 2026-12-04 21:43 UTC — package qualification progress and exact tree audit
+
+- Parent #99 remains fully qualified: exact head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`, 4/4 PASS including the qualified ARM64 package artifact `15893182138`. Its GitHub base state remains dirty/non-mergeable; do not merge.
+- Child #138 exact head `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32 and musl cross-compilation PASS. ARMv6/ARMv7 package build is still running; artifact checks are pending.
+- Exact recursive Git tree audit (not truncated): #99 has 632 blobs / 29,419,092 bytes; #138 has 635 blobs / 30,047,260 bytes. Path-set comparison shows exactly three added files and no removals: `docs/project/ENGINEERING_NOTES.md`, `docs/project/PROJECT_STATUS.md`, `docs/project/ROADMAP.md`. No tmp/temp/backup/cache/dist/build-output/log/swap/orig/reject paths were found.
+- These three files are duplicate documentation copies relative to canonical PR #42. Do not delete them before the branch is rebased; after the canonical documentation base is inherited, remove the redundant copies from the code PR and rerun exact-head CI.
+- No further safe source-file deletion is established. Keep generated assets, locale mirrors, test fixtures and package inputs.
