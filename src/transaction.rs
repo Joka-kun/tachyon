@@ -797,6 +797,13 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
 > {
     Box::pin(async move {
         let _commit_guard = commit_lock().lock().await;
+        let expected_revision = candidate.base_revision;
+        if expected_revision != 0 && expected_revision != state.data.revision() {
+            anyhow::bail!(
+                "Transaction conflict: candidate is based on store revision {expected_revision}, current revision is {}",
+                state.data.revision()
+            );
+        }
 
         // Phase 1: PLAN (deduplicate cloned conditions and enforce cascade invariants)
         // Phase 2: PREFLIGHT & Phase 5: VALIDATE (offloaded so single-thread Tokio runtime stays responsive)
@@ -822,6 +829,12 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
         // in-process writer may interleave with publication of these two files.
         let recorded_id = {
             let mut committed = state.data.write().await;
+            if expected_revision != 0 && expected_revision != committed.current_revision() {
+                anyhow::bail!(
+                    "Transaction conflict: store changed during validation (candidate revision {expected_revision}, current revision {})",
+                    committed.current_revision()
+                );
+            }
             if !state.lkg_path.exists() {
                 let _ = promote_to_known_good(&state.lkg_path, &committed);
             }
@@ -1083,6 +1096,89 @@ mod tests {
         let core: Value = serde_json::from_slice(&std::fs::read(&core_path).expect("read core"))
             .expect("parse compiled core");
         assert!(core.is_object());
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn stale_transaction_candidates_conflict_after_transaction_and_direct_writes() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_stale_candidate_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let core_path = tmp_dir.join("tachyon-core-config.json");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+
+        let (mut first, stale) = {
+            let current = state.data.read().await;
+            (clone_store_boxed(&current), clone_store_boxed(&current))
+        };
+        for candidate in [&mut first] {
+            candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
+            candidate.settings.tun_inet4 = "172.19.0.1/30".into();
+            candidate.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+            candidate.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+            candidate.settings.fakeip_inet6_range = "fc00::/18".into();
+        }
+        let mut stale = stale;
+        stale.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        stale.settings.tun_inet4 = "172.19.0.1/30".into();
+        stale.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        stale.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        stale.settings.fakeip_inet6_range = "fc00::/18".into();
+        first.sections[0].label = "first committed candidate".into();
+        stale.sections[0].label = "stale candidate must not win".into();
+
+        commit_transaction_boxed(&state, first, "save")
+            .await
+            .expect("first candidate commits");
+        let committed_bytes = std::fs::read(&store_path).expect("read committed store");
+        let committed_core = std::fs::read(&core_path).expect("read committed Core config");
+        let committed_generation = state.store_generation();
+
+        let stale_error = commit_transaction_boxed(&state, stale, "save")
+            .await
+            .expect_err("second candidate from the old revision must conflict");
+        assert!(
+            stale_error.to_string().contains("Transaction conflict"),
+            "unexpected stale-candidate error: {stale_error}"
+        );
+        assert_eq!(
+            state.data.read().await.sections[0].label,
+            "first committed candidate"
+        );
+        assert_eq!(std::fs::read(&store_path).unwrap(), committed_bytes);
+        assert_eq!(std::fs::read(&core_path).unwrap(), committed_core);
+        assert_eq!(state.store_generation(), committed_generation);
+
+        let direct_write_candidate = {
+            let current = state.data.read().await;
+            clone_store_boxed(&current)
+        };
+        {
+            let mut current = state.data.write().await;
+            current.settings.listen_port = current.settings.listen_port.saturating_add(1);
+        }
+        state.save().await.expect("persist direct in-place write");
+        let direct_write_bytes = std::fs::read(&store_path).expect("read direct write");
+        let direct_write_revision = state.data.revision();
+
+        let direct_error = commit_transaction_boxed(&state, direct_write_candidate, "save")
+            .await
+            .expect_err("a direct in-place write must invalidate an older candidate");
+        assert!(
+            direct_error.to_string().contains("Transaction conflict"),
+            "unexpected direct-write conflict: {direct_error}"
+        );
+        assert_eq!(state.data.revision(), direct_write_revision);
+        assert_eq!(std::fs::read(&store_path).unwrap(), direct_write_bytes);
+        assert_eq!(
+            state.data.read().await.sections[0].label,
+            "first committed candidate"
+        );
+
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
