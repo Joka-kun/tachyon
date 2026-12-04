@@ -33,7 +33,7 @@ A: upstream-oriented single binary, minimal patches, existing Full/Light and pla
 Inspect committed source/diffs, package contents, actual dependency graph (`cargo tree --locked -e features`), compile all feature/target combinations supported by CI, compare configuration/API contracts and reproducible install/upgrade/rollback fixtures, measure RSS/PSS/CPU, binary/package size and independent component updates. Current inspection is partial; no benchmark or runtime test executed here. Do not equate module extraction with measurable performance gain.
 
 
-**Обновлено:** 2026-12-04 14:15 UTC — exact-head CI #44/#45 и dependency-gated UBUS UI audit
+**Обновлено:** 2026-12-04 — подтверждены CI и порядок PR #39/#44/#45
 
 ## 1. Общий подход
 
@@ -950,3 +950,29 @@ The tar extraction pipeline was tested against the existing artifact and produce
 - PR #48 — отдельный draft MASQUE extraction на базе #39; не дублировать. Проверить Rust/API compatibility и отсутствие новых зависимостей по exact source.
 - Следующие gates: #47 полный CI, извлечь usr/bin/tachyon из обоих пакетов и сравнить с metadata и SHA имени artifact, затем перенести canonical fix на актуальные qualification ветки с повторным CI. Не считать старые artifact hashes пригодными для установки без проверки. После интеграции #39/#44/#45 вернуться к единственному UCI/JSON state owner и UI extraction; не создавать параллельный bridge diff.
 - Beads hl4252bdf-bgp обновлён. No merge, no deployment, no production router/Core changes.
+
+
+## 17. Current stack checkpoint — PR #39 / #44 / #45
+
+### Ready for review (none merged)
+
+- PR #39: qualification base `qualification/product-upstream-20261204`, head `0c3c692ccdfecd57941c09895a49e2955e0d82de`; CI `47344422726` SUCCESS. ARM64 artifact ID `15848391345`, exact code source `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`.
+- PR #44: stacked on #39; source-bearing code `a7dd56fd2fcec7706262a60d407f662321284043`; current head `53a645bb5ef660abc680cc0b9676683fb37580c9` differs only in PO/POT timestamps. CI `47348826446` SUCCESS across all four jobs. ARM64 artifact ID `15850599819`, size 8,351,478 bytes, ZIP SHA-256 `bfea6ba909772d68fb3cf3b4f879b72405176f7a85dff4da77ee4a7c1a876607`.
+- PR #45: sibling on #39; exact head `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`; CI `47348663102` SUCCESS across all four jobs. ARM64 artifact ID `15850616830`, size 8,351,684 bytes. Source identity, AArch64 ELF, static binary, package checksums and artifact upload all passed.
+- PR #44 and #45 both have zero review threads and are Ready for review. Neither is merged.
+
+### Exit-country PR cleanup
+
+- PR #41 is closed unmerged as superseded by #45. It was based on the obsolete PR #38 branch and must not be reopened.
+- PR #45 is the canonical exit-country extraction; Beads task `hl4252bdf-vd2` tracks it.
+- Duplicate Beads task `hl4252bdf-hot` is closed; do not use it.
+
+### Ordered integration gate
+
+1. User approval/review for base PR #39; do not merge autonomously.
+2. After #39 integration, rebase #44 onto current qualification base, rerun full CI and integrate.
+3. Rebase #45 after #44, rerun full CI and integrate; its `ubus_bridge.rs` extraction is a separate functional region.
+4. Start `hl4252bdf-eh3` / `uci_compat.rs` only after both #44 and #45; Beads dependencies on `hl4252bdf-gxe` and `hl4252bdf-vd2` enforce serial edits.
+5. Keep `hl4252bdf-mee` (UI/static assets extraction) blocked until the preceding stack is integrated; PR #46 was closed as an unqualified scratch candidate.
+
+No merge, promotion, release, deployment or router/Core runtime/config/network change was performed in this checkpoint.
