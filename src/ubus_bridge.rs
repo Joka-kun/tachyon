@@ -14198,6 +14198,34 @@ fn parse_route_explain_cli_args(method: &str, rest: &[String]) -> (String, Strin
     (client_ip, target, port, protocol)
 }
 
+#[cfg(feature = "tg-bot")]
+async fn commit_telegram_cli_edit(
+    state: &Arc<AppState>,
+    language: Option<&str>,
+    enabled: Option<bool>,
+) -> anyhow::Result<bool> {
+    let (expected, mut candidate) = {
+        let current = state.data.read().await;
+        if language.is_none_or(|lang| current.telegram.language == lang)
+            && enabled.is_none_or(|value| current.telegram.enabled == value)
+        {
+            return Ok(false);
+        }
+        (
+            transaction::ExpectedStore::capture(state, &current)?,
+            Box::new(current.clone()),
+        )
+    };
+    if let Some(lang) = language {
+        candidate.telegram.language = lang.to_string();
+    }
+    if let Some(value) = enabled {
+        candidate.telegram.enabled = value;
+    }
+    transaction::commit_transaction_checked(state, candidate, "save", None, Some(expected)).await?;
+    Ok(true)
+}
+
 async fn execute_cli_part_routes_state(
     method: &str,
     rest: &[String],
@@ -14511,55 +14539,54 @@ async fn execute_cli_part_routes_state(
                         } else {
                             "ru"
                         };
-                        if d.telegram.language != lang {
-                            let mut candidate = Box::new(d.clone());
-                            candidate.telegram.language = lang.to_string();
-                            let tg_copy = candidate.telegram.clone();
-                            let _ = Box::pin(transaction::commit_transaction_boxed(
-                                state, candidate, "save",
-                            ))
-                            .await;
-                            sync_telegram_section_to_json(&tg_copy);
-                            crate::tg_bot::notify_bot_wakeup();
+                        match Box::pin(commit_telegram_cli_edit(state, Some(lang), None)).await {
+                            Ok(changed) => {
+                                if changed {
+                                    let current = state.data.read().await;
+                                    sync_telegram_section_to_json(&current.telegram);
+                                    crate::tg_bot::notify_bot_wakeup();
+                                }
+                                json!({
+                                    "success": true,
+                                    "ok": true,
+                                    "language": lang
+                                })
+                            }
+                            Err(e) => json!({
+                                "success": false,
+                                "ok": false,
+                                "error": format!("{e:#}")
+                            }),
                         }
-                        json!({
-                            "success": true,
-                            "ok": true,
-                            "language": lang
-                        })
                     }
                     "telegram_start" | "telegram_stop" => {
                         let target = tg_action == "telegram_start";
-                        crate::tg_bot::set_runtime_override(Some(target));
-                        crate::tg_bot::notify_bot_wakeup();
-                        let (running, configured) = if d.telegram.enabled != target {
-                            let mut effective = Box::new(d.clone());
-                            effective.telegram.enabled = target;
-                            let tg_copy = effective.telegram.clone();
-                            let run = crate::tg_bot::is_bot_effectively_running(&effective);
-                            let cfgd = !effective.telegram.bot_token.trim().is_empty()
-                                && !effective.telegram.admin_ids.is_empty();
-                            let _ = Box::pin(transaction::commit_transaction_boxed(
-                                state, effective, "save",
-                            ))
-                            .await;
-                            sync_telegram_section_to_json(&tg_copy);
-                            (run, cfgd)
-                        } else {
-                            (
-                                crate::tg_bot::is_bot_effectively_running(d),
-                                !d.telegram.bot_token.trim().is_empty()
-                                    && !d.telegram.admin_ids.is_empty(),
-                            )
-                        };
-                        json!({
-                            "success": true,
-                            "ok": true,
-                            "enabled": target,
-                            "running": running,
-                            "configured": configured,
-                            "status": if running { "running" } else { "stopped" }
-                        })
+                        match Box::pin(commit_telegram_cli_edit(state, None, Some(target))).await {
+                            Ok(changed) => {
+                                let current = state.data.read().await;
+                                if changed {
+                                    sync_telegram_section_to_json(&current.telegram);
+                                }
+                                crate::tg_bot::set_runtime_override(Some(target));
+                                crate::tg_bot::notify_bot_wakeup();
+                                let running = crate::tg_bot::is_bot_effectively_running(&current);
+                                let configured = !current.telegram.bot_token.trim().is_empty()
+                                    && !current.telegram.admin_ids.is_empty();
+                                json!({
+                                    "success": true,
+                                    "ok": true,
+                                    "enabled": target,
+                                    "running": running,
+                                    "configured": configured,
+                                    "status": if running { "running" } else { "stopped" }
+                                })
+                            }
+                            Err(e) => json!({
+                                "success": false,
+                                "ok": false,
+                                "error": format!("{e:#}")
+                            }),
+                        }
                     }
                     _ => json!({ "success": false }),
                 }
@@ -18924,6 +18951,41 @@ mod tests {
             Ok("dpi_src".to_string())
         );
         assert_eq!(store["mod_dpi_sec"]["desync_mode"], "tlsrec");
+    }
+
+    #[cfg(feature = "tg-bot")]
+    #[tokio::test]
+    async fn test_telegram_cli_edit_noop_and_validation_failure() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-telegram-cli-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let original = {
+            let mut current = state.data.write().await;
+            current.settings.disable_quic_mode = "banana".into();
+            current.settings.core_config_path =
+                dir.join("core.json").to_string_lossy().into_owned();
+            current.telegram.clone()
+        };
+        let before = std::fs::read(&state.path).unwrap();
+        let generation = state.store_generation();
+        assert!(
+            !commit_telegram_cli_edit(&state, Some(&original.language), Some(original.enabled))
+                .await
+                .unwrap()
+        );
+        let err = commit_telegram_cli_edit(&state, None, Some(!original.enabled))
+            .await
+            .expect_err("invalid config must reject Telegram edit");
+        assert!(err.to_string().contains("disable_quic_mode"));
+        assert_eq!(state.data.read().await.telegram, original);
+        assert_eq!(state.store_generation(), generation);
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+        assert!(!state.lkg_path.exists());
+        assert!(!dir.join("core.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(feature = "tg-bot")]
