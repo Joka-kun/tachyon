@@ -3085,3 +3085,10 @@ Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
 - Parent #99 exact-head run `47427285511` on `4c5cb822391f2ab53b2caef223ab16d98bc49372` passed rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 64-bit atomic compatibility.
 - Frontend/Locale and ShellCheck/Packager also passed.
 - Musl cross-compilation is the current gate; real ARMv6/ARMv7 package build remains pending.
+
+
+## 2026-12-04 21:25 UTC — cross-compilation evidence
+
+- Exact-head run `47427285511` passed all musl cross-compilation targets and completed frontend asset download.
+- ARMv6/ARMv7 real release binary build/package is the remaining active step in this run.
+- Keep the qualification state provisional until package payload, ELF architecture/static checks and checksums are reported; verify separate ARM64 package provenance before integration.
