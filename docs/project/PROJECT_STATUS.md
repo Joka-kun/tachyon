@@ -270,3 +270,13 @@ Cleanup evidence:
 - PR #105 synthetic merge SHA `a44839c1afaa51a0371f8edbf9d1fba16b136bf6` has the same Git tree `a07899cf0d8d269846c2e8d1253721a15157c775` as tested branch head `253032f`; the push CI therefore tests the same source tree as the PR merge result.
 - PR #104 is closed as superseded, not merged. PR #99 remains Draft and stale against current parents; no merge or promotion.
 - Cleanup baseline is explicitly reconciled: #80/#82 deletions are not yet in the integration branch; `tmp_msg.txt` is absent. No file was deleted in this continuation.
+
+
+## 2026-12-04 19:54 UTC — #99 read-only menu refactor review
+
+- Current exact head: `d07f715a17cdc7d3370bbc7f136144d4300256b9`.
+- Exact-head push run: `47412547664` — ShellCheck/Packager PASS, Frontend/Locale IN PROGRESS, Rust/package gates pending.
+- Direct full-store clones in `src/tg_bot/menus.rs`: 44 remaining (21 read-only, 21 checked mutation candidates, 2 device snapshots), down from 54.
+- Four missing-section fallback paths currently await `render_sections_list` while a store read guard is in scope. This is a lock-scope review blocker and must be fixed before accepting the refactor.
+- `render_section_conditions` currently projects all linked conditions before pagination; copy only the requested page.
+- No local cleanup: VPN archival inspection returned `CURRENT_MANIFEST_HOLD`, and the registered local source root remains `CANDIDATE_ROOT_REVIEW_REQUIRED`.
