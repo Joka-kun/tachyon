@@ -52,3 +52,37 @@ Last updated: 2026-12-05
 ## Safety boundary
 
 No upstream Core changes, production router writes, service restarts, package installation, release, promotion, deployment, force-push or destructive history rewrite without explicit authorization. Never bypass a service-running or workspace-integrity hold to make a test pass.
+
+
+## 2026-12-04 21:32 UTC — Telegram device projection r6 and exact-head CI correction
+
+### Exact-head evidence
+
+- Parent PR #99 remains at `4c5cb822391f2ab53b2caef223ab16d98bc49372`, base `qualification/product-upstream-background-snapshot-optimizations-20261204` at `d38745b49600e9b88c718caaaae4d6425ba86c6a`. Exact-head run `47427285511`: Frontend/Locale, ShellCheck/Packager, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32 atomic compatibility, musl cross-compilation and ARMv6/ARMv7 package build PASS. The separate qualified ARM64 package job is still running; PR #99 remains Draft and GitHub reports its stale base as dirty/non-mergeable.
+- Device projection PR #138 is now at exact head `b87645a3fa73eec425446de133386d70f4d93a3f`, based directly on #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`. Current exact-head run `47429563614`: ShellCheck/Packager, Frontend/Locale, rustfmt and Clippy PASS; unit tests are running; service-probe, Pure-Rust/musl, MIPS32, cross-target and ARM package gates have not completed. Keep Draft.
+- The previous #138 run `47428938178` failed Clippy on `field_reassign_with_default` in the Core projection parity fixture. Commit `b87645a3fa73eec425446de133386d70f4d93a3f` fixes the fixture with struct-update initialization. The new exact-head run, not the failed predecessor, is the qualification candidate.
+
+### Device projection review
+
+- PR #138 consolidates the Telegram LAN-device collection and detail-view read models into one `DeviceCollectionSnapshot`.
+- The snapshot copies only the registry fields consumed by rendering, builds first-match route-by-IP, exclusions, section labels and the first six section buttons in one pass, and receives only the owned `live.lan_devices` vector after the store read guard is released.
+- Existing route precedence, registry overlay, live-MAC precedence, registry-only devices, sorting, exclusion display and six-button truncation are covered by focused regression tests.
+- The two state-changing device handlers retain their full checked mutation candidates; do not replace them with a read-only projection.
+- Review trade-off: collection-only paths (device list and Wake-on-LAN) now also construct detail-only exclusion/label/button indexes. This may be acceptable for the simpler shared model, but it is additional work on those paths. Keep it as a benchmark/review question; do not claim a runtime win from fewer structs or source lines.
+- The Core config projection now copies only `telegram.bot_proxy_section`, not bot credentials or other Telegram state. The parity fixture populates the retained config collections and checks full-vs-projected compiler output.
+
+### Branch and documentation control
+
+- #99 is still dirty against its recorded base; #138 is mergeable but unstable and depends on #99. #137 remains dirty on an older #99 parent; #119 remains an integration candidate based on an earlier #99 parent. Green sibling jobs do not qualify a combined head.
+- Freeze new optimization branches and avoid force-push/rebase churn until the parent DAG is reconciled. Do not merge, promote, release, install or deploy.
+- PR #42 on `docs/project-source-of-truth-20261204` remains the canonical engineering-documentation migration. PR #138 currently carries separate copies of ROADMAP, PROJECT_STATUS and ENGINEERING_NOTES because its code base predates the docs migration; reconcile those copies into the canonical documentation path rather than maintaining two independent sources.
+
+### Next execution order
+
+1. Finish exact-head run `47429563614` for #138 and ARM64 qualification run `47427285511` for #99. Record only terminal results from the exact SHAs.
+2. Reconcile #99 parent-first with the qualified #91/#96 stack; then port/rebase #138 and rerun combined exact-head Full/Light, target and package gates.
+3. Consolidate duplicate documentation copies when the branch bases are reconciled.
+4. After the branch graph is stable, review the remaining full-store read clones in AI Doctor and FakeIP diagnostics as bounded projection candidates; preserve all checked mutation snapshots.
+5. Benchmark on the same target device before reporting CPU, allocation, RSS, lock or latency improvements.
+
+No additional file deletion is justified by this pass. No Tachyon Core, router, DNS, WireGuard, firewall, service, package-promotion or deployment changes.
