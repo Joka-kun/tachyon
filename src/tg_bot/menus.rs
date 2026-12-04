@@ -5096,8 +5096,7 @@ async fn collect_device_snapshot(
         let data = state.data.read().await;
         let live = state.live.read().await;
         let snapshot = DeviceCollectionSnapshot::from_store(&data);
-        let detail_snapshot =
-            include_details.then(|| DeviceDetailSnapshot::from_store(&data));
+        let detail_snapshot = include_details.then(|| DeviceDetailSnapshot::from_store(&data));
         let live_entries = if live.lan_devices.is_empty() {
             None
         } else {
@@ -5223,8 +5222,7 @@ async fn render_devices_list(
 
 async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<String>) -> BotReply {
     state.touch_telemetry_access();
-    let (snapshot, detail_snapshot, devices) =
-        collect_device_snapshot(state, true).await;
+    let (snapshot, detail_snapshot, devices) = collect_device_snapshot(state, true).await;
     let detail_snapshot = detail_snapshot.expect("device detail snapshot requested");
     let ru = snapshot.ru;
 
