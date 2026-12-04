@@ -249,3 +249,35 @@ No new source deletion, merge, release, package promotion, install, router/Core/
 - PR #93 current head 39250a24a3bead909c7d07fa14b829a194213504, run 47395048572 in progress. PRs #91, #96, #97 and #98 also remain in progress; none is promoted to qualified by partial jobs.
 - Keep /api/route-trace full-store snapshot unchanged for now. The matcher-only projection omits engine-path inputs including outbound source metadata and settings used for DNS/FakeIP, firewall and TUN reporting; require full output-parity tests before replacing it.
 - No additional file deletion: the reference/build audit has not proven another orphan. No merge, release, package promotion, install, router/Core/service change or deployment.
+
+
+## 2026-12-04 18:13 UTC — parent sync and qualification refresh
+
+### Exact-head state
+
+| PR | Current head | Run | State |
+|---|---|---|---|
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | `47395217062` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `47395344882` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | ShellCheck/Frontend PASS; Rust Clippy in progress |
+| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | ShellCheck/Frontend/Rust PASS; ARM64 package qualification in progress |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
+| #99 | `54359f4e66438e71a36711d69d2e925678feaf9c` | `47395310835` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | ShellCheck/Frontend/Rust PASS; ARM64 package qualification in progress |
+
+### Parent-first graph progress
+
+- #90 and #91 now contain merge commits from the current cleanup parent #82 (`08bd4145664e8329786c709434af3ec4a9731b42`); the merge commits themselves change no files. Both branches are now ahead of #82 with no behind commits.
+- Current ahead/behind: #82→#90 60/0; #82→#91 27/0; #82→#96 39/0; #90→#97 24/43; #90→#98 20/42; #91→#99 24/33; #90→#100 3/43; #84→#93 52/13.
+- #93 still needs reconciliation with current #84. #97/#98/#100 still need current #90 ancestry; #99 still needs current #91 ancestry. Do not merge children before their parent stack is stable and combined-head CI passes.
+
+### Small source corrections
+
+- #90 latest head is a merge of current #82 followed by rustfmt-only corrections; no additional runtime behavior was changed in the parent-sync merge.
+- #91 latest head is likewise a merge of current #82; no source files changed in that merge commit.
+- #93's `requires_full_json` fallback import predicates now match the call sites: non-fuzzer DNS fallback; route fallback when AdGuard Hosts or Telegram is not compiled. It is not MCP-only.
+- #99's latest commit only applies rustfmt to the telemetry snapshot test; no semantic change.
+- #96 has completed Rust checks on its current head; ARM64 package qualification remains. #100 has completed Rust checks on its current head; ARM64 package qualification remains.
+
+No new qualification branch, file deletion, merge, release, install, router/Core/service change or deployment.
