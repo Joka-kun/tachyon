@@ -471,7 +471,10 @@ fn build_masque_outbound_from_json_map(
     Some(Value::Object(out))
 }
 
-pub(super) fn convert_usque_config_to_masque_outbound(val: &Value, fallback_tag: &str) -> Option<Value> {
+pub(super) fn convert_usque_config_to_masque_outbound(
+    val: &Value,
+    fallback_tag: &str,
+) -> Option<Value> {
     let obj = val.as_object()?;
     if obj
         .get("type")
