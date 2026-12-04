@@ -1948,7 +1948,11 @@ pub(crate) fn sha256_file_streaming(path: &Path) -> anyhow::Result<(String, u64)
     Ok((crypto_gen::bytes_to_hex(&hasher.finalize()), total))
 }
 
-pub(crate) fn binary_matches(path: &Path, expected_sha: &str, expected_size: u64) -> anyhow::Result<bool> {
+pub(crate) fn binary_matches(
+    path: &Path,
+    expected_sha: &str,
+    expected_size: u64,
+) -> anyhow::Result<bool> {
     let (actual_sha, actual_size) = sha256_file_streaming(path)?;
     Ok(actual_size == expected_size && actual_sha == expected_sha)
 }
