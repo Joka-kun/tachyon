@@ -1675,3 +1675,10 @@ The branch `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204
 - #90/#91/#96 current exact heads have 4/4 PASS; #103 has 4/4 PASS; #93 has 4/4 PASS on an older-parent head.
 - No same-device benchmark has been run. Structural copy reduction is not a quantified speedup. No merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred.
 
+## 2026-12-04 19:27 UTC — Telegram node-selection snapshot and current CI
+
+- Commit `5ed0ab88fccfab8834033b8f42725e22b6c0b204` changes `src/tg_bot/menus.rs` in `handle_sec_pick`. It removes `state.data.read().await.clone()` and creates `telemetry_tag_display_snapshot(&store)` while the read guard is held, then performs display-map construction and tag resolution after the guard is dropped.
+- The change avoids copying unrelated `RouterStoreData` collections, credentials and caches. It still copies the small typed projection required for tag resolution; it is not zero-copy. No new dependency or public interface was added.
+- Exact-head run `47407906612` on `5ed0ab8`: ShellCheck/Packager SUCCESS and Frontend/Locale SUCCESS. Rust Check/Test/Pure-Rust Audit is currently running `cargo clippy`; unit tests, cross-target checks and package qualification have not yet reported.
+- Current branch comparisons (ahead/behind): #91→#99 38/103, #96→#99 43/120, #90→#99 43/80. Keep #99 Draft; reconcile #91 and #96 on top of #90 before #99 and run combined-head Full/Light CI.
+- No benchmark was run; no quantitative speedup is claimed.
