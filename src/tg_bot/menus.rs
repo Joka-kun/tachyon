@@ -16,8 +16,8 @@ use crate::config_gen::{
 use crate::core_mgr::CoreManager;
 use crate::crypto_gen::auto_configure_server;
 use crate::store::{
-    AppState, InboundServer, LiveTelemetry, OutboundSource, ParsedProxyNode, RouterStoreData,
-    RoutingSection, unix_now_secs,
+    AppState, InboundServer, LiveTelemetry, OutboundSource, ParentalProfile, ParsedProxyNode,
+    RouterStoreData, RoutingSection, unix_now_secs,
 };
 use crate::sys_info::{
     LanDevice, collect_dnsmasq_status, collect_host_info, count_open_fds, daemon_uptime_secs,
@@ -41,6 +41,29 @@ struct InboundServerListEntry {
     client_count: usize,
 }
 
+impl From<&InboundServer> for InboundServerListEntry {
+    fn from(server: &InboundServer) -> Self {
+        Self {
+            id: server.id.clone(),
+            enabled: server.enabled,
+            label: server.label.trim().to_owned(),
+            protocol: server.protocol.clone(),
+            listen_port: server.listen_port,
+            client_count: server.clients.len(),
+        }
+    }
+}
+
+impl InboundServerListEntry {
+    fn display_name(&self) -> &str {
+        if self.label.is_empty() {
+            &self.id
+        } else {
+            &self.label
+        }
+    }
+}
+
 struct OutboundSourceListEntry {
     id: String,
     enabled: bool,
@@ -49,6 +72,93 @@ struct OutboundSourceListEntry {
     node_count: usize,
     used_bytes: u64,
     total_bytes: u64,
+}
+
+impl From<&OutboundSource> for OutboundSourceListEntry {
+    fn from(source: &OutboundSource) -> Self {
+        Self {
+            id: source.id.clone(),
+            enabled: source.enabled,
+            name: source.name.trim().to_owned(),
+            source_type: source.source_type.clone(),
+            node_count: if !source.cached_nodes.is_empty() {
+                source.cached_nodes.len()
+            } else {
+                source.proxy_links.len()
+            },
+            used_bytes: source.sub_upload_bytes.saturating_add(source.sub_download_bytes),
+            total_bytes: source.sub_total_bytes,
+        }
+    }
+}
+
+impl OutboundSourceListEntry {
+    fn display_name(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+
+    fn quota_label(&self) -> String {
+        if self.total_bytes > 0 {
+            format!(
+                " | {}/{}",
+                fmt_bytes(self.used_bytes),
+                fmt_bytes(self.total_bytes)
+            )
+        } else {
+            String::new()
+        }
+    }
+}
+
+struct ParentalProfileListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    device_ip_count: usize,
+    safe_search: bool,
+    block_doh: bool,
+    daily_quota_minutes: u32,
+    used_minutes_today: u32,
+}
+
+impl From<&ParentalProfile> for ParentalProfileListEntry {
+    fn from(profile: &ParentalProfile) -> Self {
+        Self {
+            id: profile.id.clone(),
+            enabled: profile.enabled,
+            label: profile.label.trim().to_owned(),
+            device_ip_count: profile.device_ips.len(),
+            safe_search: profile.safe_search,
+            block_doh: profile.block_doh,
+            daily_quota_minutes: profile.daily_quota_minutes,
+            used_minutes_today: profile.used_minutes_today,
+        }
+    }
+}
+
+impl ParentalProfileListEntry {
+    fn display_name(&self) -> &str {
+        if self.label.is_empty() {
+            &self.id
+        } else {
+            &self.label
+        }
+    }
+
+    fn quota_label(&self) -> String {
+        if self.daily_quota_minutes > 0 {
+            format!(
+                "{}/{}m",
+                self.used_minutes_today, self.daily_quota_minutes
+            )
+        } else {
+            "-".to_owned()
+        }
+    }
 }
 
 const COMMUNITY_LIST_CATALOG: &[&str] = &[
@@ -2897,19 +3007,7 @@ async fn render_sources_list(
             paginate(d.outbound_sources.len(), page, PER_PAGE);
         let source_entries = d.outbound_sources[start..end]
             .iter()
-            .map(|src| OutboundSourceListEntry {
-                id: src.id.clone(),
-                enabled: src.enabled,
-                name: src.name.trim().to_owned(),
-                source_type: src.source_type.clone(),
-                node_count: if !src.cached_nodes.is_empty() {
-                    src.cached_nodes.len()
-                } else {
-                    src.proxy_links.len()
-                },
-                used_bytes: src.sub_upload_bytes.saturating_add(src.sub_download_bytes),
-                total_bytes: src.sub_total_bytes,
-            })
+            .map(OutboundSourceListEntry::from)
             .collect::<Vec<_>>();
 
         (
@@ -2946,20 +3044,8 @@ async fn render_sources_list(
         );
     } else {
         for src in source_entries {
-            let sname = if src.name.is_empty() {
-                src.id.as_str()
-            } else {
-                src.name.as_str()
-            };
-            let quota_str = if src.total_bytes > 0 {
-                format!(
-                    " | {}/{}",
-                    fmt_bytes(src.used_bytes),
-                    fmt_bytes(src.total_bytes)
-                )
-            } else {
-                String::new()
-            };
+            let sname = src.display_name();
+            let quota_str = src.quota_label();
             lines.push(format!(
                 "{} <b>{}</b> (<code>{}</code>) | {}: {}{}",
                 status_badge(src.enabled),
@@ -3721,14 +3807,7 @@ async fn render_servers_list(
         let (safe_page, total_pages, start, end) = paginate(d.servers.len(), page, PER_PAGE);
         let server_entries = d.servers[start..end]
             .iter()
-            .map(|srv| InboundServerListEntry {
-                id: srv.id.clone(),
-                enabled: srv.enabled,
-                label: srv.label.trim().to_owned(),
-                protocol: srv.protocol.clone(),
-                listen_port: srv.listen_port,
-                client_count: srv.clients.len(),
-            })
+            .map(InboundServerListEntry::from)
             .collect::<Vec<_>>();
 
         (
@@ -3758,11 +3837,7 @@ async fn render_servers_list(
         lines.push(tr(ru, "Серверов пока нет.", "No inbound servers configured.").to_string());
     } else {
         for srv in server_entries {
-            let label = if srv.label.is_empty() {
-                srv.id.as_str()
-            } else {
-                srv.label.as_str()
-            };
+            let label = srv.display_name();
             lines.push(format!(
                 "{} <b>{}</b> | <code>{}</code> :{} | {}: {}",
                 status_badge(srv.enabled),
@@ -4849,10 +4924,24 @@ async fn render_parental_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, profile_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(d.profiles.len(), page, PER_PAGE);
+        let profile_entries = d.profiles[start..end]
+            .iter()
+            .map(ParentalProfileListEntry::from)
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.profiles.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.profiles.iter().filter(|profile| profile.enabled).count(),
+            d.profiles.len(),
+            profile_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -4861,12 +4950,12 @@ async fn render_parental_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Родительский контроль", "Parental Control"),
-        d.profiles.iter().filter(|p| p.enabled).count(),
-        d.profiles.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.profiles.is_empty() {
+    if total_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -4876,24 +4965,15 @@ async fn render_parental_list(
             .to_string(),
         );
     } else {
-        for prof in &d.profiles[start..end] {
-            let pname = if prof.label.trim().is_empty() {
-                prof.id.as_str()
-            } else {
-                prof.label.trim()
-            };
-            let quota = if prof.daily_quota_minutes > 0 {
-                format!("{}/{}m", prof.used_minutes_today, prof.daily_quota_minutes)
-            } else {
-                "-".to_string()
-            };
+        for prof in profile_entries {
+            let pname = prof.display_name();
             lines.push(format!(
                 "{} <b>{}</b> | IP:{} | {}: {} | SafeSearch:{} DoH:{}",
                 status_badge(prof.enabled),
                 escape_html(pname),
-                prof.device_ips.len(),
+                prof.device_ip_count,
                 tr(ru, "Квота", "Quota"),
-                quota,
+                prof.quota_label(),
                 status_badge(prof.safe_search),
                 status_badge(prof.block_doh)
             ));
@@ -5189,5 +5269,96 @@ impl StrFallback for String {
         } else {
             self
         }
+    }
+}
+#[cfg(test)]
+mod list_projection_tests {
+    use super::*;
+
+    #[test]
+    fn inbound_server_projection_preserves_list_fields_and_label_fallback() {
+        let server = InboundServer {
+            id: "server-1".to_owned(),
+            enabled: false,
+            label: "  Edge node  ".to_owned(),
+            protocol: "vless".to_owned(),
+            listen_port: 443,
+            ..Default::default()
+        };
+
+        let entry = InboundServerListEntry::from(&server);
+        assert_eq!(entry.id, "server-1");
+        assert!(!entry.enabled);
+        assert_eq!(entry.display_name(), "Edge node");
+        assert_eq!(entry.protocol, "vless");
+        assert_eq!(entry.listen_port, 443);
+        assert_eq!(entry.client_count, 0);
+
+        let unnamed = InboundServerListEntry::from(&InboundServer {
+            id: "fallback-id".to_owned(),
+            label: "  ".to_owned(),
+            ..Default::default()
+        });
+        assert_eq!(unnamed.display_name(), "fallback-id");
+    }
+
+    #[test]
+    fn outbound_source_projection_preserves_node_and_quota_semantics() {
+        let source = OutboundSource {
+            id: "source-1".to_owned(),
+            enabled: true,
+            name: "  Main subscription  ".to_owned(),
+            source_type: "subscription".to_owned(),
+            proxy_links: vec!["vless://one".to_owned(), "vless://two".to_owned()],
+            sub_upload_bytes: u64::MAX,
+            sub_download_bytes: 1,
+            sub_total_bytes: 4096,
+            ..Default::default()
+        };
+
+        let entry = OutboundSourceListEntry::from(&source);
+        assert_eq!(entry.id, "source-1");
+        assert!(entry.enabled);
+        assert_eq!(entry.display_name(), "Main subscription");
+        assert_eq!(entry.source_type, "subscription");
+        assert_eq!(entry.node_count, 2);
+        assert_eq!(entry.used_bytes, u64::MAX);
+        assert_eq!(entry.total_bytes, 4096);
+        assert!(!entry.quota_label().is_empty());
+
+        let no_quota = OutboundSourceListEntry::from(&OutboundSource::default());
+        assert!(no_quota.quota_label().is_empty());
+    }
+
+    #[test]
+    fn parental_profile_projection_preserves_display_fields_and_fallbacks() {
+        let profile = ParentalProfile {
+            id: "family-1".to_owned(),
+            enabled: false,
+            label: "  Family  ".to_owned(),
+            device_ips: vec!["192.0.2.1".to_owned(), "192.0.2.2".to_owned()],
+            safe_search: true,
+            block_doh: true,
+            daily_quota_minutes: 120,
+            used_minutes_today: 45,
+            ..Default::default()
+        };
+
+        let entry = ParentalProfileListEntry::from(&profile);
+        assert_eq!(entry.id, "family-1");
+        assert!(!entry.enabled);
+        assert_eq!(entry.display_name(), "Family");
+        assert_eq!(entry.device_ip_count, 2);
+        assert!(entry.safe_search);
+        assert!(entry.block_doh);
+        assert_eq!(entry.quota_label(), "45/120m");
+
+        let no_quota = ParentalProfileListEntry::from(&ParentalProfile {
+            id: "fallback-id".to_owned(),
+            label: "  ".to_owned(),
+            ..Default::default()
+        });
+        assert_eq!(no_quota.display_name(), "fallback-id");
+        assert_eq!(no_quota.quota_label(), "-");
     }
 }
