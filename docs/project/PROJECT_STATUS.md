@@ -27,8 +27,8 @@ Last checked: 2026-12-05
 |---|---|---|---|
 | [#105](https://github.com/Joka-kun/tachyon/pull/105) — combined snapshot parent | 253032fbdacc70ab12dbe6ed0c033445e6a90250 | [47411287623](https://github.com/Joka-kun/tachyon/actions/runs/47411287623): 4/4 PASS, ARM64 provenance verified | Draft; qualified parent |
 | [#125](https://github.com/Joka-kun/tachyon/pull/125) — telemetry stack | 15877bf2b6f4e42f69e6080e60665ee2d5b862d0, based on #105 | [47418416011](https://github.com/Joka-kun/tachyon/actions/runs/47418416011): 4/4 PASS | Draft; qualified exact head |
-| [#119](https://github.com/Joka-kun/tachyon/pull/119) — geo/sync boundaries | 411f4d83271227398341a1663647505361e25280, based on #125 | [47421169815](https://github.com/Joka-kun/tachyon/actions/runs/47421169815): 4/4 PASS | Draft; canonical geo/sync candidate |
-| [#99](https://github.com/Joka-kun/tachyon/pull/99) — telemetry/read projections | 4c5cb822391f2ab53b2caef223ab16d98bc49372, targets #119 | [47427285511](https://github.com/Joka-kun/tachyon/actions/runs/47427285511): 4/4 PASS including ARMv6/ARMv7 and ARM64 | Draft; diverged/non-mergeable |
+| [#119](https://github.com/Joka-kun/tachyon/pull/119) — geo/sync + diagnostics snapshots | e851fc7d34c5d866aa8f9e1a67e93733d047e31d, based on #125 | [47421169815](https://github.com/Joka-kun/tachyon/actions/runs/47421169815): prior head 4/4 PASS; [47435173331](https://github.com/Joka-kun/tachyon/actions/runs/47435173331): Frontend/Locale + ShellCheck PASS, Rust job running | Draft; exact-head qualification pending |
+| [#99](https://github.com/Joka-kun/tachyon/pull/99) — telemetry/read projections | 4c5cb822391f2ab53b2caef223ab16d98bc49372, targets #119 branch now at e851fc7 (PR metadata still says base 411f4d8) | [47427285511](https://github.com/Joka-kun/tachyon/actions/runs/47427285511): 4/4 PASS including ARMv6/ARMv7 and ARM64 | Draft; 41 ahead / 154 behind; dirty/non-mergeable |
 | [#138](https://github.com/Joka-kun/tachyon/pull/138) — Telegram device projection | 1a2ba68751059175ce50a1cd9dbb81349d33be49, child of #99 | Previous source head b87645a, run [47429563614](https://github.com/Joka-kun/tachyon/actions/runs/47429563614): 4/4 PASS. Exact cleanup-head run [47432938522](https://github.com/Joka-kun/tachyon/actions/runs/47432938522): Frontend and ShellCheck PASS; Rust job still building ARMv6/ARMv7 packages at last poll | Draft; do not rebase before #99 |
 | [#139](https://github.com/Joka-kun/tachyon/pull/139) — Doctor/FakeIP/UBUS snapshots | d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9, child of #138 at 1a2ba68751059175ce50a1cd9dbb81349d33be49 | [47435244396](https://github.com/Joka-kun/tachyon/actions/runs/47435244396): ShellCheck/Packager PASS; Frontend running; Rust job pending at last poll | Draft; mergeable at creation; exact-head CI pending |
 | [#137](https://github.com/Joka-kun/tachyon/pull/137) — stale geo/sync candidate | 7914893e994a650a86d9fbc041d4fcf270469a5a | Superseded by #119 | Closed unmerged |
@@ -45,9 +45,9 @@ Last checked: 2026-12-05
 ## Branch graph blockers
 
 - Stack order: #105 → #125 → #119 → #99 → #138.
-- #119 → #99 is diverged: #99 is 41 commits ahead / 153 behind, merge base 33e61a5d2216928c8a23617a5a1142f6dcdb5e55. The diff touches five Rust files; preserve both sides through function-level conflict resolution.
+- #119 → #99 is diverged: #99 is 41 commits ahead / 154 behind, merge base 33e61a5d2216928c8a23617a5a1142f6dcdb5e55. The #119 branch ref is e851fc7; #99 PR metadata still has stale base SHA 411f4d8. The diff touches five Rust files; refresh base after #119 CI, then preserve both sides through function-level conflict resolution.
 - #138 is 14 commits ahead / 0 behind #99. Its current diff is code-only: src/config_gen.rs, src/store.rs, src/tg_bot/menus.rs. Its three duplicate documentation files have been removed.
-- #97 is the canonical diagnostics projection source; #98 adds only the UBUS `LeakCheckSettingsSnapshot` and its diagnostics file is older. Their `projection_base()`/`empty_base()` helpers are already byte-identical to #119, so no duplicate store helper is needed. #100's API bootstrap borrows under the read guard while redacting; review lock hold. Their historical green CI does not qualify the final combined parent.
+- #97's diagnostics snapshots and #98's UBUS LeakCheckSettingsSnapshot are ported into #119 head e851fc7; the existing #119 projection_base()/empty_base() and route-explain changes were retained. Exact-head run 47435173331 is pending. #100 remains deferred until read-lock wait/hold is measured.
 - #137 is closed unmerged; #119 is the canonical geo/sync candidate.
 - Repository snapshot: 58 open PRs and at least 100 listed branches. Freeze new sibling optimization branches until parent-first reconciliation is complete.
 
@@ -59,7 +59,7 @@ Last checked: 2026-12-05
 - The shared device snapshot also builds detail-only indexes for list/WOL paths. Benchmark before splitting or adding a second projection.
 - The #138 store/live projection is not an atomic cross-store snapshot; UI/WoL eventual consistency and mutation-candidate behavior must be explicitly accepted or protected by a revision check.
 - Transaction correctness risk: a candidate is cloned before the global commit mutex is acquired; publication does not validate its base revision. Existing `store_generation` is not yet sufficient: `save_locked()` bumps it only when persisted bytes change, not on every in-memory mutation/publication. Two concurrent mutations from the same revision can serialize and the later stale whole-store candidate can overwrite the first. This is pre-existing, not introduced by #138; keep full candidates and do not implement delta writes until a dedicated in-memory revision, all-writer audit and explicit restore/import overwrite semantics are tested.
-- No same-device runtime benchmark or numeric speedup is claimed.
+- Static source scan after the #97/#98 port: diagnostics full-store clones 11 → 7 and full-live clones 3 → 0; UBUS full-store clones 16 → 15 and full-live clones 3 → 2. Structural counts only; no same-device runtime benchmark or numeric speedup is claimed.
 - Cleanup audit at #99 head: 632 blobs / 29,419,092 bytes; no additional safe orphan found. Preserve active locale mirrors, generated assets, tests, fixtures, screenshots, platform adapters and package inputs.
 
 ## Operational constraints
