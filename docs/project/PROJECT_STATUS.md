@@ -863,3 +863,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Section node view copies only latency values for the visible page, preserving order and missing-value behavior.
 - Full `LiveTelemetry` clones in menus: zero. Full `RouterStoreData` clones: 27 = 4 read-only + 21 checked mutations + 2 device snapshots.
 - ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
+
+
+## 2026-12-04 20:57 UTC — subscription export projection
+
+- Head `4a9458ae960d1735992cd2c3fc52afe0c831986b`; run `47423523291`.
+- `handle_srv_sub` no longer clones full store; it snapshots enabled servers, locale, subscription host and format, then calls the detached-snapshot builder.
+- Existing store-based builder remains as a wrapper; parity test covers plain/base64/Clash/JSON/WireGuard.
+- Full-store clones in menus: 26 = 3 read-only + 21 checked mutations + 2 device snapshots. Full LiveTelemetry clones: zero.
+- Frontend/Locale IN PROGRESS; ShellCheck/Packager PASS; Rust/package gates pending.
