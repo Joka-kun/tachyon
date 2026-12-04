@@ -1,5 +1,10 @@
 # ROADMAP — Tachyon / Tachyon Core
 
+## Дополнение к checkpoint — PR #44 Ready
+
+Проверен commit `53a645bb5ef660abc680cc0b9676683fb37580c9`: единственная разница относительно прошедшего CI `a7dd56fd2fcec7706262a60d407f662321284043` — POT-Creation-Date / PO-Revision-Date в четырёх PO/POT файлах, без изменения переводов/кода. Diff source callers просмотрен, inline review comments 0. PR #44 переведён в Ready for review (не слит). Сохраняются блокеры: последовательная интеграция #39 → #44 → #45, совместный CI и #47 package payload binding. 
+
+
 ## Checkpoint: границы конфигурации и review #44/#45 — 2026-12-04
 
 - Source audit на PR #39 head `0c3c692ccdfecd57941c09895a49e2955e0d82de`: `ubus_bridge.rs` blob `8fae52c7af83f43adfc7d92be3a7e309128ffd1f` (23542 строк), `smart_detect.rs` blob `879e14a92b74a4308ce3ef1b59cf0f6d2904ba46`, `transaction.rs` blob `57aae0e85762f9a286622708afaf8fe2cba8a70b`. Smart Detect имеет 3 прямых calls в bridge: batch/single user_domains и excludes; commit -> compatibility sync -> apply/reload. Cache + mtime должны иметь единственного владельца; transaction остаётся владельцем commit/validation/rollback, transport lock/dispatch остаются в bridge. `sync_section_cache` — отдельный runtime UI cache, не смешивать с config_sections.json.
