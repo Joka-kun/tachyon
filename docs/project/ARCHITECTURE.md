@@ -298,3 +298,8 @@ The projection uses one detached `DeviceCollectionSnapshot` for the Telegram dev
 The unified projection preserves source order for first-route precedence and visible sections. Tests cover registry-only devices, live MAC precedence, exclusions, sorting and the six-button limit. It adds no dependency or store-schema change.
 
 One trade-off remains: list/WOL paths build detail-only exclusion/label/button indexes they do not consume. Retain the shared model unless same-device allocation/latency measurements justify a narrower construction path. Structural copy reduction is not a measured runtime speedup.
+
+
+### Exact-head cleanup requalification — 2026-12-05
+
+The documentation-only branch cleanup leaves the #138 feature diff limited to the three Rust source files above. The source behavior is unchanged from the fully qualified b87645a head, but the new commit SHA must still pass the repository's exact-head CI policy. The store/live snapshot split remains eventually consistent, and list/WOL still pay for some detail-only indexes; both are explicit trade-offs to benchmark rather than silently "optimize" with more complexity.
