@@ -17,8 +17,7 @@ use crate::core_mgr::CoreManager;
 use crate::crypto_gen::auto_configure_server;
 use crate::store::{
     AppState, GuestModeConfig, InboundClient, InboundServer, LiveTelemetry, OutboundSource,
-    ParentalProfile, ParsedProxyNode,
-    RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
+    ParentalProfile, ParsedProxyNode, RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
 };
 use crate::sys_info::{
     LanDevice, collect_dnsmasq_status, collect_host_info, count_open_fds, daemon_uptime_secs,
@@ -5750,7 +5749,6 @@ mod section_count_projection_tests {
     }
 }
 
-
 #[cfg(test)]
 mod detail_view_projection_tests {
     use super::*;
@@ -5802,7 +5800,11 @@ mod detail_view_projection_tests {
             clients: (0..8)
                 .map(|index| InboundClient {
                     id: format!("client-{index}"),
-                    name: if index == 6 { "  ".to_owned() } else { format!(" Client {index} ") },
+                    name: if index == 6 {
+                        "  ".to_owned()
+                    } else {
+                        format!(" Client {index} ")
+                    },
                     enabled: index % 2 == 0,
                     uuid: format!("secret-uuid-{index}"),
                     password: format!("secret-password-{index}"),
