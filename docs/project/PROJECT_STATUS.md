@@ -709,3 +709,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 
 - PR #124 closed without merge after Frontend CI found two direct imports of `copyToClipboard.ts` from `renderModal.ts` and dashboard `initController.ts`. Keep the helper; no deletion reached the base branch.
 - GitHub code search was incomplete. Cleanup candidates must be checked against a complete import graph and build/test evidence, not just the helper barrel.
+
+
+## 2026-12-04 20:36 UTC — exact-head status
+
+- PR #110: 4/4 PASS; AArch64 artifact verified (all checksums, source commit, ELF and identical APK/IPK binary). No install/deployment.
+- PR #114 run `47417716239`: Rust Check/Test/Pure-Rust Audit PASS; ARM64 package job in progress.
+- PR #117 run `47418773116`: source/test/cross-compile gates PASS; ARMv6/ARMv7 package build in progress.
+- PR #120 earlier run `47419354539`: Clippy failed on a DTO type mismatch (`u64` vs source `u32`); fixed in `206bf2a4d5e198a3f6574ed48fe00fdf078ec126`. Fresh run `47420094105`: ShellCheck/Packager PASS, Frontend/Locale running, Rust pending.
+- PR #120 is still based on the current #117 head; no rebase drift. All changes remain in stacked Draft PRs.
