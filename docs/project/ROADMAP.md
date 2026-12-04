@@ -174,3 +174,15 @@ No Tachyon Core changes, router configuration changes, service interruption, mer
 - An older #98 run failed Clippy on feature-gated projection constructors. Narrow method-local allowances were added; no global lint suppression. Verify latest exact-head result before marking green.
 - No new deletion is justified by the current audit. Keep generated frontend/locale inputs, packaging files, docs/screenshots and platform-specific modules. Do not use broad cleanup or delete branches.
 - No merge, release, package promotion, install, router/Core/service change or deployment. Structural optimization is not a measured runtime speedup; same-device benchmarks remain required.
+
+## 2026-12-04 18:03 UTC — follow-up CI refresh
+
+- #90 branch advanced after a failed formatting run: the failure was a truncated UBUS CLI test tail; commit e65ec78 restores the omitted test tail. Current head 72e1010d44420bcfb491330e36703924fd37d7d8, run 47393350714: ShellCheck PASS; frontend/locale running; Rust pending. Do not use the older failed run as current.
+- #91 current head cafabf175b8149fa95de490e403d4f4988c127a7, run 47392537075: ShellCheck/frontend PASS; Rust unit tests running. Earlier qualified artifact remains tied to d8b39d2630b904fd040c40009e5ac28857b07588 only.
+- #93 current head 73ca15adbdc2d101c3d33f016873d97acb547bad, run 47393371690: ShellCheck PASS; frontend/locale running. Prior rustfmt failure on 8dde49e was import ordering in cli_dns_fuzzer.rs; current file has the import in rustfmt order.
+- #96 head 9ff35dba93e486e789d1c0038784a4765a1f210e, run 47392200837: ShellCheck/frontend PASS; Rust ARMv6/ARMv7 package step running.
+- #97 head 6ad3d3b9f5ee27e637b0f28a156147c7841f59de, run 47391559915: ShellCheck/frontend PASS; Rust ARMv6/ARMv7 package step running. Its earlier snapshot assertion failure is not the latest result.
+- #98 head 4003163b87b5a43e9482090631c680d4c1fee855, run 47391307191: ShellCheck/frontend PASS; Rust ARMv6/ARMv7 package step running; the previously observed Clippy/Light lint issues are no longer blocking this run.
+- #99 head 74a88945669fd5434b55782158455ef6934d781a, run 47393320060: ShellCheck PASS; frontend/locale running.
+- #87/#89/#92/#95 current heads differ from their successful code-bearing test SHAs only by a one-commit generated locale timestamp refresh (four PO/POT files, no Rust or runtime source changes). Record this as generated-only drift; avoid further timestamp-only commits.
+- No new deletion is justified; no source files removed in this checkpoint. No merge, release, package promotion, install, router/Core/service change or deployment.
