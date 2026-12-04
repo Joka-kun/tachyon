@@ -6252,16 +6252,21 @@ mod section_ordered_collectors_tests {
 
         assert_eq!(
             collect_section_lists(&data, &section),
-            vec!["alpha", "beta", "gamma", "delta"]
+            vec![
+                "alpha".to_owned(),
+                "beta".to_owned(),
+                "gamma".to_owned(),
+                "delta".to_owned(),
+            ]
         );
         assert_eq!(
             collect_section_domains(&data, &section),
             vec![
-                "a.example",
-                "b.example",
-                "c.example",
-                "d.example",
-                "e.example"
+                "a.example".to_owned(),
+                "b.example".to_owned(),
+                "c.example".to_owned(),
+                "d.example".to_owned(),
+                "e.example".to_owned()
             ]
         );
     }
