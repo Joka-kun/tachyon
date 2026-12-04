@@ -8,12 +8,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::ops::{Deref, DerefMut};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::crypto_gen;
 
@@ -4008,6 +4009,10 @@ pub struct RouterStoreData {
     pub device_registry: HashMap<String, DeviceMeta>,
     #[serde(default)]
     pub applied_migrations: Vec<String>,
+    /// In-memory revision from which this transaction candidate was cloned.
+    /// Never serialized: it is process-local concurrency metadata, not config schema.
+    #[serde(skip)]
+    pub(crate) base_revision: u64,
 }
 
 impl RouterStoreData {
@@ -4066,6 +4071,7 @@ impl RouterStoreData {
             telegram: Value::Object(serde_json::Map::new()),
             device_registry: HashMap::new(),
             applied_migrations: Vec::new(),
+            base_revision: 0,
         }
     }
 
@@ -11831,10 +11837,112 @@ pub(crate) fn persist_web_sessions_in(
     }
 }
 
+/// Versioned lock for the canonical store. Every mutable guard advances the in-memory
+/// revision while still holding the write lock, so direct writers cannot bypass transaction
+/// freshness checks.
+pub struct StoreDataLock {
+    inner: RwLock<RouterStoreData>,
+    revision: PortableAtomicU64,
+}
+
+pub struct StoreDataReadGuard<'a> {
+    guard: RwLockReadGuard<'a, RouterStoreData>,
+}
+
+impl Deref for StoreDataReadGuard<'_> {
+    type Target = RouterStoreData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard
+    }
+}
+
+pub struct StoreDataWriteGuard<'a> {
+    guard: RwLockWriteGuard<'a, RouterStoreData>,
+    revision: &'a PortableAtomicU64,
+    mutated: bool,
+}
+
+impl StoreDataWriteGuard<'_> {
+    pub(crate) fn current_revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+}
+
+impl Deref for StoreDataWriteGuard<'_> {
+    type Target = RouterStoreData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard
+    }
+}
+
+impl DerefMut for StoreDataWriteGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.mutated = true;
+        &mut self.guard
+    }
+}
+
+impl Drop for StoreDataWriteGuard<'_> {
+    fn drop(&mut self) {
+        if self.mutated {
+            let next_revision = self
+                .revision
+                .fetch_add(1, Ordering::AcqRel)
+                .wrapping_add(1);
+            self.guard.base_revision = next_revision;
+        }
+    }
+}
+
+impl StoreDataLock {
+    fn new(mut data: RouterStoreData) -> Self {
+        const INITIAL_REVISION: u64 = 1;
+        data.base_revision = INITIAL_REVISION;
+        Self {
+            inner: RwLock::new(data),
+            revision: PortableAtomicU64::new(INITIAL_REVISION),
+        }
+    }
+
+    pub async fn read(&self) -> StoreDataReadGuard<'_> {
+        StoreDataReadGuard {
+            guard: self.inner.read().await,
+        }
+    }
+
+    pub async fn write(&self) -> StoreDataWriteGuard<'_> {
+        StoreDataWriteGuard {
+            guard: self.inner.write().await,
+            revision: &self.revision,
+            mutated: false,
+        }
+    }
+
+    pub fn blocking_read(&self) -> StoreDataReadGuard<'_> {
+        StoreDataReadGuard {
+            guard: self.inner.blocking_read(),
+        }
+    }
+
+    pub fn blocking_write(&self) -> StoreDataWriteGuard<'_> {
+        StoreDataWriteGuard {
+            guard: self.inner.blocking_write(),
+            revision: &self.revision,
+            mutated: false,
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+}
+
 pub struct AppState {
     pub path: PathBuf,
     pub lkg_path: PathBuf,
-    pub data: RwLock<RouterStoreData>,
+    pub data: StoreDataLock,
     pub live: RwLock<LiveTelemetry>,
     /// Session token -> expiry unix timestamp (bounded to `MAX_SESSIONS`).
     pub sessions: RwLock<HashMap<String, i64>>,
@@ -12196,7 +12304,7 @@ impl AppState {
         Ok(Arc::new(Self {
             path,
             lkg_path,
-            data: RwLock::new(data),
+            data: StoreDataLock::new(data),
             live: RwLock::new(live),
             sessions: RwLock::new(loaded_sessions),
             session_users: RwLock::new(loaded_users),
