@@ -5136,7 +5136,7 @@ fn is_binary_installed(bin: &str) -> bool {
 }
 
 #[allow(dead_code)]
-fn requires_full_json() -> Value {
+pub(super) fn requires_full_json() -> Value {
     json!({
         "success": false,
         "ok": false,
@@ -10097,7 +10097,7 @@ fn parse_nft_table_summary(text: &str) -> NftTableSummary {
 }
 
 #[cfg(feature = "server-inbounds")]
-fn build_check_inbounds_result(d: &crate::store::RouterStoreData) -> Value {
+pub(super) fn build_check_inbounds_result(d: &crate::store::RouterStoreData) -> Value {
     let config_path = if d.settings.core_config_path.trim().is_empty() {
         crate::platform::paths()
             .core_config_dir
@@ -11773,7 +11773,7 @@ fn is_fuzzer_target_arg(s: &str) -> bool {
 }
 
 #[cfg(feature = "fuzzer")]
-pub(crate) fn normalize_fuzzer_start_args<'a>(arg0: &'a str, arg1: &'a str) -> (&'a str, &'a str) {
+pub(super) fn normalize_fuzzer_start_args<'a>(arg0: &'a str, arg1: &'a str) -> (&'a str, &'a str) {
     let a0 = arg0.trim();
     let a1 = arg1.trim();
     if is_fuzzer_target_arg(a0) && (a1.is_empty() || is_fuzzer_engine_arg(a1)) {
@@ -14289,7 +14289,7 @@ pub async fn sync_router_luci_launcher(port: u16, web_base_path: &str) {
 }
 
 #[cfg(feature = "fuzzer")]
-fn apply_desync_strategy_to_store(
+pub(super) fn apply_desync_strategy_to_store(
     store: &mut Map<String, Value>,
     target_rule: &str,
     args_str: &str,
