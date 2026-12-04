@@ -2226,7 +2226,8 @@ fn resolve_section_outbounds(
                     continue;
                 }
                 if source.source_type == "subscription" {
-                    let is_urltest = outbound.get("type").and_then(Value::as_str) == Some("urltest");
+                    let is_urltest =
+                        outbound.get("type").and_then(Value::as_str) == Some("urltest");
                     let include = if is_urltest {
                         &[][..]
                     } else {
