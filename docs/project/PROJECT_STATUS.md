@@ -49,11 +49,11 @@ Source scan of the integration baseline `qualification/product-upstream-20261204
 | #80 legacy LMO cleanup | Head `0779925a6abcdf5900e64699ad1b2927b3097468`; run 47375805717: Frontend/ShellCheck, rustfmt, Clippy, tests, service-probe, Pure-Rust and MIPS32 PASS; musl cross-compilation running, package gate pending |
 | #82 cleanup stacked on #80 | Run 47365236027 — 4/4 PASS |
 | #84 DNS self-test dedup, now stacked on #82 | Head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; run 47373433526: Frontend/ShellCheck, all Rust checks/tests and musl cross-compilation SUCCESS; separate ARM64 package gate in progress |
-| #87 WDTT/CSQTT extraction | Current code-bearing HEAD `5a0d85ea7c4b07bfb71f32e739695ee6ea9c2662`; run 47375948974 active on exact head; ShellCheck and rustfmt SUCCESS, Clippy/Full-Light tests and remaining gates in progress. Shared URI decoder fast path, five helper tests and crate-level visibility correction included |
+| #87 WDTT/CSQTT extraction | Current code-bearing HEAD `5a0d85ea7c4b07bfb71f32e739695ee6ea9c2662`; run 47375948974 active on exact head; Frontend/ShellCheck, rustfmt, Clippy, unit tests, Pure-Rust and musl cross-target checks SUCCESS; ARMv6/ARMv7 package build in progress. Shared URI decoder fast path, five helper tests and crate-level visibility correction included |
 | #88 manual rollback receipts | Code-bearing SHA `2ce53732463564c163570483ec02c67694a2f383`; run 47370522160 — all 4 jobs SUCCESS. ARM64 artifact `product-openwrt-aarch64-2.0.0-ci-2ce53732463564c163570483ec02c67694a2f383.zip` (artifact ID `15859443278`) includes exact source SHA, static AArch64 ELF, package SHA and toolchain evidence. Not installed or deployed |
 | #89 geo allocation reduction | Current code-bearing HEAD `ca21a24c09196ede72d53d7764a8164112cf3372`; run 47376023912 active on exact head; ShellCheck SUCCESS, Rust formatting/Clippy and Frontend in progress. Regression-test import formatting fixed; no qualification or runtime benchmark yet |
-| #90 JSON/MCP/route snapshot performance | Exact HEAD `839afdc461c5f73ea65751d906f2475c6a788ba8`; run 47375748880: ShellCheck/Packager SUCCESS, Frontend in progress, Rust job not yet reported. Earlier exact head 72fb passed fmt/Clippy and entered unit tests but was cancelled after a later push. No qualification or router benchmark yet. |
-| #91 AdGuard/Smart Detect snapshot narrowing | Exact HEAD `d8b39d2630b904fd040c40009e5ac28857b07588`; run 47375390184: Frontend and ShellCheck SUCCESS; Rust formatting and Clippy SUCCESS, unit tests/cross-checks still running. |
+| #90 JSON/MCP/route snapshot performance | Exact HEAD `23b81e105a9de87b3884e11e6a3916f07d0678cc`; run 47376577748: ShellCheck/Packager and Frontend SUCCESS; Rust toolchain setup in progress. Earlier attempts caught rustfmt spacing; fixes are in the current head. No qualification or router benchmark yet. |
+| #91 AdGuard/Smart Detect snapshot narrowing | Exact HEAD `d8b39d2630b904fd040c40009e5ac28857b07588`; run 47375390184: Frontend/ShellCheck, formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS atomics and musl cross-target checks SUCCESS; ARMv6/ARMv7 package build in progress. |
 | #92 incremental HTTP header scan | Code-bearing SHA `017ece9864194d4ad9e06b47ab8c6c4ad08574c0`; run 47373755811: fmt, Clippy, unit tests, service-probe prerequisites, pure-Rust dependency and MIPS atomic checks SUCCESS; ARMv6/ARMv7 package job cancelled. Current HEAD `f16ecdd50fc78f16d4bdee9f1202ac90a81d00df` is generated locale-only `[skip ci]` child. Not fully qualified. |
 | #74 service-probe boundary | Draft; no exact-head workflow run observed |
 
@@ -79,8 +79,8 @@ Generated PO/POT timestamp-only commits can make the branch HEAD differ from the
 
 | PR | Scope | Exact-head CI |
 |---|---|---|
-| #90 | Borrow MCP JSON params; route-only state snapshot; in-place JSON redaction in MCP/diagnostics/REST/UBUS; shorten read-lock lifetime | Head `23b81e105a9de87b3884e11e6a3916f07d0678cc`; run `47376577748` active. ShellCheck/Packager PASS; Frontend in progress; Rust pending |
-| #91 | Narrow AdGuard/DNS telemetry and Smart Detect worker/status snapshots | Head `d8b39d2630b904fd040c40009e5ac28857b07588`; run `47375390184` active. Frontend and ShellCheck PASS; Rust/Clippy in progress |
+| #90 | Borrow MCP JSON params; route-only state snapshot; in-place JSON redaction in MCP/diagnostics/REST/UBUS; shorten read-lock lifetime | Head `23b81e105a9de87b3884e11e6a3916f07d0678cc`; run `47376577748` active. ShellCheck/Packager and Frontend PASS; Rust toolchain setup in progress |
+| #91 | Narrow AdGuard/DNS telemetry and Smart Detect worker/status snapshots | Head `d8b39d2630b904fd040c40009e5ac28857b07588`; run `47375390184` active. Frontend/ShellCheck, Rust formatting, Clippy, tests and cross-target checks PASS; ARMv6/ARMv7 package build in progress |
 
 Both PRs are Draft and stacked as siblings on cleanup #82. Structural copy/lock reductions are reviewed; numeric performance gains remain unmeasured. #90 requires route-result parity coverage and final Full/Light/ARM64 gates. Neither PR is merged, released or deployed.
 
