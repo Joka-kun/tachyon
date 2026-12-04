@@ -225,3 +225,17 @@ No new source deletion. No merge, release, package promotion, install, router/Co
 - Inventory remains 53 open PRs / 155 branches at the latest inventory check.
 
 All listed CI states are point-in-time observations and apply only to the exact SHAs above. No prior successful run or parent PR qualifies a newer head. No merge, release, package promotion, install, router/service write, deployment or Tachyon Core change was performed. No new file deletion was made.
+
+## 2026-12-04 18:06 UTC — current qualification ledger
+
+| PR | Head | Run | State |
+|---|---|---|---|
+| #90 | 255dd444fd2c55d2616b7b3515fa439f14f487d2 | 47394118859 | ShellCheck PASS; frontend in progress; Rust pending |
+| #91 | cafabf175b8149fa95de490e403d4f4988c127a7 | 47392537075 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step in progress |
+| #93 | c62121dfb775ff2f4b3eb58930c24e321affbfbd | 47394344802 | New exact-head run pending/in progress after feature-gate corrections |
+| #96 | 9ff35dba93e486e789d1c0038784a4765a1f210e | 47392200837 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step in progress |
+| #97 | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | ShellCheck/frontend PASS; unit tests running |
+| #98 | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | ShellCheck/frontend PASS; unit tests running |
+| #99 | 74a88945669fd5434b55782158455ef6934d781a | 47393320060 | ShellCheck/frontend PASS; musl cross-target checks running |
+
+PR #90's truncated UBUS test tail is restored; its current diff is small and the latest run is active. PR #93 imports are now feature-exact (MCP + disabled feature) and a fresh run has been triggered. No new source deletion. No merge, release, package promotion, install or deployment. Runtime performance is not yet benchmarked.
