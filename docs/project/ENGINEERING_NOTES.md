@@ -585,7 +585,7 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 
 - #96 current head `267dea0e07b4884b17c959ce4237ac9eb1ae363f`; run `47385291786` queued. Prior run `47384246940` failed only `tg_bot::tests::bot_event_observer_snapshot_copies_only_notification_inputs` (777 passed / 1 failed): `snapshot.data.settings.admin_pass_hash` was not empty because the snapshot builder used `GlobalSettings::default()` as a struct-update base. The current head uses `RouterStoreData::empty_base()` and then assigns only `wan_failover_enabled`; exact-head CI must confirm this correction.
 - #99 current head `93c7b3ae49cbe102179155ce02978fb3333435e2`; run `47385107209` active. Commit `93c7b3a` narrows balancer projection to `id`, `enabled`, `name`, `balancer_type`, `mode`, and moves the lengths of `balancer_pool`, `outbound_group_levels`, and `priority_levels` into a compact member-count map. `collect_failover_and_balancer_groups` consumes that map, and a new test compares full-store versus snapshot failover output. This removes the remaining nested balancer-vector clone without changing the reported count.
-- Remaining #99 allocation candidate: custom-source JSON is currently parsed to `serde_json::Value`, serialized as a tag-only JSON string, then parsed again by `build_telemetry_tag_display_map`. A typed `Deserialize` projection for the top-level `tag`, or a direct typed tag map, could avoid the full Value tree and duplicate parse. Keep secrets out of the detached snapshot and benchmark before adding abstraction.
+- Resolved in PR #99 head `54359f4`: custom-source JSON is deserialized once into `TelemetryCustomSourceTag { tag: Option<String> }`; only the trimmed non-empty tag is retained.
 - #96 and #99 both derive/sanitize snapshot data while the store read guard is held. Review the cost of custom JSON parsing and derived-map construction against the cost of a full store clone; move only CPU-heavy derivation outside the guard if the required minimal inputs can be copied safely.
 
 ## 16. CLI dispatcher snapshot gating — PR #90
@@ -823,7 +823,7 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - The snapshot uses `RouterStoreData::empty_base()` and omits unrelated state.
 - Full balancer clones were removed. The projection retains `id`, `enabled`, `name`, `balancer_type` and `mode`, while a compact map carries the maximum member count across `balancer_pool`, `outbound_group_levels` and `priority_levels`.
 - Failover-group output and member counts have parity tests. The earlier review comment about full balancer-vector clones is addressed (follow-up comment `7419252573`).
-- Remaining candidate: custom-source JSON is parsed into `Value`, serialized as a tag-only string, then parsed again by the display-map builder. Measure before replacing it with a typed tag projection.
+- Resolved in PR #99 head `54359f4` with a tag-only Serde projection; no raw-string scanner or new dependency was introduced.
 - Current head: `7eabb0d1c4f6ca9a645872c25d1380ffa28a1cf2`; ShellCheck passed, Frontend is in progress, Rust pending. Rebase onto current #91 before integration.
 
 ### #100 — API bootstrap snapshot / redaction
@@ -1145,7 +1145,7 @@ Current #99 head is `74a88945669fd5434b55782158455ef6934d781a`; exact-head run `
 ### Current snapshot work
 
 - #97/#98 now call `base_with_settings(GlobalSettings::default())` directly for normal runtime constructors. This avoids constructing `GlobalSettings::projection_base()` and then replacing it. The inert projection path remains available for read-only telemetry snapshots and does not generate credentials or probe platform paths.
-- #99's `telemetry_store_snapshot` copies only the fields used by pure-Rust telemetry, tracks balancer member counts separately, and strips credential/subscription payloads. Its custom-JSON path still parses the source to extract the tag and serializes a minimal tag object; retain correctness before considering a raw-string scanner.
+- #99 now uses a purpose-built `TelemetryStoreSnapshot` instead of a mostly-empty `RouterStoreData`. It stores only section identity/labels/references, source labels/type/custom tag, balancer display metadata/member count, optional inbound labels, and the existing AdGuard inline-input snapshot. Member count lives on each balancer, so there is no parallel vector. Custom JSON is deserialized once into a tag-only `Option<String>` and no longer round-trips through a compact JSON string. Switch-history enrichment releases the state read guard before building the tag map and processing events.
 - #100 removes full `RouterStoreData`/`LiveTelemetry` clones from bootstrap, but the full store serialization and live serialization still happen under their respective read guards. The later telemetry endpoint change similarly snapshots JSON before sending the response. These changes reduce intermediate copies and network-send lock time; they do not prove lower serialization lock time.
 
 ### Exact-head CI snapshot — 2026-12-04 18:06 UTC
@@ -1275,3 +1275,15 @@ The synchronous sys_info::collect_host_info() call remains unchanged and is a se
 - The #90/#91 parent merges remove their earlier behind-count relative to #82. Children remain behind their current parents; do not promote them until parent-first rebase and combined-head CI.
 
 No new source deletion or runtime behavior change was introduced in this checkpoint. No merge, release, package promotion, install, router/Core/service change or deployment.
+
+
+## 2026-12-04 — PR #99 typed telemetry snapshot
+
+- Implementation commit `159f44534efe891b7d30147858d7a16eaf77f060`; test-contract follow-up `993c27aa63658eb9156e0435c61aa217f0c3f7b2`; rustfmt correction `54359f4e66438e71a36711d69d2e925678feaf9c`.
+- Replaced the telemetry projection's `RouterStoreData::empty_base()` construction with a purpose-built `TelemetryStoreSnapshot`. The type carries only fields consumed by tag mapping, failover grouping and feature-gated AdGuard/server-inbound paths.
+- `TelemetryBalancerSnapshot` owns `member_count`, removing the parallel `Vec<usize>` and its positional coupling. The source projection stores only the normalized custom tag rather than a serialized JSON fragment.
+- Custom-source JSON is deserialized directly into `TelemetryCustomSourceTag { tag: Option<String> }`; missing, non-string and empty tags remain absent. No general `serde_json::Value` tree or second parse is required.
+- AdGuard reuses `InlineRulesInputSnapshot` through a crate-visible ingestion entry point. Switch-history event enrichment uses the compact snapshot after dropping the state read guard.
+- Regression coverage checks tag display labels, dynamic balancer fallback, failover member counts, server-inbound display names and AdGuard inline-rule parity.
+- Exact-head run `47395310835`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust pending after a rustfmt-only correction.
+- No runtime benchmark is available. Next: finish exact-head CI, then compare telemetry p50/p95, CPU, peak RSS and state writer wait against the previous projection on identical hardware/configuration. Do not claim quantitative gains yet.
