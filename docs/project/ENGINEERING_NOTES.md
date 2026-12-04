@@ -229,3 +229,29 @@ Required regression tests: concurrent partial edits from one revision must merge
 - Evaluate official rmcp before extending the custom MCP protocol layer.
 - Keep HTTP and regex implementations until measured alternatives pass compatibility and resource gates.
 - No bulk deletion or production deployment without explicit authorization.
+
+## 12. Performance and lock-boundary review — 2026-12-04
+
+### #90 — owned JSON and route explanation
+
+- MCP request handling now borrows read-only `params` and `arguments` rather than cloning JSON subtrees.
+- Owned response values use in-place redaction. The helper preserves the existing redaction rules; callers in MCP, diagnostics, REST and UBUS own the value being modified.
+- Diagnostics support-bundle and report assembly avoid redacting a nested config and then redacting the containing report a second time.
+- Read-only API handlers move network `send_json(...).await` outside the store read guard.
+- Route explanation uses a route-only `RouterStoreData` snapshot, not the full store. Snapshot inputs are copied under a short read guard after asynchronous ARP/DHCP reads; rule-set matching executes after the guard is dropped.
+- Audit of the route matcher found the snapshot includes the settings, section, condition, balancer-ID and parental-profile fields currently read by `explain_route_with_mac_table` and its matching helpers. Existing test verifies included/omitted fields; require an end-to-end output-equivalence test against the full-store path for representative condition, default-section, global-exclusion and parental cases before approval.
+- Current exact head `72fb046418233ccd7c4d08849beb884ba55adcb9`; CI run `47375182062` active. Earlier failure was formatting-only; fixed. No runtime benchmark yet.
+
+### #91 — background store snapshots
+
+- AdGuard/hosts update captures only active URLs and inline-rule inputs before network fetch; DNS telemetry uses detached rule inputs; DNS block stats copies only device registry and LAN-device fields.
+- Smart Detect worker uses a narrow configuration snapshot and four-field live telemetry snapshot rather than full RouterStoreData/LiveTelemetry copies.
+- Smart Detect status now builds the public JSON payload from borrowed store state and releases the store guard before reading runtime state; it no longer clones the full store.
+- Regression tests cover worker snapshot matching and public status fields. Exact head `d8b39d2630b904fd040c40009e5ac28857b07588`; CI run `47375390184` active.
+- Source was ported from upstream PRs #675/#678 only after confirming the fork files matched the upstream PR bases by blob SHA and upstream main had no intervening edits to those files.
+
+### Performance evidence and limits
+
+- Fork #82 artifact 15857969216: exact-source Full ARM64 APK/IPK payload identity verified; both contain identical 5,140,216-byte binary with SHA256 `f54e2bd1ed766e18a2cbdeda284ff5631d6c74d5b557f558d9f9da80b22fb666`.
+- Upstream baseline and fork #82 share identical 31-file Rust source trees and Cargo manifests/lockfile. Fork packaging scripts differ, so package size comparisons across workflows are not A/B evidence.
+- No numeric speedup, RAM reduction or latency improvement is claimed. Next benchmark must use the same device, Core binary, config, edition, workload, warm-up and measurement window; record p50/p95 latency, peak RSS and CPU. Router health/source identity currently remain on HOLD.
