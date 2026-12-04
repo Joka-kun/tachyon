@@ -198,23 +198,41 @@ fn json_sections_store() -> &'static RwLock<Map<String, Value>> {
     lock
 }
 
+/// Persist the two compatibility representations independently. A failed
+/// legacy write must not acknowledge a new UCI modification time.
+fn persist_json_sections_at(
+    map: &Map<String, Value>,
+    json_path: &Path,
+    legacy_path: Option<&Path>,
+    last_uci_mtime: &PortableAtomicU64,
+) -> (anyhow::Result<bool>, Option<anyhow::Result<bool>>) {
+    let json_result = crypto_gen::write_json_if_changed(json_path, map);
+    let uci_result = legacy_path.map(|path| {
+        let uci_text = serialize_json_sections_to_uci(map);
+        let result = crypto_gen::write_file_if_changed(path, uci_text.as_bytes());
+        if result.is_ok() {
+            last_uci_mtime.store(file_mtime_ns(path), std::sync::atomic::Ordering::Relaxed);
+        }
+        result
+    });
+    (json_result, uci_result)
+}
+
 fn persist_json_sections(map: &Map<String, Value>) {
     let path = json_sections_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = crypto_gen::write_json_if_changed(&path, &Value::Object(map.clone()));
-    if cfg!(target_os = "linux")
+    let legacy_path = (cfg!(target_os = "linux")
         && !crate::platform::is_entware()
-        && Path::new("/etc/config").exists()
-    {
-        let legacy_path = Path::new("/etc/config/tachyon");
-        let uci_text = serialize_json_sections_to_uci(map);
-        let _ = crypto_gen::write_file_if_changed(legacy_path, uci_text.as_bytes());
-        LAST_UCI_MTIME_NS.store(
-            file_mtime_ns(legacy_path),
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        && Path::new("/etc/config").exists())
+    .then_some(Path::new("/etc/config/tachyon"));
+    let (json_result, uci_result) =
+        persist_json_sections_at(map, &path, legacy_path, &LAST_UCI_MTIME_NS);
+    // The native store may already have committed. Report mirror errors
+    // without pretending that the transaction was rolled back.
+    if let Err(err) = json_result {
+        eprintln!("[tachyon] compatibility JSON write failed: {err:#}");
+    }
+    if let Some(Err(err)) = uci_result {
+        eprintln!("[tachyon] compatibility UCI write failed: {err:#}");
     }
 }
 
@@ -18732,6 +18750,75 @@ async fn run_full_ubus_leak_check(state: &Arc<AppState>, core: &Arc<CoreManager>
 mod tests {
     use super::*;
     use crate::store::{OutboundSource, RoutingSection};
+
+    #[test]
+    fn test_compatibility_write_receipts_distinguish_destination_failures() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-compat-write-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let data = json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                ".index": 0,
+                "proxy_mode": "tproxy"
+            }
+        });
+        let map = data.as_object().unwrap();
+        let json_path = dir.join("config_sections.json");
+        let uci_path = dir.join("tachyon.uci");
+        let blocked_json = dir.join("blocked-json");
+        let blocked_uci = dir.join("blocked-uci");
+        std::fs::create_dir(&blocked_json).unwrap();
+        std::fs::create_dir(&blocked_uci).unwrap();
+        let receipt = PortableAtomicU64::new(u64::MAX);
+        let ordering = std::sync::atomic::Ordering::Relaxed;
+
+        // A JSON failure does not hide a successful independent UCI write.
+        let (json_result, uci_result) =
+            persist_json_sections_at(map, &blocked_json, Some(&uci_path), &receipt);
+        assert!(json_result.is_err());
+        assert!(uci_result.unwrap().unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&uci_path).unwrap(),
+            serialize_json_sections_to_uci(map)
+        );
+        assert_eq!(receipt.load(ordering), file_mtime_ns(&uci_path));
+
+        // A failed legacy write must leave its previous receipt untouched.
+        receipt.store(u64::MAX, ordering);
+        let (json_result, uci_result) =
+            persist_json_sections_at(map, &json_path, Some(&blocked_uci), &receipt);
+        assert!(json_result.unwrap());
+        assert!(uci_result.unwrap().is_err());
+        assert_eq!(receipt.load(ordering), u64::MAX);
+        assert_eq!(
+            std::fs::read(&json_path).unwrap(),
+            serde_json::to_vec_pretty(&data).unwrap()
+        );
+
+        let (json_result, uci_result) =
+            persist_json_sections_at(map, &blocked_json, Some(&blocked_uci), &receipt);
+        assert!(json_result.is_err());
+        assert!(uci_result.unwrap().is_err());
+        assert_eq!(receipt.load(ordering), u64::MAX);
+
+        // Identical bytes must not be rewritten. No legacy path means no
+        // legacy write or receipt change, as on Entware.
+        let (json_result, uci_result) = persist_json_sections_at(map, &json_path, None, &receipt);
+        assert!(!json_result.unwrap());
+        assert!(uci_result.is_none());
+        assert_eq!(receipt.load(ordering), u64::MAX);
+        let (json_result, uci_result) =
+            persist_json_sections_at(map, &json_path, Some(&uci_path), &receipt);
+        assert!(!json_result.unwrap());
+        assert!(!uci_result.unwrap().unwrap());
+        assert_eq!(receipt.load(ordering), file_mtime_ns(&uci_path));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[tokio::test]
     async fn lightweight_cli_log_handler_uses_only_recent_log_snapshot() {
