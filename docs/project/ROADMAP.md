@@ -1,5 +1,12 @@
 # ROADMAP — Tachyon / Tachyon Core
 
+## Checkpoint 2026-12-04 — REST migration 25/27 partial edits
+
+- Existing #66, exact base at start 0c2c358e328957688eeddf894e6a0c8f5149efad: 11 checked, 19 unchecked (16 partial + 3 replacement). Published 95a91b79e2dfe9c415a7b8ecdbc12b2c118c2add, only src/api.rs +56/-14, blob 088295da7682887f0b64e1413d190a6e951f6536. Seven more route arms checked: route-domain (+agent alias), sources save/delete, balancers save/delete, groups save/delete. 28/28 structural read-back checks, 18/27 partial calls at that commit. CI 47361036482 superseded by concurrent work; PR comment 7415340778.
+- Concurrent descendant 2d2175073b51ec10f74392d67fd209ebc23e779c, api.rs +14/-14, adds servers/profiles/schedules save/delete and guest-mode; verified exact diff and 25 checked/5 unchecked callsites. Remaining partial/merge: Telegram save and import-legacy. Other three unchecked are intentional whole-store replacements (store/wizard and two restore paths). Review Full-only capture error handling (.await? vs HTTP400 response), preserve feature gates; legacy import side effects and Telegram mirror ordering need separate review. Comment 7415359339. Latest run 47361109423 pending; no full qualification. No stale-client payload guarantee or UCI mirror correctness claim.
+- #60 combined run 47359602326 unit-test step SUCCESS, frontend/packager SUCCESS, ARMv6/v7 packaging in progress; raw job log retrieval returned BlobNotFound, no exact counts claimed. Next: finish #66 CI, last two partial routes and error contract, then UBUS/Telegram/watchdog writers and UCI ownership (eh3 after consolidated base). #47/#50 package provenance, #52→#56→#58→#64→#67 updater review, #59→#63 installer, #62/#65 policy/probe integration. No duplicate PR, dependency, merge, release, deploy, router/Core/upstream changes or performance measurement.
+
+
 ## Актуальный checkpoint — checked REST и нативные policy contracts, 2026-12-04
 
 - #60 combined run [47359602326](https://github.com/Joka-kun/tachyon/actions/runs/47359602326) on 2051a7a6a29cb392d13941d151ae294b21aca19c: Frontend and Packager SUCCESS; Rust job 145133267420 steps Check formatting, Run Clippy, Run unit tests SUCCESS, remaining audit/cross-target and ARM64 qualification not yet confirmed. Current f895202f05c76268261fb9a576fb68f20dc35dc3 is one direct child changing only four PO/POT files +2/-2 each (compare verified; full workflow still pending at observation). #61 independent run still pending; one shared implementation in #60.
