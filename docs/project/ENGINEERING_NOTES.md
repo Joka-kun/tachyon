@@ -669,3 +669,9 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - Replaced the remaining `GlobalSettings { ..Default::default() }` bases in `build_doctor_store_snapshot`, `build_leak_check_store_snapshot` and `build_fakeip_probe_store_snapshot` with `GlobalSettings::empty_base()`. The former generated password hashes, session secrets, API tokens and default LAN interface data that were unused by these projections.
 - Extended all three snapshot tests to assert generated credentials/tokens and default network interfaces are absent. Existing copied fields and selective-TProxy/IPv6/diagnostic parity assertions remain.
 - Exact-head run `47387697758`: ShellCheck/Packager SUCCESS; Frontend/Locale in progress; Rust and package qualification not yet observed. PR remains Draft and still needs reconciliation with current #90.
+
+### PR #100 — bootstrap credential redaction follow-up
+
+- The previous exact head `1b36606102c7de6355437aea7aa386210bdbc8da` passed all four CI gates, including the qualified ARM64 package artifact. Review found that `redact_store_for_bootstrap` masked `clash_api_secret`, `agent_api_token`, `ai_doctor_api_key` and `server_subscription_token`, but omitted `yacd_secret_key` and `github_token` from the serialized `GlobalSettings` object.
+- Commit `ed32099e94f5ccc510f579c9741e24cace7b95c4` adds both fields to the redaction list and to `test_bootstrap_redacts_internal_auth_and_bot_secrets`. New exact-head run `47387932191` is active; no qualification claim until all gates finish.
+- The read-lock tradeoff remains: the bootstrap endpoint builds the full redacted store `Value` and live telemetry `Value` under separate read guards. Benchmark read-lock hold time, writer wait and peak RSS before claiming a latency win.
