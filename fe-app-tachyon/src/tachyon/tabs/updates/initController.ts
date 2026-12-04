@@ -2429,7 +2429,12 @@ function renderUpdatesComponents() {
     const selectionEnd =
       activeEl instanceof HTMLInputElement ? activeEl.selectionEnd : null;
 
-    container.replaceChildren(...allBlocks);
+    // Preserve installed local-service cards while native component state refreshes.
+    // These are direct children owned by the local OpenWrt/TorrServer adapters.
+    const localCards = ['tachyon-torrserver-card', 'tachyon-openwrt-card']
+      .map((id) => document.getElementById(id))
+      .filter((card): card is HTMLElement => card?.parentElement === container);
+    container.replaceChildren(...allBlocks, ...localCards);
 
     if (activeId) {
       const nextFocusEl = document.getElementById(activeId);

@@ -272,13 +272,34 @@ class OpenWrtPackageTest(unittest.TestCase):
 
             good = run("vendor-profile", "aarch64-unknown-linux-musl")
             self.assertEqual(good.returncode, 0, good.stderr)
+
+            expected_keep = (
+                "/etc/tachyon/\n"
+                "/etc/tachyon-core/\n"
+                "/usr/bin/tachyon-core\n"
+                "/opt/torrserver/\n"
+                "/opt/torrserver-silo/\n"
+            )
+
+            def assert_payload(archive, prefix):
+                self.assertEqual(
+                    archive.extractfile(prefix + "usr/bin/tachyon").read(), payload
+                )
+                keep = archive.extractfile(
+                    prefix + "lib/upgrade/keep.d/tachyon"
+                ).read().decode()
+                self.assertEqual(keep, expected_keep)
+                self.assertFalse(
+                    any("torrserver" in member.name.lower() for member in archive.getmembers())
+                )
+
             with tarfile.open(ipk, "r:gz") as outer:
                 data = outer.extractfile("./data.tar.gz").read()
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-                self.assertEqual(archive.extractfile("./usr/bin/tachyon").read(), payload)
+                assert_payload(archive, "./")
             with tarfile.open(fileobj=io.BytesIO(gzip.decompress(apk.read_bytes())),
                               mode="r:", ignore_zeros=True) as archive:
-                self.assertEqual(archive.extractfile("usr/bin/tachyon").read(), payload)
+                assert_payload(archive, "")
 
 
 if __name__ == "__main__":

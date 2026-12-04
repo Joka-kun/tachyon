@@ -15,7 +15,13 @@ import tarfile
 import time
 
 
-SYSUPGRADE_KEEP_FILE = "/etc/tachyon/\n/etc/tachyon-core/\n/usr/bin/tachyon-core\n"
+SYSUPGRADE_KEEP_FILE = (
+    "/etc/tachyon/\n"
+    "/etc/tachyon-core/\n"
+    "/usr/bin/tachyon-core\n"
+    "/opt/torrserver/\n"
+    "/opt/torrserver-silo/\n"
+)
 
 PREINST_SCRIPT = """#!/bin/sh
 [ -n "${IPKG_INSTROOT}" ] && exit 0
