@@ -280,3 +280,10 @@ Cleanup evidence:
 - Four missing-section fallback paths currently await `render_sections_list` while a store read guard is in scope. This is a lock-scope review blocker and must be fixed before accepting the refactor.
 - `render_section_conditions` currently projects all linked conditions before pagination; copy only the requested page.
 - No local cleanup: VPN archival inspection returned `CURRENT_MANIFEST_HOLD`, and the registered local source root remains `CANDIDATE_ROOT_REVIEW_REQUIRED`.
+
+## 2026-12-04 19:52 UTC — Cleanup stack inheritance
+
+- Integration baseline `3820165767c77011d4fcd39957b8ed8322f09f80` still contains the `.lmo`, divider SVG and SFTP `.env.example`; `tmp_msg.txt` is absent.
+- Current optimization parent #90 (`b0d79e07132e3f937ca3cffb9f388db954648e53`) is 69 commits ahead / 0 behind #82 and has a 632-blob tree excluding all four cleanup candidates.
+- PR #105 is based on #90, so the combined #91+#96 stack already inherits the cleanup changes. Do not create another cleanup branch or repeat those deletions.
+- PR #80/#82 remain open Draft; their changes are qualified on the #90 stack but not merged into the integration baseline.
