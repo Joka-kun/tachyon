@@ -26,6 +26,7 @@ concurrency:
 jobs:
   rust:
     name: Rust Check, Test & Pure-Rust Audit
+    needs: frontend
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -98,6 +99,12 @@ jobs:
           cargo check --locked --target arm-unknown-linux-musleabi
           cargo check --locked --target riscv64gc-unknown-linux-musl
 
+      - name: Download built frontend assets
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-edition-frontend-assets
+          path: .
+
       - name: Build and package real ARMv6/ARMv7 release binaries
         env:
           TACHYON_TARGETS: "armv7-unknown-linux-musleabihf:armv7 arm-unknown-linux-musleabi:armv6"
@@ -131,6 +138,16 @@ jobs:
           npm run locales:actualize
           npm run ci
           npm run build:light
+
+      - name: Upload Full and Light frontend assets for package tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-edition-frontend-assets
+          path: |
+            luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/
+            luci-app-tachyon-light/htdocs/luci-static/resources/view/tachyon/
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Capture generated product frontend candidate
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/product' || startsWith(github.ref, 'refs/heads/qualification/product-upstream-'))) || (github.event_name == 'pull_request' && github.base_ref == 'product')
