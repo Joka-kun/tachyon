@@ -1040,3 +1040,13 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - Prior run `47425049361` failed only at rustfmt; formatting corrections are now committed.
 - ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
 - Full-store menu clone inventory remains 23 (0 read-only, 21 checked mutations, 2 device snapshots); full LiveTelemetry clones zero.
+
+
+## 2026-12-04 21:11 UTC — latest parent source head
+
+- PR #99 head: `52309579f8c78833e1e26296cd632dc64ec63079`.
+- Latest exact-head run `47425980201`: ShellCheck/Packager PASS; Frontend/Locale running; Rust and package checks pending.
+- Commit `5230957` fixes test setup in Telegram projections: use `telegram.language` and compare LAN device snapshot values through serialization.
+- The Core-config projection remains in `store.rs`; all three read-only section screens use it. Menu full-store clone count remains 23, all mutation/transaction paths; full LiveTelemetry clone count remains zero.
+- PR #137 (Geo + synchronization extraction) is based on earlier #99 head `30b46bf`; defer rebase/integration until the current parent passes exact-head CI.
+
