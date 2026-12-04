@@ -703,3 +703,9 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Removes one full LiveTelemetry clone from Telegram section-node rendering; snapshots only core-running state and visible-page latencies. Adds regression coverage for ordering and missing values.
 - Run `47419891204`: ShellCheck PASS; Frontend/Locale running; Rust and package gates pending.
 - PRs #110 and #126 closed without merge because their other changes are already in parent #99 commit `14ed4b`. PR #121 remains closed as duplicate of parent notification-policy change.
+
+ 
+## 2026-12-04 20:36 UTC — clipboard deletion rejected
+
+- PR #124 closed without merge after Frontend CI found two direct imports of `copyToClipboard.ts` from `renderModal.ts` and dashboard `initController.ts`. Keep the helper; no deletion reached the base branch.
+- GitHub code search was incomplete. Cleanup candidates must be checked against a complete import graph and build/test evidence, not just the helper barrel.
