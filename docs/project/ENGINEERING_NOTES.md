@@ -1,6 +1,6 @@
 # Engineering Notes --- Tachyon optimization
 
-**Обновлено:** 2026-12-04 — добавлен аудит PR #44
+**Обновлено:** 2026-12-04 — добавлен план Smart Detect/Ubus compatibility boundary
 
 ## 1. Общий подход
 
@@ -762,3 +762,35 @@ The next existing extraction is `ubus_bridge/exit_country.rs` from PR #41. Reapp
 - Dependency chain is now `hl4252bdf-yfv` (consolidated PR #39) → `hl4252bdf-gxe` (CoreManager/Diagnostics boundary, PR #44) → `hl4252bdf-hot` (exit-country extraction reapplication) → `hl4252bdf-mee` (UBUS UI/static assets extraction).
 - PR #41's old branch is based on closed #38; its earlier CI success is not a qualification of the reapplication. Reapply only the source module extraction and timestamp-only locale CI fix after PR #44 CI is green. Do not copy root ROADMAP.md or docs/ubus-bridge-architecture.md into the PR; keep engineering documentation under docs/project/.
 - No merges, release promotion, deployment, router or Tachyon Core runtime/config/network changes.
+
+
+## 16. Следующая граница — Smart Detect / Ubus compatibility state
+
+### Source-backed audit
+
+- Current source branch: `qualification/product-upstream-diagnostics-boundary-20261204`.
+- `src/smart_detect.rs` blob: `879e14a92b74a4308ce3ef1b59cf0f6d2904ba46`.
+- `src/ubus_bridge.rs` blob after PR #44 caller updates: `74f702e4204acfe8c0b9b2ba6708746bc5925395`.
+- `smart_detect.rs` imports `ubus_bridge` only for three compatibility-sync callsites: `sync_section_user_domains_to_json` at lines 827 and 1161, and `sync_smart_detect_exclude_to_json` at line 1169. This is a one-way dependency, not a reciprocal cycle.
+- Shared JSON/UCI compatibility state is owned by `ubus_bridge.rs`: `JSON_SECTIONS_STORE`, `LAST_UCI_MTIME_NS`, `json_sections_path`, `json_sections_store`, `persist_json_sections`, `serialize_json_sections_to_uci`, `file_mtime_ns`, get/set snapshot functions and Smart Detect sync helpers.
+- `file_mtime_ns` is also used for static resource revision; `PURE_UCI_LOCK`, UCI CLI dispatcher, `sync_uci_to_rust_store_inner` and transport handlers must remain in `ubus_bridge`.
+
+### Minimal design for Beads `hl4252bdf-eh3`
+
+- Create one `uci_compat.rs` owner for the shared JSON/UCI compatibility state and pure sync/persistence helpers.
+- `smart_detect.rs` calls `crate::uci_compat::{sync_section_user_domains_to_json, sync_smart_detect_exclude_to_json}` directly.
+- `ubus_bridge.rs` re-exports old helper paths for remaining callers; do not duplicate cache, lock or persistence.
+- Keep `sync_telegram_section_to_json` in `ubus_bridge`, using the compatibility re-exports.
+- Preserve exact transaction order: `commit_transaction` → compatibility cache/JSON/UCI sync → `core.apply_or_reload`.
+- Preserve `TACHYON_DATA_DIR`, legacy UCI import/backup fallback, mtime detection, no-op write suppression and byte/semantic output.
+- Task now depends on `hl4252bdf-6eu`, `hl4252bdf-yfv` and `hl4252bdf-gxe`; the last dependency was added to serialize edits to `ubus_bridge.rs`. No source changes have started for this task.
+
+### Avoiding duplicate work
+
+Beads tasks `hl4252bdf-olr`, `hl4252bdf-evi` and `hl4252bdf-3xk` are marked superseded because their narrow API discovery, Telegram status and LiveTelemetry snapshot changes were integrated upstream. Do not reopen them blindly. Remaining `.clone()` sites in `api.rs`, `tg_bot.rs` and `ubus_bridge.rs` belong to other call paths (commit/sync, route trace, event observer, leak check and CLI); each needs a fresh read-set/lock-duration audit before changing it.
+
+### Sequencing
+
+1. Finish PR #44 CI and PR #39 review/integration.
+2. Reapply exit-country extraction from PR #41 on the current qualification base; avoid a direct retarget from its obsolete #38 branch.
+3. Only then begin `uci_compat.rs` extraction under `hl4252bdf-eh3`.
