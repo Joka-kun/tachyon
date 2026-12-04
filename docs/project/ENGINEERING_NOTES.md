@@ -2527,3 +2527,11 @@ At PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a`, source inventory is 
 - PR #117 run `47418085020` failed only at rustfmt in `device_collection_snapshot_tests` (extra blank line and long `assert_eq!` expression). Commit `94303009e65683bd4bf0a8df7fe51c367f1ba881` applies the formatting corrections; run `47418773116` is active.
 - Alternative branch `f0de12acabd7953f78b49b211a0395d6abb4f92a` (parent `0235f4d`) adds a broader `DeviceMenuSnapshot`: it projects device registry metadata and section routing/exclusion fields, uses a `HashSet` for known IP membership, and avoids full-store/live clones on render/WoL paths. This is more comprehensive than PR #117's current live-device-vector-only change, but it copies the whole compact registry and section projections; review memory/copy trade-offs before selecting it.
 - Parent #99 has advanced again to `5aac0948f1155deae4194478d72b1605d38ac386`; run `47418986875` is queued. All child branches remain based on `33e61a5`; reconcile the base after #99 passes its current exact-head gates.
+
+ 
+## 2026-12-04 20:31 UTC — deduplicated parent changes
+
+- `2fc11ee` already projects server-client rows for the current page and guest Wi-Fi view scalars/counts; do not duplicate these changes in a new branch.
+- `5aac094` implements `BotNotificationPolicy`, accumulates pending notifications under read guards and writes to the outbox only after guards are dropped. It also reuses one policy snapshot for the post-Clash and certificate notifications, preserving per-poll consistency. `05e2a62` adds parity tests comparing the snapshot policy with `should_emit_notification_at`.
+- Our PR #121 was closed without merge as a duplicate; parent implementation is the source of truth.
+- PR #110 remains useful but stale-base: exact-head run `47415741780` passed all 4 jobs on head `0235f4d`, including ARM package. Its base was `33e61a5`; current parent #99 is `05e2a62`. Rebase and rerun combined-head CI before integration.
