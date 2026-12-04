@@ -3429,6 +3429,7 @@ impl CoreManager {
 
         let candidate_opt: Option<Box<crate::store::RouterStoreData>> = {
             let cur_guard = self.state.data.read().await;
+            let mut candidate_opt = {
             #[cfg(feature = "config-history")]
             {
                 if let Some((_, store)) =
@@ -3468,6 +3469,11 @@ impl CoreManager {
                     None
                 }
             }
+            };
+            if let Some(candidate) = candidate_opt.as_mut() {
+                candidate.base_revision = cur_guard.base_revision;
+            }
+            candidate_opt
         };
 
         let Some(working_store) = candidate_opt else {
@@ -7373,7 +7379,15 @@ impl CoreManager {
                             "error": format!("{e}")
                         }),
                     }
-                } else if let Ok(restored) = transaction::load_known_good(&self.state.lkg_path) {
+                } else if let Some(restored) = {
+                    let base_revision = self.state.data.revision();
+                    transaction::load_known_good(&self.state.lkg_path)
+                        .ok()
+                        .map(|mut restored| {
+                            restored.base_revision = base_revision;
+                            restored
+                        })
+                } {
                     let _ = transaction::commit_transaction_with_source(
                         &self.state,
                         restored,
