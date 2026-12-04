@@ -3566,3 +3566,15 @@ Upstream references reviewed:
 ### Deferred API path
 
 - #100 replaces the full store clone with JSON redaction while holding a store read guard. It may reduce copied state but lengthen writer-blocking time; keep it deferred until same-device read/write lock wait and hold measurements exist.
+
+
+### Candidate centralization for revision tracking — design option, not implementation
+
+A potentially simpler implementation is a small versioned wrapper around the canonical Tokio store lock:
+
+- Keep the existing `store_generation` for watchdog invalidation and disk reload/write semantics.
+- Add a distinct in-memory `store_revision` owned by the wrapper.
+- Its write method returns a custom guard over `tokio::sync::RwLockWriteGuard`. The guard marks itself dirty on first `DerefMut` and increments `store_revision` in `Drop` before the inner write guard is released. This makes revision advancement part of the same exclusive critical section as every direct mutation.
+- A candidate snapshot helper acquires the read guard, reads the revision and clones the store under that same guard. The transaction acquires the write guard, compares the expected revision before any mutable dereference, and only then swaps/persists.
+- This could avoid fragile manual revision bumps at every direct writer site. It is not yet approved: first audit all access modes (`try_read`/`try_write`, owned/blocking guards, `get_mut`, explicit guard type signatures and any lock bypasses), preserve API compatibility, and add tests proving no mutation can escape revision tracking.
+- A write guard that is acquired but never mutably dereferenced should not advance the revision. A mutably dereferenced guard may advance it even if the eventual operation is a no-op; that conservative conflict is preferable to a lost update, but its impact should be measured.
