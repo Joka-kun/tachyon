@@ -36,7 +36,7 @@ Next: validate #44 timestamp delta and #47 CI, resolve sibling stack in qualific
 - Next: qualify #47 and independently inspect package metadata/payload SHA, integrate corrected qualification workflow into architecture stack before product promotion. Preserve prior source admission HOLD. No merge, Core change, router writes, release or deployment.
 
 
-**Обновлено:** 2026-12-04 14:12 UTC — live GitHub/CI checkpoint
+**Обновлено:** 2026-12-04 — PR #39/#44/#45 Ready for review; PR #41 superseded
 **Правило:** обновлять этот файл при каждом запросе по проекту; сохранять историю, exact SHA, CI, блокеры и следующий шаг.
 
 ## Архитектурная переоценка — 2026-12-04 (новый checkpoint)
@@ -80,83 +80,65 @@ Next: validate #44 timestamp delta and #47 CI, resolve sibling stack in qualific
 
 ## Живой checkpoint — 2026-12-04
 
-Ниже — единственная актуальная очередь. Старые записи после этого блока сохранены как история и не заменяют текущие статусы.
+Это актуальная очередь работ. Исторические записи ниже сохранены для трассируемости; их старые статусы не считать текущими.
 
-### P0 — PR #39: geo + sync primitives
+### P0 — PR #39: базовая qualification-линия
 
 - PR: https://github.com/Joka-kun/tachyon/pull/39
 - Статус: **Ready for review**, open, mergeable, not merged.
 - Base: `qualification/product-upstream-20261204` (`3820165767c77011d4fcd39957b8ed8322f09f80`).
 - Head: `qualification/product-upstream-portable-atomic-20261204` (`0c3c692ccdfecd57941c09895a49e2955e0d82de`).
-- CI `47344422726`: **SUCCESS**, все 4 jobs, включая Rust fmt/Clippy/tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 и qualified ARM64 package.
-- Проверенный функциональный commit: `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; текущий HEAD содержит только timestamp-only PO/POT изменения.
-- ARM64 artifact: `product-openwrt-aarch64-2.0.0-ci-a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`, ID `15848391345`, 8,351,597 bytes, SHA-256 `964373554971153c670a952dcfb4d428a4e323c77bfb1bbb49569be30f0e9792`.
-- Review threads не обнаружены. Не сливать без отдельного согласования.
+- CI run `47344422726`: **SUCCESS** для ShellCheck/Packager, Frontend/Locale, Rust fmt/Clippy/tests, service prerequisites, Pure-Rust audit, MIPS32, musl, ARMv6/ARMv7 и Qualified product ARM64 package.
+- Проверенный code commit: `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; текущий HEAD отличается только timestamp headers четырёх generated PO/POT files ([skip ci]).
+- ARM64 artifact: `product-openwrt-aarch64-2.0.0-ci-a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; ID `15848391345`; 8,351,597 bytes; SHA-256 `964373554971153c670a952dcfb4d428a4e323c77bfb1bbb49569be30f0e9792`.
+- Merge/promotion не выполнялись.
 
-### P1 — PR #44: diagnostics / DNS ownership boundary
+### P1 — PR #44: diagnostics boundary
 
 - PR: https://github.com/Joka-kun/tachyon/pull/44
-- Статус: **Draft**, open, mergeable; sibling PR #45, оба основаны на PR #39.
-- Branch: `qualification/product-upstream-diagnostics-boundary-20261204`.
-- Code parent: `a7dd56fd2fcec7706262a60d407f662321284043`; current HEAD `53a645bb5ef660abc680cc0b9676683fb37580c9` отличается только generated PO/POT timestamp metadata.
-- Убраны обратные зависимости `core_mgr -> diagnostics` и `updater -> diagnostics`; DNS packet helpers принадлежат `dns_packet.rs`, `effective_rulesets_dir` — `updater.rs`; два оставшихся bridge callers обновлены.
-- CI `47348826446`: ShellCheck/Packager, Frontend/Locale, Rust formatting, Clippy, unit tests, service prerequisites, Pure-Rust audit, MIPS32 и musl checks — PASS. ARMv6/ARMv7 package build: SUCCESS; full workflow: IN PROGRESS. Qualified ARM64 job: in_progress/no conclusion.
-- Оставить Draft до полного exact-head CI, ARM package evidence и review.
+- Статус: **Ready for review**, open, mergeable, not merged; stacked на PR #39.
+- Source-bearing commit: `a7dd56fd2fcec7706262a60d407f662321284043`; current branch HEAD `53a645bb5ef660abc680cc0b9676683fb37580c9` отличается только generated PO/POT timestamp headers.
+- Добавлен `src/dns_packet.rs`; `effective_rulesets_dir` перенесён в `updater.rs`; CoreManager вызывает list-update scheduler напрямую; два caller-а в `ubus_bridge.rs` обновлены.
+- CI run `47348826446`: **SUCCESS** на source-bearing commit, все четыре jobs прошли — ShellCheck/Packager, Frontend/Locale, Rust fmt/Clippy/tests, service prerequisites, Pure-Rust audit, MIPS32, musl, ARMv6/ARMv7 и Qualified ARM64 package.
+- ARM64 artifact: `product-openwrt-aarch64-2.0.0-ci-a7dd56fd2fcec7706262a60d407f662321284043`; ID `15850599819`; 8,351,478 bytes; ZIP SHA-256 `bfea6ba909772d68fb3cf3b4f879b72405176f7a85dff4da77ee4a7c1a876607`.
+- Review threads отсутствуют. Не сливать до согласованной интеграции #39 и повторной проверки после rebase.
 
 ### P1 — PR #45: exit-country extraction
 
 - PR: https://github.com/Joka-kun/tachyon/pull/45
-- Статус: **Draft**, open, mergeable; sibling PR #44, оба основаны на PR #39.
-- Branch: `qualification/product-upstream-20261204-ubus-exit-country-v2`.
-- HEAD: `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`; base — PR #39 head `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
-- Вынесен exit-country workflow и bounded per-node cache в `src/ubus_bridge/exit_country.rs`; сохранены facade, HTTP route и JSON response contract. Изменения не затрагивают Tachyon Core или runtime.
-- CI `47348663102`: ShellCheck/Packager и Frontend/Locale — PASS; Rust formatting, Clippy, unit tests, service prerequisites, Pure-Rust, MIPS32 и musl checks — PASS. ARMv6/ARMv7 package build: SUCCESS; full workflow: IN PROGRESS. Qualified ARM64 job: in_progress/no conclusion.
-- PR #45 — кандидат на текущей consolidated базе, но не Ready и не merged; ждать полного exact-head CI и review.
+- Статус: **Ready for review**, open, mergeable, not merged; sibling follow-up на PR #39.
+- Head: `qualification/product-upstream-20261204-ubus-exit-country-v2` (`0cdb2421a4accf828c6aadf9db2a1a063c2125b4`); 4 files (+749/-638).
+- Вынесены exit-country discovery, Clash probe, Cloudflare/IPWhois fallback и per-node cache в `src/ubus_bridge/exit_country.rs`; production facade сохраняет `ubus_bridge::get_exit_country`.
+- CI run `47348663102`: **SUCCESS** на точном HEAD, включая Rust, Frontend, ShellCheck/Packager, MIPS32, musl, ARMv6/ARMv7 и Qualified ARM64 package.
+- ARM64 artifact: `product-openwrt-aarch64-2.0.0-ci-0cdb2421a4accf828c6aadf9db2a1a063c2125b4`; ID `15850616830`; 8,351,684 bytes.
+- Review threads отсутствуют. Не сливать до интеграции #39/#44 и повторной проверки mergeability.
 
-### P2 — PR #43: локальные UI-расширения
+### Закрытые / отложенные PR
 
-- PR: https://github.com/Joka-kun/tachyon/pull/43
-- Статус: Draft, open; HEAD `8902bb3e51350f11107d47da24e9086e2fe02248`.
-- CI `47346915545`: все 4 jobs SUCCESS, включая qualified ARM64 package.
-- Импортированные router-local snapshots относятся к конкретному OpenWrt `netcraze,nc-1012`; держать reference-only, не включать в универсальный package/runtime до отдельного доказательства переносимости.
+- #41 — **closed, unmerged**, superseded by #45; основан на закрытой ветке #38. Не переоткрывать и не использовать.
+- #37/#38 — закрыты как superseded/duplicate.
+- #46 — закрыт без merge как преждевременный UI scratch candidate.
+- #43 — остаётся Draft/open: импорт локальных UI-расширений с конкретного OpenWrt `netcraze,nc-1012`; только reference/audit, не включать в package/installer/runtime.
 
-### Документация — PR #42
+### Документация и ветки
 
-- PR: https://github.com/Joka-kun/tachyon/pull/42
-- Статус: open, non-Draft, not merged.
-- Branch: `docs/project-source-of-truth-20261204`.
-- Канонические документы: `docs/project/ROADMAP.md`, `PROJECT_STATUS.md`, `ENGINEERING_NOTES.md`; обновляются вместе при каждом продолжении. Library-копии — архивные snapshots, не вести параллельно.
-
-### Устаревший PR #41
-
-- PR: https://github.com/Joka-kun/tachyon/pull/41
-- Остаётся open Draft на старой ветке, основанной на закрытом duplicate PR #38.
-- Его исторический CI `47342819973` не квалифицирует актуальную базу. Не менять base простым retarget и не merge; PR #45 — текущая reapplication-кандидатная ветка.
-
-### Закрытый преждевременный кандидат — PR #46
-
-- PR: https://github.com/Joka-kun/tachyon/pull/46
-- Закрыт **unmerged** из-за явной dependency gate Beads `hl4252bdf-mee`: UI/static extraction не начинать до завершения и review PR #44 и #45.
-- Branch `qualification/product-upstream-ui-boundary-20261204` — невалидированный scratch candidate, не использовать для merge или дальнейшего стека.
-- CI `47350660899` остановился на Rust formatting: orphaned doc comment `/// Handle POST /ubus...` остался в конце нового `ui.rs` после неверно выбранной границы извлечения. Package qualification не состоялась.
-- При повторном выполнении после разблокировки: переносить doc comment вместе с `handle_ubus_post`, повторно проверить фасадные re-exports и выполнить полный CI на актуальной базе.
-
-### Базовые ветки и безопасность
-
+- Рабочая документация: `docs/project/ROADMAP.md`, `PROJECT_STATUS.md`, `ENGINEERING_NOTES.md` в PR #42. Library-копии — архивный снимок, не обновлять параллельно.
+- PR #42: open, not merged; branch `docs/project-source-of-truth-20261204`; текущий checkpoint обновлён.
 - Upstream `Dushnilin/tachyon:main` и fork mirror `Joka-kun/tachyon:2.0` совпадают на `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
-- Qualification `qualification/product-upstream-20261204`: 90 ahead / 0 behind от `2.0`; fork `product` divergent/stale, не использовать для этой серии.
+- Qualification `qualification/product-upstream-20261204` основана на актуальной `2.0` (90 ahead / 0 behind на последней проверке).
+- Fork `main` имеет отдельную историю; `product` — divergent/stale. Для этой линии использовать qualification, не продвигать в `product` автоматически.
 - Home Lab local source checkout остаётся `CANDIDATE_ROOT_REVIEW_REQUIRED`; source index freshness — `HOLD_INVALID_INDEX_RECEIPT`. Локальные source writes/index refresh не выполнялись.
-- PR #44 и #45 — sibling branches на базе #39, не содержат изменений друг друга. UI task `hl4252bdf-mee` остаётся open/blocked обеими задачами.
 
 ### Следующий порядок
 
-1. Дождаться завершения exact-head CI PR #44 и #45; отдельно проверить ARMv6/ARMv7 package и наличие/результат qualified ARM64 job.
-2. После завершения — diff review обеих веток, повторная проверка фасадов, helper ownership, contracts и отсутствия пересечений. Не объявлять PASS только по ранним Rust checks.
-3. PR #39 остаётся Ready for review; merge любого PR — только после отдельного согласования.
-4. UI/static assets extraction не возобновлять, пока #44 и #45 не завершены и не пройдены review/integration gates. PR #46 закрыт; его branch не является доказательством.
-5. PR #43 оставить reference-only; PR #41 не merge из-за устаревшей базы.
+1. Получить отдельное согласование на интеграцию PR #39; до этого ничего не сливать.
+2. После интеграции #39 перебазировать PR #44 на актуальную qualification base, повторить полный CI и интегрировать его первым.
+3. Затем перебазировать PR #45 поверх обновлённой qualification-линии (с учётом #44), повторить полный CI и интегрировать.
+4. После #44/#45 начать Beads `hl4252bdf-eh3`: вынести единый JSON/UCI compatibility state в `uci_compat.rs`. Задача зависит от `hl4252bdf-6eu`, `hl4252bdf-yfv`, `hl4252bdf-gxe` и `hl4252bdf-vd2`.
+5. UI/static assets extraction `hl4252bdf-mee` остаётся blocked до завершения #44/#45; PR #46 не использовать.
+6. Не дублировать уже интегрированные upstream snapshot-задачи `hl4252bdf-olr`, `hl4252bdf-evi`, `hl4252bdf-3xk`; перед возобновлением любого старого Beads item сверять текущий fork code.
 
-**Неизменяемые границы:** Tachyon Core, router runtime, DNS policy, WireGuard, firewall, routing, production config и сервисы не меняются; нет package promotion, release, merge или deployment без отдельного согласования.
+**Неизменяемые границы:** Tachyon Core, router runtime, DNS policy, WireGuard, firewall, routing, production config и сервисы не меняются; нет package promotion, release или deployment.
 
 ## Цель
 
