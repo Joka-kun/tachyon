@@ -12682,8 +12682,7 @@ mod config_validate_projection_tests {
             .chain(ARRAY_FIELDS.iter())
         {
             assert_eq!(
-                projected_json[*field],
-                source_json[*field],
+                projected_json[*field], source_json[*field],
                 "config validation projection omitted {field}"
             );
         }
@@ -12695,7 +12694,6 @@ mod config_validate_projection_tests {
         assert_eq!(projected.ai_doctor_api_key, defaults.ai_doctor_api_key);
         assert_eq!(projected.lang, defaults.lang);
     }
-
 }
 
 async fn handle_config_validate(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
