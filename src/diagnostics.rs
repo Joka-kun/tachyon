@@ -751,6 +751,241 @@ impl PlatformDoctorContext {
     }
 }
 
+/// Keep only fields consumed by Local Doctor and its firewall/DNS helpers.
+/// Lists used solely through `is_empty()` are represented by one empty sentinel.
+fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usize) {
+    let settings = crate::store::GlobalSettings {
+        lang: store.settings.lang.clone(),
+        core_bin_path: store.settings.core_bin_path.clone(),
+        core_config_path: store.settings.core_config_path.clone(),
+        proxy_mode: store.settings.proxy_mode.clone(),
+        smart_queue: store.settings.smart_queue,
+        bootstrap_dns_servers: if store.settings.bootstrap_dns_servers.is_empty() {
+            Vec::new()
+        } else {
+            vec![String::new()]
+        },
+        fakeip_enabled: store.settings.fakeip_enabled,
+        enable_watchdog: store.settings.enable_watchdog,
+        dont_touch_dhcp: store.settings.dont_touch_dhcp,
+        entware_dns_mode: store.settings.entware_dns_mode.clone(),
+        entware_dns_port: store.settings.entware_dns_port,
+        fakeip_inet4_range: store.settings.fakeip_inet4_range.clone(),
+        fakeip_inet6_range: store.settings.fakeip_inet6_range.clone(),
+        dns_type: store.settings.dns_type.clone(),
+        dns_strategy: store.settings.dns_strategy.clone(),
+        ipv6_mode: store.settings.ipv6_mode.clone(),
+        ipv6_leak_guard: store.settings.ipv6_leak_guard,
+        enable_ipv6: store.settings.enable_ipv6,
+        tun_interface: store.settings.tun_interface.clone(),
+        ..Default::default()
+    };
+
+    let needs_fakeip_matchers = |section: &crate::store::RoutingSection| {
+        section.enabled
+            && section.disable_fakeip
+            && !matches!(
+                section.action.trim().to_ascii_lowercase().as_str(),
+                "dns" | "direct" | "bypass" | "block" | "reject" | "hosts"
+            )
+    };
+    let condition_ids: HashSet<&str> = store
+        .sections
+        .iter()
+        .filter(|section| needs_fakeip_matchers(section))
+        .flat_map(|section| section.condition_refs.iter().map(String::as_str))
+        .collect();
+    let sections = store
+        .sections
+        .iter()
+        .map(|section| {
+            let include_matchers = needs_fakeip_matchers(section);
+            crate::store::RoutingSection {
+                id: section.id.clone(),
+                enabled: section.enabled,
+                label: section.label.clone(),
+                action: section.action.clone(),
+                disable_fakeip: section.disable_fakeip,
+                condition_refs: if include_matchers {
+                    section.condition_refs.clone()
+                } else {
+                    Vec::new()
+                },
+                domains: if include_matchers && !section.domains.is_empty() {
+                    vec![String::new()]
+                } else {
+                    Vec::new()
+                },
+                community_lists: if include_matchers && !section.community_lists.is_empty() {
+                    vec![String::new()]
+                } else {
+                    Vec::new()
+                },
+                rule_set_urls: if include_matchers && !section.rule_set_urls.is_empty() {
+                    vec![String::new()]
+                } else {
+                    Vec::new()
+                },
+                active_selected_tag: section.active_selected_tag.clone(),
+                ..Default::default()
+            }
+        })
+        .collect();
+    let conditions = store
+        .conditions
+        .iter()
+        .filter(|condition| condition_ids.contains(condition.id.as_str()))
+        .map(|condition| crate::store::TrafficCondition {
+            id: condition.id.clone(),
+            enabled: condition.enabled,
+            domains: if condition.domains.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            user_domains: if condition.user_domains.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            community_lists: if condition.community_lists.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            remote_domain_lists: if condition.remote_domain_lists.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            ..Default::default()
+        })
+        .collect();
+    let outbound_sources = store
+        .outbound_sources
+        .iter()
+        .map(|source| crate::store::OutboundSource {
+            id: source.id.clone(),
+            enabled: source.enabled,
+            name: source.name.clone(),
+            source_type: source.source_type.clone(),
+            proxy_links: if source.proxy_links.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            cached_nodes: if source.cached_nodes.is_empty() {
+                Vec::new()
+            } else {
+                vec![Default::default()]
+            },
+            ..Default::default()
+        })
+        .collect();
+
+    #[cfg(feature = "server-inbounds")]
+    let servers = store
+        .servers
+        .iter()
+        .map(|server| crate::store::InboundServer {
+            enabled: server.enabled,
+            ..Default::default()
+        })
+        .collect();
+    #[cfg(not(feature = "server-inbounds"))]
+    let servers = Vec::new();
+
+    let balancers_count = store.balancers.len();
+    let snapshot = RouterStoreData {
+        settings,
+        sections,
+        conditions,
+        outbound_sources,
+        servers,
+        ..RouterStoreData::empty_base()
+    };
+    (snapshot, balancers_count)
+}
+
+#[derive(Debug, Clone, Default)]
+struct DoctorLiveSnapshot {
+    core_running: bool,
+    core_pid: Option<u32>,
+    core_edition: String,
+    core_binary_ok: bool,
+    core_binary_error: String,
+    applied_config_digest: String,
+    config_drift: bool,
+    desired_config_digest: String,
+    last_store_recovery_warning: Option<String>,
+    wan_healthy: bool,
+    wan_fail_streak: u32,
+    wan_probe_ms: u64,
+    nft_table_active: bool,
+    dns_healthy: bool,
+    dns_fail_streak: u32,
+    dns_upstream_errors: u64,
+    fakeip_v4_used: u64,
+    fakeip_v4_cap: u64,
+    fakeip_evictions: u64,
+    core_pressure_level: String,
+    core_fd_open: u64,
+    core_fd_limit: u64,
+    udp_nat_evictions: u64,
+    core_inbound_cap_drops: u64,
+    recent_flight_failures: usize,
+    core_rss_bytes: u64,
+    core_reload_count: u64,
+    dns_probe_ms: u64,
+    udp_nat_active: u64,
+    watchdog_state: String,
+    watchdog_restarts_10m: u32,
+    blackboxes_count: usize,
+    incidents_count: usize,
+    honeypot_hits_count: usize,
+}
+
+impl From<&crate::store::LiveTelemetry> for DoctorLiveSnapshot {
+    fn from(live: &crate::store::LiveTelemetry) -> Self {
+        Self {
+            core_running: live.core_running,
+            core_pid: live.core_pid,
+            core_edition: live.core_edition.clone(),
+            core_binary_ok: live.core_binary_ok,
+            core_binary_error: live.core_binary_error.clone(),
+            applied_config_digest: live.applied_config_digest.clone(),
+            config_drift: live.config_drift,
+            desired_config_digest: live.desired_config_digest.clone(),
+            last_store_recovery_warning: live.last_store_recovery_warning.clone(),
+            wan_healthy: live.wan_healthy,
+            wan_fail_streak: live.wan_fail_streak,
+            wan_probe_ms: live.wan_probe_ms,
+            nft_table_active: live.nft_table_active,
+            dns_healthy: live.dns_healthy,
+            dns_fail_streak: live.dns_fail_streak,
+            dns_upstream_errors: live.dns_upstream_errors,
+            fakeip_v4_used: live.fakeip_v4_used,
+            fakeip_v4_cap: live.fakeip_v4_cap,
+            fakeip_evictions: live.fakeip_evictions,
+            core_pressure_level: live.core_pressure_level.clone(),
+            core_fd_open: live.core_fd_open,
+            core_fd_limit: live.core_fd_limit,
+            udp_nat_evictions: live.udp_nat_evictions,
+            core_inbound_cap_drops: live.core_inbound_cap_drops,
+            recent_flight_failures: live.recent_flight_failures,
+            core_rss_bytes: live.core_rss_bytes,
+            core_reload_count: live.core_reload_count,
+            dns_probe_ms: live.dns_probe_ms,
+            udp_nat_active: live.udp_nat_active,
+            watchdog_state: live.watchdog_state.clone(),
+            watchdog_restarts_10m: live.watchdog_restarts_10m,
+            blackboxes_count: live.blackboxes.len(),
+            incidents_count: live.incidents.len(),
+            honeypot_hits_count: live.honeypot_hits.len(),
+        }
+    }
+}
+
 async fn build_doctor_report(
     state: &Arc<AppState>,
     resolved_bin_path: Option<&str>,
@@ -759,8 +994,14 @@ async fn build_doctor_report(
     flight_val: Option<Value>,
     failover_val: Option<Value>,
 ) -> DoctorReport {
-    let d = Box::new(state.data.read().await.clone());
-    let live = Box::new(state.live.read().await.clone());
+    let (d, balancers_count) = {
+        let store = state.data.read().await;
+        build_doctor_store_snapshot(&store)
+    };
+    let live = {
+        let live = state.live.read().await;
+        DoctorLiveSnapshot::from(&*live)
+    };
     let pctx = PlatformDoctorContext::detect_live();
     let (odhcpd_present, dhcp_raw, fw4_guard_ok) = if cfg!(windows) || pctx.platform.is_entware() {
         (
@@ -792,9 +1033,10 @@ async fn build_doctor_report(
     };
     let legacy_notrack_active =
         !pctx.platform.is_entware() && net_stack::legacy_bypass_notrack_active().await;
-    assemble_doctor_report_with_platform(
+    assemble_doctor_report_with_platform_snapshot(
         state,
         &d,
+        balancers_count,
         &live,
         resolved_bin_path,
         health_val,
@@ -1101,6 +1343,43 @@ fn assemble_doctor_report_with_platform(
     legacy_notrack_active: bool,
     pctx: &PlatformDoctorContext,
 ) -> DoctorReport {
+    let live_snapshot = DoctorLiveSnapshot::from(live);
+    assemble_doctor_report_with_platform_snapshot(
+        state,
+        d,
+        d.balancers.len(),
+        &live_snapshot,
+        resolved_bin_path,
+        health_val,
+        anomalies_val,
+        flight_val,
+        failover_val,
+        odhcpd_present,
+        dhcp_raw,
+        fw4_guard_ok,
+        legacy_notrack_active,
+        pctx,
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn assemble_doctor_report_with_platform_snapshot(
+    state: &Arc<AppState>,
+    d: &RouterStoreData,
+    balancers_count: usize,
+    live: &DoctorLiveSnapshot,
+    resolved_bin_path: Option<&str>,
+    health_val: Option<Value>,
+    anomalies_val: Option<Value>,
+    flight_val: Option<Value>,
+    failover_val: Option<Value>,
+    odhcpd_present: bool,
+    dhcp_raw: &str,
+    fw4_guard_ok: bool,
+    legacy_notrack_active: bool,
+    pctx: &PlatformDoctorContext,
+) -> DoctorReport {
     let inbound_only_wireguard_tags =
         read_inbound_only_wireguard_endpoint_tags(&d.settings.core_config_path);
     let is_entware = pctx.platform.is_entware();
@@ -1128,7 +1407,7 @@ fn assemble_doctor_report_with_platform(
         .map(|s| (s.id.clone(), s.name.clone()))
         .collect();
     let sources_len = d.outbound_sources.len();
-    let balancers_len = d.balancers.len();
+    let balancers_len = balancers_count;
     let (total_servers, enabled_servers) = if crate::store::HAS_SERVER_INBOUNDS {
         d.preserved_servers_counts()
     } else {
@@ -3001,16 +3280,12 @@ fn assemble_doctor_report_with_platform(
         if en {
             format!(
                 "Blackbox: {} · incidents: {} · honeypot: {}",
-                live.blackboxes.len(),
-                live.incidents.len(),
-                live.honeypot_hits.len()
+                live.blackboxes_count, live.incidents_count, live.honeypot_hits_count
             )
         } else {
             format!(
                 "Blackbox: {} · инцидентов: {} · honeypot: {}",
-                live.blackboxes.len(),
-                live.incidents.len(),
-                live.honeypot_hits.len()
+                live.blackboxes_count, live.incidents_count, live.honeypot_hits_count
             )
         },
         "capture_blackbox",
@@ -4107,6 +4382,56 @@ fn read_firewall_flow_offloading() -> (bool, bool) {
         .unwrap_or((false, false))
 }
 
+#[cfg(feature = "ai-doctor")]
+#[derive(Debug, Clone)]
+struct AiDoctorSnapshot {
+    proxy_mode: String,
+    ai_doctor_provider: String,
+    ai_doctor_model: String,
+    active_sections: Vec<String>,
+    core_rss_bytes: u64,
+    nft_table_active: bool,
+    core_running: bool,
+    core_pid: Option<u32>,
+    core_uptime_secs: u64,
+    active_connections: usize,
+    total_up_bytes: u64,
+    total_down_bytes: u64,
+}
+
+#[cfg(feature = "ai-doctor")]
+async fn build_ai_doctor_snapshot(state: &AppState) -> AiDoctorSnapshot {
+    let (proxy_mode, ai_doctor_provider, ai_doctor_model, active_sections) = {
+        let store = state.data.read().await;
+        (
+            store.settings.proxy_mode.clone(),
+            store.settings.ai_doctor_provider.clone(),
+            store.settings.ai_doctor_model.clone(),
+            store
+                .sections
+                .iter()
+                .filter(|section| section.enabled)
+                .map(|section| format!("{} ({})", section.label, section.connection_type))
+                .collect(),
+        )
+    };
+    let live = state.live.read().await;
+    AiDoctorSnapshot {
+        proxy_mode,
+        ai_doctor_provider,
+        ai_doctor_model,
+        active_sections,
+        core_rss_bytes: live.core_rss_bytes,
+        nft_table_active: live.nft_table_active,
+        core_running: live.core_running,
+        core_pid: live.core_pid,
+        core_uptime_secs: live.core_uptime_secs,
+        active_connections: live.active_connections,
+        total_up_bytes: live.total_up_bytes,
+        total_down_bytes: live.total_down_bytes,
+    }
+}
+
 /// AI Doctor v3.0 with optional live `tachyon-core` health and anomaly probing.
 #[cfg(feature = "ai-doctor")]
 pub async fn run_ai_doctor_with_core(
@@ -4118,8 +4443,7 @@ pub async fn run_ai_doctor_with_core(
         Some(c) => Box::pin(run_local_doctor_with_core(state, c)).await,
         None => run_local_doctor(state).await,
     };
-    let d = Box::new(state.data.read().await.clone());
-    let live = state.live.read().await.clone();
+    let snapshot = build_ai_doctor_snapshot(state).await;
     let sys = sys_info::collect_host_info();
 
     let query_str = user_query.unwrap_or("Проведи полную диагностику маршрутизации и сети роутера");
@@ -4149,19 +4473,14 @@ pub async fn run_ai_doctor_with_core(
         }));
     }
 
-    let mem_mb = live.core_rss_bytes as f64 / (1024.0 * 1024.0);
-    let active_secs: Vec<String> = d
-        .sections
-        .iter()
-        .filter(|s| s.enabled)
-        .map(|s| format!("{} ({})", s.label, s.connection_type))
-        .collect();
+    let mem_mb = snapshot.core_rss_bytes as f64 / (1024.0 * 1024.0);
+    let active_secs = &snapshot.active_sections;
 
     let is_iptables = crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables;
     let fw_diag = if is_iptables {
         format!(
             "iptables `TACHYON_*`: {}",
-            if live.nft_table_active {
+            if snapshot.nft_table_active {
                 "активны"
             } else {
                 "не активны"
@@ -4170,7 +4489,7 @@ pub async fn run_ai_doctor_with_core(
     } else {
         format!(
             "nftables `inet TachyonTable`: {}",
-            if live.nft_table_active {
+            if snapshot.nft_table_active {
                 "активна"
             } else {
                 "не активна"
@@ -4186,17 +4505,18 @@ pub async fn run_ai_doctor_with_core(
          - **Запрос**: _{}_\n\n\
          #### Анализ и рекомендации\n\
          {}\n",
-        if live.core_running {
+        if snapshot.core_running {
             "РАБОТАЕТ"
         } else {
             "ОСТАНОВЛЕНО"
         },
-        live.core_pid
+        snapshot
+            .core_pid
             .map(|p| p.to_string())
             .unwrap_or_else(|| "—".to_string()),
-        live.core_uptime_secs,
+        snapshot.core_uptime_secs,
         mem_mb,
-        d.settings.proxy_mode,
+        snapshot.proxy_mode,
         fw_diag,
         active_secs.len(),
         if active_secs.is_empty() {
@@ -4204,9 +4524,9 @@ pub async fn run_ai_doctor_with_core(
         } else {
             active_secs.join(", ")
         },
-        live.active_connections,
-        live.total_up_bytes,
-        live.total_down_bytes,
+        snapshot.active_connections,
+        snapshot.total_up_bytes,
+        snapshot.total_down_bytes,
         crypto_gen::redact_string(query_str),
         if report.findings.is_empty() {
             "Критических сбоев не обнаружено. Конфигурация секций, DNS FakeIP (`198.18.0.0/15`) и балансировщиков согласована.".to_string()
@@ -4230,8 +4550,8 @@ pub async fn run_ai_doctor_with_core(
 
     json!({
         "ok": true,
-        "provider": d.settings.ai_doctor_provider,
-        "model": d.settings.ai_doctor_model,
+        "provider": snapshot.ai_doctor_provider,
+        "model": snapshot.ai_doctor_model,
         "healthy": report.healthy,
         "analysis": analysis_text,
         "recommendations": recommendations,
@@ -4713,9 +5033,6 @@ fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
 ///
 /// Read system ARP/lease inputs first, then copy only route-relevant fields under the
 /// store lock. Drop the guard before route analysis: rule-set matching performs filesystem I/O.
-#[cfg(feature = "mcp")]
-// The production MCP dispatcher calls this path; the unit-test binary does not
-// exercise the HTTP/MCP entrypoint, so this helper is intentionally test-unused.
 #[cfg(feature = "mcp")]
 pub(crate) async fn explain_route_from_state(
     state: &AppState,
@@ -8596,11 +8913,98 @@ pub(crate) fn build_ipv6_leak_summary(
     })
 }
 
+struct LeakCheckSnapshot {
+    store: RouterStoreData,
+    proxy_ipv6: String,
+    core_running: bool,
+    nft_table_active: bool,
+}
+
+fn build_leak_check_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, String) {
+    let settings = crate::store::GlobalSettings {
+        lang: store.settings.lang.clone(),
+        entware_dns_mode: store.settings.entware_dns_mode.clone(),
+        entware_dns_port: store.settings.entware_dns_port,
+        fakeip_enabled: store.settings.fakeip_enabled,
+        fakeip_inet4_range: store.settings.fakeip_inet4_range.clone(),
+        fakeip_inet6_range: store.settings.fakeip_inet6_range.clone(),
+        dns_type: store.settings.dns_type.clone(),
+        dns_strategy: store.settings.dns_strategy.clone(),
+        dns_servers: store.settings.dns_servers.clone(),
+        bootstrap_dns_servers: store.settings.bootstrap_dns_servers.clone(),
+        webrtc_leak_protect: store.settings.webrtc_leak_protect,
+        block_doh: store.settings.block_doh,
+        ipv6_mode: store.settings.ipv6_mode.clone(),
+        ipv6_leak_guard: store.settings.ipv6_leak_guard,
+        enable_ipv6: store.settings.enable_ipv6,
+        ..Default::default()
+    };
+    let proxy_ipv6 = store
+        .outbound_sources
+        .iter()
+        .filter(|source| source.enabled)
+        .find_map(|source| {
+            let host = if !source.server.trim().is_empty() {
+                crate::config_gen::extract_host_only(&source.server)
+            } else {
+                source
+                    .cached_nodes
+                    .first()
+                    .map(|node| crate::config_gen::extract_host_only(&node.server))
+                    .unwrap_or_default()
+            };
+            host.parse::<std::net::Ipv6Addr>()
+                .ok()
+                .map(|ip| ip.to_string())
+        })
+        .unwrap_or_default();
+
+    let snapshot = RouterStoreData {
+        settings,
+        ..RouterStoreData::empty_base()
+    };
+    #[cfg(feature = "tg-bot")]
+    let snapshot = RouterStoreData {
+        telegram: crate::store::TgBotConfig {
+            enabled: store.telegram.enabled,
+            language: store.telegram.language.clone(),
+            notify_dns_leak: store.telegram.notify_dns_leak,
+            quiet_hours_enabled: store.telegram.quiet_hours_enabled,
+            quiet_hours_start: store.telegram.quiet_hours_start.clone(),
+            quiet_hours_end: store.telegram.quiet_hours_end.clone(),
+            ..Default::default()
+        },
+        ..snapshot
+    };
+    (snapshot, proxy_ipv6)
+}
+
+async fn build_leak_check_snapshot(state: &AppState) -> LeakCheckSnapshot {
+    let (store, proxy_ipv6) = {
+        let store = state.data.read().await;
+        build_leak_check_store_snapshot(&store)
+    };
+    let (core_running, nft_table_active) = {
+        let live = state.live.read().await;
+        (live.core_running, live.nft_table_active)
+    };
+    LeakCheckSnapshot {
+        store,
+        proxy_ipv6,
+        core_running,
+        nft_table_active,
+    }
+}
+
 /// DNS Leak, IPv4/IPv6, WebRTC STUN & FakeIP pipeline verification (`POST /api/diagnostics/leak-check`),
 /// delegating directly to `tachyon-core` `POST /tachyon/leak`.
 pub async fn run_leak_check(state: &Arc<AppState>, core: Option<&Arc<CoreManager>>) -> Value {
-    let d = Box::new(state.data.read().await.clone());
-    let live = state.live.read().await.clone();
+    let LeakCheckSnapshot {
+        store: d,
+        proxy_ipv6: proxy_ipv6_candidate,
+        core_running,
+        nft_table_active,
+    } = build_leak_check_snapshot(state).await;
     let (_lan_v6, wan_v6, _prefixes_v6) =
         tokio::task::spawn_blocking(crate::sys_info::detect_router_ipv6_ips)
             .await
@@ -8636,34 +9040,13 @@ pub async fn run_leak_check(state: &Arc<AppState>, core: Option<&Arc<CoreManager
     };
 
     let direct_ipv6 = wan_v6.clone();
-    let proxy_ipv6 = if ipv6_state.is_active() && live.core_running {
-        d.outbound_sources
-            .iter()
-            .filter(|s| s.enabled)
-            .find_map(|s| {
-                let host = if !s.server.trim().is_empty() {
-                    crate::config_gen::extract_host_only(&s.server)
-                } else {
-                    s.cached_nodes
-                        .first()
-                        .map(|n| crate::config_gen::extract_host_only(&n.server))
-                        .unwrap_or_default()
-                };
-                host.parse::<std::net::Ipv6Addr>()
-                    .ok()
-                    .map(|ip| ip.to_string())
-            })
-            .unwrap_or_default()
+    let proxy_ipv6 = if ipv6_state.is_active() && core_running {
+        proxy_ipv6_candidate
     } else {
         String::new()
     };
-    let ipv6_leak = build_ipv6_leak_summary(
-        &d,
-        ipv6_state,
-        &direct_ipv6,
-        &proxy_ipv6,
-        live.nft_table_active,
-    );
+    let ipv6_leak =
+        build_ipv6_leak_summary(&d, ipv6_state, &direct_ipv6, &proxy_ipv6, nft_table_active);
     let ipv6_leaked = ipv6_leak
         .get("ipv6_leaked")
         .and_then(Value::as_bool)
@@ -8691,7 +9074,7 @@ pub async fn run_leak_check(state: &Arc<AppState>, core: Option<&Arc<CoreManager
                     "Обнаружен риск прямой маршрутизации IPv6 при неактивной таблице nftables"
                 },
             );
-        } else if live.core_running && !dns_port_open {
+        } else if core_running && !dns_port_open {
             let alert_msg = if tg_en {
                 format!("Core local DNS resolver {dns_probe_addr} is unreachable — DNS leak risk")
             } else {
@@ -8704,7 +9087,7 @@ pub async fn run_leak_check(state: &Arc<AppState>, core: Option<&Arc<CoreManager
     }
     let is_iptables = crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables;
 
-    let verdict = if !live.core_running {
+    let verdict = if !core_running {
         if en {
             "Core is stopped — router system DNS is active".to_string()
         } else {
@@ -8770,14 +9153,14 @@ pub async fn run_leak_check(state: &Arc<AppState>, core: Option<&Arc<CoreManager
 
     json!({
         "ok": true,
-        "core_running": live.core_running,
-        "nft_table_active": live.nft_table_active,
+        "core_running": core_running,
+        "nft_table_active": nft_table_active,
         "fakeip_enabled": d.settings.fakeip_enabled,
         "fakeip_range": fakeip_v4,
         "fakeip_inet4_range": fakeip_v4,
         "fakeip_inet6_range": fakeip_v6,
         "dns_listener": "127.0.0.42:53",
-        "dns_listener_reachable": dns_port_open || live.core_running,
+        "dns_listener_reachable": dns_port_open || core_running,
         "dns_type": d.settings.dns_type,
         "dns_strategy": eff_dns,
         "dns_servers": d.settings.dns_servers,
@@ -9895,9 +10278,47 @@ pub async fn tick_list_updates_if_due(core: &Arc<CoreManager>) -> bool {
     crate::updater::run_list_updates_if_due(core).await
 }
 
+/// Keep only settings and section flags used by FakeIP Probe and selective-TProxy detection.
+fn build_fakeip_probe_store_snapshot(store: &RouterStoreData) -> RouterStoreData {
+    let settings = crate::store::GlobalSettings {
+        core_config_path: store.settings.core_config_path.clone(),
+        entware_dns_mode: store.settings.entware_dns_mode.clone(),
+        entware_dns_port: store.settings.entware_dns_port,
+        fakeip_enabled: store.settings.fakeip_enabled,
+        fakeip_inet4_range: store.settings.fakeip_inet4_range.clone(),
+        fakeip_inet6_range: store.settings.fakeip_inet6_range.clone(),
+        ipv6_mode: store.settings.ipv6_mode.clone(),
+        ipv6_leak_guard: store.settings.ipv6_leak_guard,
+        enable_ipv6: store.settings.enable_ipv6,
+        selective_tproxy: store.settings.selective_tproxy,
+        proxy_mode: store.settings.proxy_mode.clone(),
+        routing_strategy: store.settings.routing_strategy.clone(),
+        ..Default::default()
+    };
+    let sections = store
+        .sections
+        .iter()
+        .map(|section| crate::store::RoutingSection {
+            enabled: section.enabled,
+            match_all: section.match_all,
+            action: section.action.clone(),
+            connection_type: section.connection_type.clone(),
+            ..Default::default()
+        })
+        .collect();
+    RouterStoreData {
+        settings,
+        sections,
+        ..RouterStoreData::empty_base()
+    }
+}
+
 /// Self-contained FakeIP & public exit IP probe for frontend diagnostics.
 pub async fn run_fakeip_probe(state: &Arc<AppState>, via_proxy: bool) -> Value {
-    let d = Box::new(state.data.read().await.clone());
+    let d = {
+        let store = state.data.read().await;
+        build_fakeip_probe_store_snapshot(&store)
+    };
     let (_lan_v6, wan_v6, _) = tokio::task::spawn_blocking(crate::sys_info::detect_router_ipv6_ips)
         .await
         .unwrap_or_default();
@@ -10863,6 +11284,349 @@ pub async fn build_desync_scoreboard(core: &Arc<CoreManager>) -> Value {
 mod tests {
     use super::*;
     use crate::store::{RoutingSection, TrafficCondition};
+
+    #[cfg(feature = "ai-doctor")]
+    #[tokio::test]
+    async fn ai_doctor_snapshot_copies_only_report_inputs() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-ai-doctor-snapshot-{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = crate::store::AppState::load_or_create(dir.join("store.json"))
+            .expect("load AI Doctor test state");
+        {
+            let mut store = state.data.write().await;
+            store.settings.proxy_mode = "tproxy".to_string();
+            store.settings.ai_doctor_provider = "openai".to_string();
+            store.settings.ai_doctor_model = "test-model".to_string();
+            store.sections = vec![
+                crate::store::RoutingSection {
+                    id: "media".to_string(),
+                    enabled: true,
+                    label: "Media".to_string(),
+                    connection_type: "proxy".to_string(),
+                    ..Default::default()
+                },
+                crate::store::RoutingSection {
+                    id: "disabled".to_string(),
+                    enabled: false,
+                    label: "Disabled".to_string(),
+                    connection_type: "direct".to_string(),
+                    ..Default::default()
+                },
+            ];
+        }
+        {
+            let mut live = state.live.write().await;
+            live.core_rss_bytes = 12 * 1024 * 1024;
+            live.nft_table_active = true;
+            live.core_running = true;
+            live.core_pid = Some(4321);
+            live.core_uptime_secs = 60;
+            live.active_connections = 7;
+            live.total_up_bytes = 8;
+            live.total_down_bytes = 9;
+            live.recent_logs.push("unrelated log".to_string());
+            live.throughput_history.push((1, 2, 3));
+        }
+
+        let snapshot = build_ai_doctor_snapshot(&state).await;
+        assert_eq!(snapshot.proxy_mode, "tproxy");
+        assert_eq!(snapshot.ai_doctor_provider, "openai");
+        assert_eq!(snapshot.ai_doctor_model, "test-model");
+        assert_eq!(snapshot.active_sections, vec!["Media (proxy)"]);
+        assert_eq!(snapshot.core_rss_bytes, 12 * 1024 * 1024);
+        assert!(snapshot.nft_table_active);
+        assert!(snapshot.core_running);
+        assert_eq!(snapshot.core_pid, Some(4321));
+        assert_eq!(snapshot.core_uptime_secs, 60);
+        assert_eq!(snapshot.active_connections, 7);
+        assert_eq!(snapshot.total_up_bytes, 8);
+        assert_eq!(snapshot.total_down_bytes, 9);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fakeip_probe_snapshot_preserves_probe_and_selective_tproxy_semantics() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.core_config_path = "/tmp/core-config.json".to_string();
+        store.settings.entware_dns_mode = "override".to_string();
+        store.settings.entware_dns_port = 1053;
+        store.settings.fakeip_enabled = true;
+        store.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
+        store.settings.fakeip_inet6_range = "fc00::/18".to_string();
+        store.settings.ipv6_mode = "auto".to_string();
+        store.settings.ipv6_leak_guard = true;
+        store.settings.enable_ipv6 = true;
+        store.settings.selective_tproxy = true;
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.routing_strategy = "rule".to_string();
+        store.settings.ai_doctor_api_key = "must-not-be-copied".to_string();
+        store.sections.clear();
+        store.sections.push(crate::store::RoutingSection {
+            id: "catch-all".to_string(),
+            enabled: true,
+            match_all: true,
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            domains: vec!["large-unused-domain-list".to_string()],
+            ..Default::default()
+        });
+
+        let snapshot = build_fakeip_probe_store_snapshot(&store);
+        assert_eq!(snapshot.settings.core_config_path, "/tmp/core-config.json");
+        assert_eq!(snapshot.settings.entware_dns_mode, "override");
+        assert_eq!(snapshot.settings.entware_dns_port, 1053);
+        assert_eq!(snapshot.settings.fakeip_inet4_range, "198.18.0.0/15");
+        assert_eq!(snapshot.settings.fakeip_inet6_range, "fc00::/18");
+        assert!(snapshot.settings.ai_doctor_api_key.is_empty());
+        assert_eq!(snapshot.sections.len(), 1);
+        assert_eq!(snapshot.sections[0].action, "proxy");
+        assert_eq!(snapshot.sections[0].connection_type, "proxy");
+        assert!(snapshot.sections[0].domains.is_empty());
+        assert!(snapshot.outbound_sources.is_empty());
+        assert_eq!(
+            crate::net_stack::selective_tproxy_active(&snapshot),
+            crate::net_stack::selective_tproxy_active(&store)
+        );
+
+        store.sections[0].action = "direct".to_string();
+        store.sections[0].connection_type = "direct".to_string();
+        let direct_snapshot = build_fakeip_probe_store_snapshot(&store);
+        assert_eq!(
+            crate::net_stack::selective_tproxy_active(&direct_snapshot),
+            crate::net_stack::selective_tproxy_active(&store)
+        );
+        assert!(crate::net_stack::selective_tproxy_active(&direct_snapshot));
+    }
+
+    #[test]
+    fn leak_check_store_snapshot_preserves_probe_inputs_and_ipv6_source_selection() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.lang = "en".to_string();
+        store.settings.entware_dns_mode = "override".to_string();
+        store.settings.entware_dns_port = 1053;
+        store.settings.fakeip_enabled = true;
+        store.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
+        store.settings.fakeip_inet6_range = "fc00::/18".to_string();
+        store.settings.dns_type = "doh".to_string();
+        store.settings.dns_strategy = "prefer_ipv4".to_string();
+        store.settings.dns_servers = vec!["https://1.1.1.1/dns-query".to_string()];
+        store.settings.bootstrap_dns_servers = vec!["1.1.1.1".to_string()];
+        store.settings.webrtc_leak_protect = true;
+        store.settings.block_doh = true;
+        store.settings.ipv6_mode = "auto".to_string();
+        store.settings.ipv6_leak_guard = true;
+        store.settings.enable_ipv6 = true;
+        store.settings.ai_doctor_api_key = "must-not-be-copied".to_string();
+        store.outbound_sources = vec![
+            crate::store::OutboundSource {
+                id: "first".to_string(),
+                enabled: true,
+                server: String::new(),
+                cached_nodes: vec![
+                    crate::store::ParsedProxyNode {
+                        server: "2001:db8::10".to_string(),
+                        tag: "first-ipv6".to_string(),
+                        ..Default::default()
+                    },
+                    crate::store::ParsedProxyNode {
+                        server: "2001:db8::11".to_string(),
+                        tag: "unused-node".to_string(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "second".to_string(),
+                enabled: true,
+                server: "2001:db8::20".to_string(),
+                ..Default::default()
+            },
+        ];
+        #[cfg(feature = "tg-bot")]
+        {
+            store.telegram.enabled = true;
+            store.telegram.language = "en".to_string();
+            store.telegram.notify_dns_leak = false;
+            store.telegram.quiet_hours_enabled = true;
+            store.telegram.quiet_hours_start = "22:00".to_string();
+            store.telegram.quiet_hours_end = "07:00".to_string();
+        }
+
+        let (snapshot, proxy_ipv6) = build_leak_check_store_snapshot(&store);
+        assert_eq!(proxy_ipv6, "2001:db8::10");
+        assert_eq!(snapshot.settings.lang, "en");
+        assert_eq!(snapshot.settings.entware_dns_mode, "override");
+        assert_eq!(snapshot.settings.entware_dns_port, 1053);
+        assert_eq!(snapshot.settings.dns_type, "doh");
+        assert_eq!(snapshot.settings.dns_strategy, "prefer_ipv4");
+        assert_eq!(
+            snapshot.settings.dns_servers,
+            vec!["https://1.1.1.1/dns-query"]
+        );
+        assert_eq!(snapshot.settings.bootstrap_dns_servers, vec!["1.1.1.1"]);
+        assert!(snapshot.settings.webrtc_leak_protect);
+        assert!(snapshot.settings.block_doh);
+        assert!(snapshot.settings.ai_doctor_api_key.is_empty());
+        assert!(snapshot.outbound_sources.is_empty());
+        #[cfg(feature = "tg-bot")]
+        {
+            assert!(snapshot.telegram.enabled);
+            assert_eq!(snapshot.telegram.language, "en");
+            assert!(!snapshot.telegram.notify_dns_leak);
+            assert!(snapshot.telegram.quiet_hours_enabled);
+            assert_eq!(snapshot.telegram.quiet_hours_start, "22:00");
+            assert_eq!(snapshot.telegram.quiet_hours_end, "07:00");
+        }
+    }
+
+    #[test]
+    fn doctor_store_snapshot_preserves_report_semantics_without_heavy_config_data() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.lang = "en".to_string();
+        store.settings.core_config_path = "/tmp/core-config.json".to_string();
+        store.settings.core_bin_path = "/usr/bin/tachyon-core".to_string();
+        store.settings.proxy_mode = "tun".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
+        store.settings.fakeip_inet6_range = "fc00::/18".to_string();
+        store.settings.dns_strategy = "prefer_ipv4".to_string();
+        store.settings.bootstrap_dns_servers = vec!["1.1.1.1".to_string()];
+        store.settings.ai_doctor_api_key = "must-not-be-copied".to_string();
+        store.sections = vec![
+            crate::store::RoutingSection {
+                id: "media".to_string(),
+                enabled: true,
+                label: "Media".to_string(),
+                action: "proxy".to_string(),
+                disable_fakeip: true,
+                condition_refs: vec!["cond-used".to_string()],
+                domains: vec!["domain:example.com".to_string()],
+                community_lists: vec!["youtube".to_string()],
+                rule_set_urls: vec!["https://example.com/rules".to_string()],
+                active_selected_tag: "node-A".to_string(),
+                ..Default::default()
+            },
+            crate::store::RoutingSection {
+                id: "direct".to_string(),
+                enabled: true,
+                label: "Direct".to_string(),
+                action: "direct".to_string(),
+                disable_fakeip: false,
+                domains: vec!["must-not-be-copied".to_string()],
+                active_selected_tag: "node-B".to_string(),
+                ..Default::default()
+            },
+        ];
+        store.conditions = vec![
+            crate::store::TrafficCondition {
+                id: "cond-used".to_string(),
+                enabled: true,
+                domains: vec!["domain:example.net".to_string()],
+                remote_domain_lists: vec!["https://example.net/list".to_string()],
+                ..Default::default()
+            },
+            crate::store::TrafficCondition {
+                id: "cond-unused".to_string(),
+                enabled: true,
+                domains: vec!["must-not-be-copied".to_string()],
+                ..Default::default()
+            },
+        ];
+        store.outbound_sources = vec![
+            crate::store::OutboundSource {
+                id: "empty-sub".to_string(),
+                enabled: true,
+                name: "Empty subscription".to_string(),
+                source_type: "subscription".to_string(),
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "cached-sub".to_string(),
+                enabled: true,
+                name: "Cached subscription".to_string(),
+                source_type: "subscription".to_string(),
+                cached_nodes: vec![Default::default()],
+                proxy_links: vec!["vless://secret".to_string()],
+                ..Default::default()
+            },
+        ];
+        store.balancers.push(
+            serde_json::from_value(json!({ "id": "bal-1", "enabled": true }))
+                .expect("balancer fixture"),
+        );
+
+        let original_server_counts = store.preserved_servers_counts();
+        let (snapshot, balancers_count) = build_doctor_store_snapshot(&store);
+        assert_eq!(balancers_count, 1);
+        assert_eq!(snapshot.preserved_servers_counts(), original_server_counts);
+        assert_eq!(snapshot.sections.len(), 2);
+        assert_eq!(snapshot.sections[0].active_selected_tag, "node-A");
+        assert_eq!(snapshot.sections[1].active_selected_tag, "node-B");
+        assert_eq!(snapshot.sections[0].domains, vec![String::new()]);
+        assert!(snapshot.sections[1].domains.is_empty());
+        assert_eq!(snapshot.conditions.len(), 1);
+        assert_eq!(snapshot.conditions[0].id, "cond-used");
+        assert_eq!(snapshot.conditions[0].domains, vec![String::new()]);
+        assert_eq!(
+            snapshot.conditions[0].remote_domain_lists,
+            vec![String::new()]
+        );
+        assert_eq!(snapshot.outbound_sources.len(), 2);
+        assert!(snapshot.outbound_sources[0].cached_nodes.is_empty());
+        assert!(snapshot.outbound_sources[0].proxy_links.is_empty());
+        assert_eq!(snapshot.outbound_sources[1].cached_nodes.len(), 1);
+        assert!(snapshot.outbound_sources[1].cached_nodes[0].tag.is_empty());
+        assert_eq!(
+            snapshot.outbound_sources[1].proxy_links,
+            vec![String::new()]
+        );
+        assert_eq!(snapshot.settings.lang, "en");
+        assert_eq!(snapshot.settings.core_config_path, "/tmp/core-config.json");
+        assert_eq!(snapshot.settings.bootstrap_dns_servers, vec![String::new()]);
+        assert!(snapshot.settings.ai_doctor_api_key.is_empty());
+    }
+
+    #[test]
+    fn doctor_live_snapshot_copies_only_report_inputs_and_preserves_counts() {
+        let mut live = crate::store::LiveTelemetry {
+            core_running: true,
+            core_pid: Some(4321),
+            core_edition: "full".to_string(),
+            core_binary_ok: true,
+            config_drift: true,
+            desired_config_digest: "desired".to_string(),
+            applied_config_digest: "applied".to_string(),
+            ..Default::default()
+        };
+        live.recent_logs.push("large unrelated log".to_string());
+        live.throughput_history.push((1, 2, 3));
+        live.blackboxes
+            .push(crate::store::BlackboxSummary::default());
+        live.incidents.push(crate::store::IncidentRecord::default());
+        live.honeypot_hits.push(crate::store::HoneypotHit {
+            timestamp: 1,
+            ip: "192.0.2.1".to_string(),
+            path: "/test".to_string(),
+            reason: "test".to_string(),
+            banned: false,
+        });
+
+        let snapshot = DoctorLiveSnapshot::from(&live);
+        assert!(snapshot.core_running);
+        assert_eq!(snapshot.core_pid, Some(4321));
+        assert_eq!(snapshot.core_edition, "full");
+        assert!(snapshot.core_binary_ok);
+        assert!(snapshot.config_drift);
+        assert_eq!(snapshot.desired_config_digest, "desired");
+        assert_eq!(snapshot.applied_config_digest, "applied");
+        assert_eq!(snapshot.blackboxes_count, 1);
+        assert_eq!(snapshot.incidents_count, 1);
+        assert_eq!(snapshot.honeypot_hits_count, 1);
+    }
 
     #[test]
     fn inbound_only_wireguard_endpoint_is_not_classified_as_outbound() {
@@ -13559,8 +14323,13 @@ IP address       HW type     Flags       HW address            Mask     Device
             .expect("VPN section copied into route snapshot");
         assert_eq!(vpn_section.fail_policy, "block");
         assert!(vpn_section.description.is_empty());
-        assert_eq!(snapshot.conditions[0].domains, vec!["youtube.com"]);
-        assert!(snapshot.conditions[0].expression.is_empty());
+        let youtube_condition = snapshot
+            .conditions
+            .iter()
+            .find(|condition| condition.id == "youtube")
+            .expect("YouTube condition copied into route snapshot");
+        assert_eq!(youtube_condition.domains, vec!["youtube.com"]);
+        assert!(youtube_condition.expression.is_empty());
         assert!(snapshot.outbound_sources.is_empty());
         assert!(snapshot.device_registry.is_empty());
     }
