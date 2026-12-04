@@ -2932,3 +2932,15 @@ Parent PR #99 exact head: `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`.
 - PR #130 exact-head run `47422263081`: formatting, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks PASS; ARMv6/ARMv7 release packaging remains in progress.
 - PR #134 exact-head run `47423039811`: ShellCheck/Packager, Frontend/Locale, formatting, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32 and cross-target checks PASS; ARMv6/ARMv7 release packaging remains in progress.
 - PR #119 completed all checks including ARM64 package qualification. PR #120 and #123 also completed all checks including ARM64 package qualification; #123 is a parallel device projection implementation pending consolidation with #134.
+
+
+## 2026-12-04 21:05 UTC — Core config input projection
+
+Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
+
+- Added `RouterStoreData::core_config_projection()` in `src/store.rs`. It copies settings, sections, conditions, outbound sources, balancers, outbound groups, inbound servers, parental profiles, schedules and Telegram settings—the fields used by the Core config compiler.
+- It intentionally omits `guest_mode`, `device_registry` and `applied_migrations`. Static source inspection of the production config compiler found no reads of those fields; the only matches are in the new parity test.
+- `render_section_view_no_core`, `render_section_view` and `render_section_nodes` now use the detached projection. This removes their last full-store clones without running `compile_core_config` while holding the canonical store read lock.
+- `core_config_projection_parity_tests::core_config_projection_matches_full_store_without_ui_only_state` compares the generated Core JSON for full and projected stores after populating section/condition state and UI-only fields.
+- Static scan at this head: 23 full-store clone expressions remain, all in checked mutation/transaction handlers; zero full-store clone expressions in read-only views; zero full-`LiveTelemetry` clones.
+- Exact-head CI run `47425049361` is in progress: ShellCheck/Packager passed; Frontend/Locale is running; Rust and ARM package gates have not completed. No benchmark or deployment claim is made.
