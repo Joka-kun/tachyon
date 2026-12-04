@@ -56,6 +56,7 @@ Source scan of the integration baseline `qualification/product-upstream-20261204
 | #91 AdGuard/Smart Detect snapshot narrowing | Exact HEAD `d8b39d2630b904fd040c40009e5ac28857b07588`; run 47375390184: Frontend/ShellCheck, formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS atomics, musl and ARMv6/ARMv7 package checks SUCCESS; separate ARM64 package gate is in progress |
 | #92 incremental HTTP header scan | Code SHA `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7`; current HEAD `dbb48c7f25dc290c02b697f5f6ba6328df010a99` is generated locale-only. Run 47376015091 active: Frontend/ShellCheck and Rust tests/static checks PASS; ARMv6/ARMv7 package build in progress. Previous run 47373755811 was cancelled at package gate. Not fully qualified |
 | #93 UBUS CLI module extraction | Head `9283f9a19860dbc0642f0d511814c88f07eb48b2`; run 47378354695 active. ShellCheck PASS; Frontend running; Rust pending. Moves ~3.6k CLI lines into four private submodules; structural only, no runtime performance claim |
+| #94 geo helper extraction duplicate | Head `57e0c0a52968476b40d9986d0d59144378c87a49`; run 47378623008 active. `src/geo.rs` blob SHA matches #39 exactly (`e1bc52e2c5f1673adc409b293d024a326f6c7cad`); #89 already builds on #48 → #39 and contains the optimized version. Duplicate; do not merge separately. |
 | #74 service-probe boundary | Draft; no exact-head workflow run observed |
 
 Generated PO/POT timestamp-only commits can make the branch HEAD differ from the code-bearing SHA. Always record both and inspect the exact workflow run. None of these PRs is merged or deployed.
@@ -66,6 +67,7 @@ Generated PO/POT timestamp-only commits can make the branch HEAD differ from the
 - #39 → #48 → #87 is the parser/geo architecture stack; #89 is a separate child of #48.
 - #88 is stacked on the updater ownership/backup sequence ending at #75.
 - #90 and #91 are sibling performance PRs based on #82; #92 is based on #48 and changes a separate part of `api.rs`; #93 is based on #84 and splits CLI handlers out of `ubus_bridge.rs`. Reconcile the branch DAG and run combined-head CI before merge; do not infer combined qualification from individual PR runs.
+- #94 is a duplicate of the geo extraction already present in #39; retain the #89 optimized implementation and avoid a second geo module branch. Latest repository listing: 47 open PRs / 148 branches; freeze new branch creation until consolidation.
 - 46 open PRs and 146 branches were observed at the latest repository listing. Keep the existing branch DAG; do not create parallel promotion lines.
 - PR #42 is the open, unmerged documentation source-of-truth PR on `docs/project-source-of-truth-20261204`.
 
