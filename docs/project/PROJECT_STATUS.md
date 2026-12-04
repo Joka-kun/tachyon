@@ -140,7 +140,7 @@ Current comparisons (ahead/behind): #91→#99 = 39/103; #96→#99 = 44/120; #90�
 - Confirmed PR #99 branch head is exactly `32f1d759fb2146004c9e9447049aac54cb45f1a4` (comparison branch-to-commit: identical).
 - Previous full PR run `47407906612` on `5ed0ab88fccfab8834033b8f42725e22b6c0b204` passed rustfmt, then failed `cargo clippy --all-targets --no-default-features --features light -- -D warnings`: `telemetry_tag_display_snapshot` was dead code when the `tg-bot` feature was disabled. The helper is consumed only by Telegram menu code.
 - Committed a minimal fix in `src/ubus_bridge.rs`: `#[cfg(feature = "tg-bot")]` on the Telegram-only wrapper. No broad lint allowance, dependency, public API or runtime behavior change.
-- Push workflow run `47408638981`: ShellCheck/Packager SUCCESS; Frontend/Locale was still in progress at last check. This push workflow contains only those two jobs; no full PR event run for `32f1d75` was visible yet. Rust Full/Light, tests, cross-target and ARM64 package qualification remain pending.
+- Push workflow run `47408638981`: ShellCheck/Packager and Frontend/Locale SUCCESS; Rust Check/Test/Pure-Rust Audit is now in progress; no ARM64 package job has been reported yet. No PR-event run for `32f1d75` was returned at last inspection.
 - PR #99 remains Draft. Its changed-file list still spans `src/adguard_hosts.rs`, `src/store.rs`, `src/tg_bot.rs`, `src/tg_bot/menus.rs` and `src/ubus_bridge.rs`; correct the PR description and reconcile the branch against current parents before review or promotion.
 - No merge, release, install, package promotion, router/Core/service change or deployment occurred.
 
