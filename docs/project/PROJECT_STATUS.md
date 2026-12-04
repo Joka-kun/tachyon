@@ -34,7 +34,7 @@ Last updated: 2026-12-05
 - Dedicated follow-up branch: `qualification/product-upstream-snapshot-streaming-envelope-20261205`, stacked on PR #160.
 - Replaced the untagged envelope with a streaming `MapAccess` visitor after confirming Serde 1.0.229's untagged derive buffers the full value through `ContentVisitor`.
 - Direct and wrapped profile metadata remain supported; large payload fields are skipped during the header probe, and wrapped profiles use a normal struct deserializer.
-- Added a wrapper regression fixture with unrelated outer metadata/payload. Exact-head CI is pending; performance gains are not yet quantified.
+- Added a wrapper regression fixture with unrelated outer metadata/payload. PR #160's prior exact-head CI failed Clippy on a collapsible nested if; that correction is now included in parent head `95500400e4e411a1ee633f6e55394d3f48623539`. PR #177 includes this parent as its first merge parent. Exact-head CI is pending; performance gains are not yet quantified.
 
 ## Qualification state
 
