@@ -121,3 +121,10 @@ A file is removable only after checking tracked references, generators, tests, b
 - Both pairs are active frontend/LuCI localization catalogs. They are not safe deletion candidates.
 - No new temp, backup, cache, build-output or unreferenced asset candidates identified. Core projection work only modifies existing Rust source/tests.
 - No file deleted, moved or archived in this pass.
+
+
+## 2026-12-04 — recheck after PR #138 device projection
+
+- PR #138 changes only existing files: `src/tg_bot/menus.rs`, `src/store.rs`, `src/config_gen.rs` and the three project status/roadmap/engineering documents. Its diff adds no tracked files and proposes no deletion.
+- The change removes duplicated snapshot structure and narrows copied state; it does not create generated outputs, caches or temporary artifacts.
+- No additional orphan file is established. Keep the existing verified cleanup set unchanged; preserve PO/POT locale mirrors, frontend/LuCI generated assets, fixtures, screenshots, platform adapters and package inputs.
