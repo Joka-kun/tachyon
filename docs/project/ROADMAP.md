@@ -1,5 +1,27 @@
 # ROADMAP — Tachyon / Tachyon Core
 
+## Current checkpoint — 2026-12-04 15:57 UTC
+
+### P0 — finish the active qualification work before opening another overlapping change
+
+- **PR #88 — manual Last Known Good rollback receipts.** The previous exact run [47369480178](https://github.com/Joka-kun/tachyon/actions/runs/47369480178) passed formatting and Clippy but failed one unit test: `lkg_rollback_response_rejects_apply_failure_after_commit` expected `changed=true`, while the apply-failure response omitted the field. The failure is a real response-contract omission, not a toolchain failure. Fixed in commit `2ce53732463564c163570483ec02c67694a2f383`: both committed-but-not-applied branches now report `changed=true`; the missing-apply test now asserts it. New exact-head run [47370522160](https://github.com/Joka-kun/tachyon/actions/runs/47370522160) is active: ShellCheck/Packager PASS; Rust and Frontend/Locale are still running. Keep Draft; no test PASS claim until this run completes.
+- **PR #87 — WDTT/CSQTT parser extraction.** Current head `d2e719273fcca6a105f17e17a30f6b3ec9fe7164`, based on #48 head `474badac6ce8da9f2d997a36170398a32a27931a`. The 972-line parser block is moved to `src/config_gen/wdtt.rs`; dispatcher/facade stays in `config_gen.rs`. Normalized moved code was compared byte-for-byte (31,790 characters) after stripping only visibility qualifiers. Current-head commit adds only four generated PO/POT timestamp-header updates on top of the source commit. Run [47369259449](https://github.com/Joka-kun/tachyon/actions/runs/47369259449): Frontend/Locale and ShellCheck/Packager PASS; Rust job still active. No package qualification or behavior-change claim.
+- **PR #84 — DNS selftest CLI deduplication.** Exact head `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b`; run [47366985635](https://github.com/Joka-kun/tachyon/actions/runs/47366985635) completed with all four jobs SUCCESS. Keep Draft pending stack review; do not merge or promote.
+- **PR #82 — conservative repository cleanup.** Exact head `6fc20c3019956927bb369460edb88ce31cc999f1`; run [47365236027](https://github.com/Joka-kun/tachyon/actions/runs/47365236027) completed with all four jobs SUCCESS. The Full ARM64 APK/IPK payload SHA was independently matched to build metadata; neither package contains the removed legacy LMO, `.env.example` or SFTP entries. This is exact-candidate evidence only; no deployment.
+- **PR #80 — legacy LuCI LMO removal.** Exact candidate CI and APK/IPK provenance were previously verified in run [47363633622](https://github.com/Joka-kun/tachyon/actions/runs/47363633622). Active PO/POT and runtime fallback paths remain; no further locale deletion is justified until their generation/packaging contract is deliberately migrated.
+- **Documentation source of truth.** PR #42 remains open and unmerged. Continue updating this branch `docs/project-source-of-truth-20261204`; do not maintain parallel Library snapshots as live documentation.
+
+### Next sequence
+
+1. Wait for exact-head CI [47370522160](https://github.com/Joka-kun/tachyon/actions/runs/47370522160) and [47369259449](https://github.com/Joka-kun/tachyon/actions/runs/47369259449); inspect failing job logs if either fails.
+2. Keep #88 and #87 Draft until source CI and their stacked-base relationships are reviewed. Do not equate source CI with release-package qualification.
+3. Reconcile tested stacks on one qualification base only after their parent PRs are qualified; preserve the upstream mirror and do not retarget across overlapping workflow/locale changes blindly.
+4. Continue the existing package lifecycle / JSON-UCI ownership audit; do not create a competing writer, transaction layer or duplicate parser extraction while those PRs are open.
+5. Keep all merges, product promotion, release, install, deployment, router changes and Tachyon Core changes outside this work session.
+
+No merge, release, package promotion, install, deployment, router/Core/upstream mutation or performance claim was made in this checkpoint.
+
+
 ## Update: #85 passed Rust and ARMv6/ARMv7 gates — 2026-12-04
 
 - #85 run 47364931873: Frontend PASS, ShellCheck/Packager PASS, Rust Check/Test/Pure-Rust Audit SUCCESS; ARMv6/ARMv7 release package build completed; Qualified product ARM64 package step now building. This is exact #78 commit 0d6221e plus only deletion of assets/readme/divider_stream.svg, so it provides combined source qualification for #78 plus cleanup through ARMv6/ARMv7. Do not equate this with final ARM64 artifact receipt until step and artifact checks finish.
