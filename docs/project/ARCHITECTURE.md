@@ -356,21 +356,14 @@ The next narrow candidate is the UBUS check_fakeip CLI path: it is dispatched on
 
 ## Unified read-projection integration — 2026-12-05
 
-PR #140 (`73a8aed35e94cebd842266664a12d20ec483de66`) is the clean parent-first integration of the #119 architecture line with the three source files carrying #99/#138 read-projection work. Its first parent is the latest #119 head `e851fc7d34c5d866aa8f9e1a67e93733d047e31d`; its second parent is the earlier integration candidate `285e97c02de042c6ab62147918ae4ef5a21d77f5`. The branch was advanced without force-push.
+PR #140 current head is `2cd25afbc4609966cc51cdee31129232015ffd7d`. Its source diff remains exactly `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`.
 
-Three-way merge was performed against common ancestor `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` for `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`. Identical hunks were deduplicated and no non-identical overlapping hunks were detected. The resulting commit changes exactly those three source files; no files were deleted.
+The parent-first integration commit is `73a8aed35e94cebd842266664a12d20ec483de66`: first parent #119 head `e851fc7d34c5d866aa8f9e1a67e93733d047e31d`, second parent initial candidate `285e97c02de042c6ab62147918ae4ef5a21d77f5`. The branch then advanced by the ordinary fix commit `2cd25af`; no force-push was used.
+
+Three-way merge was performed against common ancestor `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. The initial candidate's line-hunk merge included identical server-client and guest-mode declarations/tests twice because equivalent changes were grouped into different hunks. The first combined CI (`47435819407`) caught the duplicate type and test definitions. The duplicated blocks were compared byte-for-byte with retained blocks and removed (140 lines) in `2cd25af`; no unique implementation or file was deleted. The corrected exact-head run is `47436386416`.
 
 The resulting code retains the geo module boundary and MIPS32 portable synchronization primitive; adds detached router-subscription and core-config projections; narrows Telegram copying to the routing-section reference; and combines server-client, guest-mode, source-tag, section-latency and LAN-device projections. Device read paths clone only the LAN-device vector, while mutation paths retain full candidate snapshots for transactional safety.
 
 The #99 observer rewrite in `src/tg_bot.rs` and its policy parity test in `src/tg_bot/tests.rs` were deliberately omitted. The qualified #119 parent already has `BotEventObserverStoreSnapshot`, detached live-event/honeypot inputs and a projection that excludes credentials and unrelated store state. The #99 `BotNotificationPolicy` is redundant with the projected Telegram notification flags and existing quiet-hours decision path. This avoids keeping two competing observer implementations.
 
-Qualification is not complete at this checkpoint: #119 exact-head Rust tests are running; #140 has passed ShellCheck/Packager while Frontend/Locale is running and Rust gates are pending. No runtime speedup is claimed without device benchmarks.
-
-
-## Next bounded validation read model — source audit, 2026-12-05
-
-UBUS `handle_config_validate` currently clones the entire `RouterStoreData` before moving validation onto a blocking worker. The transitive validation plan reads settings and configuration collections (sections, conditions, sources, balancers, outbound groups, servers, profiles and schedules); the compiler uses the same configuration inputs. It does not need the device registry, guest-mode state or applied-migration markers.
-
-The existing `core_config_projection()` already captures this configuration boundary and is covered by Full/Light config JSON parity tests. It is currently feature-gated to `tg-bot` and tests, so a follow-up should make the helper available to the UBUS validation path in Light builds and add validation-report parity tests before replacing the full clone. Preserve the current short-read-guard / `spawn_blocking` boundary.
-
-This is an audited candidate only; no code change has been made. PR #139 remains under exact-head CI.
+At the latest checkpoint, #140 ShellCheck/Packager and Frontend/Locale pass; Rust qualification is running. #119 exact-head Rust/package qualification is also running. No runtime speedup is claimed without device benchmarks.
