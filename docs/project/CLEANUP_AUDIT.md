@@ -1,6 +1,6 @@
 # Cleanup Audit — Tachyon Fork
 
-Last audited: 2026-12-04
+Last audited: 2026-12-05
 
 ## Confirmed cleanup candidates
 
@@ -168,3 +168,12 @@ PR #138 removes only duplicate documentation copies from its feature branch; no 
 - Exact-head run `47432938522` is in progress. The previous ARM64 artifact `15894500279` belongs to the old source head and does not qualify this commit.
 - PR #42 and PR #82 both remove `assets/readme/divider_stream.svg`; count that deletion once. PR #82's unique additional deletion is `fe-app-tachyon/.env.example`; PR #80 removes the obsolete compiled `.lmo`.
 - No other source, generated asset, locale catalog, test, fixture, platform adapter or package input is proven unused.
+
+
+## 2026-12-05 — PR #139 source-only recheck
+
+- PR #139 changes two existing Rust source files only: `src/diagnostics.rs` and `src/ubus_bridge.rs`. No new generated output, temporary file, backup, dependency manifest, lockfile, package input or runtime asset was added.
+- No tracked file was deleted, moved or archived in this continuation.
+- The old diagnostics/UBUS projection branches were not merged wholesale. Only applicable source hunks were ported; current Route Explain code and existing store projection helpers were retained.
+- No additional unused-file candidate is proven. Preserve translations, generated frontend/LuCI assets, test fixtures, screenshots, package scripts, platform adapters and service hooks.
+- Exact-head PR #139 CI is still running; do not treat source-level patch application or historical CI as qualification.
