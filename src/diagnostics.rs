@@ -760,6 +760,9 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
         core_config_path: store.settings.core_config_path.clone(),
         proxy_mode: store.settings.proxy_mode.clone(),
         smart_queue: store.settings.smart_queue,
+        selective_tproxy: store.settings.selective_tproxy,
+        smart_detect: store.settings.smart_detect,
+        routing_strategy: store.settings.routing_strategy.clone(),
         bootstrap_dns_servers: if store.settings.bootstrap_dns_servers.is_empty() {
             Vec::new()
         } else {
@@ -789,12 +792,6 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
                 "dns" | "direct" | "bypass" | "block" | "reject" | "hosts"
             )
     };
-    let condition_ids: HashSet<&str> = store
-        .sections
-        .iter()
-        .filter(|section| needs_fakeip_matchers(section))
-        .flat_map(|section| section.condition_refs.iter().map(String::as_str))
-        .collect();
     let sections = store
         .sections
         .iter()
@@ -805,12 +802,9 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
                 enabled: section.enabled,
                 label: section.label.clone(),
                 action: section.action.clone(),
+                connection_type: section.connection_type.clone(),
+                match_all: section.match_all,
                 disable_fakeip: section.disable_fakeip,
-                condition_refs: if include_matchers {
-                    section.condition_refs.clone()
-                } else {
-                    Vec::new()
-                },
                 domains: if include_matchers && !section.domains.is_empty() {
                     vec![String::new()]
                 } else {
@@ -829,36 +823,6 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
                 active_selected_tag: section.active_selected_tag.clone(),
                 ..Default::default()
             }
-        })
-        .collect();
-    let conditions = store
-        .conditions
-        .iter()
-        .filter(|condition| condition_ids.contains(condition.id.as_str()))
-        .map(|condition| crate::store::TrafficCondition {
-            id: condition.id.clone(),
-            enabled: condition.enabled,
-            domains: if condition.domains.is_empty() {
-                Vec::new()
-            } else {
-                vec![String::new()]
-            },
-            user_domains: if condition.user_domains.is_empty() {
-                Vec::new()
-            } else {
-                vec![String::new()]
-            },
-            community_lists: if condition.community_lists.is_empty() {
-                Vec::new()
-            } else {
-                vec![String::new()]
-            },
-            remote_domain_lists: if condition.remote_domain_lists.is_empty() {
-                Vec::new()
-            } else {
-                vec![String::new()]
-            },
-            ..Default::default()
         })
         .collect();
     let outbound_sources = store
@@ -899,7 +863,6 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
     let snapshot = RouterStoreData {
         settings,
         sections,
-        conditions,
         outbound_sources,
         servers,
         ..RouterStoreData::empty_base()
@@ -11568,13 +11531,8 @@ mod tests {
         assert_eq!(snapshot.sections[1].active_selected_tag, "node-B");
         assert_eq!(snapshot.sections[0].domains, vec![String::new()]);
         assert!(snapshot.sections[1].domains.is_empty());
-        assert_eq!(snapshot.conditions.len(), 1);
-        assert_eq!(snapshot.conditions[0].id, "cond-used");
-        assert_eq!(snapshot.conditions[0].domains, vec![String::new()]);
-        assert_eq!(
-            snapshot.conditions[0].remote_domain_lists,
-            vec![String::new()]
-        );
+        assert!(snapshot.conditions.is_empty());
+        assert!(snapshot.sections[0].condition_refs.is_empty());
         assert_eq!(snapshot.outbound_sources.len(), 2);
         assert!(snapshot.outbound_sources[0].cached_nodes.is_empty());
         assert!(snapshot.outbound_sources[0].proxy_links.is_empty());
@@ -11588,6 +11546,38 @@ mod tests {
         assert_eq!(snapshot.settings.core_config_path, "/tmp/core-config.json");
         assert_eq!(snapshot.settings.bootstrap_dns_servers, vec![String::new()]);
         assert!(snapshot.settings.ai_doctor_api_key.is_empty());
+    }
+
+    #[test]
+    fn doctor_store_snapshot_preserves_selective_tproxy_semantics() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.selective_tproxy = true;
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.routing_strategy = "rule".to_string();
+        store.sections.push(crate::store::RoutingSection {
+            enabled: true,
+            match_all: true,
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            ..Default::default()
+        });
+
+        let snapshot = build_doctor_store_snapshot(&store).0;
+        assert_eq!(
+            crate::net_stack::selective_tproxy_active(&snapshot),
+            crate::net_stack::selective_tproxy_active(&store)
+        );
+        assert!(!crate::net_stack::selective_tproxy_active(&snapshot));
+
+        store.sections.clear();
+        store.settings.smart_detect = true;
+        let snapshot = build_doctor_store_snapshot(&store).0;
+        assert_eq!(
+            crate::net_stack::selective_tproxy_active(&snapshot),
+            crate::net_stack::selective_tproxy_active(&store)
+        );
+        assert!(!crate::net_stack::selective_tproxy_active(&snapshot));
     }
 
     #[test]
