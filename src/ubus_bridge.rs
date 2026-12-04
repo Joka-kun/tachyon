@@ -11436,6 +11436,16 @@ async fn read_syslog_tachyon_lines() -> String {
     }
 }
 
+type ImportParseOutcome = Result<
+    (
+        Box<crate::store::RouterStoreData>,
+        usize,
+        (usize, usize, usize, usize),
+    ),
+    String,
+>;
+
+#[inline(never)]
 fn load_and_parse_import_store(src_path: &Path, state_path: &Path) -> ImportParseOutcome {
     let raw = std::fs::read_to_string(src_path)
         .map_err(|e| format!("Не удалось прочитать {}: {e}", src_path.display()))?;
@@ -11730,6 +11740,7 @@ async fn execute_cli_engine_commands(
     Some((0, format!("{s}\n"), String::new()))
 }
 
+#[cfg(feature = "fuzzer")]
 fn is_fuzzer_engine_arg(s: &str) -> bool {
     matches!(
         s.trim().to_ascii_lowercase().as_str(),
