@@ -341,6 +341,15 @@ impl ServerDetailViewSnapshot {
     }
 }
 
+fn snapshot_node_latencies(
+    live: &crate::store::LiveTelemetry,
+    tags: &[String],
+) -> Vec<Option<u64>> {
+    tags.iter()
+        .map(|tag| live.node_latencies_ms.get(tag).copied())
+        .collect()
+}
+
 struct GuestModeViewSnapshot {
     ru: bool,
     enabled: bool,
@@ -2236,12 +2245,12 @@ async fn render_section_nodes(
     notice: Option<String>,
 ) -> BotReply {
     let d = Box::new(state.data.read().await.clone());
-    let live = state.live.read().await.clone();
+    let core_running = state.live.read().await.core_running;
     let ru = is_ru(&d);
     let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
         return Box::pin(render_sections_list(state, 0, None)).await;
     };
-    let clash_proxies = if live.core_running {
+    let clash_proxies = if core_running {
         Box::pin(core.clash_request("GET", "/proxies", None))
             .await
             .ok()
@@ -2272,6 +2281,10 @@ async fn render_section_nodes(
     let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
 
     let (safe_page, total_pages, start, end) = paginate(nodes.len(), page, PER_PAGE);
+    let page_latencies = {
+        let live = state.live.read().await;
+        snapshot_node_latencies(&live, &nodes[start..end])
+    };
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -2306,16 +2319,14 @@ async fn render_section_nodes(
             .to_string(),
         );
     } else {
-        for tag in &nodes[start..end] {
+        for (tag, latency_ms) in nodes[start..end].iter().zip(page_latencies) {
             let is_cur = active == *tag;
             let node_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
                 tag,
                 &tag_map,
                 &tag_snapshot,
             );
-            let lat = live
-                .node_latencies_ms
-                .get(tag)
+            let lat = latency_ms
                 .map(|ms| format!(" ({ms} ms)"))
                 .unwrap_or_default();
             let prefix = if is_cur { "[*] " } else { "" };
@@ -5719,6 +5730,23 @@ mod list_projection_tests {
     }
 
     #[cfg(feature = "parental")]
+    #[test]
+    fn page_node_latency_snapshot_preserves_visible_order_and_missing_values() {
+        let mut live = crate::store::LiveTelemetry::default();
+        live.node_latencies_ms.insert("alpha".to_owned(), 12);
+        live.node_latencies_ms.insert("beta".to_owned(), 34);
+        let visible_tags = vec![
+            "alpha".to_owned(),
+            "missing".to_owned(),
+            "beta".to_owned(),
+        ];
+
+        assert_eq!(
+            snapshot_node_latencies(&live, &visible_tags),
+            vec![Some(12), None, Some(34)]
+        );
+    }
+
     #[test]
     fn guest_mode_snapshot_contains_only_fields_used_by_the_view() {
         let mut data = RouterStoreData::empty_base();
