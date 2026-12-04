@@ -121,3 +121,30 @@ No Tachyon Core changes, router configuration changes, service interruption, mer
 - Freeze new optimization PRs. First complete exact-head CI, then reconcile in dependency order: #48 → #87/#89/#92 → #95; #82 → #90/#91/#96 → #97/#98/#100; #91 → #99; #84 → #93.
 - The #94 duplicate geo PR is closed. No further safe deletion candidate was proven; preserve translations, generated assets, screenshots, package inputs and referenced modules.
 - No merges, releases, package promotion, install, router configuration changes or service interruption. No numeric speedup claims until same-device A/B benchmarks.
+
+
+## Current continuation checkpoint — 2026-12-04 17:28 UTC
+
+### Qualified component heads
+
+- **#91 AdGuard / Smart Detect:** exact head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; run `47380505668` passed all four jobs, including Full/Light Rust, cross-target, ARMv6/ARMv7 and qualified ARM64. Artifact `15866995645` has outer SHA256 `41924a63fa6d3f697dc637cd94cdfc5302ca84dd13804fa6ca8bfe980d3e0384`. Its build-info source/tested SHA matches the exact head; APK and IPK contain the same 5,162,472-byte binary SHA256 `cc104995a8ac41cf082b3e8bc35c43a9b7db5893f69d2eafd91a3b07400a9a51`. Component-qualified only; still Draft and unmerged.
+- **#90 MCP / route / redaction:** previous code head `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` passed 4/4 including qualified ARM64 in run `47381539881`; artifact `15865328812` independently verified (5,154,280-byte APK/IPK-identical binary, SHA256 `b36b6f9c03164cbb1ad4650d7b40ae62e06605e002dc737c6741842034680f1d`). Current head `c6be4fad770476d2c34b30fd1859e00fd25610eb` adds credential-free/inert settings initialization, removes LAN-interface discovery from projection initialization, and defers CLI snapshots; run `47386964445` is pending. Previous package evidence does not qualify this newer head.
+- The #90 inert base keeps `GlobalSettings::default()` for real store/factory initialization (including bootstrap credentials and default LAN interface), while `GlobalSettings::empty_base()` performs neither credential generation/password hashing nor interface discovery. `RouterStoreData::empty_base()` is now built from that inert base.
+
+### Active optimization lines
+
+- **#87 WDTT/CSQTT:** code-bearing SHA `2b8cc935acc8fe8c9bb350de61a3606a03fce0a4`; branch head `994f8ca282776d320fb8c46242140e57c4d25469` adds only generated PO/POT timestamps. Run `47384013322` is on the code-bearing SHA; ShellCheck/Frontend passed, Rust/cross-target/package qualification was interrupted by branch updates and remains pending. Still based on old #48 head `2f6194e9`; current #48 is `c0cdf9043e2e9a23fead40bf3171898608cdf684` (DAG 30 ahead / 2 behind).
+- **#95 URI dispatcher:** code-bearing SHA `b1fced2376f755de34d0decda0d3a13cfe7f3f6e`; branch head `dae4be747299d3c0c21c5daa644275e13137724b` is generated PO/POT-only. Run `47384308903` has ShellCheck/Frontend PASS; Rust/ARM package checks were interrupted and remain pending. Still based on old #87 head `b96cf3b3`; current #87 is `994f8ca2` (DAG 13 ahead / 1 behind).
+- **#93 UBUS CLI extraction:** head `bab036282b44f91c2fc7b544f100be1d42812557`; all four extracted modules now use explicit imports. The first Clippy run exposed missing imports, which were added; the next formatting run exposed import wrapping, corrected in the current head. Run `47386212327` is pending. Still based on old #84 head `4bd6a888`; current #84 is `e7dfbaa3` (DAG 19 ahead / 3 behind).
+- **#96 Telegram / AI Doctor:** current head `47e075e7ca32874692b43bf57bc311e033462d03`; run `47387082190` is pending. Telegram observer projection now starts from the inert base and explicitly clears unused credential material; the empty settings base no longer performs a runtime LAN-interface probe. Previous run `47384246940` failed a test because default-generated credentials were present in the projection; the fix is in the new head.
+- **#97 Doctor / Leak / FakeIP:** head `1653da44c5307135c90e322ae0ef73259e7854b5`; run `47384471544` is active. The projection preserves selective-TProxy inputs and only referenced FakeIP matcher conditions. It contains #90 head `96d2a1b` but is behind the current #90 line; rebase after #90 stabilizes.
+- **#98 UBUS leak-check:** head `238a1ab33fc09a3054965099ba3df64b73d94bdd`; run `47384915573` is active. It narrows settings to the fields used by leak-check, moves the report object instead of deep-cloning it, and reads only the first DNS address. It was rebased onto #90 head `38c54c1`, but current #90 has advanced; reconcile again after #90 stabilizes.
+- **#99 Pure-Rust Core telemetry:** head `93c7b3ae49cbe102179155ce02978fb3333435e2`, stacked on qualified #91 head `d38745b4`; run `47385107209` is active. Balancer snapshots retain only the fields used by the report plus compact member counts; failover-output parity tests were added. Remaining candidate: avoid the custom-JSON Value → serialized tag-only JSON → parse round trip, but only after measuring lock duration.
+- **#100 API bootstrap snapshot:** head `1b36606102c7de6355437aea7aa386210bdbc8da`; run `47383839721` is active. It is stacked on an older #90 head and must be reconciled after #90 qualification.
+
+### Stack and cleanup policy
+
+- #90/#91/#96 are siblings on old #82 head `6fc20c30`; current #82 is `1ef66bb3`. Reconcile the stacks only after component heads are qualified; do not merge on stale ancestry.
+- #94 was closed as a duplicate because its `src/geo.rs` blob matches the canonical #39 implementation. Keep the #39 → #48 → #89 line; do not revive #94.
+- #80/#82/#84 cleanup chain remains qualified at its current exact heads. No new safe orphan file has been established; preserve locales, generated bundles, test fixtures and referenced assets.
+- No PR in this checkpoint is merged, released, installed or deployed. Package hashes prove build provenance, not runtime performance. No numeric speedup is claimed without same-device A/B measurements.
