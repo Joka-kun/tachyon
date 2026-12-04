@@ -1620,12 +1620,18 @@ verify_bundle_checksum() {
     _asset="$1"
     _sums_url="$2"
     _tag="$3"
+    # The orchestrator release always publishes a checksum manifest.
+    # Do not silently downgrade verification when tools or metadata are missing.
+    if ! command_exists sha256sum; then
+        err "sha256sum is required to verify tachyon ${_tag}"
+        return 1
+    fi
     if [ ! -f "$TMP_DIR/SHA256SUMS.fetched" ]; then
         if download_file "$_sums_url" "$TMP_DIR/SHA256SUMS" "SHA256SUMS"; then
-            : > "$TMP_DIR/SHA256SUMS.fetched"
+            : > "$TMP_DIR/SHA256SUMS.fetched" || return 1
         else
-            warn "SHA256SUMS not available for ${_tag}; continuing without checksum verification"
-            return 0
+            err "SHA256SUMS not available for ${_tag}; refusing unverified package"
+            return 1
         fi
     fi
     verify_sha256_file "$TMP_DIR/$_asset" "$TMP_DIR/SHA256SUMS" "$_asset"
