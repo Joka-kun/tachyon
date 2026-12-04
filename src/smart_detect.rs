@@ -1253,7 +1253,7 @@ fn snapshot_smart_detect_tick_store(data: &RouterStoreData) -> RouterStoreData {
         smart_detect_sections: data.settings.smart_detect_sections.clone(),
         smart_detect_exclude: data.settings.smart_detect_exclude.clone(),
         smart_detect_exclude_lists: data.settings.smart_detect_exclude_lists.clone(),
-        ..crate::store::GlobalSettings::empty_base()
+        ..crate::store::GlobalSettings::projection_base()
     };
     let sections = data
         .sections
