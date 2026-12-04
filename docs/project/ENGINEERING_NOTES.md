@@ -1225,3 +1225,12 @@ Beads chain updated: `yfv -> gxe -> vd2 -> bgp -> eh3 -> mee`; `bgp` depends on 
 - Earlier run `47354763600` on prior head `a411a83e6fb1cd7037729cc8ce23c02e14049f50` was cancelled after the branch advanced; do not use it as qualification evidence.
 - The current workflow checks Prettier before and after the existing frontend CI script. The `render.ts` delta is whitespace-only relative to qualification base and is not part of the generated-frontend auto-commit.
 - Keep #47 Draft until run `47355151541` (or a newer exact-head run) passes all jobs and a new artifact independently proves source identity, APK/IPK payload equality, package binary SHA and ELF metadata.
+
+
+### 2026-12-04 14:34 UTC — current PR #47 review notes
+- Current PR #47 HEAD `346afae3eba0182bdca6320629ff01f08a94805f`, run `47355151541`: ShellCheck PASS, Frontend CI in progress, Rust unit tests in progress, ARM64 pending.
+- `fe-app-tachyon/src/tachyon/tabs/dashboard/render.ts` is source, not generated output. Prettier had only changed two comment indentations; a formatting-only source commit is retained, and `prettier --check src` is now enforced. The file is deliberately excluded from generated.patch and generated-asset commit allowlist; source drift must fail closed.
+- The broad CI `git diff -I POT-Creation-Date / PO-Revision-Date` locale guard has a demonstrated false-negative for a substantive body change in the local fixture. PR #51's `withoutLocaleDates` / `writeLocaleIfChanged` and regression tests are the precise fix. After #51 qualifies and is stacked, remove the broad `-I` guard and rely on exact content comparison; do not add another parser.
+- PR #50 is stacked on #47 and adds full/light frontend preflight plus `--locked` to build.sh; PR #53 pins `SOURCE_DATE_EPOCH`. Reconcile these before a combined final ARM64 artifact run.
+- Keep all pre-fix artifacts quarantined. No router, Tachyon Core or production configuration changes.
+
