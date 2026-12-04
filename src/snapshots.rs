@@ -2434,6 +2434,74 @@ mod tests {
         AppState::load_or_create(&store_path).expect("load test AppState")
     }
 
+    // Diagnostic RED: rejected profiles must not publish certificate changes.
+    #[tokio::test]
+    async fn test_rejected_snapshot_preserves_existing_certificates() {
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon_rejected_restore_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = make_test_state(&tmp);
+        let before_store = std::fs::read(&state.path).expect("read original store");
+        let cert_dir = certs_dir(&state);
+        assert!(cert_dir.starts_with(&tmp));
+        std::fs::create_dir_all(&cert_dir).unwrap();
+        let existing = cert_dir.join("fixture.crt");
+        let new_cert = cert_dir.join("new-fixture.pem");
+        std::fs::write(&existing, b"original synthetic certificate").unwrap();
+
+        let mut candidate = state.data.read().await.clone();
+        let core_path = tmp.join("tachyon-core-config.json");
+        candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        candidate.settings.tun_inet4 = "172.19.0.1/30".into();
+        candidate.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        candidate.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        candidate.settings.fakeip_inet6_range = "fc00::/18".into();
+        candidate.settings.disable_quic_mode = "banana".into();
+        let profile = json!({
+            "format": PROFILE_FORMAT,
+            "store_data": candidate,
+            "certs": {
+                "fixture.crt": "replacement synthetic certificate",
+                "new-fixture.pem": "new synthetic certificate"
+            }
+        });
+        let snapshots = snapshots_dir(&state);
+        std::fs::create_dir_all(&snapshots).unwrap();
+        std::fs::write(
+            snapshots.join("invalid.json"),
+            serde_json::to_vec(&profile).unwrap(),
+        )
+        .unwrap();
+
+        let result = snapshot_restore(&state, "invalid.json").await;
+        let disk_unchanged = std::fs::read(&state.path).unwrap() == before_store;
+        let live_mode = state.data.read().await.settings.disable_quic_mode.clone();
+        let core_absent = !core_path.exists();
+        let cert_unchanged =
+            std::fs::read(&existing).unwrap() == b"original synthetic certificate";
+        let new_absent = !new_cert.exists();
+        eprintln!(
+            "RESTORE_EVIDENCE rejected={} store_unchanged={} live_mode={} core_absent={} cert_unchanged={} new_absent={}",
+            result.is_err(),
+            disk_unchanged,
+            live_mode,
+            core_absent,
+            cert_unchanged,
+            new_absent
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        let error = result.err().expect("invalid snapshot must be rejected");
+        assert!(error.to_string().contains("disable_quic_mode"));
+        assert!(disk_unchanged);
+        assert_eq!(live_mode, "off");
+        assert!(core_absent);
+        assert!(cert_unchanged, "rejected snapshot overwrote certificate");
+        assert!(new_absent, "rejected snapshot published a new certificate");
+    }
+
     #[tokio::test]
     async fn test_snapshot_lifecycle_retention_diff_and_restore() {
         let tmp = std::env::temp_dir().join(format!("tachyon_snap_test_{}", std::process::id()));
