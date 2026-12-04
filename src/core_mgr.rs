@@ -7094,6 +7094,7 @@ impl CoreManager {
                         "component": component,
                         "action": "rollback",
                         "commit_succeeded": true,
+                        "changed": true,
                         "applied": false,
                         "stage": "apply",
                         "message": message,
@@ -7108,6 +7109,7 @@ impl CoreManager {
                         "component": component,
                         "action": "rollback",
                         "commit_succeeded": true,
+                        "changed": true,
                         "applied": false,
                         "stage": "apply",
                         "message": message,
@@ -9073,6 +9075,7 @@ mod core_mgr_tests {
     fn lkg_rollback_response_rejects_missing_apply_receipt() {
         let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), None);
         assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], true);
         assert_eq!(response["commit_succeeded"], true);
         assert_eq!(response["applied"], false);
     }
