@@ -1,5 +1,10 @@
 # Engineering Notes --- Tachyon optimization
 
+## Regression fixture for stale configuration candidate — 2026-12-04
+
+PR #57 https://github.com/Joka-kun/tachyon/pull/57; Beads hl4252bdf-0fvm; base #39 head 0c3c692ccdfecd57941c09895a49e2955e0d82de; code commit f9beb8677bde3d6cf420e1a179366785692cd621. Source transaction.rs previous blob 57aae0e85762f9a286622708afaf8fe2cba8a70b -> e99bf7563f4a8f0cf5fc702dd21faae56de43aac. GitHub diff one file +87/-0. `test_stale_candidate_cannot_silently_erase_committed_edit` reuses existing clone_store_boxed and commit_transaction_boxed_in_history_dir. Setup commits known baseline with valid TUN/FakeIP ranges and temp paths, then clones two candidates from same data lock. A changes label, B changes disable_quic_mode off -> all. The test deliberately accepts either coherent merged edit or explicit rejection preserving A and previous Core bytes; verifies memory/persisted JSON agreement. Test-only diagnostic Draft, expected possible red CI on first-label assertion; no production fix. No local Rust compiler, first workflow query returned empty, no pass or reproduction claim. Confirm exact failing assertion before selecting repair. Existing API accepts whole candidate and includes intentional full replacement semantics; do not automatically reject all historical candidates or change rollback/import behavior. Generation currently not a complete mutation revision without auditing writer paths. No new dependencies. Separate compatibility persistence errors require fault-injection follow-up. No router/Core/production changes.
+
+
 ## Checkpoint 2026-12-04 — строгая проверка frontend source, координация параллельных PR
 
 - Run 47353603256 on f9863bf: frontend and ShellCheck SUCCESS, Rust/ARM64 cancelled. Concurrent #47 commit 5b66667c1c8b85e4b939904d1c198ce80bfefd0e changed CI (+14/-1) to ignore whitespace diffs and restore frontend source; run 47353874639 was in progress at review. This approach can conceal semantic changes.
