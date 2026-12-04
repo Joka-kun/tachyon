@@ -97,7 +97,7 @@ All PRs above remain unmerged. A successful parent/sibling run is not evidence f
 | #96 | Telegram observer + AI Doctor narrow snapshots | Head 66d4f149aca4712ca91a38f176f7949bd0a80e11; run 47384246940: Frontend/ShellCheck PASS, Rust unit tests running |
 | #97 | Local Doctor, Leak Check, FakeIP Probe, AI Doctor snapshots | Head 1653da44c5307135c90e322ae0ef73259e7854b5; run 47384471544: Frontend/ShellCheck PASS, Clippy running |
 | #98 | UBUS leak-check snapshot | Head 238a1ab33fc09a3054965099ba3df64b73d94bdd; run 47384915573 active; stacked on #90 |
-| #100 | GET /api/bootstrap snapshot | Head 1b36606102c7de6355437aea7aa386210bdbc8da; run 47383839721: Frontend/ShellCheck PASS, Rust cross-target running |
+| #100 | GET /api/bootstrap snapshot | Head `ed32099e94f5ccc510f579c9741e24cace7b95c4`; run `47387932191` active after prior head `1b366061` passed 4/4 incl. ARM64. Current commit adds YACD/GitHub credential redaction tests. |
 
 - #91 is the first current performance PR with all four gates green. #90 previous head also passed 4/4, but current head added a test-only assertion change and must be requalified.
 - #94 closed as duplicate; use the canonical #39 → #48 → #89 geo line. #39 CI success is not sufficient for promotion while its APK/IPK build-info hash mismatch remains unresolved.
