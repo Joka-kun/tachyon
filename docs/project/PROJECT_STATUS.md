@@ -87,3 +87,19 @@ All PRs above remain unmerged. A successful parent/sibling run is not evidence f
 - One-file change `src/ubus_bridge.rs`: replaces a full store clone in Pure-Rust Core telemetry aggregation with a purpose-built partial RouterStoreData snapshot. It preserves tag/section/balancer/server display resolution and AdGuard inline rules while omitting credentials, subscription URLs, passwords and unrelated store state.
 - Snapshot uses side-effect-free `RouterStoreData::empty_base()`; no legacy migration/file import.
 - Exact-head CI run `47383145877` pending. PR is Draft, unmerged and undeployed.
+
+## Performance work — 2026-12-04 17:20 UTC
+
+| PR | Scope | Current exact-head status |
+|---|---|---|
+| #90 | MCP borrowed JSON, route-only snapshot, in-place redaction, API lock boundaries | Head 38c54c1b5e8509a2f3a96b36f8260504a102bf03; run 47384778748: ShellCheck PASS, Frontend in progress. Previous head 96d2a1b passed 4/4 incl. ARM64 package |
+| #91 | AdGuard/DNS telemetry and Smart Detect narrow snapshots | Head d38745b49600e9b88c718caaaae4d6425ba86c6a; run 47380505668 4/4 SUCCESS incl. ARM64 package |
+| #96 | Telegram observer + AI Doctor narrow snapshots | Head 66d4f149aca4712ca91a38f176f7949bd0a80e11; run 47384246940: Frontend/ShellCheck PASS, Rust unit tests running |
+| #97 | Local Doctor, Leak Check, FakeIP Probe, AI Doctor snapshots | Head 1653da44c5307135c90e322ae0ef73259e7854b5; run 47384471544: Frontend/ShellCheck PASS, Clippy running |
+| #98 | UBUS leak-check snapshot | Head 238a1ab33fc09a3054965099ba3df64b73d94bdd; run 47384915573 active; stacked on #90 |
+| #100 | GET /api/bootstrap snapshot | Head 1b36606102c7de6355437aea7aa386210bdbc8da; run 47383839721: Frontend/ShellCheck PASS, Rust cross-target running |
+
+- #91 is the first current performance PR with all four gates green. #90 previous head also passed 4/4, but current head added a test-only assertion change and must be requalified.
+- #94 closed as duplicate; use the canonical #39 → #48 → #89 geo line. #39 CI success is not sufficient for promotion while its APK/IPK build-info hash mismatch remains unresolved.
+- #99 is a parallel Pure-Rust telemetry snapshot stacked on #91 and touches ubus_bridge.rs; combine it with #98 carefully before a final integration build.
+- All listed changes remain Draft/unmerged/undeployed. No quantitative speedup claim without same-device measurements.
