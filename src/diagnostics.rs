@@ -13502,8 +13502,8 @@ IP address       HW type     Flags       HW address            Mask     Device
                 &table,
             );
             assert_eq!(
-                serde_json::to_value(actual).unwrap(),
-                serde_json::to_value(expected).unwrap(),
+                serde_json::to_value(&actual).unwrap(),
+                serde_json::to_value(&expected).unwrap(),
                 "parental profile route changed"
             );
             assert_eq!(expected.matched_condition_id, "blocked_domains");
