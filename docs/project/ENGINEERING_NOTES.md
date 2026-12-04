@@ -671,3 +671,34 @@ The separate Home Lab AI-Dev project `VPN` still reports `HOLD_INVALID_INDEX_REC
 
 ### PR #43 CI progression — 2026-12-04 13:59 UTC
 Run `47346915545` now has Rust Check/Test/Pure-Rust Audit, Frontend CI & Locale Sync, and ShellCheck & Packager Check all SUCCESS. Qualified product ARM64 package job has started; source identity and native architecture checks passed; package build is running, with exact package/ELF evidence binding and artifact upload still pending. The ARM64 job checks out the current branch ref `8902bb3e51350f11107d47da24e9086e2fe02248`; the Rust job ran on code commit `114c5bf8b911cc572961aed65faefb3728a33e49`. Keep PR #43 Draft until the package artifact and exact diff are verified.
+
+
+## Source audit and design — CoreManager / Diagnostics boundary (2026-12-04)
+
+### Confirmed ownership problems
+
+On the current PR #39 code base, `core_mgr.rs` called diagnostics for `build_dns_query_packet`, `parse_dns_fakeip_response`, `effective_rulesets_dir` and the `tick_list_updates_if_due` wrapper. `updater.rs` also called diagnostics for `effective_rulesets_dir`. This made diagnostics a provider of core runtime/list-update infrastructure while diagnostics itself depends on CoreManager.
+
+### Implemented boundary
+
+- Move the pure DNS wire query builder, compressed-name parser, IPv4/IPv6 CIDR checks and A/AAAA FakeIP response parser into `src/dns_packet.rs`.
+- Move `effective_rulesets_dir` into `updater.rs`, next to list synchronization/update behavior.
+- Replace CoreManager's wrapper call with the existing `updater::run_list_updates_if_due` call at the same scheduler cadence.
+- Update remaining consumers in `diagnostics.rs` and `ubus_bridge.rs` to call the new owners. Do not retain duplicate helper implementations or diagnostics compatibility re-exports.
+
+### Invariants
+
+- DNS query encoding and parser algorithms are moved unchanged; preserve label validation, compression pointer bounds, A/AAAA handling, FakeIP CIDR checks, RCODE and truncated-packet behavior.
+- Ruleset path selection remains unchanged for lite mode, empty path and explicit custom path.
+- Periodic list update trigger conditions and cadence remain unchanged.
+- No JSON/API, Core protocol, DNS policy, firewall, routing, WireGuard or runtime behavior changes.
+
+### CI-driven correction
+
+- First PR #44 Rust CI found two stale consumers in `ubus_bridge.rs`: `diagnostics::effective_rulesets_dir` and `diagnostics::build_dns_query_packet`. Both were redirected to `updater` / `dns_packet` in commit `a7dd56f`.
+- Earlier CI failures are not passes. Latest run `47348826446` had ShellCheck/Packager and Frontend/Locale PASS; Rust tests were still running at the last observation.
+- PR #44 is intentionally stacked on PR #39 and remains Draft until full CI is green.
+
+### Follow-up architecture boundary
+
+The next existing extraction is `ubus_bridge/exit_country.rs` from PR #41. Reapply it to the current consolidated branch after #44 is qualified; keep the HTTP API entry point through narrow re-exports. The later UI/static assets extraction (`hl4252bdf-mee`) depends on both `hl4252bdf-yfv` and `hl4252bdf-gxe`, and remains blocked until PR #41 is requalified.
