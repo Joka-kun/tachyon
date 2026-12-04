@@ -2179,3 +2179,35 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - Commit `41507eb1037a75fd47a3829df2d2b1c1524ee735` applied most of the reported diff. Commit `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` completed the remaining domain-count `if let` wrapping and removed the extra blank line.
 - New exact-head run `47414967746` is the first run for the fully formatted head. ShellCheck/Packager PASS; Frontend/Locale still in progress at last inspection. Do not infer formatting pass until the Rust job reports it.
 - PR #107's failure run used the previous base and stopped at the same rustfmt gate; no compiler/test evidence exists for that run.
+
+
+## 2026-12-04 20:06 UTC — dependency-boundary port and current qualification graph
+
+### PR #107 source change
+
+- Branch: `qualification/product-upstream-store-boundaries-20261204`
+- Current branch head: `8ba3e828738c57c55a919a41366c243086016fa3`
+- Parent when built: PR #99 head `6e42d8ace13ec452731fe065724dcb588e6eca5d`
+- Exact source diff: seven files — `.github/workflows/ci.yml`, `src/config_gen.rs`, `src/geo.rs`, `src/main.rs`, `src/platform.rs`, `src/store.rs`, `src/sync_primitives.rs`.
+
+The branch reuses the already-reviewed pure `geo.rs` implementation from #89 and portable atomic implementation from #39, but ports them onto the current #99 optimization line. It does not duplicate country parsing or atomic logic:
+
+- `store` calls `geo::detect_country_code` directly; `config_gen` re-exports its prior helper paths for existing callers/tests.
+- `platform` uses `sync_primitives::PortableAtomicU64`; `store` re-exports `store::PortableAtomicU64` to preserve existing call sites.
+- The MIPS32 guard is updated to permit the native 64-bit atomic only in the neutral primitive module.
+- The ASCII country-name path avoids a lowercase allocation; regional-indicator parsing avoids a temporary `Vec<char>`; ISO token recognition avoids a per-token uppercase `String`. Unicode lowercasing remains for non-ASCII labels.
+
+This removes the production `store -> config_gen` and `platform -> store` edges. No Cargo dependency or runtime service was added, and no end-to-end speedup is claimed without device benchmarks.
+
+### CI evidence and correction
+
+- PR #107 run `47412780567` failed at rustfmt on parent `tg_bot/menus.rs`; the reported diffs were in main-menu section counts and the section-mode marker, not in the seven changed boundary files.
+- After rebasing onto PR #99 head `6e42d8a`, run `47414301496` again failed at rustfmt, this time on parent DTO formatting, borrowed section-count formatting and an extra blank line before tests. Clippy, tests and target gates were skipped.
+- PR #99 has since advanced to `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`; commits `41507eb` and `33e61a5` apply the reported rustfmt output. PR #107 must be rebased to this latest parent and run again; the earlier failures do not qualify or disqualify the corrected source.
+- PR #99 exact-head push run `47414967746` is currently running Frontend/Locale after ShellCheck/Packager passed. Rust and package gates have not yet started on this head.
+
+### Combined parent stack
+
+- PR #105 combines #91 and #96 on top of #90 at exact head `253032fbdacc70ab12dbe6ed0c033445e6a90250`.
+- Exact push run `47411287623` completed 4/4 SUCCESS, including qualified ARM64 package provenance. PR #105 remains Draft/unmerged.
+- PR #99 is still based on the #91 branch and remains divergent from the #105 combined stack. Next integration step is a draft merge-qualification of #99 onto #105; do not merge or promote until the combined tree receives its own exact-head CI.
