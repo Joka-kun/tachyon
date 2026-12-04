@@ -539,3 +539,50 @@ The UBUS architecture map identifies UI/static assets/translations as the next s
 ### CI run 47344422726 — latest observation
 
 The ShellCheck/Packager, Frontend/Locale and complete Rust Check/Test/Pure-Rust Audit jobs have now finished successfully. The Rust job includes passing formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 guard, musl checks and ARMv6/ARMv7 package builds. The separate `Qualified product ARM64 package` job is still running its packager step; package/ELF evidence binding and artifact upload remain pending. Do not mark PR #39 Ready until this final ARM64 qualification and exact diff review complete.
+
+---
+
+## 19. Detailed UBUS UI/static extraction call graph (2026-12-04 13:50 UTC)
+
+### API consumers
+
+`src/api.rs` calls the UI surface at these exact locations:
+
+- Line 427 — `ubus_bridge::serve_login_page(&ui_lang, &auth_mode)`.
+- Line 430 — `ubus_bridge::serve_luci_shell(sub, &ui_lang)`.
+- Line 447 — `ubus_bridge::TACHYON_FAVICON_SVG`.
+- Line 459 — `ubus_bridge::resolve_static_asset("resources/view/tachyon/i18n_ru.js")`.
+- Lines 473 and 478 — `ubus_bridge::translations_etag(lang)` and `serve_translations_js(lang)`.
+- Line 580 — `ubus_bridge::resolve_static_asset(rel)` for `/luci-static/*`.
+
+### UI-owned definitions and shared dependencies
+
+In current `src/ubus_bridge.rs`:
+
+- `TRANSLATIONS_RU_JS` / `TRANSLATIONS_RU_ETAG`: lines 29–30.
+- `file_mtime_ns`: line 75; shared helper used outside the UI block. Keep it in the parent and call it from the child rather than cloning it.
+- `TACHYON_FAVICON_SVG`: line 449.
+- `sanitize_luci_subview` / `sanitize_luci_subview_segments`: lines 453 / 462.
+- `serve_login_page`: line 675.
+- `serve_luci_shell`: line 1032; calls parent `file_mtime_ns`, `platform::paths()` and `store::TACHYON_VERSION`.
+- `load_tachyon_ru_po_from_disk`: around line 1405.
+- `translations_etag` / `serve_translations_js`: lines 1423 / 1442; translation generation uses the existing PO parser, SHA-256 and `crypto_gen::bytes_to_hex`.
+- `resolve_static_asset_in_roots` / `resolve_static_asset`: lines 1577 / 1612.
+- `guess_mime_type`: line 1625.
+
+### Extraction contract
+
+1. Move rendering, favicon, sanitization, translation caches/PO parsing, asset lookup and MIME mapping to `src/ubus_bridge/ui.rs`.
+2. Preserve API-visible bridge names with narrow `pub(crate) use ui::{...}` re-exports.
+3. Keep HTTP request parsing, response status, Cache-Control, conditional ETag/304 handling and `stream_static_file` in `api.rs`.
+4. Keep `file_mtime_ns` in the parent bridge; it is shared beyond UI and used for asset revision calculation.
+5. The existing parent tests call `sanitize_luci_subview` and `resolve_static_asset_in_roots`; keep test-only/parent-only visibility narrow or move those tests with the module.
+6. Move translation OnceLocks into the UI module. Keep current fallback search paths for share, Entware, `/www`, `/tmp/tachyon-rs` and source-tree assets.
+7. Do not add dependencies, services, runtimes or new transport abstractions.
+
+### Current gates
+
+- PR #41 CI run `47342819973` fully passed on its current head, including ARM64 package.
+- PR #39 CI run `47344422726` passed Rust/Clippy/tests, MIPS32, musl, Frontend/Locale and ShellCheck/Packager. Qualified ARM64 package build remains in progress.
+- PR #41 remains based on the closed #38 branch. Do not stack another extraction until #39 passes ARM64 and #41 has been reapplied to the consolidated base.
+

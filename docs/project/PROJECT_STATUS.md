@@ -506,3 +506,22 @@ The separate Home Lab AI-Dev project named `VPN` reports `HOLD_INVALID_INDEX_REC
 - **SUCCESS:** ShellCheck/Packager, Frontend/Locale Sync, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic guard, musl cross-checks, ARMv6/ARMv7 package builds.
 - **IN PROGRESS:** separate `Qualified product ARM64 package` job; packager build running, package/ELF evidence binding and artifact upload pending.
 - PR #39 remains Open/Draft/mergeable; no merge or deployment. Final HEAD `0c3c692` differs from tested code commit `a2ef3ead` only in timestamp metadata of four generated PO/POT files.
+
+---
+
+## Current verified checkpoint — 2026-12-04 13:50 UTC
+
+| PR | State | Current verified detail |
+|---|---|---|
+| #37 | Closed | Superseded; do not reopen or merge separately. |
+| #38 | Closed | Superseded alternative integration branch; do not use as a base. |
+| #39 | Open, Draft, mergeable | Consolidated geo + sync_primitives PR against `qualification/product-upstream-20261204`; head `0c3c692ccdfecd57941c09895a49e2955e0d82de`. Run `47344422726`: Rust, Frontend/Locale, ShellCheck/Packager SUCCESS; qualified ARM64 package build still in progress. |
+| #41 | Open, Draft, mergeable | Exit-country extraction; head `2f3d7043a74b5cac2edb0d0190250ee1ac28c021`; still based on closed #38 branch `qualification/product-upstream-20261204-architecture-v1`. Run `47342819973` fully SUCCESS, including qualified ARM64 package. Rebase/reapply only after #39 passes ARM64 qualification. |
+| #42 | Open, not Draft, mergeable | Documentation-only PR; current head `c29df12e95c8164b6a0896623f2914ec967c0466`; no runtime changes. |
+
+### Next gate
+
+- Finish the ARM64 package build, bind exact package/ELF evidence and artifact upload for #39.
+- Then reapply only exit-country changes from #41 onto #39's current head; retain the optimized #39 `src/geo.rs`, remove root roadmap duplication, align generated locale metadata and rerun full CI.
+- Do not merge #39 or #41 without separate approval. No router/Core/runtime/network changes.
+

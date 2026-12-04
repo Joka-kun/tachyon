@@ -539,3 +539,20 @@ Tachyon Core, router runtime, DNS, WireGuard, firewall, маршрутизаци
 ## CI update — 2026-12-04
 
 Workflow run [47344422726](https://github.com/Joka-kun/tachyon/actions/runs/47344422726) advanced: ShellCheck/Packager, Frontend/Locale Sync and the full Rust Check/Test/Pure-Rust Audit are now **SUCCESS**. The Rust job also completed ARMv6/ARMv7 release package builds. The only remaining work is the separate **Qualified product ARM64 package** job: `Build package using existing packager` is running; exact package/ELF evidence binding and artifact upload are pending. PR #39 remains Draft until this ARM64 qualification completes and the exact diff is reviewed.
+
+---
+
+## 2026-12-04 13:50 UTC — UBUS UI boundary audit and latest CI
+
+- PR #37 and #38 are closed as superseded. PR #39 is the consolidated geo + sync_primitives qualification PR; it remains open/Draft.
+- PR #41 remains open/Draft on its old base branch `qualification/product-upstream-20261204-architecture-v1` (the base of closed #38). Its current code must not be merged as-is; after #39 ARM64 qualification passes, rebase/reapply only exit-country on the consolidated #39 head and rerun CI.
+- PR #41 run `47342819973` is fully SUCCESS, including qualified ARM64 package. This result applies to current #41 code HEAD `2f3d7043a74b5cac2edb0d0190250ee1ac28c021` on its current base.
+- PR #39 run `47344422726`: Rust, Frontend/Locale and ShellCheck/Packager jobs SUCCESS; the separate qualified ARM64 package job remains in progress at `Build package using existing packager`. Package/ELF evidence binding and artifact upload are pending.
+- PR #42 remains open, not Draft, documentation-only. Current documentation branch HEAD: `c29df12e95c8164b6a0896623f2914ec967c0466`.
+
+### Next implementation boundary — UI/static assets
+
+The source-backed call graph is complete. After PR #39 qualifies and #41 is reapplied to its base, move the UI/static block to `src/ubus_bridge/ui.rs`: login HTML, LuCI shell, favicon, subview sanitization, translation PO/JS/ETag caches, static asset lookup and MIME mapping. Keep HTTP request handling, cache-control headers, conditional ETag handling and streaming in `api.rs`. Preserve the existing bridge API names with narrow re-exports. Keep shared `file_mtime_ns` in the parent bridge; do not duplicate it. Do not mix this extraction with UBUS RPC/file operations.
+
+No merge, product promotion, release, deployment, router or Tachyon Core changes.
+
