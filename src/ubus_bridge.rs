@@ -8915,7 +8915,7 @@ fn enrich_leak_telemetry(
 }
 
 fn telemetry_store_snapshot(store: &crate::store::RouterStoreData) -> crate::store::RouterStoreData {
-    let mut snapshot = crate::store::RouterStoreData::default();
+    let mut snapshot = crate::store::RouterStoreData::empty_base();
     snapshot.settings.static_hosts = store.settings.static_hosts.clone();
     snapshot.sections = store
         .sections
