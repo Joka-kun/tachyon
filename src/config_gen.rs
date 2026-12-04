@@ -38079,6 +38079,157 @@ proxies:
         );
     }
 
+    // Synthetic policy fixture: no production subscriptions, credentials or lists.
+    #[test]
+    fn test_service_group_membership_isolated_from_global_source() {
+        let store = RouterStoreData {
+            outbound_sources: vec![OutboundSource {
+                id: "src_fixture".into(),
+                enabled: true,
+                source_type: "proxy_links".into(),
+                proxy_links: vec![
+                    "vless://11111111-2222-4333-8444-555555555555@203.0.113.10:443?encryption=none#NodeA".into(),
+                    "vless://11111111-2222-4333-8444-555555555555@203.0.113.11:443?encryption=none#NodeB".into(),
+                ],
+                ..Default::default()
+            }],
+            outbound_groups: vec![
+                OutboundGroup {
+                    id: "global_fixture".into(),
+                    enabled: true,
+                    primary_refs: vec!["src_fixture".into()],
+                    ..Default::default()
+                },
+                OutboundGroup {
+                    id: "service_fixture".into(),
+                    enabled: true,
+                    primary_refs: vec!["src_fixture".into()],
+                    filter_mode: "include".into(),
+                    include_regex: vec!["^NodeA$".into()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let prepared = PreparedSources::build(&store);
+        let global = &prepared.raw_group_tag_map["global_fixture"];
+        let service = &prepared.raw_group_tag_map["service_fixture"];
+        assert_eq!(global.len(), 2);
+        assert!(global.contains(&"NodeA".to_string()));
+        assert!(global.contains(&"NodeB".to_string()));
+        assert_eq!(service, &["NodeA".to_string()]);
+
+        let mut empty = store.clone();
+        empty.outbound_groups[1].include_regex = vec!["^NoMatch$".into()];
+        let empty_prepared = PreparedSources::build(&empty);
+        assert!(empty_prepared.raw_group_tag_map["service_fixture"].is_empty());
+        assert_eq!(&empty_prepared.raw_group_tag_map["global_fixture"], global);
+        assert_eq!(
+            empty_prepared.raw_source_tag_map,
+            prepared.raw_source_tag_map
+        );
+    }
+
+    // Characterize current upstream behavior, not a desired admission policy:
+    // an unrelated priority pool can widen a section's candidate set.
+    #[test]
+    fn test_service_policy_baseline_priority_can_widen_candidates() {
+        let group_map = HashMap::from([("other_group".to_string(), vec!["NodeB".to_string()])]);
+        let candidates = vec!["NodeA".to_string()];
+        let (ordered, tiers) = resolve_priority_balancer_named_tiers(
+            &["other_group".to_string()],
+            &candidates,
+            None,
+            &HashMap::new(),
+            &group_map,
+            &HashMap::new(),
+            &[],
+            &[] as &[Value],
+        );
+        assert_eq!(ordered, vec!["NodeB".to_string()]);
+        assert_eq!(
+            tiers,
+            vec![("other_group".to_string(), vec!["NodeB".to_string()])]
+        );
+    }
+
+    // Both editions support a native local rule set and a block section.
+    // These are synthetic entries, not the router's Yandex rules.
+    #[test]
+    fn test_ads_policy_native_ruleset_block_before_catchall() {
+        let store = RouterStoreData {
+            conditions: vec![TrafficCondition {
+                id: "cond_ads_fixture".into(),
+                enabled: true,
+                condition_type: "atomic".into(),
+                rule_set_with_subnets: vec!["/etc/tachyon/rulesets/ads-fixture.json".into()],
+                ..Default::default()
+            }],
+            outbound_sources: vec![OutboundSource {
+                id: "src_fixture".into(),
+                enabled: true,
+                source_type: "proxy_links".into(),
+                proxy_links: vec![
+                    "vless://11111111-2222-4333-8444-555555555555@203.0.113.10:443?encryption=none#FixtureNode".into(),
+                ],
+                ..Default::default()
+            }],
+            sections: vec![
+                RoutingSection {
+                    id: "catchall_fixture".into(),
+                    enabled: true,
+                    action: "proxy".into(),
+                    connection_type: "proxy".into(),
+                    outbound_source_refs: vec!["src_fixture".into()],
+                    match_all: true,
+                    ..Default::default()
+                },
+                RoutingSection {
+                    id: "ads_fixture".into(),
+                    enabled: true,
+                    action: "block".into(),
+                    connection_type: "block".into(),
+                    condition_refs: vec!["cond_ads_fixture".into()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let cfg = compile_core_config_with_wan6(&store, false).expect("compile ads fixture");
+        let rs = cfg["route"]["rule_set"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["path"] == "/etc/tachyon/rulesets/ads-fixture.json")
+            .expect("registered ads ruleset");
+        let tag = rs["tag"].as_str().unwrap();
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        let block_idx = rules
+            .iter()
+            .position(|r| r["outbound"] == "block" && r["rule_set"] == json!([tag]))
+            .expect("native ads block");
+        let catchall_idx = rules
+            .iter()
+            .position(|r| {
+                r["outbound"] == "FixtureNode"
+                    && r.as_object()
+                        .is_some_and(|obj| obj.keys().all(|k| k == "outbound" || k == "action"))
+            })
+            .expect("unconditional catchall rule");
+        assert!(
+            block_idx < catchall_idx,
+            "ads block must precede catchall: {rules:?}"
+        );
+
+        let mut disabled = store;
+        disabled.sections[1].enabled = false;
+        let cfg = compile_core_config_with_wan6(&disabled, false).expect("compile disabled ads");
+        assert!(
+            !cfg["route"]["rules"].to_string().contains(tag),
+            "disabled ads section must not emit its block rule"
+        );
+    }
+
     #[test]
     fn test_prepared_sources_deduplicates_duplicate_source_ids() {
         let store = RouterStoreData {
