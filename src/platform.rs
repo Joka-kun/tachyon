@@ -691,8 +691,8 @@ pub fn write_file_if_changed_durable(path: &Path, content: &[u8]) -> std::io::Re
         std::fs::create_dir_all(parent)?;
     }
 
-    static DURABLE_TMP_SEQ: crate::store::PortableAtomicU64 =
-        crate::store::PortableAtomicU64::new(0);
+    static DURABLE_TMP_SEQ: crate::sync_primitives::PortableAtomicU64 =
+        crate::sync_primitives::PortableAtomicU64::new(0);
     let base_name = path
         .file_name()
         .map(|s| s.to_string_lossy())
