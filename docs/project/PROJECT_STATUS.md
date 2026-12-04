@@ -188,3 +188,19 @@ No merges, releases, package promotions, installations, router/service changes, 
 - #94 has successful run 47378623008 on recorded head 57e0c0a52968476b40d9986d0d59144378c87a49.
 
 No new source deletion was made: no additional orphan is proven safe. No merge, release, package promotion, install, router/Core/service change or deployment. Performance gains remain unquantified until matched device benchmarks.
+
+## 2026-12-04 18:03 UTC — latest exact-head CI
+
+| PR | Current head | Run | State |
+|---|---|---|---|
+| #90 | 72e1010d44420bcfb491330e36703924fd37d7d8 | 47393350714 | ShellCheck PASS; frontend in progress; Rust pending. Earlier truncated UBUS test-tail issue restored in e65ec78. |
+| #91 | cafabf175b8149fa95de490e403d4f4988c127a7 | 47392537075 | ShellCheck/frontend PASS; Rust unit tests running. |
+| #93 | 73ca15adbdc2d101c3d33f016873d97acb547bad | 47393371690 | ShellCheck PASS; frontend in progress. Prior rustfmt import-order failure corrected. |
+| #96 | 9ff35dba93e486e789d1c0038784a4765a1f210e | 47392200837 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step running. |
+| #97 | 6ad3d3b9f5ee27e637b0f28a156147c7841f59de | 47391559915 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step running. |
+| #98 | 4003163b87b5a43e9482090631c680d4c1fee855 | 47391307191 | ShellCheck/frontend PASS; ARMv6/ARMv7 package step running. |
+| #99 | 74a88945669fd5434b55782158455ef6934d781a | 47393320060 | ShellCheck PASS; frontend in progress. |
+
+#87/#89/#92/#95 have successful runs on their code-bearing SHAs; current heads add only generated PO/POT timestamp metadata. No runtime source changed in those follow-up commits. Keep exact source/artifact provenance explicit.
+
+No new source deletion. No merge, release, package promotion, install, router/Core/service change or deployment. Runtime performance remains unmeasured pending same-device A/B.
