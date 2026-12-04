@@ -1897,8 +1897,10 @@ mod tests {
         rt.block_on(async {
             let state = AppState::load_or_create(&store_path).expect("load_or_create");
             let base_revision = state.data.revision();
-            let mut candidate = RouterStoreData::default();
-            candidate.base_revision = base_revision;
+            let mut candidate = RouterStoreData {
+                base_revision,
+                ..RouterStoreData::default()
+            };
             candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
             candidate.settings.tun_inet4 = "172.19.0.1/30".to_string();
             candidate.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
