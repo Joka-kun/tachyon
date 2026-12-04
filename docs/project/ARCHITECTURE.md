@@ -256,7 +256,7 @@ Current parent PR #99 head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`: 23 full-s
 - The current menu read path has zero full `RouterStoreData` clones and zero full `LiveTelemetry` clones. Twenty-three full-store clones remain only in checked mutation paths (21 regular transaction handlers and two device mutations).
 - All three section screens use `core_config_projection()`; source/server/device screens use entity/page-specific snapshots. The Core projection parity test is present; same-device runtime benchmarks remain outstanding.
 - PR #120 is closed unmerged as superseded by current #99's node-latency snapshot helper and tests.
-- Device projection r6 is an unqualified candidate only. PR #137 geo/synchronization extraction remains based on stale parent `30b46bf`; do not treat it as integrated.
+- PR #137 is closed without merge; its functional geo/synchronization and platform extraction is already represented by #119. PR #138 is code-only at head `1a2ba68751059175ce50a1cd9dbb81349d33be49`; exact-head run `47432938522` is in progress after duplicate docs removal.
 
 
 ## Current qualification overlay — 2026-12-04
@@ -265,7 +265,7 @@ The architecture decision remains a single-process control plane with a separate
 
 ### Telegram device projection
 
-PR #138 consolidates the overlapping device collection/detail snapshots into one immutable store projection. It builds first-match route-by-IP, excluded-IP, section-label and visible-section indexes in one pass. Live telemetry is copied narrowly as an owned `Vec<LanDevice>`; the read guard is released before discovery, reconciliation, sorting and rendering. This preserves existing fallback and overlay semantics while avoiding a full telemetry copy. Route/block mutation handlers retain their checked full-store candidates.
+PR #138 consolidates the overlapping device collection/detail snapshots into one immutable store projection. It builds first-match route-by-IP, excluded-IP, section-label and visible-section indexes in one pass. The existing narrow `Vec<LanDevice>` copy is retained; the structural change is that the store projection and live-vector read use separate lock scopes, and discovery/reconciliation/sorting/rendering occur after releasing the guards. The vector-copy count is not shown to decrease. Route/block mutation handlers retain their checked full-store candidates.
 
 The Core-config projection now copies only `telegram.bot_proxy_section` from Telegram configuration. Bot credentials, webhook secret, admin IDs and unrelated bot state are not part of the compiler input. Populated Full/Light-compatible fixtures verify that retained collections survive projection and that full-store and projected-store Core JSON match.
 

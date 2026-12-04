@@ -56,6 +56,7 @@ Last checked: 2026-12-05
 - #138 shortens lock overlap: store snapshot guard is released before live LAN-device copy; merge/discovery/sort/render occur after the guards. It does not reduce LAN-vector copy count.
 - Store and live snapshots are not one atomic cross-store view. Treat as eventually consistent or add revision validation; never hold locks through discovery/rendering.
 - The shared device snapshot also builds detail-only indexes for list/WOL paths. Benchmark before splitting or adding a second projection.
+- The #138 store/live projection is not an atomic cross-store snapshot; UI/WoL eventual consistency and mutation-candidate behavior must be explicitly accepted or protected by a revision check.
 - No same-device runtime benchmark or numeric speedup is claimed.
 - Cleanup audit at #99 head: 632 blobs / 29,419,092 bytes; no additional safe orphan found. Preserve active locale mirrors, generated assets, tests, fixtures, screenshots, platform adapters and package inputs.
 

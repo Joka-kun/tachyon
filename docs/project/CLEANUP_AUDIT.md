@@ -157,3 +157,12 @@ PR #138 removes only duplicate documentation copies from its feature branch; no 
 - The current PR #138 diff is code-only: src/config_gen.rs, src/store.rs, src/tg_bot/menus.rs. The duplicate docs remain maintained in PR #42; no canonical documentation was deleted.
 - The previous #138 ARM64 artifact was downloaded and independently checksum-verified. No build/cache/temp artifacts were added to the repository.
 - No additional source, test, generated asset, localization or package file has been proven unused. Preserve all active PO/POT mirrors, generated frontend/LuCI assets, fixtures, screenshots, platform adapters and package inputs.
+
+
+## 2026-12-04 21:56 UTC — code-only projection tree and duplicate cleanup
+
+- After PR #138's previous source head `b87645a3fa73eec425446de133386d70f4d93a3f` completed exact-head run `47429563614` with 4/4 PASS, the three duplicate project documents were removed from the feature branch.
+- Current code-only head `1a2ba68751059175ce50a1cd9dbb81349d33be49` has 632 blobs / 29,427,938 bytes. Its complete recursive tree has the same 632 paths as #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`; no paths were added or removed. The only modified paths are `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`.
+- Exact-head run `47432938522` is in progress. The previous ARM64 artifact `15894500279` belongs to the old source head and does not qualify this commit.
+- PR #42 and PR #82 both remove `assets/readme/divider_stream.svg`; count that deletion once. PR #82's unique additional deletion is `fe-app-tachyon/.env.example`; PR #80 removes the obsolete compiled `.lmo`.
+- No other source, generated asset, locale catalog, test, fixture, platform adapter or package input is proven unused.

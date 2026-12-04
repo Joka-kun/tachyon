@@ -34,7 +34,9 @@
 
 - [План развития](docs/project/ROADMAP.md)
 - [Текущее состояние](docs/project/PROJECT_STATUS.md)
-- [Инженерные заметки и архитектурные решения](docs/project/ENGINEERING_NOTES.md)
+- [Архитектура и целевая схема](docs/project/ARCHITECTURE.md)
+- [Инженерные заметки и доказательства](docs/project/ENGINEERING_NOTES.md)
+- [Аудит очистки файлов](docs/project/CLEANUP_AUDIT.md)
 - [Правила ведения документации](docs/project/README.md)
 
 GitHub — единственный рабочий источник этих документов; копии в ChatGPT Library сохранены как архивный снимок.
