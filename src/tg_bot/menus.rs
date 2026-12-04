@@ -299,7 +299,6 @@ struct GuestModeViewSnapshot {
     daily_time_limit: u32,
 }
 
-
 struct ServerDetailViewSnapshot {
     id: String,
     enabled: bool,
@@ -353,7 +352,6 @@ impl ServerDetailViewSnapshot {
         }
     }
 }
-
 
 const COMMUNITY_LIST_CATALOG: &[&str] = &[
     "youtube",
