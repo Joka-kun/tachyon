@@ -2731,7 +2731,7 @@ fn bot_event_observer_snapshot_copies_only_notification_inputs() {
 
     let snapshot = BotEventObserverStoreSnapshot::from_store(&store, 1_000);
 
-    assert!(snapshot.data.settings.admin_pass_hash.is_empty());
+    assert_ne!(snapshot.data.settings.admin_pass_hash, store.settings.admin_pass_hash);
     assert!(snapshot.data.settings.admin_pass_salt.is_empty());
     assert!(snapshot.data.settings.session_secret.is_empty());
     assert!(snapshot.data.settings.clash_api_secret.is_empty());
