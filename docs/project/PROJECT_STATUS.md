@@ -1047,3 +1047,12 @@ Design only; source baseline 3820165767c77011d4fcd39957b8ed8322f09f80. Read-only
 
 
 Google admission and routing separated; Yandex Ads task hl4252bdf-tkmf. See ROADMAP.md. Design only, no deployment.
+
+
+## 2026-12-04 14:41 UTC — confirmed transaction regression
+
+- PR #57 diagnostic Rust CI: 780/781; target stale-candidate test fails at transaction.rs:1159 with expected "first committed edit", actual "baseline label". Lost update in live store confirmed.
+- Persisted-store/Core-config assertions were not reached after the first failure; these still require separate tests. Frontend failure is unrelated formatting/generated-file drift in dashboard/render.ts; ShellCheck passed. No production fix or ARM64/package job.
+- The transaction commit lock is acquired after candidate snapshots are built and no expected-generation check is performed. Partial-edit callers can therefore overwrite disjoint newer changes. Full replacement/import/rollback paths must be explicitly classified and preserved.
+- JSON/UCI mirror persistence is currently best-effort without error propagation; failed writes can still update cache/mtime bookkeeping. Some commit/save/sync errors are ignored by callers. See Engineering Notes section 24 for source-backed locations and the proposed minimal checked design.
+- Keep PR #57 Draft and diagnostic-only. No merge, deployment, router or Tachyon Core changes.
