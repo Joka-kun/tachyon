@@ -21,6 +21,14 @@ Last updated: 2026-12-05
 - Reordered snapshot/import/reset mirror publication so the JSON/UCI map and derived section cache are updated while the committed store is guarded.
 - Preserved stable IP-based Telegram device callback identity and fail-closed behavior.
 
+## Follow-up optimization in progress
+
+- Existing PR #160 remains the dedicated snapshot-metadata branch; it is being advanced onto the current PR #119 head `34c6637df18f6f551463244bbf237803213f755c` rather than duplicated.
+- Native snapshot listing and retention use a metadata-only Serde header; large `store_data` and `config_sections` payloads are skipped as allocated values, while legacy/incomplete formats retain the full parser.
+- Added direct/wrapped/legacy coverage and a parity test against the full parser for a canonical native profile.
+- The previous PR #160 CI attempt stopped at rustfmt before Clippy/tests; this follow-up includes the formatting correction. Exact-head CI is pending.
+- No CPU/RSS improvement is claimed: the JSON stream is still read and validated; the intended reduction is payload materialization and heap allocation.
+
 ## Qualification state
 
 - No local build or benchmark result is claimed by this pass.
@@ -33,7 +41,7 @@ Last updated: 2026-12-05
 - No Tachyon Core source or binary was modified.
 - No live router configuration, service, package or deployment was changed.
 - No PR was merged and no package was promoted.
-- No files were deleted in this pass: the current integration tree contained no clearly safe temporary/backup/unused candidate.
+- No files were deleted: `tmp_msg.txt` is already absent, and `copyToClipboard.ts` still has live consumers.
 
 ## Immediate next actions
 
