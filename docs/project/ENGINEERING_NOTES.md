@@ -2240,3 +2240,17 @@ This removes the production `store -> config_gen` and `platform -> store` edges.
 - New push run `47415696712` is active. Frontend/Locale and ShellCheck/Packager are running; Rust Full/Light, Clippy, tests, cross-target and package gates are pending.
 - This rebase incorporates the rustfmt corrections committed to #99 after run `47414301496` failed at formatting on the older parent. No source changes were added to the seven-file boundary diff during the rebase.
 - PR #107 remains Draft and mergeable. It is not yet qualified; wait for its own exact-head checks and then test it again on the final #105 + #99 combined stack.
+
+ 
+## 2026-12-04 20:10 UTC — PR #110 narrow read projections
+
+### Implementation
+- handle_fptn_shortcut: under one short store read guard, copy locale and the first matching FPTN section ID; only if no section exists, copy the first matching source ID. This preserves the previous section-first selection order and avoids copying the rest of RouterStoreData.
+- prompt_section_input: copy locale and escaped display label/ID fallback only.
+- prompt_source_fptn_input: copy locale and trimmed source name/ID fallback only; pass the owned string by reference to HTML escaping.
+- render_section_nodes: copy core_running as a scalar before the Clash API await; after node pagination, read only the visible page's optional latency values into a vector and zip them with the displayed tags. No lock is held across an await.
+- Retain the full store snapshot in render_section_nodes for now: resolve_section_outbounds calls compile_core_config and consults outbound-source configuration. Narrowing that path requires a dedicated config projection and profiling, not an unsafe partial clone.
+
+### Verification
+- PR #110 head 0235f4d80acebfbbc0da23b1fba63b70fc44c35b; run 47415741780 was Frontend/Locale in progress and ShellCheck queued at last inspection. No Rust/test/package result yet.
+- Source scan on this branch: 38 full-store clones and 9 full-live clones in menus.rs, down from parent head's 41/10. This count excludes non-clone copies and is not a benchmark.
