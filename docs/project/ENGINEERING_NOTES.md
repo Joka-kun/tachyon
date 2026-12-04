@@ -1350,3 +1350,20 @@ PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The re
 - #96 `9ff35dba93e486e789d1c0038784a4765a1f210e` / `47392200837`, #97 `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` / `47393619910`, #98 `8e71835dc22eb2db7c793b5a215704ef00f2db05` / `47393635533`, and #100 `ab107d3fbc969070fc43e66385296146f1a6720d` / `47392969543`: ShellCheck/Frontend PASS; Rust running.
 - #99 `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8` / `47396036028`: ShellCheck PASS; Frontend running; Rust pending.
 - No new source file was deleted, and no PR was merged or promoted.
+
+
+## 27. Tag-only telemetry projection and package qualification — 2026-12-04 18:17 UTC
+
+- #99 current head `842bcc4b` adds `TelemetryStoreSnapshot::from_store_for_tag_display` and `telemetry_tag_display_snapshot`. These paths use a default/empty AdGuard inline-rule snapshot, avoiding copies of inline rule inputs when callers only need the tag display map.
+- Full telemetry continues to use `TelemetryStoreSnapshot::from_store` and populates `InlineRulesInputSnapshot::from_store(store)`; this preserves the inline-rule data required by telemetry aggregation. Do not route full telemetry through the tag-only constructor.
+- Regression coverage compares tag display names, inbound labels, balancer labels, and batch resolution. Previous head `54359f4` failed only rustfmt in test call formatting; `842bcc4` applies rustfmt output. Run `47396036028` has ShellCheck PASS, Frontend/Locale in progress, Rust pending.
+- #100 current head `ab107d3f` completed all four jobs in run `47392969543`, including qualified ARM64 packaging. Artifact `15873880853` exists (8,373,626 bytes, not expired). This proves package CI for that exact SHA only; no owner install/deployment.
+- #96 head `0ab91d78` merges current #82 and adds `*.lmo` to .gitignore. It does not delete PO/POT sources. Run `47395592676` has ShellCheck/Frontend PASS and Rust musl cross-compilation in progress.
+- #90 `5f053de4` / `47395217062` and #91 `05f3590f` / `47395344882` have ShellCheck/Frontend PASS; Rust musl cross-compilation is in progress.
+- #93 `39250a24` / `47395048572` has ShellCheck/Frontend PASS and is at ARMv6/ARMv7 package qualification. #97/#98 are also at ARMv6/ARMv7 package qualification.
+
+### DAG status
+
+- #82→#90 60/0; #82→#91 27/0; #82→#96 39/0; #90→#97 24/43; #90→#98 20/42; #91→#99 24/33; #90→#100 3/43; #84→#93 52/13.
+- #100's green CI does not remove its 43-commit behind-count against current #90. Rebase parent-first and rerun combined-head CI before merge.
+- No new source deletion or runtime behavior change in this checkpoint. No merge, release, package promotion, install, router/Core/service change or deployment.
