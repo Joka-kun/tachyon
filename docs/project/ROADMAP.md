@@ -776,3 +776,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Current run `47420741985`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and target/package gates pending.
 - Clone inventory remains 35 = 12 read-only + 21 checked mutation candidates + 2 device-view snapshots.
 - PR #99 remains Draft; 65 ahead / 0 behind its base, 65 ahead / 144 behind PR #105.
+
+ 
+## 2026-12-04 20:40 UTC — restore parental list handler after device snapshot refactor
+
+- Parent commit `c22b5480f643696297a39e43daacde78ea757e48` added a device-registry/telemetry snapshot and narrowed device views, but accidentally removed `render_parental_list` while three call sites still referenced it.
+- Restored the prior page-projection implementation in commit `7128941ade0a892d574367f27bc8343401c265c0`; it continues using `ParentalProfileListEntry` and does not restore the full-store clone.
+- Parent exact-head run `47421209947` is pending for head `7128941`; previous run `47420953206` had not reached Rust when the fix was pushed. Do not claim compilation until the new run reports it.
+- PR #128 remains based on `b7b65a9`; parent has advanced to `7128941`. Rebase/requalify PR #128 after parent branch stabilizes.
