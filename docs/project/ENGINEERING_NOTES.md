@@ -2000,3 +2000,18 @@ Apply this to `render_section_modes`, `render_section_desyncs`, `render_section_
 `render_section_conditions` currently maps every linked condition into owned tuples, then paginates. Preserve the current order and missing-reference filtering, but first collect borrowed references, paginate, and only then create owned DTOs for the visible page. This bounds allocation to `PER_PAGE` rows.
 
 No code correction has been published by this documentation update. The branch is being updated concurrently; avoid racing another source commit or cancelling its CI. Preserve all checked mutation candidates and the two device snapshots.
+
+
+## 2026-12-04 19:55 UTC — PR #106 CI trigger and test isolation review
+
+### Automatic CI routing
+- PR #106 head is `a8240012d43b52f8d4465fd48c4faf32c369ebdb`, branch `perf/telegram-parental-list-projection-20261204`; base is #99 head `3c3077310a57fc2d571273f340f3863244c788b1`.
+- `.github/workflows/ci.yml` push branches include `main`, `master`, `2.0`, `product` and `qualification/product-upstream-*`; `perf/*` is not included.
+- The `pull_request` trigger targets only `main`, `master`, `2.0` and `product`; PR #106's qualification-branch base is excluded. Therefore the empty check list is expected from the current workflow configuration, not a test failure.
+- `workflow_dispatch` is enabled. Exact manual trigger: `gh workflow run CI --repo Joka-kun/tachyon --ref perf/telegram-parental-list-projection-20261204`. Alternatively, adopt the qualification branch naming/trigger policy consistently. Do not claim #106 qualified until the full workflow and target/package gates pass.
+
+### Test isolation and projection review
+- The source change in `render_parental_list` is a narrow page DTO: ID, enabled flag, trimmed label, device-IP count, quota values, SafeSearch and DoH flags. It avoids cloning the full `RouterStoreData` and nested device/policy vectors. The inspected field mapping preserves the previous rendering contract.
+- The new local async test creates an `AppState` directly but does not acquire `crate::ubus_bridge::test_uci_snapshot_lock()`. The existing `TempTestEnv::new` acquires this shared lock before creating its state. Add the same owned guard to prevent concurrent test interference with UCI snapshot/cache tests.
+- The test covers eight profiles, enabled/total counts, empty-label fallback, device/quota display, callback ID and two-page visibility. Add a whitespace-only label case to prove trimming, an empty-profile state, and an out-of-range page case; keep the test feature-gated with `parental`.
+- No code change was made to PR #106 in this review. The branch remains Draft and stacked on #99; no merge or deployment.
