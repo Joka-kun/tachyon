@@ -13,6 +13,37 @@ Last updated: 2026-12-04 19:23 UTC
 - Prefer mature existing implementations over custom replacements. Do not add microservices, another supervisor, a second store or speculative dependencies.
 - Keep Tachyon Core upstream-owned and unchanged.
 
+## Current execution checkpoint — 2026-12-04 19:15 UTC
+
+The following exact-head evidence was refreshed from GitHub Actions:
+
+- #82 cleanup base: run `47390790507`, 4/4 SUCCESS.
+- #84 DNS CLI parser deduplication: run `47394511412`, 4/4 SUCCESS.
+- #90 JSON-copy/lock-scope optimization: run `47395217062`, 4/4 SUCCESS.
+- #91 AdGuard/Smart Detect snapshots: run `47395344882`, 4/4 SUCCESS.
+- #96 Telegram/AI Doctor snapshots: run `47395592676`, 4/4 SUCCESS.
+- #93 UBUS CLI module extraction: run `47395048572`, 4/4 SUCCESS, but still 13 commits behind current #84; its green run does not qualify a reconciled head.
+- #97, #98 and #100 each have 4/4 exact-head runs on older #90 ancestry. Rebase and combined-head CI are still required.
+- #103 latency-reason diagnostics: run `47398290924`, 4/4 SUCCESS on its recorded exact head. Keep separate from runtime backend work and retain Draft/review gates.
+
+### #99 — current HOLD
+
+- Run `47399220566` failed at `cargo fmt --all --check` on commit `f2b44fc193e2a4d602561eb32d81fe6cf20f06de`; the failure was three extra blank lines in `src/ubus_bridge.rs`. Clippy/tests/package steps were skipped.
+- The branch `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204` has since advanced four commits beyond that failed SHA. Its current PR file list contains `src/adguard_hosts.rs`, `src/store.rs`, `src/tg_bot.rs`, `src/tg_bot/menus.rs` and `src/ubus_bridge.rs`, whereas the PR description still claims a one-file scope.
+- The current branch's exact HEAD and exact-head CI have not yet been established. Do not treat the old failure as current, but do not treat the newer branch as qualified either. Reconcile the actual diff and PR description, then run CI against the exact current SHA.
+- The branch is not a clean child of PR #96 (comparison: 41 ahead / 50 behind); do not infer parent synchronization from overlapping filenames.
+
+### Execution order
+
+1. Preserve the completed #82/#84/#90/#91/#96 evidence and do not rerun unchanged jobs.
+2. Resolve #99's current head, unexpected scope expansion and exact-head CI before any rebase or promotion.
+3. Reconcile #93 onto current #84; rerun combined-head CI.
+4. Rebase #97/#98/#100 onto the qualified current #90 and rerun combined-head CI.
+5. Reconcile #99 against the current #91 stack only after its scope and head are clear; run combined-head CI.
+6. Continue the source-backed architecture work in `ARCHITECTURE.md`; do not open additional optimization branches until this branch graph is stable.
+
+The Rust 2.0 integration line remains the intended workstream; the local `VPN` source checkout is still on legacy `main` with pre-existing modified/untracked files and is not being used for writes. No merge, release, package promotion, install, router change, Core change or deployment occurred in this session.
+
 ## P0 — stabilize the branch graph before merging
 
 ### 1. Parser/config-generation stack
