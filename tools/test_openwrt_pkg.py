@@ -240,6 +240,64 @@ class OpenWrtPackageTest(unittest.TestCase):
             with self.subTest(raw=raw.hex()), self.assertRaises(ValueError):
                 validate_binary_arch(raw, "aarch64")
 
+    def test_build_rejects_reused_release_output(self):
+        # Exercise the entrypoint with no real compiler or package installation.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "build.sh").write_bytes((ROOT / "build.sh").read_bytes())
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            cargo = bin_dir / "cargo"
+            cargo.write_text('#!/bin/sh\nprintf called > "$CARGO_LOG"\nexit 42\n')
+            cargo.chmod(0o755)
+            log = root / "cargo-log"
+            output = root / "output"
+            output.mkdir()
+            full = root / "full"
+            full.mkdir()
+            for name in ("main.js", "tachyon.js"):
+                (full / name).write_text("fixture")
+            env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+                       CARGO_LOG=str(log), SKIP_FE_BUILD="1", TACHYON_BUILD_STD="0",
+                       TACHYON_CARGO_EXTRA_ARGS="", TACHYON_EDITIONS="full",
+                       TACHYON_TARGETS="aarch64-unknown-linux-musl:aarch64",
+                       TACHYON_FULL_VIEWS_DIR=str(full))
+
+            def run():
+                return subprocess.run(
+                    ["bash", root / "build.sh", "2.0.0-ci", output],
+                    env=env, capture_output=True, text=True, timeout=30,
+                )
+
+            for name in ("tachyon-aarch64-v1.9.9.apk",
+                         "tachyon-aarch64-v2.0.0-ci.ipk",
+                         "tachyon-entware-aarch64-v1.9.9.tar.gz",
+                         "SHA256SUMS", "install.sh", "uninstall.sh"):
+                with self.subTest(name=name):
+                    stale = output / name
+                    stale.write_bytes(b"old artifact")
+                    result = run()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("choose a fresh output directory", result.stderr)
+                    self.assertFalse(log.exists())
+                    self.assertEqual(stale.read_bytes(), b"old artifact")
+                    stale.unlink()
+
+            dangling = output / "tachyon-old.apk"
+            dangling.symlink_to(output / "absent")
+            result = run()
+            self.assertIn("choose a fresh output directory", result.stderr)
+            self.assertFalse(log.exists())
+            self.assertTrue(dangling.is_symlink())
+            dangling.unlink()
+
+            unrelated = output / "notes.txt"
+            unrelated.write_text("keep")
+            result = run()
+            self.assertEqual(result.returncode, 42, result.stderr)
+            self.assertEqual(log.read_text(), "called")
+            self.assertEqual(unrelated.read_text(), "keep")
+
     def test_package_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
