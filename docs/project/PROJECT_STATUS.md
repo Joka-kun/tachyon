@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:20 UTC
+Last updated: 2026-12-04 19:25 UTC
 
 > Snapshot of the GitHub project at the time of this update. Generated PO/POT timestamp commits can move branch heads without changing source behavior; use the exact current PR head before any action.
 
@@ -42,7 +42,7 @@ Last updated: 2026-12-04 19:20 UTC
 | #96 | Telegram/AI Doctor snapshots | `152bf7fe77f32b03e183742ec966da9914937da5` | `b0d79e07132e3f937ca3cffb9f388db954648e53` | Run `47400831544` passed 4/4; overlaps #99 in `src/tg_bot.rs`. Combined-head CI required. |
 | #97 | Doctor/Leak/FakeIP snapshots | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `32f02512a21747563db645be098367ffec24384e` | 4/4 SUCCESS on exact head; still 24/43 diverged from current #90. Parent rebase and combined-head CI required. |
 | #98 | UBUS leak-check snapshot | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | 4/4 SUCCESS on exact head; still 20/42 diverged from current #90. Parent rebase and combined-head CI required. |
-| #99 | Pure-Rust telemetry snapshot | `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Run `47407046163` in progress: ShellCheck PASS, Frontend/Locale running, Rust pending. Previous head failed compile; Telegram callers now use snapshot APIs. 36 ahead / 103 behind current #91. |
+| #99 | Pure-Rust telemetry snapshot | `5ed0ab88fccfab8834033b8f42725e22b6c0b204` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Run `47407906612` in progress: ShellCheck PASS, Frontend/Locale running, Rust pending. Compile and rustfmt fixes are present; latest commit also removes the full-store clone from Telegram node selection. 38 ahead / 103 behind current #91. |
 | #100 | API bootstrap snapshot | `ab107d3fbc969070fc43e66385296146f1a6720d` | `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | Run `47392969543` passed 4/4; still 3 ahead / 52 behind current #90. Rebase and combined-head CI required. |
 | #101 | Duplicate inert settings constructor | `d71a5275a5cc429fab60e9fbd324732a2df6abeb` | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Closed; superseded by the shared inert projection base in #90/#91/#96/#99. Do not reopen. |
 
@@ -54,7 +54,7 @@ All PRs remain unmerged. A successful parent/sibling run is not evidence for a n
 - Cleanup: #80 → #82 → #84. #84 is stale relative to current #82.
 - Performance: #82 → #84 → #90, with #91 and #96 as sibling children of #90. #90/#91/#96 each pass 4/4 on their exact heads, but the combined head is not yet qualified.
 - CLI: #93 remains 52/13 diverged from current #84 and overlaps #90 in `src/ubus_bridge.rs`; rebase and combined-head CI are mandatory.
-- Children of performance branches: #97/#98/#100 remain stale against current #90 (24/52, 20/51 and 3/52 ahead/behind). #99 remains stale against current #91 (36/103) and overlaps #96 in `src/tg_bot.rs`; reconcile parent-first and rerun combined CI.
+- Children of performance branches: #97/#98/#100 remain stale against current #90 (24/52, 20/51 and 3/52 ahead/behind). #99 remains stale against current #91 (38/103) and overlaps #96 in `src/tg_bot.rs`; #96→#99 is 43/120. Reconcile parent-first and rerun combined CI.
 - Freeze new promotion branches. Rebase in dependency order, then run combined exact-head CI.
 
 ## Router snapshot — last recorded read-only observation
@@ -436,3 +436,10 @@ No PR merge, release, package promotion, install, router configuration change, s
 - Previous exact-head run `47407046163` on `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` failed only `cargo fmt --all --check` in `src/tg_bot.rs`; commit `c3cc11f2` applies rustfmt's required line wrapping to the two snapshot resolver assignments. This is formatting-only.
 - Current branch comparisons (ahead/behind): #90→#91 = 28/0; #90→#96 = 40/0; #91→#99 = 37/103; #96→#99 = 42/120; #90→#99 = 42/80. The #99 stack still needs parent-first reconciliation and combined-head CI.
 - #90/#91/#96 remain 4/4 SUCCESS on their recorded exact heads; those results do not qualify the combined #99 stack. No merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred.
+
+## 2026-12-04 19:25 UTC — PR #99 node-selection optimization
+
+- Current PR #99 head `5ed0ab88fccfab8834033b8f42725e22b6c0b204`; exact-head run `47407906612` is in progress. ShellCheck/Packager passed; Frontend/Locale is running; Rust and package jobs have not yet reported.
+- The previous run `47407046163` failed only rustfmt on `6c86535`; `c3cc11f` corrected formatting. The subsequent run `47407602484` was cancelled when the branch advanced to `5ed0ab8`.
+- `5ed0ab8` removes a full `RouterStoreData` clone from Telegram `handle_sec_pick` and creates the tag-display projection directly under a read guard. No quantitative speedup is claimed.
+- Current comparisons: #91→#99 38/103; #96→#99 43/120 ahead/behind. #99 remains Draft and needs parent-first reconciliation plus combined-head CI.
