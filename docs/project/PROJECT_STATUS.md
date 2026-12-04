@@ -74,3 +74,9 @@ No router writes, service restarts, package install, release, promotion, deploym
 - PR #119 changes `config_gen.rs`, `store.rs`, `tg_bot/menus.rs`, and adds `geo.rs` and `sync_primitives.rs`; it also changes platform/main/CI wiring.
 - PR #99 changes `config_gen.rs`, `store.rs`, `tg_bot.rs`, `tg_bot/menus.rs`, and `tg_bot/tests.rs` relative to #119.
 - Conflict hotspots: `menus.rs` (schedule/server-client/guest/parental views), `store.rs`, and `config_gen.rs`. Preserve #119's new geo/sync modules and platform boundaries; preserve #99's later telemetry, notification-policy and menu snapshot work.
+
+## 2026-12-04 21:50 UTC — #138 package qualification progress
+
+- #138 exact-head run `47429563614`: ShellCheck/Packager, Frontend/Locale, Rust formatting, Clippy, unit tests, service-probe, Pure-Rust musl audit, MIPS32, musl cross-targets and ARMv6/ARMv7 package build all PASS.
+- Separate ARM64 job `145388809171`: source identity and native architecture PASS; package build, ELF evidence and artifact upload are still in progress.
+- #138 remains Draft and based on #99 head `4c5cb822...`. #99 is now based on #119 head `411f4d832...` but is diverged 41 ahead / 153 behind and dirty. Do not merge or rebase #138 before resolving the parent.
