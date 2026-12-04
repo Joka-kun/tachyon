@@ -716,3 +716,23 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - `Default::default()` passes `true, true`: normal real-store credentials and platform defaults are preserved.
 - `RouterStoreData::empty_base()` uses the projection base; `RouterStoreData::default()` and `factory_defaults()` use real defaults. This removes duplicate default-building logic and makes side effects explicit.
 - Current head `21d3441c234a32f4d1d501a4d541d692c6959dee`; run `47388789767` in progress. Do not treat previous exact-head artifacts as qualification for this head.
+
+
+## 2026-12-04 17:38 UTC — telemetry and bootstrap security refresh
+
+### #100 — bootstrap credential redaction audit
+
+- Audited `GlobalSettings` fields matching secret/token/password/key/auth/credential patterns against `redact_store_for_bootstrap`. The settings redactor removes `admin_pass_hash`, `admin_pass_salt`, `session_secret`, and masks `clash_api_secret`, `agent_api_token`, `ai_doctor_api_key`, `server_subscription_token`, `yacd_secret_key` and `github_token`. Telegram `bot_token`, `webhook_secret` and managed-router `api_token` are also masked.
+- The current #100 diff adds the two previously omitted settings keys (`yacd_secret_key`, `github_token`) and regression fixtures/assertions for both. This is a security/correctness fix in addition to the `/api/bootstrap` allocation reduction. Current head `ed32099e94f5ccc510f579c9741e24cace7b95c4`; run `47387932191` active. The predecessor `1b366061` passed 4/4; current exact-head qualification is still pending.
+
+### Current exact-head queue
+
+- #90 `cd7a817a45c5f2cfa37863be69f195b7219b8474` / run `47388689280` active.
+- #93 `b9732b3fd8d0d67956bda3bf17da706144538fb9` / run `47388530340` active after feature-gated imports.
+- #96 `6e9970fd03fe81610dc5ddeaf6261b7efae6f343` / run `47388718369` pending after rustfmt correction.
+- #97 `9a009847cee28ca0df7964350963b47cfbacc28e` / run `47388393386` active after replacing three `Default` settings bases with `GlobalSettings::empty_base()`.
+- #98 `bf3b141ff5e61347b56f7d5ace64a26248e699cb` / run `47389010190` pending; current PR is unmergeable against its stale #90 ancestry.
+- #99 `f2bba959113f5d1b579358c455771da53ea88514` / run `47388919514` active; stacked on #91.
+
+- #100's store/live serialization under read guards remains a memory-vs-lock-duration tradeoff; do not claim latency improvement without measuring lock hold time, writer wait and peak RSS.
+- Preserve the current cleanup boundary: no further safe deletions are established.
