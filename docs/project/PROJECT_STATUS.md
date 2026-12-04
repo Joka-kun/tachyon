@@ -266,7 +266,7 @@ All CI states are point-in-time and apply only to the exact SHAs above. No merge
 
 | PR | Head | Latest run | State |
 |---|---|---|---|
-| #90 | 5f053de447b6190d7de0873aa7346baa51234f2a | 47395217062 | Pending; complete UBUS bridge file verified (23,569 lines). |
+| #90 | 5f053de447b6190d7de0873aa7346baa51234f2a | 47395217062 | In progress; complete UBUS bridge file verified (23,569 lines). |
 | #91 | cafabf175b8149fa95de490e403d4f4988c127a7 | 47392537075 | In progress; prior ShellCheck/Frontend jobs passed, ARM packaging still running. |
 | #93 | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | In progress after feature-gating/import-order corrections. |
 | #96 | 9ff35dba93e486e789d1c0038784a4765a1f210e | 47392200837 | In progress; prior ShellCheck/Frontend jobs passed, ARM packaging still running. |
