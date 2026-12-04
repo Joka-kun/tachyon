@@ -1520,18 +1520,31 @@ async fn render_sections_list(
 }
 
 async fn handle_fptn_shortcut(state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    if let Some(sec) = d.sections.iter().find(|s| s.connection_type == "fptn") {
-        let sec_id = sec.id.clone();
-        drop(d);
+    let (ru, sec_id, src_id) = {
+        let data = state.data.read().await;
+        let sec_id = data
+            .sections
+            .iter()
+            .find(|section| section.connection_type == "fptn")
+            .map(|section| section.id.clone());
+        let src_id = if sec_id.is_none() {
+            data.outbound_sources
+                .iter()
+                .find(|source| source.source_type == "fptn")
+                .map(|source| source.id.clone())
+        } else {
+            None
+        };
+        (is_ru(&data), sec_id, src_id)
+    };
+
+    if let Some(sec_id) = sec_id {
         return render_section_view_no_core(state, &sec_id, None).await;
     }
-    if let Some(src) = d.outbound_sources.iter().find(|s| s.source_type == "fptn") {
-        let src_id = src.id.clone();
-        drop(d);
+    if let Some(src_id) = src_id {
         return render_source_view(state, &src_id, 0, None).await;
     }
-    let ru = is_ru(&d);
+
     let note = tr(
         ru,
         "[!] Секция с режимом fptn не найдена. Откройте нужную секцию и переключите режим на fptn.",
@@ -2098,12 +2111,12 @@ async fn render_section_nodes(
     notice: Option<String>,
 ) -> BotReply {
     let d = Box::new(state.data.read().await.clone());
-    let live = state.live.read().await.clone();
+    let core_running = state.live.read().await.core_running;
     let ru = is_ru(&d);
     let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
         return Box::pin(render_sections_list(state, 0, None)).await;
     };
-    let clash_proxies = if live.core_running {
+    let clash_proxies = if core_running {
         Box::pin(core.clash_request("GET", "/proxies", None))
             .await
             .ok()
@@ -2134,6 +2147,13 @@ async fn render_section_nodes(
     let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
 
     let (safe_page, total_pages, start, end) = paginate(nodes.len(), page, PER_PAGE);
+    let page_latencies = {
+        let live = state.live.read().await;
+        nodes[start..end]
+            .iter()
+            .map(|tag| live.node_latencies_ms.get(tag).copied())
+            .collect::<Vec<_>>()
+    };
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -2168,16 +2188,14 @@ async fn render_section_nodes(
             .to_string(),
         );
     } else {
-        for tag in &nodes[start..end] {
+        for (tag, latency_ms) in nodes[start..end].iter().zip(page_latencies) {
             let is_cur = active == *tag;
             let node_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
                 tag,
                 &tag_map,
                 &tag_snapshot,
             );
-            let lat = live
-                .node_latencies_ms
-                .get(tag)
+            let lat = latency_ms
                 .map(|ms| format!(" ({ms} ms)"))
                 .unwrap_or_default();
             let prefix = if is_cur { "[*] " } else { "" };
@@ -2653,14 +2671,16 @@ async fn prompt_section_input(
     sec_id: &str,
     mode: SectionPromptMode,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let sec_label = d
-        .sections
-        .iter()
-        .find(|s| s.id == sec_id)
-        .map(|s| escape_html(section_display_name(s)))
-        .unwrap_or_else(|| escape_html(sec_id));
+    let (ru, sec_label) = {
+        let data = state.data.read().await;
+        let sec_label = data
+            .sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| escape_html(section_display_name(section)))
+            .unwrap_or_else(|| escape_html(sec_id));
+        (is_ru(&data), sec_label)
+    };
 
     let (kind, msg) = match mode {
         SectionPromptMode::AddDomain => (
@@ -3043,17 +3063,23 @@ async fn handle_update_fptn_prompt(
 }
 
 async fn prompt_source_fptn_input(chat_id: i64, state: &Arc<AppState>, src_id: &str) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let label = d
-        .outbound_sources
-        .iter()
-        .find(|s| s.id == src_id)
-        .map(|s| {
-            let n = s.name.trim();
-            if n.is_empty() { s.id.as_str() } else { n }
-        })
-        .unwrap_or(src_id);
+    let (ru, label) = {
+        let data = state.data.read().await;
+        let label = data
+            .outbound_sources
+            .iter()
+            .find(|source| source.id == src_id)
+            .map(|source| {
+                let name = source.name.trim();
+                if name.is_empty() {
+                    source.id.clone()
+                } else {
+                    name.to_owned()
+                }
+            })
+            .unwrap_or_else(|| src_id.to_owned());
+        (is_ru(&data), label)
+    };
 
     set_chat_prompt(
         chat_id,
