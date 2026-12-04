@@ -25,8 +25,8 @@ Last checked: 2026-12-05
 
 | PR | Head | Base / relationship | Latest exact-head evidence |
 |---|---|---|---|
-| #119 — architecture and projection parent | `8f8d1676f35208df5e81c161bcb5661d16710d99` | #125 head `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | Run `47440879853`: ShellCheck/Packager PASS; Frontend/Locale running; Rust not started. Open Draft. |
-| #143 — device-detail projection child | `d5b19de52fef702fb8af75871d423a52c85d6aa6` | #119 head `8f8d167` | Run `47440947139`: ShellCheck/Packager PASS; Frontend/Locale running; Rust not started. Open Draft; mergeable/clean; one source file. |
+| #119 — architecture, projections and transaction safety | `6ad097f6c9e641e1ee2121321abdfcfbf190f8aa` | #125 parent | Run `47442161567`: ShellCheck/Packager PASS; Frontend/Locale running; Rust qualification pending. Open Draft. |
+| #143 — device-detail projection child | `d5b19de52fef702fb8af75871d423a52c85d6aa6` | Previous #119 head `8f8d167`; behind current parent | Rebase/refresh after #119 head `6ad097f` qualifies, then rerun combined CI. Open Draft. |
 | #138 — device-detail source | `55b1918339911d51154879290ffa10213402faa5` | #99 head `4c5cb82` | Run `47438524513`: ShellCheck/Packager and Frontend/Locale PASS; ARMv6/ARMv7 package build running. Open Draft; latest menu work is ported to #143. |
 | #99 — telemetry/read-projection source | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | Stale #119 head `411f4d8` | Run `47427285511`: all four jobs PASS, including ARM64 package. Open Draft; dirty against stale parent; implementation incorporated into #119. |
 | #42 — engineering documentation | Live PR #42 head | Rust integration baseline `3820165` | Open, unmerged and mergeable; documentation-only migration. |
@@ -35,7 +35,7 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 
 ## Current integration line
 
-`#125 → #119 (8f8d167) → #143 (d5b19de)`
+`#125 → #119 (6ad097f) → #143 (d5b19de; refresh required)`
 
 - #119 contains geo and portable-atomic boundaries, telemetry/Telegram projections, observer snapshot and delivery policy, diagnostics, UBUS snapshots and projected UBUS config validation.
 - #143 changes exactly `src/tg_bot/menus.rs`, porting the latest #138 device-detail implementation onto the current #119 head.
@@ -75,7 +75,7 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - PR #119: head `817adc6207a8570b4c622e4004393e37f53e04a5`; exact-head runs: `[{"id":47441379969,"status":"in_progress","conclusion":null}]`. The branch is changing; no qualification is inferred from older SHAs.
 - PR #143: head `d5b19de52fef702fb8af75871d423a52c85d6aa6`, base `8f8d1676f35208df5e81c161bcb5661d16710d99`; exact-head runs: `[{"id":47440947139,"status":"in_progress","conclusion":null}]`. Review #7426144432/#7426309357 still requires coherent minimal data→live capture and stable device callback identity.
 - PR #140 is closed as superseded by #119.
-- P0 transaction safety is not integrated into #119: six legacy boxed commit sites remain in transaction.rs and 31 legacy API commit_and_sync call sites remain. PR #60/#66 are partial checked-transaction branches; production promotion is blocked until coverage is complete or explicitly gated.
+- P0 transaction freshness is implemented in #119 head `6ad097f`: StoreDataLock advances a dedicated in-memory revision on mutable guard drop; candidates cloned from the store inherit it; transaction publication compares it before validation and under the write lock. External import/restore/reset candidates are explicitly stamped. The old PR #60/#66 branches remain partial and are not the implementation path.
 - UBUS config validation now reuses core_config_projection() and the planner's compiled output; no further duplicate projection implementation is needed.
 - No additional safe cleanup candidate is established; no files were deleted. Local Home Lab source root remains under candidate-root review with an invalid/stale index receipt; no bulk cleanup or Git reset/clean.
 - Beads tracking: hl4252bdf-0fvm (transaction safety), hl4252bdf-hnpb (observer), hl4252bdf-35vg (device projections).
@@ -87,3 +87,12 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - Telegram device read paths use compact view rows, detail-only indexes, borrowed IP membership and short read-lock scopes. Mutation candidate-store semantics remain unchanged.
 - No same-device benchmark has been run; do not claim a numerical CPU, memory or latency improvement.
 - No additional tracked files were deleted. Existing cleanup candidates #80/#82 remain pending parent-first qualification.
+
+
+## 2026-12-05 — transaction freshness implementation checkpoint
+
+- Current #119 head: `6ad097f6c9e641e1ee2121321abdfcfbf190f8aa`; exact-head run `47442161567`: ShellCheck/Packager PASS, Frontend/Locale in progress, Rust qualification pending.
+- The store lock now advances a process-local revision for every mutable write guard. `RouterStoreData.base_revision` is serde-skipped and copied with transaction candidates; the transaction checks it both before compile and immediately before publication.
+- Import/restore/reset and known-good/history rollback candidates capture and carry a base revision. Profile certificate writes are deferred until after the store transaction succeeds.
+- Regression test covers two candidates cloned from one revision, a direct in-place write invalidating a prepared candidate, and unchanged persisted store/Core bytes after a stale transaction conflict.
+- #143 is still based on #119 head `8f8d167`; rebase after the new parent head qualifies. No new files/dependencies and no runtime speedup claim.
