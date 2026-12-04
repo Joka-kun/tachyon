@@ -1516,7 +1516,7 @@ impl GlobalSettings {
     /// the bootstrap password. Use `Default` when creating a real new store.
     pub fn empty_base() -> Self {
         #[cfg(target_os = "linux")]
-        let (default_core_bin, default_core_cfg, default_rulesets, default_lan) = {
+        let (default_core_bin, default_core_cfg, default_rulesets) = {
             let p = crate::platform::paths();
             (
                 p.bin_dir
@@ -1528,15 +1528,13 @@ impl GlobalSettings {
                     .to_string_lossy()
                     .into_owned(),
                 p.rulesets_dir.to_string_lossy().into_owned(),
-                crate::platform::detect_default_lan_iface(),
             )
         };
         #[cfg(not(target_os = "linux"))]
-        let (default_core_bin, default_core_cfg, default_rulesets, default_lan) = (
+        let (default_core_bin, default_core_cfg, default_rulesets) = (
             "/usr/bin/tachyon-core".to_string(),
             "/etc/tachyon-core/config.json".to_string(),
             "/etc/tachyon/rulesets".to_string(),
-            "br-lan".to_string(),
         );
         Self {
             config_version: "2.0.0".to_string(),
@@ -1613,7 +1611,7 @@ impl GlobalSettings {
             tcp_profile: "default".to_string(),
             tcp_bbr: true,
             selector_auto_failover: true,
-            source_network_interfaces: vec![default_lan],
+            source_network_interfaces: Vec::new(),
             enable_output_network_interface: false,
             excluded_ips: Vec::new(),
             output_network_interface: String::new(),
@@ -16558,6 +16556,7 @@ config section 'discord_tcp'
         assert!(settings.clash_api_secret.is_empty());
         assert!(settings.agent_api_token.is_empty());
         assert!(settings.server_subscription_token.is_empty());
+        assert!(settings.source_network_interfaces.is_empty());
 
         let store = RouterStoreData::empty_base();
         assert!(store.settings.admin_pass_hash.is_empty());
@@ -16575,5 +16574,4 @@ config section 'discord_tcp'
         assert!(!settings.agent_api_token.is_empty());
         assert!(!settings.server_subscription_token.is_empty());
     }
-
 }
