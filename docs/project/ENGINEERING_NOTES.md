@@ -2812,3 +2812,36 @@ CI: PR #134 run `47422519204` has ShellCheck PASS, Frontend running, Rust pendin
 - Parity test compares the wrapper and detached helper for plain, base64, Clash, JSON and WireGuard formats with enabled/disabled server entries.
 - Remaining direct `RouterStoreData` clones in `menus.rs`: 26 (3 read-only section views, 21 checked mutation candidates, 2 device-view snapshots). No full `LiveTelemetry` clones remain.
 - Current exact-head run `47423523291`: Frontend/Locale running, ShellCheck/Packager passed, Rust pending.
+
+
+## 2026-12-04 20:56 UTC — Telegram read-model follow-up
+
+Canonical parent: PR #99, exact head `4a9458ae960d1735992cd2c3fc52afe0c831986b`.
+
+### Device telemetry
+
+- `DeviceCollectionSnapshot::from_store_and_devices` accepts `&[LanDevice]`; the existing `from_store_and_live` constructor delegates to it.
+- `handle_dev_section` and `handle_dev_block` now clone only `live.lan_devices`, not the complete `LiveTelemetry`. Their full `RouterStoreData` candidate remains because these are persistence/reload transactions.
+- The projection parity test compares the legacy live-telemetry constructor with the detached slice constructor.
+
+### Server exports
+
+- `handle_srv_uri` and `handle_srv_wg` now snapshot one selected `InboundServer`, locale and configured subscription host. Host resolution no longer requires a full `RouterStoreData` clone.
+- `build_router_subscription_payload` remains the store-based API wrapper used by REST.
+- New `build_router_subscription_payload_from_snapshot` accepts enabled servers, configured subscription host, host override and format. Telegram copies only enabled server records and the two relevant settings. This preserves a single payload implementation across REST and Telegram.
+- A parity test compares the wrapper and detached helper across plain, base64, Clash, JSON and WireGuard formats.
+
+### Section and source telemetry
+
+- `SectionLiveSnapshot` carries only `core_running` and node-latency data needed by section detail. The section-node screen separately reads `core_running` before the Core request, paginates outbound tags, then copies only visible-page latency values.
+- Source detail copies latency values only for its visible page and builds a one-time tag-to-global-index map for exit-IP callbacks.
+- Source detail now copies a purpose-built `SourceDetailViewSnapshot` rather than a complete `OutboundSource`; FPTN-only credential fields are copied only for FPTN tag inputs.
+- The section-node and source-detail page projections preserve output ordering and missing-latency behavior with focused tests.
+
+### Current clone inventory and safety decision
+
+- Exact parent head `4a9458ae960d1735992cd2c3fc52afe0c831986b`: 26 full-store clone expressions in `menus.rs`; no full-`LiveTelemetry` clone expressions.
+- 23 full-store clones remain as checked mutation/transaction candidates (including device route/block transactions). Do not replace these with field-level writes until validation, persistence, rollback and concurrent update semantics have a separate tested design.
+- Three read-only section views still need broader configuration inputs because `resolve_section_outbounds` calls `compile_core_config`. A minimal projection must be proven equivalent before changing that path; simply holding the store read lock while compiling would trade allocation reduction for longer lock hold time.
+- CI run `47423523291` was in progress at the recorded checkpoint: ShellCheck/Packager passed; Frontend/Locale was running; Rust and ARM package gates had not completed. No runtime benchmark is claimed.
+- Cleanup scan found no additional safe orphan. Mirrored locale catalogs and generated frontend/LuCI assets are build inputs, not duplicate debris.
