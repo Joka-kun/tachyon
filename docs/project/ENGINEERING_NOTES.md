@@ -1,5 +1,12 @@
 # Engineering Notes --- Tachyon optimization
 
+## 2026-12-04 — checked edits and strict policy admission review
+
+#60 run 47358607633 failed Clippy (job 145129724337): AppState::load_or_create(&tmp_dir.join("store.json")), needless_borrows_for_generic_args. Parallel 626d3b1 fixed borrow; read-back verified. Run 47358944767 cancelled, current c29a27167e8f893325ae576043d93b2fe2bcf8bd changes core_mgr.rs (+2/-1), run 47359210948 active. Do not overwrite or restart. #61 run 47358048035 job 145127811895 step API confirms fmt, Full/Light Clippy and unit tests, service prerequisites, Pure-Rust, MIPS32 and musl SUCCESS; ARMv6/v7 packaging in progress. This is not combined qualification.
+
+Native policy review on #62 exact head 56cee102368d3ed42b63ae8b78e817b1a4929e8a: config_gen.rs:23245–23373 dashboard filter retains candidate set when empty, section_target_tag_hint uses direct on cycle/depth limit; :23388–23417 balancer spec and explicit pool each retain previous candidates on empty; :21888–21986 priority tiers accept direct/nested balancers, pool resolution expands to filtered/all pool if no intersection; :23430+ fallback can append another outbound. Legacy semantics may be intentional. Google strict section/group policy must be explicit and enforce admitted leaf-node set through final routing/priority resolution, incl nested tiers and explicit direct/fallback, without changing ordinary balancers. Yandex Ads uses native block section/rule_set, verify emitted matched route and disabled case. PR #62 comment 7415083001. Existing three synthetic tests characterize, not prove strict enforcement or real Core behavior. No runtime policy changes or new dependency. #54 closed unmerged; retain single #56 candidate. No production code change this pass.
+
+
 ## Checkpoint: Clippy #60 и нативные policy seams — 2026-12-04
 
 - #60 run 47358607633 job 145129724337: actual log cargo fmt PASS, Clippy FAIL only needless_borrows_for_generic_args at transaction.rs:1145 in test_expected_store_detects_unversioned_mutation; tests not reached. Exact one-line fix 626d3b1de95bc31877b4a0aaee743a039a362117, blob df281f6c3762ad232aaef8156be34dba7ef066cc, GitHub commit diff +1/-1 only transaction.rs, no lint suppression or production change. New run 47358944767 in_progress. Beads hl4252bdf-0fvm updated. #61 sibling run 47358048035 frontend/packager PASS, Rust in progress; reuse single ExpectedStore from #60, preserve additional #61 tests, do not integrate duplicate primitive.
