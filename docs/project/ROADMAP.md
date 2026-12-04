@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04
+Last updated: 2026-12-04 17:26 UTC
 
 > Актуальный план действий. Полные SHA, CI run IDs, source-level доказательства и история решений находятся в `PROJECT_STATUS.md` и `ENGINEERING_NOTES.md`. Историю запросов здесь не дублировать.
 
@@ -93,3 +93,31 @@ No Tachyon Core changes, router configuration changes, service interruption, mer
 - **#100 — API bootstrap snapshot:** current head 1b36606102c7de6355437aea7aa386210bdbc8da; run 47383839721: Frontend/ShellCheck PASS, Rust cross-target qualification in progress. Stacked on #90; only src/api.rs changes.
 - **Geo extraction:** #94 was closed as a duplicate. Canonical work is #39 → #48 → #89; #39 passed CI but retains an ARM64 artifact/build-info provenance hold, and #89 is being requalified on its latest head. Do not revive the duplicate #94 branch.
 - All active PRs remain Draft. No merge, release, install, router change or deployment. Structural copy/lock reductions are not numeric speedup claims; matched device benchmarks remain required.
+
+
+## Latest continuation checkpoint — 2026-12-04 17:26 UTC
+
+### Current integration graph
+
+- #48 current head: `c0cdf9043e2e9a23fead40bf3171898608cdf684`. No workflow run was found for this exact head in the checked push/PR event queries; qualify this exact head before treating it as the parser parent.
+- #87 `994f8ca282776d320fb8c46242140e57c4d25469`, #89 `bdb01958c28214b8066365a7f00f7f4f63900393`, and #92 `6dd96d2b5afd108859d289fd3056e42ea453bee2` still target old #48 head `2f6194e9fb687caed05e97c09a578e4256c9219a`. Comparisons to current #48 are diverged 30/2, 15/2 and 8/2. Their current exact heads have no workflow runs observed. Reconcile to current #48 and rerun before promotion.
+- #95 current head `2f9186000c51417aaa5e28dd2e7eddc88052509b` is ahead 14 / behind 0 of current #87 head `994f8ca282776d320fb8c46242140e57c4d25469`; it is stacked on the current #87 branch. It still inherits the #87-to-#48 base drift, so qualify the parent chain before promotion.
+- Cleanup chain #80 → #82 → #84 remains aligned. #82 head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` has an earlier exact-head 4/4 pass (`47379867917`); later run `47386259340` was cancelled. #84 head `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80` passed 4/4 (`47380146614`).
+- #93 current head `bab036282b44f91c2fc7b544f100be1d42812557` is based on old #84 head `4bd6a88800eab6c7be5c60465a629decd08e1d06`; comparison to current #84 is diverged 23/3. The four extracted modules now have explicit imports. Run `47385576041` compiled after the missing-import fixes and failed only rustfmt; import blocks were aligned. Exact-head run `47386212327` is pending. Rebase to current #84 after exact-head qualification.
+
+### Current performance/snapshot PRs
+
+- #90 head `59ae7d8f7050933f58ea5a3595207a67c164a7cb`; run `47386300865` is active (ShellCheck passed, Frontend/Locale running). It is based on old #82 head `6fc20c3019956927bb369460edb88ce31cc999f1`; comparison to current #82 is diverged 32/2. Latest work gates full snapshots by CLI command class; only route/state commands retain the full live snapshot.
+- #91 head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; exact-head run `47380505668` passed 4/4 including qualified ARM64 package. It remains based on old #82 and compares 5/2 to current #82. This is the strongest current performance branch, but not yet integrated.
+- #96 head `2f1272095d7ef6dfb378943afc27d6708e86631a`; run `47386567342` pending. It is based on old #82 and compares 16/2 to current #82; GitHub currently reports it unmergeable. The prior AI Doctor snapshot test exposed a default-generated credential field; the branch now uses `RouterStoreData::empty_base()` and needs exact-head CI confirmation.
+- #97 head `1653da44c5307135c90e322ae0ef73259e7854b5`; run `47384471544` is active at ARMv6/ARMv7 packaging. It is based on old #90 ancestry and compares 10/4 to current #90. Preserve selective-TProxy inputs and referenced-condition matcher emptiness.
+- #98 head `238a1ab33fc09a3054965099ba3df64b73d94bdd`; run `47384915573` is active at ARMv6/ARMv7 packaging. It is based on old #90 ancestry and compares 7/3 to current #90. Its route snapshot uses `empty_base()` and its UBUS leak-check path copies only the required settings and first DNS address.
+- #99 head `93c7b3ae49cbe102179155ce02978fb3333435e2`; run `47385107209` is active at ARMv6/ARMv7 packaging. It is stacked cleanly on current #91 (4 ahead / 0 behind). Balancer projection now copies only labels/type/mode plus a compact member-count map; a failover-output parity test covers the changed projection.
+- #100 head `1b36606102c7de6355437aea7aa386210bdbc8da`; run `47383839721` is active at ARMv6/ARMv7 packaging. It is stacked on an older #90 head and changes only `src/api.rs` for `/api/bootstrap`.
+
+### Review decisions and next actions
+
+- PR #100 removes full `RouterStoreData`/`LiveTelemetry` clones, reducing duplicate object memory. However, it now serializes the full store and live telemetry under read guards; this trades peak memory for potentially longer reader lock duration. Review comment #7418905333 requests a matched lock-hold/writer-wait and RSS comparison, or explicit documentation of the tradeoff. Do not claim a latency win without measurement.
+- Freeze new optimization PRs. First complete exact-head CI, then reconcile in dependency order: #48 → #87/#89/#92 → #95; #82 → #90/#91/#96 → #97/#98/#100; #91 → #99; #84 → #93.
+- The #94 duplicate geo PR is closed. No further safe deletion candidate was proven; preserve translations, generated assets, screenshots, package inputs and referenced modules.
+- No merges, releases, package promotion, install, router configuration changes or service interruption. No numeric speedup claims until same-device A/B benchmarks.
