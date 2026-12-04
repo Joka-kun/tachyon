@@ -1058,3 +1058,13 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
 - Clone inventory remains 23 (0 read-only, 21 checked mutations, 2 device snapshots); full LiveTelemetry clones zero.
 - PR #111 is closed. PR #119 remains open but its head is 39 ahead / 153 behind current #99, so it is an older, diverged integration candidate, not an exact stack of the current branch.
+
+## 2026-12-04 21:10 UTC — latest parent qualification checkpoint
+
+- Parent PR #99 head `52309579f8c78833e1e26296cd632dc64ec63079`; exact-head CI run `47425900652` is active. ShellCheck/Packager is running/pending at the recorded snapshot; Frontend/Locale is running; Rust and ARM package gates have not completed.
+- The latest parent changes correct two Telegram projection test assertions: guest-mode language is read from the Telegram configuration, and LAN-device projection parity compares serialized device values so it does not depend on feature-specific `PartialEq` derives.
+- The Core config projection is now used by all three read-only section screens. Current menu inventory remains 23 explicit full-store clones (21 mutation candidates, 2 device transaction candidates), 3 config projections, and zero full LiveTelemetry clones.
+- GitHub reports PR #99 as `mergeable=false` (`dirty`) because its target branch has advanced; do not merge. Reconcile the base after the active parent branch stabilizes.
+- Test-quality follow-up: populate non-empty fixtures for every retained projection collection (sources, balancers, outbound groups, servers, profiles, schedules, Telegram) so the parity test proves each copied collection is retained, not merely that empty defaults compile identically.
+- No release, package installation, router configuration change, service restart or deployment.
+
