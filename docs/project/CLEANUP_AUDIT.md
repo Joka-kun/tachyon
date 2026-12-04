@@ -128,3 +128,8 @@ A file is removable only after checking tracked references, generators, tests, b
 - PR #138 changes only existing files: `src/tg_bot/menus.rs`, `src/store.rs`, `src/config_gen.rs` and the three project status/roadmap/engineering documents. Its diff adds no tracked files and proposes no deletion.
 - The change removes duplicated snapshot structure and narrows copied state; it does not create generated outputs, caches or temporary artifacts.
 - No additional orphan file is established. Keep the existing verified cleanup set unchanged; preserve PO/POT locale mirrors, frontend/LuCI generated assets, fixtures, screenshots, platform adapters and package inputs.
+
+
+## 2026-12-04 21:32 UTC — repeat cleanup check
+
+PR #138 changes Rust read-model code and test fixtures; it proposes no file deletion. The prior 632-blob audit still found no additional safe orphan beyond the already documented obsolete LMO, README SVG and stale SFTP template removals. Do not remove locale mirrors, generated frontend/LuCI assets, fixtures or package inputs without new consumer-level evidence.
