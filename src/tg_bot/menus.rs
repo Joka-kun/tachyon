@@ -1599,17 +1599,22 @@ async fn handle_sec_move(
 }
 
 async fn render_section_modes(state: &Arc<AppState>, sec_id: &str) -> BotReply {
-    let (ru, section_id, connection_type, section_label) = {
+    let snapshot = {
         let data = state.data.read().await;
-        let Some(section) = data.sections.iter().find(|section| section.id == sec_id) else {
-            return render_sections_list(state, 0, None).await;
-        };
-        (
-            is_ru(&data),
-            section.id.clone(),
-            section.connection_type.clone(),
-            section_display_name(section).to_string(),
-        )
+        data.sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                (
+                    is_ru(&data),
+                    section.id.clone(),
+                    section.connection_type.clone(),
+                    section_display_name(section).to_string(),
+                )
+            })
+    };
+    let Some((ru, section_id, connection_type, section_label)) = snapshot else {
+        return render_sections_list(state, 0, None).await;
     };
 
     let mut rows = Vec::new();
@@ -2023,17 +2028,22 @@ async fn handle_sec_pick(
 }
 
 async fn render_section_desyncs(state: &Arc<AppState>, sec_id: &str) -> BotReply {
-    let (ru, section_id, desync_preset, section_label) = {
+    let snapshot = {
         let data = state.data.read().await;
-        let Some(section) = data.sections.iter().find(|section| section.id == sec_id) else {
-            return render_sections_list(state, 0, None).await;
-        };
-        (
-            is_ru(&data),
-            section.id.clone(),
-            section.desync_preset.clone(),
-            section_display_name(section).to_string(),
-        )
+        data.sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                (
+                    is_ru(&data),
+                    section.id.clone(),
+                    section.desync_preset.clone(),
+                    section_display_name(section).to_string(),
+                )
+            })
+    };
+    let Some((ru, section_id, desync_preset, section_label)) = snapshot else {
+        return render_sections_list(state, 0, None).await;
     };
 
     let mut rows = Vec::new();
@@ -2094,41 +2104,46 @@ async fn render_section_conditions(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let (ru, section_id, section_label, linked) = {
+    let snapshot = {
         let data = state.data.read().await;
-        let Some(section) = data.sections.iter().find(|section| section.id == sec_id) else {
-            return render_sections_list(state, 0, None).await;
-        };
-        let linked = section
-            .condition_refs
+        data.sections
             .iter()
-            .filter_map(|condition_id| {
-                data.conditions
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                let linked = section
+                    .condition_refs
                     .iter()
-                    .find(|condition| &condition.id == condition_id)
-            })
-            .map(|condition| {
+                    .filter_map(|condition_id| {
+                        data.conditions
+                            .iter()
+                            .find(|condition| &condition.id == condition_id)
+                    })
+                    .map(|condition| {
+                        (
+                            condition.id.clone(),
+                            condition.enabled,
+                            if condition.name.trim().is_empty() {
+                                condition.id.clone()
+                            } else {
+                                condition.name.trim().to_string()
+                            },
+                            condition.condition_type.clone(),
+                            condition.community_lists.len(),
+                            condition.domains.len() + condition.user_domains.len(),
+                            condition.user_subnets.len(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
                 (
-                    condition.id.clone(),
-                    condition.enabled,
-                    if condition.name.trim().is_empty() {
-                        condition.id.clone()
-                    } else {
-                        condition.name.trim().to_string()
-                    },
-                    condition.condition_type.clone(),
-                    condition.community_lists.len(),
-                    condition.domains.len() + condition.user_domains.len(),
-                    condition.user_subnets.len(),
+                    is_ru(&data),
+                    section.id.clone(),
+                    section_display_name(section).to_string(),
+                    linked,
                 )
             })
-            .collect::<Vec<_>>();
-        (
-            is_ru(&data),
-            section.id.clone(),
-            section_display_name(section).to_string(),
-            linked,
-        )
+    };
+    let Some((ru, section_id, section_label, linked)) = snapshot else {
+        return render_sections_list(state, 0, None).await;
     };
 
     let (safe_page, total_pages, start, end) = paginate(linked.len(), page, PER_PAGE);
@@ -2229,17 +2244,22 @@ async fn render_section_lists(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let (ru, section_id, section_label, active_lists) = {
+    let snapshot = {
         let data = state.data.read().await;
-        let Some(section) = data.sections.iter().find(|section| section.id == sec_id) else {
-            return render_sections_list(state, 0, None).await;
-        };
-        (
-            is_ru(&data),
-            section.id.clone(),
-            section_display_name(section).to_string(),
-            collect_section_lists(&data, section),
-        )
+        data.sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                (
+                    is_ru(&data),
+                    section.id.clone(),
+                    section_display_name(section).to_string(),
+                    collect_section_lists(&data, section),
+                )
+            })
+    };
+    let Some((ru, section_id, section_label, active_lists)) = snapshot else {
+        return render_sections_list(state, 0, None).await;
     };
     let mut catalog: Vec<String> = COMMUNITY_LIST_CATALOG
         .iter()
