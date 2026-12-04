@@ -676,3 +676,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Observer notifications are now accumulated under store read guards and enqueued after guards drop; no full-store/live telemetry clones are used in this observer.
 - Added representative parity checks for `BotNotificationPolicy`; full kind/disabled/empty/quiet-off coverage and post-await fresh-settings semantics remain under review.
 - Menu clone inventory: 39 = 16 read-only + 21 checked mutations + 2 device snapshots.
+
+ 
+## 2026-12-04 20:34 UTC — cleanup retry and exact-head CI
+
+- PR #122 closed without merge; its branch name did not trigger the repository's qualification push workflow.
+- PR #124 is the replacement qualification branch for the orphan helper deletion: head `d8a9703`, run `47419623916`: ShellCheck PASS, Frontend/Locale in progress, Rust pending.
+- Parent PR #99 head `14ed4b2`, run `47419637201`: Frontend/Locale in progress, ShellCheck queued.
+- PR #117: ShellCheck/Frontend PASS; Rust in progress. PR #116: latest runs cancelled; exact-head qualification pending.
