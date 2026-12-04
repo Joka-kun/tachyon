@@ -2081,4 +2081,3 @@ mod tests {
         assert_eq!(explain_domain_exclusion("unmatched.org", &data), None);
     }
 }
-
