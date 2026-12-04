@@ -3094,7 +3094,7 @@ async fn prompt_source_fptn_input(chat_id: i64, state: &Arc<AppState>, src_id: &
     BotReply::with_kb(
         format!(
             "<b>{}</b>\n\n{}",
-            escape_html(label),
+            escape_html(&label),
             tr(
                 ru,
                 "Отправьте новый токен доступа FPTN (<code>fptn://...</code>, <code>fptnb://...</code>, <code>fptn:...</code>, JSON или <code>.fptn</code>-файл).\nОтмена: /cancel",
