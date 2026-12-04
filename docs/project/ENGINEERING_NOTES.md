@@ -3027,3 +3027,12 @@ Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
 - Test-quality follow-up: populate non-empty fixtures for every retained projection collection (sources, balancers, outbound groups, servers, profiles, schedules, Telegram) so the parity test proves each copied collection is retained, not merely that empty defaults compile identically.
 - No release, package installation, router configuration change, service restart or deployment.
 
+
+
+## 2026-12-04 21:14 UTC — separate rustfmt corrections on parent and child
+
+- Parent PR #99 run `47425900652` failed at `cargo fmt --all --check` on the active-node RTT formatting in `render_section_view_inner`; no compile/test result was produced.
+- Commit `a86f69655346962db89dc138522ffbd9a99038c0` applies the formatter's one-line expression. Exact-head run `47426558104`: ShellCheck/Packager PASS; Frontend/Locale running; Rust pending.
+- Separate architecture child PR #137 run `47425980201` failed at formatting an extra blank line in `menus.rs`; commit `7914893e994a650a86d9fbc041d4fcf270469a5a` removes it. Exact-head run `47426566459`: ShellCheck/Packager PASS; Frontend/Locale running; Rust pending.
+- These are distinct branch-local formatting fixes. PR #137 remains based on older parent `30b46bf` and must be reconciled after #99 passes.
+
