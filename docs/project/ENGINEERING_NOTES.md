@@ -1751,8 +1751,9 @@ On exact branch head `32f1d759fb2146004c9e9447049aac54cb45f1a4`, push run `47408
 - Service-probe integration prerequisites: PASS
 - Pure-Rust dependency audit on musl targets: PASS
 - MIPS32 64-bit atomic compatibility: PASS
-- musl cross-compilation: in progress
-- Frontend artifact download and ARMv6/ARMv7 package build: pending
+- musl cross-compilation: PASS
+- Frontend artifact download: PASS
+- ARMv6/ARMv7 package build: in progress
 
 This is meaningful exact-head evidence after the Light-only dead-code correction, but it is not yet a completed package qualification. No ARM64 package job has been reported for this push run, and the branch still requires parent-first reconciliation plus combined-head CI. Keep #99 Draft.
 
