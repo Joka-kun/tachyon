@@ -1,3 +1,10 @@
+## Update: WDTT/CSQTT parser extraction and scan optimization — 2026-12-04
+
+- PR #87 current head `0d256bbcff7eddfca4b342121300e857657b4b9a` is a generated PO/POT timestamp-only `[skip ci]` child of code-bearing `cc2ebada8baac39aebafeb60269920bb4d3c6b9b`.
+- The extracted WDTT/CSQTT parser moved 972 lines from `config_gen.rs` to `src/config_gen/wdtt.rs`; the moved 31,790-character block was compared byte-for-byte after visibility-only adjustments. No dependency or public API added.
+- Follow-up commit `7b21a2a` changes `parse_csqtt_v2_pairs` to lowercase the query once and borrow suffix slices instead of repeatedly lowercasing each suffix. This removes repeated suffix allocations and quadratic-style scanning work; it is a source-level complexity argument, not a measured benchmark. Three tests cover ampersand pairs, concatenated case-insensitive keys and UTF-8 byte offsets.
+- CI run `47371629764` was cancelled after its Rust formatting step found one extra blank line; fixed in `cc2ebada`. Replacement run `47371924064` is IN PROGRESS on exact code-bearing parent `cc2ebada`: ShellCheck/Packager SUCCESS, Rust Clippy and Frontend CI running. No qualification claim until completion.
+
 ## Source-backed audit — geo country detection allocation reduction
 
 ### Baseline and call sites
