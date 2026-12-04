@@ -648,3 +648,9 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Clone inventory unchanged at 39 = 16 read-only, 21 checked mutation candidates, 2 device-view snapshots.
 - Branch graph: 55 ahead / 0 behind PR #99 base; 55 ahead / 144 behind PR #105 head.
 - Do not push another source change until this run reaches a terminal state. Next safe batch remains section-condition page DTO projection, then selected-server view.
+
+
+## 2026-12-04 20:29 UTC — observer review gates before promotion
+
+- PR #99 review `7423206552` remains open against the observer-borrow change: deduplicate shared TLS certificate paths before filesystem checks; compare read-lock hold/wait against the prior clone-based implementation; and confirm whether Clash switch notifications intentionally re-resolve against the latest store after the API await.
+- Preserve the established `data → live` lock order. Avoid awaiting `CoreManager`, network or filesystem operations while holding the store read guard; do not reverse the lock order without a complete call-graph review.
