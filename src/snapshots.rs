@@ -1932,7 +1932,7 @@ pub fn resolve_tachyon_daemon_bin_path() -> PathBuf {
     PathBuf::from("/tmp/tachyon-rs/tachyon")
 }
 
-fn sha256_file_streaming(path: &Path) -> anyhow::Result<(String, u64)> {
+pub(crate) fn sha256_file_streaming(path: &Path) -> anyhow::Result<(String, u64)> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 65_536];
@@ -1948,12 +1948,12 @@ fn sha256_file_streaming(path: &Path) -> anyhow::Result<(String, u64)> {
     Ok((crypto_gen::bytes_to_hex(&hasher.finalize()), total))
 }
 
-fn binary_matches(path: &Path, expected_sha: &str, expected_size: u64) -> anyhow::Result<bool> {
+pub(crate) fn binary_matches(path: &Path, expected_sha: &str, expected_size: u64) -> anyhow::Result<bool> {
     let (actual_sha, actual_size) = sha256_file_streaming(path)?;
     Ok(actual_size == expected_size && actual_sha == expected_sha)
 }
 
-fn stream_copy_executable(
+pub(crate) fn stream_copy_executable(
     src: &Path,
     dst: &Path,
     expected_sha: &str,
