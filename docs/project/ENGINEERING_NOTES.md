@@ -18,6 +18,37 @@
 - `mcp.rs` is 617 lines with 2 tests; it implements custom JSON-RPC handling for tools/resources and stdio, while `api.rs` routes POST requests to `/mcp` and `/api/agent/v1/mcp`. The current HTTP path is not evidence of full Streamable HTTP conformance; verify against the exact MCP specification before claiming compatibility.
 - Platform service integration is already differentiated: `openwrt/tachyon.init` (60 lines) uses `procd` for respawn, logging and reload triggers; Entware uses `entware/S99tachyon` (367 lines) plus Keenetic NDM and Merlin hooks. Keep these native boundaries; do not add another service supervisor.
 
+### Current architecture diagram
+
+The following is the observed logical flow on the qualification baseline, not a proposal to split the system into services:
+
+```mermaid
+flowchart TD
+    UI[Browser / LuCI TypeScript SPA] --> API[api.rs — Tokio HTTP, auth, REST]
+    API --> UB[ubus_bridge.rs — LuCI / ubus / UCI / CGI / CLI compatibility]
+    API --> MCP[mcp.rs — MCP tools, resources, stdio]
+    API --> TX[transaction.rs — checked config changes / LKG]
+    UB --> STORE[store.rs — application state and models]
+    TX --> STORE
+    TX --> GEN[config_gen.rs — tachyon-core config compiler]
+    GEN --> CFG[/tachyon-core config file/]
+    CORE[core_mgr.rs — process lifecycle and core API] --> PROC[tachyon-core process]
+    CFG --> PROC
+    CORE --> DIAG[diagnostics.rs / watchdog.rs]
+    NET[net_stack.rs + iptables backend] --> KERNEL[Kernel routes, firewall, DNS integration]
+    PLATFORM[platform.rs + OpenWrt / Entware hooks] --> NET
+    UPDATE[updater.rs — component and binary update lifecycle] --> PROC
+
+    subgraph Build and distribution
+      BUILD[build.sh] --> RUST[Cargo: Rust binary]
+      BUILD --> FRONT[ npm: TypeScript / LuCI assets]
+      BUILD --> PACK[Python package assembler]
+      RUST --> OUT[IPK / APK / Entware artifacts]
+      FRONT --> OUT
+      PACK --> OUT
+    end
+```
+
 ### Ready-made alternatives — initial comparison, no adoption decision
 
 | Area | Existing implementation | Mature/native alternative | Assessment and required proof |
