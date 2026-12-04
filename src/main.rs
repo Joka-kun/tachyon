@@ -16,6 +16,7 @@ mod config_history;
 mod core_mgr;
 mod crypto_gen;
 mod diagnostics;
+mod dns_packet;
 #[cfg(feature = "fuzzer")]
 mod fuzzer;
 mod geo;
