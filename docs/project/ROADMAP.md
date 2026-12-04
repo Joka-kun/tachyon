@@ -304,3 +304,45 @@ Next: finish #90/#91/#93/#96/#99 exact-head CI; only then reconcile #93 to #84, 
 - #103 `78dd19baf37f24f6ba7e03fc9c9817c25d0dda90` is a new diagnostics-only draft against current #82; its initial CI run `47398290924` had ShellCheck PASS and Frontend running. It is not part of the backend snapshot stack.
 - Current ancestry comparisons: #82→#90 60/0, #82→#91 27/0, #82→#96 39/0, #84→#93 52/13, #90→#97 24/43, #90→#98 20/42, #91→#99 32/33, #90→#100 3/43 (ahead/behind).
 - No additional source files were deleted. No PR was merged, no package was promoted, and no router/Core/service change or deployment occurred.
+
+## 2026-12-04 19:20 UTC — continuation: telemetry integration and branch reconciliation
+
+### Current exact-head qualification
+
+| PR | Current head | Run | Verified state |
+|---|---|---|---|
+| #90 | `b0d79e07132e3f937ca3cffb9f388db954648e53` | `47400565214` | 4/4 SUCCESS, including qualified ARM64 package |
+| #91 | `a94878361b84fc7bdbdaf034598db48d64acafb6` | `47400725982` | 4/4 SUCCESS, including qualified ARM64 package |
+| #96 | `152bf7fe77f32b03e183742ec966da9914937da5` | `47400831544` | 4/4 SUCCESS, including qualified ARM64 package |
+| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | 4/4 SUCCESS on its exact head; still requires parent reconciliation |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | 4/4 SUCCESS on an older-parent head only |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | 4/4 SUCCESS on an older-parent head only |
+| #99 | `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` | `47407046163` | ShellCheck PASS; Frontend running; Rust and ARM64 pending |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | 4/4 SUCCESS on an older-parent head only |
+| #103 | `78dd19baf37f24f6ba7e03fc9c9817c25d0dda90` | `47398290924` | 4/4 SUCCESS, including qualified ARM64 package |
+
+PR #99's previous head `619fed312c6cdd62a82f7503ccca2692e3d3053c` failed Rust compilation in run `47402215434`. The failure was caused by five remaining Telegram notification call sites referencing store-based tag-display helpers removed by the snapshot refactor. Commit `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` migrates those call sites to the typed snapshot API. The new exact-head run must finish 4/4 before #99 is called qualified.
+
+### Branch graph and integration gate
+
+Current comparisons (ahead/behind):
+
+- #84 → #90: 61/0.
+- #90 → #91: 28/0.
+- #90 → #96: 40/0.
+- #91 → #99: 36/103.
+- #96 → #99: 41/120.
+- #90 → #99: 41/80.
+
+The #99 branch is substantially diverged from the current #91 and #96 heads. Its standalone exact-head CI, even if green, is not evidence that the combined parent/child stack is qualified. After #99's CI completes, reconcile the branch graph parent-first and resolve the overlapping `src/store.rs`, `src/adguard_hosts.rs`, and `src/tg_bot.rs` changes across #91, #96 and #99. Run full exact-head CI on the resulting combined branch. Do not merge any of these Draft PRs as a shortcut.
+
+### Next actions
+
+1. Finish run `47407046163` on exact #99 head `6c86535`; inspect any failure before editing.
+2. Build one parent-first integration stack from the qualified #90 base, incorporating #91/#96 and then #99 in dependency order; reconcile overlapping files rather than copying whole files.
+3. Run combined-head CI (Frontend/Locale, ShellCheck/Packager, Rust/Clippy/tests/Pure-Rust/cross-target and qualified ARM64 package).
+4. Only after integration, consider same-device A/B benchmarks for CPU, allocations, RSS, lock wait/hold and request latency. No numeric performance improvement is claimed yet.
+5. Keep new independent optimization branches and speculative file deletion frozen until the current stack is reconciled.
+
+No PR merge, release, package promotion, install, router/Tachyon Core/service modification or deployment was performed.
+
