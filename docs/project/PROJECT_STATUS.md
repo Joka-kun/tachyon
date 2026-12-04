@@ -695,3 +695,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #120 head `437ea2d3c61aeaeb31b30088954af0cbb75c1945`, run `47419354539`: ShellCheck passed; Frontend running; Rust pending. It is correctly rebased onto the current #117 head.
 - Source inventory at #117 head: 35 full-store clone sites (6 read-only/view, 29 mutation/transaction), 3 full-live clones. #120 removes those remaining 3 full-live clones from read-only menu paths.
 - All work remains in stacked Draft PRs. No merge, installation, service restart, router mutation or deployment.
+
+ 
+## 2026-12-04 20:35 UTC — PR #127
+
+- PR #127 is the focused remaining LiveTelemetry projection: `https://github.com/Joka-kun/tachyon/pull/127`, head `313ebf3`, base parent `15d1d6b`.
+- Removes one full LiveTelemetry clone from Telegram section-node rendering; snapshots only core-running state and visible-page latencies. Adds regression coverage for ordering and missing values.
+- Run `47419891204`: ShellCheck PASS; Frontend/Locale running; Rust and package gates pending.
+- PRs #110 and #126 closed without merge because their other changes are already in parent #99 commit `14ed4b`. PR #121 remains closed as duplicate of parent notification-policy change.
