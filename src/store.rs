@@ -4045,6 +4045,7 @@ impl RouterStoreData {
 
     fn with_settings(settings: GlobalSettings) -> Self {
         Self {
+            settings,
             sections: Vec::new(),
             conditions: Vec::new(),
             outbound_sources: Vec::new(),
