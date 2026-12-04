@@ -953,3 +953,14 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 3. Evaluate the three remaining section-view configuration snapshots without moving `compile_core_config` under a long-lived read lock.
 4. Add allocation/lock-duration/latency measurements on target hardware before reporting numerical performance gains.
 5. Continue cleanup only with import, build and runtime evidence; do not delete files based on names or size.
+
+## 2026-12-04 21:04 UTC — current implementation state
+
+- Active parent branch `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204`, head `c9f1304585d00e7517f4d0b5b88821758ee3c01b` (Draft PR #99).
+- New accepted commits: `ea26f13` (compact Telegram source detail + page-only source latency + exit-tag index), `052c87b` (HashSet LAN registry reconciliation), `750afd0` (ordered HashSet section list/domain/balancer/outbound dedup), `30b46bf` and `c9f1304` (rustfmt).
+- Exact-head run `47424795752` is in progress. The previous head's ShellCheck/Packager and Frontend/Locale gates passed; Rust Check/Test/Pure-Rust Audit and ARM package gate remain unconfirmed.
+- Full-store clone inventory remains 26 sites in Telegram menus, with zero full-LiveTelemetry clone sites. Remaining read-only full-store clones are the three section-view paths using `compile_core_config`; other remaining clones are mutation/transaction candidates.
+- The source-detail view no longer clones a full `OutboundSource` or the full latency map. It captures display-only metadata, reuses source tag projections, and samples latencies only for visible page entries.
+- Section and LAN registry deduplication now uses ordered HashSet membership; behavior/order is covered by regression tests. No numeric speedup claim is made without a benchmark.
+- #80/#82 cleanup PRs are CI-qualified but unmerged. #83 remains held pending #103. #122/#124 were closed because `copyToClipboard.ts` has live consumers. #131/#135 were closed after their code was integrated into #99.
+- No merge, release, package promotion, install, service restart, router change or deployment.
