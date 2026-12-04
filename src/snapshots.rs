@@ -694,24 +694,20 @@ impl<'de> Deserialize<'de> for SnapshotProfileHeaderEnvelope {
                 M: serde::de::MapAccess<'de>,
             {
                 let mut direct_fields = Map::new();
-                let mut seen_direct_fields = std::collections::HashSet::new();
                 let mut duplicate_direct_field: Option<String> = None;
                 let mut wrapped_profile: Option<SnapshotProfileHeader> = None;
 
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
                         "profile" => {
-                            let profile = map.next_value::<Option<SnapshotProfileHeader>>()?;
-                            if let Some(profile) = profile {
-                                if wrapped_profile.is_some() {
-                                    duplicate_direct_field
-                                        .get_or_insert_with(|| "profile".to_string());
-                                }
+                            if let Some(profile) =
+                                map.next_value::<Option<SnapshotProfileHeader>>()?
+                            {
                                 wrapped_profile = Some(profile);
                             }
                         }
                         "store_data" | "config_sections" => {
-                            if !seen_direct_fields.insert(key.clone()) {
+                            if direct_fields.contains_key(&key) {
                                 duplicate_direct_field.get_or_insert_with(|| key.clone());
                             }
                             let present =
@@ -727,7 +723,7 @@ impl<'de> Deserialize<'de> for SnapshotProfileHeaderEnvelope {
                         }
                         "format" | "engine" | "version" | "name" | "stamp" | "created_at"
                         | "counts" | "components" => {
-                            if !seen_direct_fields.insert(key.clone()) {
+                            if direct_fields.contains_key(&key) {
                                 duplicate_direct_field.get_or_insert_with(|| key.clone());
                             }
                             direct_fields.insert(key, map.next_value::<Value>()?);
