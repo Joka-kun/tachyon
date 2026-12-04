@@ -2113,12 +2113,33 @@ pub(crate) fn collect_clash_node_switch_notifications(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn collect_clash_node_switch_notifications_at(
     obs: &mut BotEventObserver,
     d: &RouterStoreData,
     px_map: &serde_json::Map<String, Value>,
     store_switched_sections: &HashSet<String>,
     ru: bool,
+    now: i64,
+) -> Vec<(&'static str, String)> {
+    collect_clash_node_switch_notifications_at_with_policy(
+        obs,
+        d,
+        px_map,
+        store_switched_sections,
+        ru,
+        d.telegram.notify_server_switch,
+        now,
+    )
+}
+
+fn collect_clash_node_switch_notifications_at_with_policy(
+    obs: &mut BotEventObserver,
+    d: &RouterStoreData,
+    px_map: &serde_json::Map<String, Value>,
+    store_switched_sections: &HashSet<String>,
+    ru: bool,
+    notify_server_switch: bool,
     now: i64,
 ) -> Vec<(&'static str, String)> {
     let mut notices = Vec::new();
@@ -2177,7 +2198,7 @@ pub(crate) fn collect_clash_node_switch_notifications_at(
         if let Some(prev) = obs.clash_active_nodes.get(&track_key)
             && prev != &resolved_node
             && !store_switched_sections.contains(&sec.id)
-            && d.telegram.notify_server_switch
+            && notify_server_switch
         {
             let suppress = if let Some((last_ts, suppressed)) =
                 obs.last_switch_alerts.get_mut(&track_key)
@@ -2405,22 +2426,9 @@ impl BotEventObserverStoreSnapshot {
         // The projection-safe base avoids legacy imports and does not generate credentials.
         let mut data = RouterStoreData::empty_base();
         data.settings.wan_failover_enabled = store.settings.wan_failover_enabled;
-        data.telegram.enabled = store.telegram.enabled;
-        data.telegram.notify_crash = store.telegram.notify_crash;
-        data.telegram.notify_restart = store.telegram.notify_restart;
-        data.telegram.notify_server_switch = store.telegram.notify_server_switch;
-        data.telegram.notify_failover = store.telegram.notify_failover;
-        data.telegram.notify_wan = store.telegram.notify_wan;
-        data.telegram.notify_dns_leak = store.telegram.notify_dns_leak;
-        data.telegram.notify_subscription = store.telegram.notify_subscription;
-        data.telegram.notify_parental = store.telegram.notify_parental;
-        data.telegram.notify_cert = store.telegram.notify_cert;
-        data.telegram.notify_honeypot = store.telegram.notify_honeypot;
-        data.telegram.notify_smart_detect = store.telegram.notify_smart_detect;
+        // Delivery settings are captured once by BotNotificationPolicy; only language
+        // belongs in this domain projection.
         data.telegram.language = store.telegram.language.clone();
-        data.telegram.quiet_hours_enabled = store.telegram.quiet_hours_enabled;
-        data.telegram.quiet_hours_start = store.telegram.quiet_hours_start.clone();
-        data.telegram.quiet_hours_end = store.telegram.quiet_hours_end.clone();
         let sections = store
             .sections
             .iter()
@@ -2794,12 +2802,13 @@ async fn observe_and_notify_events(
         && let Ok(px) = core.clash_request("GET", "/proxies", None).await
         && let Some(px_map) = px.get("proxies").and_then(Value::as_object)
     {
-        let clash_notices = collect_clash_node_switch_notifications_at(
+        let clash_notices = collect_clash_node_switch_notifications_at_with_policy(
             obs,
             &d,
             px_map,
             &store_switched_sections,
             ru,
+            notification_policy.notify_server_switch,
             now,
         );
         for (kind, text) in clash_notices {
