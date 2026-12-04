@@ -7057,6 +7057,68 @@ impl CoreManager {
         })
     }
 
+fn lkg_rollback_response(
+    component: &str,
+    commit_result: anyhow::Result<()>,
+    apply_result: Option<anyhow::Result<()>>,
+) -> Value {
+    match commit_result {
+        Err(err) => {
+            let message = format!("Не удалось сохранить конфигурацию Last Known Good: {err:#}");
+            json!({
+                "ok": false,
+                "component": component,
+                "action": "rollback",
+                "changed": false,
+                "stage": "commit",
+                "message": message,
+                "error": message
+            })
+        }
+        Ok(()) => match apply_result {
+            Some(Ok(())) => json!({
+                "ok": true,
+                "component": component,
+                "action": "rollback",
+                "changed": true,
+                "config_committed": true,
+                "applied": true,
+                "message": "Выполнен откат к проверенной конфигурации (Last Known Good)"
+            }),
+            Some(Err(err)) => {
+                let message = format!(
+                    "Конфигурация Last Known Good записана, но её применение не подтверждено: {err:#}"
+                );
+                json!({
+                    "ok": false,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": true,
+                    "config_committed": true,
+                    "applied": false,
+                    "stage": "apply",
+                    "message": message,
+                    "error": message
+                })
+            }
+            None => {
+                let message = "Конфигурация Last Known Good записана, но применение не запускалось";
+                json!({
+                    "ok": false,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": true,
+                    "config_committed": true,
+                    "applied": false,
+                    "stage": "apply",
+                    "message": message,
+                    "error": message
+                })
+            }
+        },
+    }
+}
+
     /// Run a background component/lists update or lifecycle action and record progress in `LiveTelemetry.jobs`.
     pub async fn run_update_job(&self, target: &str) -> Value {
         self.component_action(target, "update", None).await
@@ -7338,20 +7400,53 @@ impl CoreManager {
                     .await
                     {
                         Ok(Ok(meta)) => {
-                            if norm == "tachyon-core" {
-                                let _ = self.stop().await;
-                                let _ = self.start().await;
-                                self.refresh_core_version().await;
+                            let restart_result = if norm == "tachyon-core" {
+                                match self.stop().await {
+                                    Ok(()) => self.start().await,
+                                    Err(err) => Err(err),
+                                }
+                            } else {
+                                Ok(())
+                            };
+                            match restart_result {
+                                Ok(()) => {
+                                    if norm == "tachyon-core" {
+                                        self.refresh_core_version().await;
+                                    }
+                                    json!({
+                                        "ok": true,
+                                        "component": component,
+                                        "action": "rollback",
+                                        "changed": true,
+                                        "binary_restored": true,
+                                        "service_restarted": norm == "tachyon-core",
+                                        "restart_required": norm == "tachyon",
+                                        "current_version": meta.version,
+                                        "sha256": meta.sha256,
+                                        "message": if norm == "tachyon-core" {
+                                            format!("Бинарная версия '{}' восстановлена, ядро перезапущено", norm)
+                                        } else {
+                                            format!("Бинарная версия '{}' восстановлена; для её активации требуется перезапуск службы", norm)
+                                        }
+                                    })
+                                }
+                                Err(err) => {
+                                    let message = format!(
+                                        "Бинарник '{}' восстановлен, но перезапуск ядра не удался: {err:#}",
+                                        norm
+                                    );
+                                    json!({
+                                        "ok": false,
+                                        "component": component,
+                                        "action": "rollback",
+                                        "changed": true,
+                                        "binary_restored": true,
+                                        "service_restarted": false,
+                                        "message": message,
+                                        "error": message
+                                    })
+                                }
                             }
-                            json!({
-                                "ok": true,
-                                "component": component,
-                                "action": "rollback",
-                                "changed": true,
-                                "current_version": meta.version,
-                                "sha256": meta.sha256,
-                                "message": format!("Выполнен откат бинарной версии '{}' к {}", norm, meta.version)
-                            })
                         }
                         Ok(Err(e)) => json!({
                             "ok": false,
@@ -7366,17 +7461,37 @@ impl CoreManager {
                             "error": format!("{e}")
                         }),
                     }
-                } else if let Ok(restored) = transaction::load_known_good(&self.state.lkg_path) {
-                    let _ = transaction::commit_transaction_with_source(
-                        &self.state,
-                        restored,
-                        "rollback",
-                    )
-                    .await;
-                    let _ = self.apply_or_reload().await;
-                    json!({ "ok": true, "component": component, "action": "rollback", "changed": true, "message": "Выполнен откат к проверенной конфигурации (Last Known Good)" })
                 } else {
-                    json!({ "ok": false, "component": component, "error": "Резервная копия или снимок Last Known Good не найдены" })
+                    match transaction::load_known_good(&self.state.lkg_path) {
+                        Ok(restored) => {
+                            let commit_result = transaction::commit_transaction_with_source(
+                                &self.state,
+                                restored,
+                                "rollback",
+                            )
+                            .await
+                            .map(|_| ());
+                            let apply_result = if commit_result.is_ok() {
+                                Some(self.apply_or_reload().await)
+                            } else {
+                                None
+                            };
+                            lkg_rollback_response(component, commit_result, apply_result)
+                        }
+                        Err(err) => {
+                            let message = format!(
+                                "Не удалось загрузить конфигурацию Last Known Good: {err:#}"
+                            );
+                            json!({
+                                "ok": false,
+                                "component": component,
+                                "action": "rollback",
+                                "changed": false,
+                                "message": message,
+                                "error": message
+                            })
+                        }
+                    }
                 }
             }
             (_, "check") => {
@@ -8908,6 +9023,59 @@ mod core_mgr_tests {
         assert!(subscription_info_for_source(&listing, "missing").is_none());
         assert!(subscription_info_for_source(&listing, "no_info").is_none());
         assert!(subscription_info_for_source(&json!({"providers": []}), "0").is_none());
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_commit_failure() {
+        let response = lkg_rollback_response(
+            "tachyon",
+            Err(anyhow::anyhow!("validation failed")),
+            None,
+        );
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], false);
+        assert_eq!(response["stage"], "commit");
+        assert!(
+            response["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("validation failed"))
+        );
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_apply_failure_after_commit() {
+        let response = lkg_rollback_response(
+            "tachyon",
+            Ok(()),
+            Some(Err(anyhow::anyhow!("core binary missing"))),
+        );
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["config_committed"], true);
+        assert_eq!(response["applied"], false);
+        assert_eq!(response["stage"], "apply");
+        assert!(
+            response["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("core binary missing"))
+        );
+    }
+
+    #[test]
+    fn lkg_rollback_response_succeeds_only_after_commit_and_apply() {
+        let response = lkg_rollback_response("tachyon", Ok(()), Some(Ok(())));
+        assert_eq!(response["ok"], true);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["config_committed"], true);
+        assert_eq!(response["applied"], true);
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_missing_apply_receipt() {
+        let response = lkg_rollback_response("tachyon", Ok(()), None);
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["config_committed"], true);
+        assert_eq!(response["applied"], false);
     }
 
     #[tokio::test]
