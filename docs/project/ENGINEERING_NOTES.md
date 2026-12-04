@@ -185,6 +185,18 @@ No additional full-store clone was removed in this inventory pass. The goal is t
 - **#94 geo extraction:** head `57e0c0a52968476b40d9986d0d59144378c87a49`, based on #82; run `47378623008` active. Frontend/ShellCheck, rustfmt, Clippy, unit tests, service-probe, Pure-Rust and MIPS checks SUCCESS; musl cross-compilation and ARM package gate remain. Its `src/geo.rs` blob SHA is exactly the same as #39's `e1bc52e2c5f1673adc409b293d024a326f6c7cad`. The intended geo extraction already exists in #39, and #89 is based on #48 → #39 while carrying the allocation-optimized `geo.rs`. #94 is a duplicate promotion line; do not merge it separately or let its older implementation overwrite #89's optimized scanner.
 - Repository coordination load is now 47 open PRs and 148 branches. Freeze new branch creation until the active stacks are reconciled. A green run on a duplicate branch does not add a unique capability.
 
+### Tracked-tree hygiene scan — no mass deletion justified
+
+Read-only scan of the Rust 2.0 integration baseline `3820165767c77011d4fcd39957b8ed8322f09f80` found 634 tracked blobs totaling 29,675,522 bytes. No tracked `.env`, `.DS_Store`, temporary/backup/log/core-dump files, `node_modules`, `target`, `__pycache__` or common IDE cache directories were found.
+
+Only two exact duplicate-blob groups exist:
+- `fe-app-tachyon/locales/tachyon.pot` and `luci-app-tachyon/po/templates/tachyon.pot`.
+- `fe-app-tachyon/locales/tachyon.ru.po` and `luci-app-tachyon/po/ru/tachyon.po`.
+
+These are intentional frontend/LuCI translation mirrors used by locale synchronization and packaging; do not delete one side without changing and testing the build contract. Large `main.js`, `i18n_ru.js`, screenshots and compiled frontend assets are package/documentation inputs, not orphans. The large Rust hotspots are upstream-shared source, not fork-only duplication.
+
+Current defensible cleanup candidates remain the compiled legacy `.lmo` artifact in #80 and the private SFTP `.env.example` plus unreferenced README divider SVG in #82. No broader deletion is justified by this scan.
+
 ### 6.9 Not justified now
 
 - SQLite/embedded DB: current JSON store and UCI compatibility do not establish a database requirement.
