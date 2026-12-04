@@ -691,3 +691,19 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - Preferred contract: `RouterStoreData::empty_base()` is the single public entry point for snapshot projections; it delegates to one private inert settings constructor. The projection must not generate credentials, hash the bootstrap password, probe the LAN, populate platform paths, or set a default admin identity. `GlobalSettings::default()` and `RouterStoreData::default()` must preserve real runtime defaults, generated credentials, platform paths and default LAN interface.
 - Align #91 Smart Detect and #99 telemetry snapshots to build from `RouterStoreData::empty_base()` and assign only required settings fields. In #96, make the projection base's `admin_user` empty rather than `admin`; the observer currently clears it separately. Add parity tests proving runtime Default still creates the expected admin identity/credentials/interface while the projection base remains inert.
 - Do not stack/rebase these store.rs changes until the constructor contract is unified; otherwise snapshots may compile against different constructor names or silently retain default-generated credentials.
+
+## 2026-12-04 17:36 UTC — latest CI and snapshot checkpoint
+
+### Exact-head refresh
+
+- #90 current head `cd7a817a45c5f2cfa37863be69f195b7219b8474`; run `47388689280` active. Previous run `47387684122` failed only rustfmt (missing final newline in `diagnostics.rs`, extra blank line in `store.rs`); those were corrected, but run `47388446721` was cancelled after another branch update. The latest exact head still needs full CI.
+- #93 current head `b9732b3fd8d0d67956bda3bf17da706144538fb9`; run `47388530340` active. The earlier Clippy failure was limited to unconditionally imported feature-gated helpers; imports are now gated with `fuzzer`, `server-inbounds` and `tg-bot`. `requires_full_json` is explicit in both modules.
+- #96 current head `6e9970fd03fe81610dc5ddeaf6261b7efae6f343`; run `47388718369` pending. Previous run `47388072954` failed only rustfmt on an extra blank line before `impl Default for GlobalSettings`; fixed in commit `94ff86a29607841047f9e948baf2807e1c6857de`.
+- #97 current head `9a009847cee28ca0df7964350963b47cfbacc28e`; run `47388393386`: ShellCheck and Frontend PASS, Rust qualification in progress. Includes `141c9ef` using `GlobalSettings::empty_base()` for all three diagnostic snapshots and tests that assert credentials/tokens/default interfaces are absent.
+- #100 exact-head run `47383839721` completed 4/4 SUCCESS including ARMv6/ARMv7 package qualification. It remains based on an older #90 head; rebase and combined CI still required.
+
+### Remaining architecture follow-up
+
+- #96 and #99 both extract custom-source tags by parsing JSON into `Value`, serializing a tag-only JSON string, then parsing that string again in the display-map builder. This is a small, measurable follow-up after both branches are integrated; do not add another parallel branch while their `ubus_bridge.rs` changes are active.
+- #100 is a memory/peak-allocation reduction, not a proven latency improvement: complete bootstrap serialization now occurs under read guards. Review comment #7418905333 requests measurement of lock-hold time/writer wait and peak RSS or explicit documentation of the tradeoff.
+- No additional safe file deletion has been proven. Preserve translations, generated assets, screenshots, package inputs and referenced modules.
