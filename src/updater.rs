@@ -138,7 +138,10 @@ fn sanitize_job_id(raw: &str) -> String {
 fn new_component_job_id(prefix: &str, action: &str, now: i64) -> String {
     let mut safe_action = sanitize_job_id(action);
     safe_action.truncate(safe_action.len().min(24));
-    format!("{prefix}-{safe_action}-{now}-{}", crypto_gen::generate_hex(8))
+    format!(
+        "{prefix}-{safe_action}-{now}-{}",
+        crypto_gen::generate_hex(8)
+    )
 }
 
 pub fn split_version_parts(raw: &str) -> (Vec<u64>, Option<&str>) {
