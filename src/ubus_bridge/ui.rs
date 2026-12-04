@@ -1210,4 +1210,3 @@ fn guess_mime_type(path: &str) -> &'static str {
         "application/octet-stream"
     }
 }
-
