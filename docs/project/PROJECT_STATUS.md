@@ -1,5 +1,12 @@
 # Tachyon — текущее состояние проекта
 
+## Checkpoint: единый кандидат сборочной системы #78 — 2026-12-04
+
+- Published Draft [#78](https://github.com/Joka-kun/tachyon/pull/78), qualification/product-upstream-build-consolidated-20261204, commit 0d6221e95f59684df4cc1efeb8fafbc35589a487, tree ddd02389133c35f9ec031430fa4a0b85b5295e3b. Exact parent #50 e37b12a18783f98a2229b205a94f0a80e504d780, already includes #47 22a14801cf7836d035084f6a327c310b3546d3f8 (ahead14/behind0 verified). Transplanted six exact #51 locale blobs after verifying base unchanged vs 3820165; exact #53 release workflow blob and applied its test hunks together with #55 fresh-output guard and test on existing #50 test suite. Only unreachable if false block removed from CI, fail-closed dirty/untracked checks and payload lineage retained. Exact GitHub readback 10 files +298/-14, build.sh mode 100755 retained. No new dependency. CI [47363207451](https://github.com/Joka-kun/tachyon/actions/runs/47363207451) queued; no local test or combined PASS claim. Prior tool call limit recovered by publishing blobs in smaller batches; no partial branch mutation. Original PRs left unchanged; no duplicate implementation.
+- Qualification requirements: all Full/Light Rust/Node/packager tests, no date-only drift on repeat generation, fresh directory and SOURCE_DATE_EPOCH fixtures, exact APK/IPK payload receipt independent of workflow; confirm current #50 ancestry remains applicable and reconcile concurrent changes. Independent receipts for earlier #47/#50 remain valid only for their exact artifacts. Beads hl4252bdf-bgp updated.
+- Parallel work now includes #69 client-ticket import, #71 checked UBUS Telegram, #72 restore side-effects diagnostic (do not merge), #73 async source parsing, #74 HTTPS probes, #75 backup guard, #76 panel auth, #77 client bypass, #79 JSON/UCI persistence. No duplicates or unsupported PASS claims. Next: qualify #78 and consolidate other already-tested stacks, keep explicit replacement separate from checked edits; review #79 mirror write ordering/failure semantics before further extraction. No merge, release, deploy, router/Core/upstream changes or performance measurement.
+
+
 ## 2026-12-04 — checked UBUS migration
 
 - #60 Rust/frontend/packager SUCCESS, ARM64 in progress; #66 tests/frontend/packager PASS, cross targets active. #71 unit tests/frontend/packager PASS, musl cross target active, not full CI. 
