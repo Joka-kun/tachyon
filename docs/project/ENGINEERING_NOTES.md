@@ -595,3 +595,31 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - Early commands receive `CliEarlyLiveSnapshot` containing only `core_running` and `core_version`. Only route/state commands still clone full `LiveTelemetry`, because their consumers read events, jobs, node latency maps, core status and revision state.
 - Current #90 head `59ae7d8f7050933f58ea5a3595207a67c164a7cb`; exact-head run `47386300865` in progress. Previous head `96d2a1b` passed 4/4 including ARM64 package; that result does not qualify the new dispatch changes.
 - This is a structural reduction in unnecessary snapshots. No speedup is claimed until command-specific A/B latency and allocation measurements are captured.
+
+
+## 2026-12-04 17:26 UTC — current CI, module-boundary and snapshot review
+
+### PR #93 — explicit imports are now compile-complete; rustfmt is the remaining gate
+
+- CI run `47383478547` failed Clippy/compile with 52 unresolved-name/import errors across `cli_components.rs`, `cli_dns_fuzzer.rs`, `cli_early.rs` and `cli_routes.rs`. The issue was not a reason to restore `use super::*`: each extracted module now imports its actual parent helpers and crate modules explicitly.
+- The corrected code then compiled in run `47385576041`; ShellCheck and Frontend passed, while Rust failed only `cargo fmt --all --check` on import wrapping in `cli_dns_fuzzer.rs`, `cli_early.rs` and `cli_routes.rs`.
+- Those three import blocks are now aligned with rustfmt. Current head `bab036282b44f91c2fc7b544f100be1d42812557` has pending exact-head run `47386212327`. Keep Draft until that run passes and the branch is reconciled with current #84 head `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80` (current comparison 23 ahead / 3 behind).
+
+### PR #100 — bootstrap snapshot tradeoff
+
+- Current PR #100 head `1b36606102c7de6355437aea7aa386210bdbc8da` changes only `src/api.rs`. It removes the full `RouterStoreData` and `LiveTelemetry` deep clones from `GET /api/bootstrap` by serializing the redacted store and live JSON under separate read guards, then dropping the guards before `tokio::join!`.
+- This lowers duplicate Rust-object memory and preserves response keys/redaction, but the complete store/live serialization now happens while read guards are held. The old path cloned under the lock and serialized outside it. This is a memory-vs-lock-duration tradeoff, not a proven latency improvement. Review comment #7418905333 asks for matched same-device measurements of lock hold time/writer wait and peak RSS, or explicit documentation of the tradeoff.
+- Exact-head run `47383839721` is still in the ARMv6/ARMv7 package stage. PR #100 is stacked on an older #90 head; rebase after #90 stabilizes and rerun combined CI.
+
+### Latest branch graph
+
+- #48 current head `c0cdf9043e2e9a23fead40bf3171898608cdf684`; #87/#89/#92 still point to old #48 head `2f6194e`. Their current comparisons are 30/2, 15/2 and 8/2 ahead/behind, with no exact-head runs observed. #95 is ahead 14 / behind 0 of current #87 head, but inherits the #87-to-#48 drift.
+- #90 current head `59ae7d8f7050933f58ea5a3595207a67c164a7cb`; run `47386300865` active. #91 current head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; run `47380505668` passed 4/4. Both are based on old #82 head; comparisons to current #82 are 32/2 and 5/2.
+- #96 current head `2f1272095d7ef6dfb378943afc27d6708e86631a`; run `47386567342` pending, and PR currently reports unmergeable. It is diverged 16/2 from current #82.
+- #97/#98 remain based on old #90 ancestry and compare 10/4 and 7/3 to current #90. #99 is cleanly stacked on current #91 (4 ahead / 0 behind); exact-head package CI is still running.
+- Cleanup chain #80 → #82 → #84 remains aligned; #82 earlier exact-head 4/4 and #84 exact-head 4/4 are retained as evidence. #94 remains closed as a duplicate.
+
+### Safety and cleanup
+
+- No additional safe file deletion candidate was established. Preserve all translation sources, generated assets, referenced screenshots, package inputs and platform modules.
+- No performance number is claimed without matched same-device before/after measurement. No branch was merged, no release/package promoted, and no router/service mutation was performed.
