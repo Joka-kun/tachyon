@@ -1134,6 +1134,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
+    #[tokio::test]
+    async fn test_expected_store_detects_unversioned_mutation() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_expected_store_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let state = AppState::load_or_create(&tmp_dir.join("store.json")).expect("load store");
+
+        let (expected, original_label, generation) = {
+            let current = state.data.read().await;
+            let expected = ExpectedStore::capture(&state, &current).expect("capture");
+            expected.ensure_current(&state, &current).expect("unchanged");
+            (
+                expected,
+                current.sections[0].label.clone(),
+                state.store_generation(),
+            )
+        };
+
+        {
+            let mut current = state.data.write().await;
+            current.sections[0].label.push_str(" changed");
+            // Deliberately simulate a legacy writer that bypasses generation.
+            assert_eq!(state.store_generation(), generation);
+            let error = expected
+                .ensure_current(&state, &current)
+                .expect_err("unversioned mutation must conflict");
+            assert!(error.to_string().contains("Transaction conflict"));
+            current.sections[0].label = original_label;
+            expected
+                .ensure_current(&state, &current)
+                .expect("restored bytes with unchanged generation");
+            state.bump_generation();
+            let error = expected
+                .ensure_current(&state, &current)
+                .expect_err("generation change must conflict even for identical bytes");
+            assert!(error.to_string().contains("Transaction conflict"));
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
     // Regression: serializing commits alone must not silently overwrite an
     // independent edit prepared from the same earlier store snapshot.
     #[tokio::test]
