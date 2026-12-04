@@ -213,3 +213,12 @@ PR #138 removes only duplicate documentation copies from its feature branch; no 
 ## 2026-12-05 — integrated-head tree audit
 
 Exact recursive Git tree for PR #119 head `40221e149460671851e55feec0b5259332435cf4`: complete (not truncated), 634 blobs, 29,506,095 bytes. No path matched temporary/temp, backup, cache, dist/build output, log, swap, orig or reject patterns. The recent Telegram device refactor modifies existing Rust source and tests only; it adds no files or dependencies. No further safe deletion is justified.
+
+## 2026-12-05 — exact duplicate-blob scan
+
+At current integration head 8f8d1676, the recursive Git tree contains 634 tracked blobs (731 tree entries; no truncation). Only two exact duplicate-blob groups were found:
+
+- fe-app-tachyon/locales/tachyon.pot ↔ luci-app-tachyon/po/templates/tachyon.pot
+- fe-app-tachyon/locales/tachyon.ru.po ↔ luci-app-tachyon/po/ru/tachyon.po
+
+These are mirrored localization catalogs in two separate frontend/package trees. Their identical content alone is not proof that either path is unused; both are retained because their build/package consumers are distinct. No file deletion is justified by this scan.
