@@ -205,6 +205,11 @@ pub fn is_sensitive_key(key: &str) -> bool {
 /// Redact inline URI credentials, UUIDs, and tokens from free-form text or logs.
 pub fn redact_string(input: &str) -> String {
     let mut out = input.to_string();
+    redact_string_in_place(&mut out);
+    out
+}
+
+fn redact_string_in_place(out: &mut String) {
     for scheme in [
         "vless://",
         "vmess://",
@@ -488,7 +493,6 @@ pub fn redact_string(input: &str) -> String {
             tg_cursor = after_colon.min(out.len());
         }
     }
-    out
 }
 
 /// Deep-clone and scrub a JSON value so LLMs, support bundles, and public logs never see secrets.
@@ -518,6 +522,43 @@ pub fn redact_json_value(val: &Value) -> Value {
         Value::Array(arr) => Value::Array(arr.iter().map(redact_json_value).collect()),
         Value::String(s) => Value::String(redact_string(s)),
         other => other.clone(),
+    }
+}
+
+/// Redact an owned JSON value in place, avoiding a second allocation of its object/array tree.
+pub(crate) fn redact_json_value_in_place(val: &mut Value) {
+    match val {
+        Value::Object(map) => {
+            for (key, value) in map.iter_mut() {
+                if is_sensitive_key(key) {
+                    match value {
+                        Value::Array(items) => {
+                            for item in items {
+                                redact_sensitive_value_in_place(item);
+                            }
+                        }
+                        other => redact_sensitive_value_in_place(other),
+                    }
+                } else {
+                    redact_json_value_in_place(value);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                redact_json_value_in_place(item);
+            }
+        }
+        Value::String(value) => redact_string_in_place(value),
+        _ => {}
+    }
+}
+
+fn redact_sensitive_value_in_place(value: &mut Value) {
+    match value {
+        Value::Null => {}
+        Value::String(text) if text.is_empty() || text.contains("[REDACTED]") => {}
+        _ => *value = Value::String("[REDACTED]".to_string()),
     }
 }
 
@@ -1337,6 +1378,36 @@ mod tests {
             b"stale"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redact_json_value_in_place_matches_borrowed_redaction() {
+        let input = serde_json::json!({
+            "outbound_sources": [{
+                "id": "safe-source-id",
+                "subscription_urls": [
+                    "https://user:secret@example.invalid/feed",
+                    "",
+                    null,
+                    "[REDACTED]"
+                ],
+                "raw_links": ["vless://secret-uuid@example.invalid:443#node"],
+                "cached_nodes": [{
+                    "tag": "safe-node",
+                    "raw_uri": "vless://secret-uuid@example.invalid:443"
+                }],
+                "description": "request failed: Bearer abcdef123456"
+            }],
+            "nested": {
+                "token": "private-token",
+                "public_url": "https://user:password@example.invalid/path"
+            },
+            "public_values": ["plain text", 42, true, null]
+        });
+        let expected = redact_json_value(&input);
+        let mut actual = input;
+        redact_json_value_in_place(&mut actual);
+        assert_eq!(actual, expected);
     }
 
     #[test]

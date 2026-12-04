@@ -4042,7 +4042,12 @@ async fn try_fast_ui_and_settings(
             let ipv6_active =
                 crate::store::resolve_effective_ipv6_state(&d.settings, wan6_cache.wan6_available)
                     .is_active();
-            let val = build_core_health_check_payload(&d, &live, ipv6_active);
+            let val = build_core_health_check_payload(
+                &d,
+                live.core_running,
+                &live.core_version,
+                ipv6_active,
+            );
             let s = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
             Some((0, format!("{s}\n"), String::new()))
         }
@@ -4343,11 +4348,10 @@ async fn try_fast_core_and_crypto(
                 let d = state.data.read().await;
                 config_gen::compile_core_config(&d).unwrap_or_else(|_| json!({}))
             };
-            let out_val = if want_raw {
-                val
-            } else {
-                crypto_gen::redact_json_value(&val)
-            };
+            let mut out_val = val;
+            if !want_raw {
+                crypto_gen::redact_json_value_in_place(&mut out_val);
+            }
             let s = serde_json::to_string_pretty(&out_val).unwrap_or_else(|_| "{}".to_string());
             Some((0, format!("{s}\n"), String::new()))
         }
@@ -4711,7 +4715,8 @@ fn entware_has_conflicting_core_init(init_dir: &Path) -> bool {
 
 fn build_core_health_check_payload(
     d: &crate::store::RouterStoreData,
-    live: &crate::store::LiveTelemetry,
+    core_running: bool,
+    core_version: &str,
     ipv6_active: bool,
 ) -> Value {
     let plat = crate::platform::paths();
@@ -4726,8 +4731,7 @@ fn build_core_health_check_payload(
         "/etc/init.d/tachyon-core".to_string()
     };
     let installed = tachyon_core_binary_installed();
-    let version_ok =
-        installed && !live.core_version.is_empty() && live.core_version != "not installed";
+    let version_ok = installed && !core_version.is_empty() && core_version != "not installed";
     let service_exist = Path::new(&core_init_path).exists() || plat.init_script.exists();
     let mut missing_ports: Vec<String> = Vec::new();
     let mut active_ports: Vec<String> = Vec::new();
@@ -4821,7 +4825,7 @@ fn build_core_health_check_payload(
     let ports_listening = if cfg!(target_os = "linux") {
         missing_ports.is_empty()
     } else {
-        live.core_running
+        core_running
     };
     let mut listen_ports_str = if active_ports.is_empty() {
         "53, 1602, 9090".to_string()
@@ -4850,12 +4854,12 @@ fn build_core_health_check_payload(
         "tachyon_core_version_ok": i32::from(version_ok),
         "tachyon_core_service_exist": i32::from(service_exist),
         "tachyon_core_autostart_disabled": i32::from(autostart_disabled),
-        "tachyon_core_process_running": i32::from(live.core_running),
+        "tachyon_core_process_running": i32::from(core_running),
         "tachyon_core_ports_listening": i32::from(ports_listening),
         "tachyon_core_tailscale": 1,
         "tachyon_core_fptn": 0,
         "tachyon_core_cert_pin": 1,
-        "tachyon_core_version": live.core_version,
+        "tachyon_core_version": core_version,
         "tachyon_core_bin_path": core_bin_path,
         "tachyon_core_init_path": core_init_path,
         "tachyon_core_listen_ports": listen_ports_str,
@@ -4863,12 +4867,12 @@ fn build_core_health_check_payload(
         "sing_box_version_ok": i32::from(version_ok),
         "sing_box_service_exist": i32::from(service_exist),
         "sing_box_autostart_disabled": i32::from(autostart_disabled),
-        "sing_box_process_running": i32::from(live.core_running),
+        "sing_box_process_running": i32::from(core_running),
         "sing_box_ports_listening": i32::from(ports_listening),
         "sing_box_tachyon_core": i32::from(installed),
         "sing_box_extended": 0,
         "sing_box_cert_pin": 1,
-        "sing_box_version": live.core_version,
+        "sing_box_version": core_version,
         "sing_box_bin_path": core_bin_path,
         "sing_box_init_path": core_init_path,
         "sing_box_listen_ports": listen_ports_str,
@@ -11228,19 +11232,36 @@ async fn execute_pure_rust_tachyon_cli(
     if let Some(res) = execute_cli_lightweight_methods(method, rest, state).await {
         return res;
     }
-    let d = Box::new(state.data.read().await.clone());
-    let live = Box::new(state.live.read().await.clone());
-
-    if let Some(res) = execute_cli_part_early_boxed(method, rest, state, core, &d, &live).await {
-        return res;
-    }
-    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, &d).await {
-        return res;
-    }
+    // Resolve commands that do not need store/live state before allocating snapshots.
     if let Some(res) = execute_cli_part_dns_fuzzer_boxed(method, rest, state, core).await {
         return res;
     }
+
+    let d = Box::new(state.data.read().await.clone());
+    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, &d).await {
+        return res;
+    }
+
+    let early_live = {
+        let live = state.live.read().await;
+        CliEarlyLiveSnapshot {
+            core_running: live.core_running,
+            core_version: live.core_version.clone(),
+        }
+    };
+    if let Some(res) =
+        execute_cli_part_early_boxed(method, rest, state, core, &d, &early_live).await
+    {
+        return res;
+    }
+
+    let live = Box::new(state.live.read().await.clone());
     execute_cli_part_routes_state_boxed(method, rest, state, core, &d, &live).await
+}
+
+struct CliEarlyLiveSnapshot {
+    core_running: bool,
+    core_version: String,
 }
 
 #[inline(never)]
@@ -11250,7 +11271,7 @@ fn execute_cli_part_early_boxed<'a>(
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
     d: &'a crate::store::RouterStoreData,
-    live: &'a crate::store::LiveTelemetry,
+    live: &'a CliEarlyLiveSnapshot,
 ) -> BoxedCliFuture<'a, Option<CliExecOutput>> {
     Box::pin(execute_cli_part_early(method, rest, state, core, d, live))
 }
@@ -11432,7 +11453,7 @@ async fn execute_cli_part_early(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     d: &crate::store::RouterStoreData,
-    live: &crate::store::LiveTelemetry,
+    live: &CliEarlyLiveSnapshot,
 ) -> Option<CliExecOutput> {
     match method {
         "check_proxy" => {
@@ -11497,7 +11518,7 @@ async fn execute_cli_part_early(
             let ipv6_active =
                 crate::store::resolve_effective_ipv6_state(&d.settings, wan6_cache.wan6_available)
                     .is_active();
-            build_core_health_check_payload(d, live, ipv6_active)
+            build_core_health_check_payload(d, live.core_running, &live.core_version, ipv6_active)
         }
         "check_dns" | "check_dns_available" => {
             let dns_srv = d
@@ -15859,7 +15880,8 @@ pub(crate) fn format_show_config_value(
         }
     }
 
-    crypto_gen::redact_json_value(&val)
+    crypto_gen::redact_json_value_in_place(&mut val);
+    val
 }
 
 #[inline(never)]
@@ -19830,7 +19852,12 @@ mod tests {
 
         let d_snap = state.data.read().await.clone();
         let live_snap = state.live.read().await.clone();
-        let health = build_core_health_check_payload(&d_snap, &live_snap, false);
+        let health = build_core_health_check_payload(
+            &d_snap,
+            live_snap.core_running,
+            &live_snap.core_version,
+            false,
+        );
         assert_eq!(health["tachyon_core_version"], "0.5.9");
         assert_eq!(health["sing_box_version"], "0.5.9");
         assert_eq!(health["tachyon_core_process_running"], 1);
