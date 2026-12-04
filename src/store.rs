@@ -4023,12 +4023,11 @@ impl RouterStoreData {
         Self::base_with_settings(GlobalSettings::projection_base())
     }
 
-    /// Detached store inputs required by `config_gen::compile_core_config`.
+    /// Detached configuration inputs for core compilation, route explanation and read-only views.
     ///
-    /// The config generator does not read guest-mode state, the LAN device registry,
-    /// or applied migration markers. Keeping those UI/runtime-only collections out
-    /// avoids copying them for read-only section screens.
-    /// Only the Telegram routing-section reference is copied; credentials and bot state stay default.
+    /// Omits guest-mode state, the LAN device registry and applied migration markers,
+    /// which these consumers do not read. Only the Telegram routing-section reference is
+    /// copied; credentials and unrelated bot state stay at their defaults.
     pub(crate) fn core_config_projection(&self) -> Self {
         let mut projection = Self::empty_base();
         projection.settings.clone_from(&self.settings);
