@@ -4782,7 +4782,7 @@ async fn render_devices_list(
     let d = state.data.read().await.clone();
     let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live_devices);
+    let devices = collect_devices(&d, live_devices);
 
     let (safe_page, total_pages, start, end) = paginate(devices.len(), page, PER_PAGE);
     let mut lines = Vec::new();
@@ -4846,7 +4846,7 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
     let d = state.data.read().await.clone();
     let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live_devices);
+    let devices = collect_devices(&d, live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -4964,7 +4964,7 @@ async fn handle_dev_section(
     let d_snap = Box::new(state.data.read().await.clone());
     let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d_snap);
-    let devices = collect_devices(&d_snap, &live_devices);
+    let devices = collect_devices(&d_snap, live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5023,7 +5023,7 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
     let d_snap = Box::new(state.data.read().await.clone());
     let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d_snap);
-    let devices = collect_devices(&d_snap, &live_devices);
+    let devices = collect_devices(&d_snap, live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5080,7 +5080,7 @@ async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManage
     let d = state.data.read().await.clone();
     let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live_devices);
+    let devices = collect_devices(&d, live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5125,7 +5125,7 @@ async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreMan
     let d = state.data.read().await.clone();
     let live_devices = state.live.read().await.lan_devices.clone();
     let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live_devices);
+    let devices = collect_devices(&d, live_devices);
 
     if !arg.is_empty() {
         if let Some((idx, _)) = devices.iter().enumerate().find(|(_, dev)| {
@@ -5815,7 +5815,7 @@ mod device_collection_snapshot_tests {
     use super::*;
 
     #[test]
-    fn collect_devices_merges_borrowed_live_snapshot_with_registry_and_routes() {
+    fn collect_devices_merges_owned_live_snapshot_with_registry_and_routes() {
         let mut store = RouterStoreData::empty_base();
         store.sections.push(RoutingSection {
             id: "route-vpn".to_owned(),
