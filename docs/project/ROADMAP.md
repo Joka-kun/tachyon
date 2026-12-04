@@ -619,3 +619,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 
 - Before promoting the observer borrow change in PR #99, address review comment `7423206552`: deduplicate shared TLS certificate paths before filesystem checks; compare read-lock hold/wait against the prior clone-based path; and confirm that Clash notification computation intentionally re-resolves against the latest store after the API await.
 - Do not reverse the established `data → live` lock order to fix isolated nested awaits. Keep the order consistent and move slow `CoreManager`/network/filesystem work outside both read guards.
+
+## 2026-12-04 20:22 UTC — notification dispatch lock-lifetime follow-up
+
+- New branch `qualification/product-upstream-telegram-notify-outside-locks-20261204`, head `e8228092acfdc9dafbe849ef6e36e956f880a38e`, based on parent PR #99 head `4a95c68a08b459d28dc03dc364eb5588f0173148`.
+- Refactor separates notification policy into a small owned `NotificationSettings` snapshot (only notification flags and quiet-hours strings). Event polling collects notification payloads while borrowing data/live; outbox queue writes happen only after both read guards are released. Clash and certificate notification paths likewise dispatch after their fresh data read guard drops.
+- This addresses the synchronous filesystem I/O in `queue_plain_outbox_notice_in` reached via `notify_if_enabled`; merely avoiding `await` was not sufficient to guarantee short lock duration.
+- Parent PR #99 has advanced again to `2fc11eedcfbb4da488370a25e4b27afbdcab9a77` (`perf: project Telegram guest and server-client views`). Its previous exact-head runs were cancelled by newer pushes; rebase this follow-up and rerun CI only after the parent head stabilizes.
+- Own push run `47418415280`: ShellCheck/Packager PASS; Frontend/Locale in progress at last inspection; Rust checks pending. No PR opened yet because the parent branch is moving and the branch must be rebased first.
