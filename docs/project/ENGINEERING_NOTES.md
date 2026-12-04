@@ -24,7 +24,7 @@
 
 ### Verification boundary
 
-- CI run `47371848455` is associated with exact commit `2d0c58e`: ShellCheck/Packager SUCCESS; Rust and Frontend jobs were in progress at the last observation.
+- Code-bearing commit: `2d0c58efc1852191d5f040cb3c950573f88ffc46`. Frontend CI then committed only four generated PO/POT timestamp updates; current branch HEAD is `1e658d7a1ae3171b4cc34ce756123a222487bd4b`. CI run `47371848455` is associated with the code-bearing SHA: ShellCheck/Packager and Frontend SUCCESS; Rust cross-target checks were still in progress at the last observation.
 - Do not mark the change qualified until the exact run completes successfully.
 - The change proves fewer temporary heap allocations for ASCII labels/tokens by source inspection. It does not yet prove lower CPU time, latency, RAM use or end-to-end throughput. No benchmark result is claimed.
 
