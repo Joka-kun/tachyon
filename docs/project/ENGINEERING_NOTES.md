@@ -74,6 +74,12 @@ On the integration baseline, `src/` has 31 Rust files totalling 6,779,698 bytes.
 
 These modules are shared with upstream on the current integration base. Do not treat source size as proof of coupling, memory cost or a fork-owned defect. The next refactor must start from call graphs, shared state, lock order, side effects and characterization tests.
 
+### WDTT/CSQTT extraction boundary
+
+PR #87's current code-bearing head is `f25cbf425638a3c050964fab3a283c0f22c4a4a2` (CI run `47374204626` is active). It now places protocol-specific code in `src/config_gen/wdtt.rs` and shared percent/query/host-port helpers in `src/config_gen/uri_common.rs`, keeping dispatch in `config_gen.rs`. This is a meaningful private-module boundary without adding a dependency or process.
+
+Review caveat: `wdtt.rs` still imports `super::decode_b64_flex` from `config_gen.rs`, as well as `crate::geo::detect_country_code` and store model/hash helpers. The latter are domain integration points; the base64 decoder is a generic parser helper and is a candidate to move into `uri_common.rs` or a small encoding module if its semantics and all consumers are covered by golden tests. Do not describe the parser as fully standalone yet, and do not add another extraction PR before #87's exact-head CI and stack review complete.
+
 ## 5. Dependency and frontend footprint
 
 - Nine direct Rust dependencies: `anyhow`, `base64`, `num-bigint`, `rand`, `serde`, `serde_json`, `sha2`, `tokio`, `x25519-dalek`.
