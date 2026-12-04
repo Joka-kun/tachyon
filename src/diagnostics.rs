@@ -781,7 +781,7 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
         ipv6_leak_guard: store.settings.ipv6_leak_guard,
         enable_ipv6: store.settings.enable_ipv6,
         tun_interface: store.settings.tun_interface.clone(),
-        ..crate::store::GlobalSettings::projection_base()
+        ..crate::store::RouterStoreData::empty_base().settings
     };
 
     let needs_fakeip_matchers = |section: &crate::store::RoutingSection| {
