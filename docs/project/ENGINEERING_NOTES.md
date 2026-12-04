@@ -1195,3 +1195,23 @@ PR #47 carries the immutable `needs.frontend.outputs.package_source_sha` handoff
 - Exact upstream Dushnilin/tachyon main `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`, fork qualification `3820165767c77011d4fcd39957b8ed8322f09f80`: 90 ahead/0 behind; net diff 12 files, no Rust source changes. Verified Git tree identity: src `ce3c22fadb44d3a7cf80bd4ea463c2a931e26c08`, Cargo.toml `a05f8b0b9da882dc652159ed5a9cee0a329af37f`, Cargo.lock `ff3f8fc6e8b180a8c91dca94054a41285debf305`, build.sh `93c9236625878aa5926f0c1755ef346b548a00e2`, identical openwrt tree and install.sh. Differences are CI/UI/package/test assets. No measured throughput/RAM improvement can be attributed to current integration branch. Draft PRs not merged; product old divergent branch is not comparison baseline.
 - Read-only router snapshot via Home Lab: version 2.0.0-rc.5, Core running, MemTotal 494912 kB, MemAvailable 258716 kB, overlay available 30248 kB; per-process listing without explicit column headers. Native health probe failed. No exact live Git SHA established, no matched upstream sample, no A/B result.
 - Acceptance: same exact Tachyon Core hash, configuration, Full/Light edition, hardware/firmware, toolchain, rules and controlled local traffic. Validate packaged payload binding first (#47/#50); record package/unpacked binary size, startup, idle/load per-process RSS/PSS/CPU, throughput/latency, DNS p50/p95, configuration compile/reload and UI. Multiple repetitions, report dispersion and baseline/candidate SHA; no live switching without approval. Use staging first. No performance gain asserted, no deployment.
+
+
+## Independent ARM64 payload audit — 2026-12-04
+
+The four pre-fix ARM64 artifacts were downloaded from GitHub Actions and inspected from their actual package payloads, not just ZIP checksums or `elf.txt` metadata:
+
+| PR / artifact | build-info binary SHA-256 | Extracted APK `usr/bin/tachyon` SHA-256 | Extracted IPK `usr/bin/tachyon` SHA-256 | Result |
+|---|---|---|---|---|
+| #39 / 15848391345 | `8d5da8c94cc7f7a21668ccbba2d984915015ef0a88e894d653f19163c1856993` | `da2956ad264a33838412941d002159d19b93e3aec5b17ebc68a7265f300f2d17` | same as APK | mismatch |
+| #43 / 15849572187 | `08e7ab9073ce8569cb75d440e7154aba46e1c3da8e53d580cd3c2fe0b7094187` | `40a84b3097896bce596db9aaec6234409ed97c8e007bc9698dde96ccf7a3cdfb` | same as APK | mismatch |
+| #44 / 15850599819 | `d3a2aa40bdcbb5f28e6f905d1f9dc99e04a1f5ed9a0ac4c6cc04eee167472126` | `085a232e2e28ae43301c1d0bffecf64a79fcc99252fe518f8b71b0dde5740ea0` | same as APK | mismatch |
+| #45 / 15850616830 | `69407e5704558e764a261d266bc6ebb0bd43f8f4a78f4904397020a15c7d3c81` | `c5bddb7d164c0c5b6125d8a0e622ec54c780921fba85f17bd76da4e5ec70610d` | same as APK | mismatch |
+
+APK and IPK payloads match byte-for-byte in every artifact, but neither matches the recorded `binary_sha256`. This is a provenance failure even though the corresponding CI runs are green. All four artifacts are quarantined; their embedded `QUALIFIED_FOR_OWNER_DEPLOYMENT` status is not authoritative. Top-level PR comments 7414228506, 7414229202, 7414230091 and 7414231468 record the findings.
+
+Root cause: `build.sh` builds `full light` into one target path; the light build overwrites the path after full APK/IPK packaging. The old ARM64 workflow hashes the final target path rather than the packaged binary. It also names artifacts from `github.sha` while checking out the post-frontend-sync branch HEAD. PR #47 corrects this by selecting `TACHYON_EDITIONS=full`, handing off the exact frontend-qualified source SHA, checking the direct-child generated commit lineage, extracting package binaries from APK and IPK, comparing both with each other and the full target binary, and deriving metadata/ELF evidence from the package payload.
+
+Current PR #47 head is `a411a83e6fb1cd7037729cc8ce23c02e14049f50`; run `47354763600` is active on that head, with Frontend, Rust and ShellCheck/Packager jobs started and ARM64 still gated. The branch's `render.ts` change is whitespace-only relative to qualification base; the frontend preflight checks formatting before running the existing CI script. Keep PR #47 Draft until complete CI and independent payload verification pass. PRs #39/#44/#45 are Draft again pending artifact requalification; do not merge or deploy old artifacts.
+
+Beads chain updated: `yfv -> gxe -> vd2 -> bgp -> eh3 -> mee`; `bgp` depends on #39 and #45, and future UCI/UI package candidates depend on #47. No router, Tachyon Core, DNS, WireGuard, firewall, routing or production configuration changes.
