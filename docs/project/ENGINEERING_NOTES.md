@@ -2720,3 +2720,11 @@ CI: PR #130 run `47421371251` has ShellCheck/Packager PASS, Frontend/Locale runn
 - A transient intermediate commit deleted `ParsedImportPayload` and `parse_import_payload` while call sites remained; current head restores both, and their references are present.
 - Clone inventory: 29 total (6 read-only, 21 checked mutation candidates, 2 device snapshots).
 - Exact-head run `47421696612`: ShellCheck/Packager passed; Frontend/Locale running; Rust and package checks pending.
+
+ 
+## 2026-12-04 20:46 UTC — source-tag and node-latency audit
+
+- `SourceTagInputSnapshot` copies only the inputs needed to compute all outbound source tags. `collect_all_source_node_tags_from_inputs` now uses a HashSet to preserve first-seen order while avoiding repeated linear `Vec::contains` scans.
+- `render_source_view` now clones only the selected source plus tag inputs and the latency map, rather than all of `RouterStoreData` and `LiveTelemetry`. Remaining opportunity: it still clones the full `node_latencies_ms` map; after deriving visible source nodes/page, snapshot only those tags' latency values.
+- The import parser was restored in `4f0b472` after `1c7ffef` removed it while call sites remained; preserve this helper until an explicit replacement and tests are added.
+- PR #131 keeps the existing full store snapshot in `render_section_nodes` because `resolve_section_outbounds` needs compiled outbound configuration, but removes the full LiveTelemetry clone. Run `47421851103`: ShellCheck PASS; Frontend running; Rust pending.
