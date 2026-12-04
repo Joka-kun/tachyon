@@ -582,3 +582,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #99 run `47414967746` was cancelled during package qualification. Do not retain earlier statements that it completed ARMv6/ARMv7 packaging; restart a fresh exact-head run when its branch is ready for promotion.
 - Cleanup audit remains unchanged: the verified cleanup stack is inherited from #90/#105; no additional safe orphan deletion was found and this continuation removed no files.
 - No PR merged, release/package promoted, installed or deployed.
+
+## 2026-12-04 20:23 UTC — Telegram observer copy reduction and cleanup qualification
+
+- PR #99 exact head: `843db5642cf08cb5ac382603189f90434ea46dba`. Commit `4a95c68a` replaces full `RouterStoreData::clone()` and `LiveTelemetry::clone()` in `observe_and_notify_events` with read-guard borrowing; both guards are released before Clash API and certificate filesystem probes. Commit `843db564` applies rustfmt to the observer's Smart Detect message formatting.
+- CI run `47417186039` for `4a95c68a` failed only at `cargo fmt --all --check`; Clippy/tests and package gates were skipped. The exact-head rerun for `843db564` is `47417682321`: ShellCheck/Packager PASS; Frontend/Locale is still running; Rust job has not started yet. Do not mark the new observer change qualified until exact-head Rust and package jobs pass.
+- PR #111 is the same #99 head stacked on #105 for eventual integration. PR #110 is a child of #99 but its recorded base is still `33e61a5d`; relative to current #99 head it is 2 ahead / 1 behind and must be rebased after parent qualification. PRs #113/#114/#115 are sibling alternatives on #110; #114 has a rustfmt failure, #115 has Frontend/ShellCheck PASS with Rust queued, and #113 is pending. Do not merge sibling variants together; select one exact-head-qualified branch.
+- Cleanup PR #80 (legacy LMO) and #82 (orphan README divider and obsolete SFTP `.env.example`) each have 4/4 CI PASS. PR #83 removes only `tmp_msg.txt`; hold it until the related diagnostics PR #103 and its tests are verified. No cleanup branch is merged or deployed.
+- The #99 source-tree audit remains 632 tracked blobs with no tracked build/cache/temp/backup/log artifacts. Locale catalog duplicates are intentional frontend-to-LuCI mirrors. No file was deleted from #99.
