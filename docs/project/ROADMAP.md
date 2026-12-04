@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 18:17 UTC
+Last updated: 2026-12-04 18:20 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -265,3 +265,28 @@ No new source deletion, merge, release, package promotion, install, router/Core/
 - #96 has the current #82 ancestry; #90 and #91 also have current #82 ancestry. #93, #97, #98, #99 and #100 still require parent reconciliation after their respective parent CI completes.
 
 No new qualification branch, source deletion, merge, release, install, router/Core/service change or deployment.
+
+## 2026-12-04 18:20 UTC — current snapshot qualification refresh
+
+| PR | Head | Base | Run | Current evidence |
+|---|---|---|---|---|
+| #82 | `08bd4145664e8329786c709434af3ec4a9731b42` | `0779925a6abcdf5900e64699ad1b2927b3097468` | `47390790507` | 4/4 SUCCESS including ARM64 package |
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | #82 head | `47395217062` | Frontend/ShellCheck PASS; Rust tests, service prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package running |
+| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | #82 head | `47395344882` | Frontend/ShellCheck PASS; formatting, Clippy, unit tests, service prerequisites, musl and MIPS PASS; ARM package running |
+| #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | #82 head | `47395592676` | Frontend/ShellCheck PASS; formatting, Clippy, unit tests, service prerequisites, musl and MIPS PASS; ARM package running |
+| #99 | `68e5e55cedbcf64ab06436b79174a245dcca2408` | old #91 head | `47396673342` | ShellCheck PASS; frontend running; Rust pending after rustfmt-only correction |
+
+### Branch graph and next sequence
+
+- #90/#91/#96 are now direct children of #82: ahead/behind #82→#90 60/0, #82→#91 27/0, #82→#96 39/0.
+- #99 is still based on old #91 commit d38745b; against current #91 head it is diverged 27/33. After #91 package qualification passes, rebuild/rebase #99 on current #91 and run combined CI.
+- #97/#98/#100 still target older #90 ancestry. Reconcile only after #90 qualifies.
+- #101 is closed and superseded; no duplicate inert constructor should be reopened.
+
+### Integrity, scope and performance gates
+
+- #90 src/ubus_bridge.rs is complete at 23,569 lines. The earlier truncated tail and final rustfmt issue are repaired; exact-head CI remains the gate.
+- #99 src/ubus_bridge.rs is complete at 23,770 lines. The two rustfmt corrections are in commit 68e5e55; run 47396673342 is the new exact-head check.
+- Keep REST route-trace and AI Doctor full-store snapshots unchanged until the matcher projection includes all Core reconciliation inputs and passes full parity tests.
+- No additional safe file deletion is justified. Preserve generated assets, package inputs, translations and referenced modules.
+- No merge, release, package promotion, install, router/Core/service change or deployment. No numeric speedup claim without same-device A/B measurements.
