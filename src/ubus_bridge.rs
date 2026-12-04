@@ -15702,8 +15702,12 @@ fn stamp_uci_rollback_store_revision(
     }
 }
 
-fn refresh_uci_rollback_baseline_revision(state: &Arc<AppState>) {
-    let revision = state.data.revision();
+fn expected_uci_post_commit_revision(base_revision: u64, current_revision: u64) -> Option<u64> {
+    let expected_revision = base_revision.checked_add(1)?;
+    (current_revision == expected_revision).then_some(expected_revision)
+}
+
+fn refresh_uci_rollback_baseline_revision(revision: u64) {
     if let Ok(mut saved) = uci_rollback_slot().lock() {
         stamp_uci_rollback_store_revision(&mut saved, revision);
     }
@@ -15759,7 +15763,15 @@ mod uci_rollback_revision_tests {
     use super::*;
 
     #[test]
-    fn expected_uci_sync_rebases_only_the_saved_rollback_candidate() {
+    fn expected_uci_sync_rebases_only_the_exact_post_commit_revision() {
+        assert_eq!(expected_uci_post_commit_revision(7, 8), Some(8));
+        assert_eq!(
+            expected_uci_post_commit_revision(7, 9),
+            None,
+            "a later unrelated write must not be absorbed into the UCI rollback baseline"
+        );
+        assert_eq!(expected_uci_post_commit_revision(u64::MAX, 0), None);
+
         let mut store = crate::store::RouterStoreData::empty_base();
         store.base_revision = 7;
         let mut saved = Some(("token".to_owned(), Map::new(), store));
@@ -16237,6 +16249,7 @@ async fn sync_uci_to_rust_store_inner(
                     && !s.subscription_urls.is_empty()
                     && s.cached_nodes.is_empty()
             });
+            let base_revision = candidate.base_revision;
             if let Err(e) = transaction::commit_transaction(state, candidate.clone()).await {
                 let msg = format!("{e:#}");
                 if log_on_err {
@@ -16250,9 +16263,13 @@ async fn sync_uci_to_rust_store_inner(
                 }
                 return Err(msg);
             }
-            // The successful UCI sync is the expected write covered by the pending rollback.
-            // Rebase only after this commit; subsequent unrelated writes remain conflicts.
-            refresh_uci_rollback_baseline_revision(state);
+            // Rebase only if this is still the exact revision produced by this UCI commit.
+            // If another writer interleaved before this check, leave the rollback candidate stale.
+            if let Some(revision) =
+                expected_uci_post_commit_revision(base_revision, state.data.revision())
+            {
+                refresh_uci_rollback_baseline_revision(revision);
+            }
             let mut updated_active_tags: Vec<(&str, &str)> = Vec::new();
             for sec in &candidate.sections {
                 let next_sel = sec.active_selected_tag.trim();
