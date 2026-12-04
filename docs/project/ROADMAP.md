@@ -702,3 +702,14 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Parent PR #99 has advanced again to `14ed4b2725e173ae36b38d2938ed31a09b969ed9`; run `47419637201`: Frontend/Locale in progress; ShellCheck queued. PR #124 base ref has already advanced to this parent SHA, while its head was created from earlier parent `05e2a62`; rebase/reconcile before merge.
 - PR #117 run `47418773116`: ShellCheck and Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit still in progress.
 - PR #116 runs were cancelled before Rust qualification; keep it Draft until a fresh exact-head run completes.
+
+
+## 2026-12-04 20:32 UTC — PR #110 qualified; PR #114/#117/#120 stacked
+
+- PR #110 head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b`, run `47415741780`: **4/4 CI PASS**. This exact head includes the earlier PR #99 changes and is the qualified replacement for the cancelled #99 run.
+- Downloaded and inspected artifact `product-openwrt-aarch64-2.0.0-ci-0235f4d80acebfbbc0da23b1fba63b70fc44c35b`. `build-info.txt` reports `QUALIFIED_FOR_OWNER_DEPLOYMENT`, full edition, `aarch64-musl`, and the same source/tested commit. All six `SHA256SUMS` entries verify. APK and IPK contain byte-identical `usr/bin/tachyon` (5,167,784 bytes; SHA-256 `4fa1653a2519be36fa861c0456bf0af99913483f23001bec512b9ee94e6ebd8d`). ELF report identifies AArch64. Artifact was inspected only; not installed or deployed.
+- PR #114 head `57d21da5f11592583ebcda968d0bb4c0bcb07b08`, run `47417716239`: ShellCheck/Packager and Frontend/Locale PASS; Rust job has passed formatting, Clippy, tests and cross-compilation, and is currently building real ARMv6/ARMv7 release packages.
+- PR #117 head `94303009e65683bd4bf0a8df7fe51c367f1ba881`, run `47418773116`: ShellCheck/Packager and Frontend/Locale PASS; Rust job is checking musl cross-compilation targets. A rustfmt-only failure on the earlier head was corrected in the new formatting commit.
+- PR #120 head `437ea2d3c61aeaeb31b30088954af0cbb75c1945`, based on current #117 head, run `47419354539`: ShellCheck/Packager PASS; Frontend/Locale running; Rust job pending. It narrows the final three full LiveTelemetry read snapshots to latency-map/page values.
+- At #117 head: 35 full RouterStoreData clones (6 read-only/view, 29 mutation/transaction) and 3 full LiveTelemetry clones. At #120 head: full LiveTelemetry clones are removed from the three remaining read-only menu views; the wrappers now snapshot the latency map or visible-page latency values.
+- The next correctness gate is the exact combined #120 head after parent PR #114 and #117 complete. No PR merged, no package installed, no deployment.
