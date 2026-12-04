@@ -2436,3 +2436,12 @@ Six device-related paths still clone all `LiveTelemetry`, while `collect_devices
 - PR #110 run `47415741780` remains at the ARMv6/ARMv7 package step; a later run `47416994005` has its Rust job cancelled and is not qualification evidence.
 - PR #99 run `47414967746` was cancelled during package qualification. Earlier notes describing it as still running are superseded; no package pass is claimed.
 - PR #105 run `47411287623` remains the verified 4/4 combined stack with native ARM64 artifact checks.
+
+## 2026-12-04 20:23 UTC — observer lock scope, CI failure analysis, and cleanup review
+
+- `observe_and_notify_events` previously cloned the entire `RouterStoreData` and `LiveTelemetry` every poll. The new implementation borrows both stores under read guards and performs synchronous diff/notification work against references. It copies only bounded observer-owned keys/maps and certificate path strings needed beyond the lock scope. Both guards are dropped before `core.clash_request(...).await` and `check_cert_expiring_soon(...).await`. This removes two full-state deep clones without changing the observer's event classification helpers.
+- CI run `47417186039` showed only a rustfmt diff in two Smart Detect `format!` calls; the workflow stopped before Clippy/tests. Those lines were formatted in `843db564`. Exact-head run `47417682321` is still running; do not infer compile/test success from the previous run.
+- The helper tests in `src/tg_bot/tests.rs` continue to cover section and Clash switch notification deduplication, event restart/crash cooldowns, and honeypot/event observer behavior. Exact-head test confirmation remains pending.
+- #80/#82 are cleanup-only stacked PRs with 4/4 CI PASS. #82's deleted `.env.example` was an obsolete SFTP deployment template; the repo has no corresponding deployment consumer. #83's `tmp_msg.txt` describes a diagnostics behavior already represented by #103's code/tests, but the cleanup is held until #103 is validated.
+- #99's complete tree scan found 632 tracked blobs, no empty files, no build outputs or transient artifacts. Duplicate PO/POT locale catalogs are required mirrors, not dead files. Do not delete generated LuCI assets or locale copies.
+- No runtime benchmark has been run. No measured latency/RSS improvement is claimed; only the removal of two full deep-clone operations is established.
