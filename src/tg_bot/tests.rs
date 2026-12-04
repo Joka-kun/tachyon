@@ -2709,7 +2709,7 @@ async fn update_fptn_prompts_normalize_token_and_count_all_servers() {
 }
 
 #[test]
-fn bot_event_observer_snapshot_copies_only_notification_inputs() {
+fn bot_event_observer_snapshot_excludes_credentials_and_delivery_policy() {
     let mut store = crate::store::RouterStoreData::empty_base();
     store.settings.wan_failover_enabled = true;
     store.settings.admin_pass_hash = "do-not-copy".to_string();
@@ -2726,7 +2726,7 @@ fn bot_event_observer_snapshot_copies_only_notification_inputs() {
     store.telegram.admin_ids = vec![1001];
     store.telegram.webhook_secret = "do-not-copy-webhook".to_string();
     store.telegram.language = "en".to_string();
-    store.telegram.notify_server_switch = false;
+    store.telegram.notify_server_switch = true;
     store.telegram.quiet_hours_enabled = true;
     store.telegram.quiet_hours_start = "22:00".to_string();
     store.telegram.quiet_hours_end = "07:00".to_string();
@@ -2846,12 +2846,16 @@ fn bot_event_observer_snapshot_copies_only_notification_inputs() {
         "bal-main-b1"
     ));
     assert_eq!(is_ru(&snapshot.data), is_ru(&store));
+    assert!(!snapshot.data.telegram.enabled);
+    assert!(!snapshot.data.telegram.notify_server_switch);
+    assert!(!snapshot.data.telegram.quiet_hours_enabled);
+    let policy = BotNotificationPolicy::from_config(&store.telegram);
     assert_eq!(
-        should_emit_notification_at(&snapshot.data, "server_switch", "switch", 0),
+        policy.should_emit_at("server_switch", "switch", 0),
         should_emit_notification_at(&store, "server_switch", "switch", 0)
     );
     assert_eq!(
-        should_emit_notification_at(&snapshot.data, "crash", "crash", 0),
+        policy.should_emit_at("crash", "crash", 0),
         should_emit_notification_at(&store, "crash", "crash", 0)
     );
 }
