@@ -70,3 +70,18 @@ Generated PO/POT timestamp-only commits can make the branch HEAD differ from the
 - No Core source changes, router deployment, service interruption, merge or release without explicit authorization.
 - No bulk file deletion; generated assets and package inputs must be checked before removal.
 - No performance claim without a reproducible same-device benchmark.
+
+## Performance work — 2026-12-04
+
+| PR | Scope | Exact-head CI |
+|---|---|---|
+| #90 | Borrow MCP JSON params; route-only state snapshot; in-place JSON redaction in MCP/diagnostics/REST/UBUS; shorten read-lock lifetime | Head `72fb046418233ccd7c4d08849beb884ba55adcb9`; run `47375182062` active. ShellCheck/Packager PASS; Frontend in progress; Rust pending |
+| #91 | Narrow AdGuard/DNS telemetry and Smart Detect worker/status snapshots | Head `d8b39d2630b904fd040c40009e5ac28857b07588`; run `47375390184` active. Frontend and ShellCheck in progress; Rust pending |
+
+Both PRs are Draft and stacked as siblings on cleanup #82. Structural copy/lock reductions are reviewed; numeric performance gains remain unmeasured. #90 requires route-result parity coverage and final Full/Light/ARM64 gates. Neither PR is merged, released or deployed.
+
+## Baseline and local workspace
+
+- Upstream commit `0d3109340aad4ccbbce6602b6c9bac3f1a555e13` and fork #82 head `6fc20c3019956927bb369460edb88ce31cc999f1`: identical 31-file `src/` tree; Cargo.toml and Cargo.lock blobs also identical. `build.sh` and `tools/build_openwrt_pkg.py` differ, so package byte sizes from separate workflows are not comparable performance evidence.
+- Fork #82 artifact 15857969216 was independently inspected: APK and IPK each contain the same 5,140,216-byte `usr/bin/tachyon`, SHA256 `f54e2bd1ed766e18a2cbdeda284ff5631d6c74d5b557f558d9f9da80b22fb666`, matching build-info. No runtime A/B test was run.
+- Home Lab VPN working copy: branch `main`, HEAD `0f4e53e3d55ff95dcfc3c67b5c7f485ef00c244a`; tracked edits in `openwrt/ROADMAP.md` and `openwrt/STATUS.md`, 27 untracked entries, index `HOLD_INVALID_INDEX_RECEIPT`. Preserve all of them; no git clean, bulk deletion, index repair or source write until ownership and manifest are reconciled.
