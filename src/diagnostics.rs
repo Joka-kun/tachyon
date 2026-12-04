@@ -792,6 +792,13 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
                 "dns" | "direct" | "bypass" | "block" | "reject" | "hosts"
             )
     };
+    let condition_ids: HashSet<&str> = store
+        .sections
+        .iter()
+        .filter(|section| needs_fakeip_matchers(section))
+        .flat_map(|section| section.condition_refs.iter().map(String::as_str))
+        .collect();
+
     let sections = store
         .sections
         .iter()
@@ -817,6 +824,11 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
                 },
                 rule_set_urls: if include_matchers && !section.rule_set_urls.is_empty() {
                     vec![String::new()]
+                } else {
+                    Vec::new()
+                },
+                condition_refs: if include_matchers {
+                    section.condition_refs.clone()
                 } else {
                     Vec::new()
                 },
@@ -863,6 +875,7 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
     let snapshot = RouterStoreData {
         settings,
         sections,
+        conditions,
         outbound_sources,
         servers,
         ..RouterStoreData::empty_base()
@@ -11531,8 +11544,18 @@ mod tests {
         assert_eq!(snapshot.sections[1].active_selected_tag, "node-B");
         assert_eq!(snapshot.sections[0].domains, vec![String::new()]);
         assert!(snapshot.sections[1].domains.is_empty());
-        assert!(snapshot.conditions.is_empty());
-        assert!(snapshot.sections[0].condition_refs.is_empty());
+        let used_condition = snapshot
+            .conditions
+            .iter()
+            .find(|condition| condition.id == "cond-used")
+            .expect("referenced condition copied");
+        assert_eq!(used_condition.domains, vec![String::new()]);
+        assert_eq!(used_condition.remote_domain_lists, vec![String::new()]);
+        assert!(snapshot
+            .conditions
+            .iter()
+            .all(|condition| condition.id != "cond-unused"));
+        assert_eq!(snapshot.sections[0].condition_refs, vec!["cond-used"]);
         assert_eq!(snapshot.outbound_sources.len(), 2);
         assert!(snapshot.outbound_sources[0].cached_nodes.is_empty());
         assert!(snapshot.outbound_sources[0].proxy_links.is_empty());
