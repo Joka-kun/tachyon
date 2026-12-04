@@ -12272,6 +12272,24 @@ mod tests {
             inactive["stages"]["5_nftables_interception"]["action"],
             "nft_inactive"
         );
+
+        let projection = store.core_config_projection();
+        let table = MacIpTable::default();
+        let trace_with_store = |d: &RouterStoreData, nft_active| {
+            build_route_trace_json_with_mac_table(&RouteTraceInput {
+                d,
+                client_ip: "192.168.1.100",
+                domain: "t.me",
+                target_or_ip: "",
+                port: 443,
+                protocol: "tcp",
+                nft_active,
+                wan6_available: false,
+                mac_table: &table,
+            })
+        };
+        assert_eq!(trace_with_store(&projection, true), trace_with_store(&store, true));
+        assert_eq!(trace_with_store(&projection, false), trace_with_store(&store, false));
     }
 
     #[test]

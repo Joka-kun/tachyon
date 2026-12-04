@@ -4544,7 +4544,10 @@ async fn try_fast_diag_and_ruleset(
         "route_explain" => {
             let (client_ip, target, port, proto) =
                 parse_route_explain_cli_args("route_explain", rest);
-            let d = Box::new(state.data.read().await.clone());
+            let d = {
+                let store = state.data.read().await;
+                Box::new(store.core_config_projection())
+            };
             let val = Box::pin(crate::diagnostics::explain_route_with_engine(
                 core, &d, &client_ip, &target, port, &proto,
             ))
