@@ -1,3 +1,35 @@
+## Current checkpoint — 2026-12-04 15:55 UTC
+
+Этот блок — актуальная точка состояния. Более ранние checkpoints ниже сохраняются как история и не должны переопределять текущие статусы.
+
+### Квалификация точных HEAD
+
+| PR | HEAD | CI | Состояние |
+|---|---|---|---|
+| #78 — consolidated build | `0d6221e95f59684df4cc1efeb8fafbc35589a487` | run `47363207451`, 4/4 jobs SUCCESS | Draft, open, не объединён |
+| #84 — DNS CLI dedup | `b28bed71c90557eb6f46eb22fac7cddfc37dfc7b` | run `47366985635`, 4/4 jobs SUCCESS | Draft, open, не объединён |
+| #85 — unused SVG | `5634e37f837308be366bef167f8c36ca30543b1c` | run `47364931873`, 4/4 jobs SUCCESS | Closed, not merged; только квалификационное доказательство |
+| #87 — WDTT/CSQTT module | `d2e719273fcca6a105f17e17a30f6b3ec9fe7164` | GitHub не вернул workflow run или commit status для этого exact HEAD | Draft, open; CI-квалификация отсутствует |
+| #88 — manual rollback receipts | `2ce53732463564c163570483ec02c67694a2f383` | run `47370522160` IN_PROGRESS; ShellCheck/Packager и Frontend/Locale SUCCESS, Rust job ещё выполняется | Draft, open |
+
+#78 и #84 имеют успешные четыре job каждый, включая Rust, Full/Light, ShellCheck/Packager и qualified ARM64 package job. Это не означает merge, promotion, release или install. #85 закрыт без merge.
+
+### Документация
+
+PR #42 остаётся открытым, не merged. Рабочая ветка инженерной документации: `docs/project-source-of-truth-20261204`. Обновлять её, а не создавать параллельные Library snapshots. После каждого рабочего сеанса синхронизировать ROADMAP и PROJECT_STATUS; ENGINEERING_NOTES обновлять только новыми source-backed фактами.
+
+### Следующие действия
+
+1. Дождаться полного результата run `47370522160` для exact HEAD #88; при failure разбирать конкретный job/step, не перезапускать весь workflow без причины.
+2. Получить exact-head CI для #87; до этого держать PR Draft.
+3. Перед дальнейшим дроблением Rust-модулей построить карту символов, call graph и реальных зависимостей для `config_gen`, затем `ubus_bridge`.
+4. Выбирать границы по cohesion и направлению зависимостей, не по размеру файла. Один extraction за раз; без новых зависимостей и изменения поведения.
+5. Отдельно сократить дублирование инженерной документации, сохранив уникальные технические доказательства и историю.
+
+Ограничения сохраняются: без merge, product promotion, release, install/deployment, изменений роутера или отдельного Tachyon Core.
+
+---
+
 # ROADMAP — Tachyon / Tachyon Core
 
 ## Update: first-principles architecture reassessment baseline — 2026-12-04 15:55 UTC
