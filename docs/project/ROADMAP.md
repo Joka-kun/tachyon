@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 18:35 UTC
+Last updated: 2026-12-04 19:20 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -26,28 +26,26 @@ Last updated: 2026-12-04 18:35 UTC
 - #80 removes the proven obsolete compiled LuCI `.lmo`. #82 removes the proven orphan divider SVG and stale SFTP `.env.example`.
 - Keep the inert projection builder with its first production consumer rather than adding an unused helper to cleanup-only #82. The parent retains its existing `RouterStoreData::empty_base()` behavior; #90 introduces `GlobalSettings::projection_base()` and makes its projection path credential- and platform-probe-free while preserving full `Default` semantics.
 - #84 now includes current #82 head (8/0 ahead/behind); qualify its exact head before rebasing #93.
-- #93 extracts UBUS CLI handlers into four modules with explicit feature gates. Current head `39250a24a3bead909c7d07fa14b829a194213504`; run `47395048572` has ShellCheck/Frontend/Rust PASS and ARM64 package qualification in progress. It remains diverged 52/13 from current #84 and overlaps #90 in `src/ubus_bridge.rs`.
+- #93 extracts UBUS CLI handlers into four modules with explicit feature gates. Current head `39250a24a3bead909c7d07fa14b829a194213504`; run `47395048572` passed 4/4 including ARM64 package. It remains 52 ahead / 13 behind current #84 and overlaps #90 in `src/ubus_bridge.rs`; parent reconciliation and combined-head CI are still required.
 
 ### 3. Store/telemetry performance stack
 
-- #90, #91 and #96 now all include current #82 head `08bd4145664e8329786c709434af3ec4a9731b42` (60/0, 27/0 and 39/0 ahead/behind). Finish their exact-head CI, then qualify the combined head.
-- #90 defers store/telemetry snapshots until a selected CLI branch needs them, uses narrow snapshots for status-only commands, and uses an inert store base for read-only projections. The core-health payload accepts only `core_running` and `core_version`, avoiding a full `LiveTelemetry` clone for early CLI commands. Current head `5f053de447b6190d7de0873aa7346baa51234f2a`; run `47395217062` is in Rust cross-compilation. Preserve credential-generating `Default` semantics for real store creation.
-- #91 narrows AdGuard/Smart Detect projections. Its recurring Smart Detect worker uses `GlobalSettings::projection_base()` rather than `Default`, avoiding the 10,000-round SHA-256 password-hash loop and random credential generation on each worker snapshot. Current head `05f3590fb8f88445e0eea8f3a4bb176268eaf92e`; run `47395344882` is in Rust cross-compilation.
-- #96 narrows Telegram observer and AI Doctor snapshots. It excludes admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs and webhook secrets. Current head `0ab91d78578ffc4b1df38445f972a9e508140c76` now includes current #82 (39/0); run `47395592676` has passed Rust tests and is at ARMv6/ARMv7 package qualification.
-- #97 and #98 are children of older #90 heads; current #90 comparisons are diverged 24/43 and 20/42. #100 is also based on older #90 ancestry (3/43). Rebase only after #90 is stable. #97/#98 now share the `src/store.rs` projection constructor blob `26a612f03e3fb13d74c7854a53083a9706af947a` with #90/#91/#96/#99.
-- #99 is based on older #91 ancestry; current #91 to #99 is diverged 30/33. Current head `71294131774f33e499f62b8ef7f7cce769222047`; run `47398191864` has ShellCheck/Frontend PASS and Rust Clippy in progress. Its typed `TelemetryStoreSnapshot` separates tag-display-only snapshots from the full AdGuard inline-rule snapshot.
+- #90, #91 and #96 have individually passed 4/4 exact-head CI, including ARM64 package jobs. They are not yet qualified as one combined head; #91 and #96 are sibling children of #90.
+- #90 defers store/telemetry snapshots until a selected CLI branch needs them, uses narrow snapshots for status-only commands, and uses an inert store base for read-only projections. The core-health payload accepts only `core_running` and `core_version`, avoiding a full `LiveTelemetry` clone for early CLI commands. Current head `b0d79e07132e3f937ca3cffb9f388db954648e53`; run `47400565214` passed 4/4. Preserve credential-generating `Default` semantics for real store creation.
+- #91 narrows AdGuard/Smart Detect projections. Its recurring Smart Detect worker uses `GlobalSettings::projection_base()` rather than `Default`, avoiding the 10,000-round SHA-256 password-hash loop and random credential generation on each worker snapshot. Current head `a94878361b84fc7bdbdaf034598db48d64acafb6`; run `47400725982` passed 4/4. Its current head is the intended parent for #99 reconciliation.
+- #96 narrows Telegram observer and AI Doctor snapshots. It excludes admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs and webhook secrets. Current head `152bf7fe77f32b03e183742ec966da9914937da5`; run `47400831544` passed 4/4. It overlaps #99 in `src/tg_bot.rs`; combine and test both changes before promotion.
+- #97, #98 and #100 remain based on older #90 ancestry. Against current #90 head `b0d79e0`, comparisons are #97 24 ahead / 52 behind, #98 20/51, and #100 3/52. Their earlier exact-head CI is green but does not qualify a rebased or combined head.
+- #99 is based on an older #91 head. Current head `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351`; run `47407046163` is in progress (ShellCheck passed, Frontend/Locale running, Rust not yet reported). Against current #91 head `a948783`, it is 36 ahead / 103 behind. It now migrates Telegram notification label lookups to the typed telemetry snapshot API; it overlaps #96 in `src/tg_bot.rs` and must be reconciled with #96 before combined qualification.
 - #99's typed telemetry projection retains only identity/display/association fields and a scalar balancer member count; custom-source JSON is parsed into a tag-only structure. Tag-display-only paths do not copy AdGuard inline rules. The production ingest API now accepts only the detached `InlineRulesInputSnapshot`; store-shaped adapters are test-only.
 
 ### 4. Integration order
-
-1. Finish #82 exact-head CI; rebase and qualify #84.
-2. #90/#91/#96 now include current #82; finish their exact-head CI and run combined-head CI.
-3. After #84 and #90 qualify, rebase #93 onto current #84 and integrate its UBUS split with #90. Run exact combined-head CI.
-4. Qualify #90/#91/#96 combined on the current cleanup base.
-5. Rebase #97/#98/#100 onto #90 and #99 onto #91; resolve same-file changes and run combined CI.
-6. Rebase #95 onto current #87. Qualify #87/#89/#92/#95 on exact current code heads.
-7. Only then consider PR promotion. Keep every PR Draft until its own exact-head and combined-base gates pass.
-
+1. Keep #82/#84 as the qualified cleanup/CLI base; their recorded exact-head CI is green.
+2. Treat #90, #91 and #96 as individually qualified only. Reconcile #91 and #96 on top of current #90, then run combined-head CI.
+3. Reconcile #93 onto current #84 and combine it with #90 carefully because both modify `src/ubus_bridge.rs`.
+4. Rebase #97/#98/#100 onto current #90. Rebase #99 onto current #91 only after #91/#96 integration; resolve the shared `src/tg_bot.rs` changes explicitly.
+5. Run exact combined-head Full/Light CI after each parent-first reconciliation. Do not treat green child CI on stale ancestry as promotion evidence.
+6. Keep all PRs Draft until combined CI, artifact provenance and review gates pass. Do not open more sibling optimization branches.
+7. Benchmark snapshot/telemetry changes on the same target device and workload before claiming quantitative performance gains.
 ### 5. Branch-churn control
 
 - Generated PO/POT commits currently update only `POT-Creation-Date` and `PO-Revision-Date`, often with `[skip ci]`. They create noisy child commits without changing translations or source behavior.
@@ -346,3 +344,12 @@ The #99 branch is substantially diverged from the current #91 and #96 heads. Its
 
 No PR merge, release, package promotion, install, router/Tachyon Core/service modification or deployment was performed.
 
+
+
+## 2026-12-04 19:20 UTC — current telemetry stack checkpoint
+
+- PR #90 (`b0d79e0`, run `47400565214`), #91 (`a948783`, run `47400725982`), #93 (`39250a2`, run `47395048572`), #96 (`152bf7f`, run `47400831544`) and #100 (`ab107d3`, run `47392969543`) have 4/4 exact-head CI success. #97/#98 also have green exact-head runs on older #90 ancestry.
+- PR #99 head `619fed312c6cdd62a82f7503ccca2692e3d3053c` failed run `47402215434` at Rust compile: `src/tg_bot.rs` still called the removed store-shaped tag-display helpers. Commit `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` migrated both Telegram notification paths to `telemetry_tag_display_snapshot`, `build_telemetry_tag_display_map_from_snapshot` and `resolve_telemetry_tag_display_name_from_snapshot`.
+- New exact-head run `47407046163` on `6c86535` is still running: ShellCheck/Packager passed; Frontend/Locale is in progress; Rust and package results are not yet available. Do not mark #99 qualified yet.
+- Current DAG: #84→#93 = 52/13; #90→#97 = 24/52, #90→#98 = 20/51, #90→#100 = 3/52; #91→#99 = 36/103 (ahead/behind). #93/#90 overlap in `src/ubus_bridge.rs`; #96/#99 overlap in `src/tg_bot.rs`.
+- No PR merge, release, package promotion, install, router/Core/service change, deployment or new source deletion. No quantitative speedup is claimed without matched-device benchmarks.
