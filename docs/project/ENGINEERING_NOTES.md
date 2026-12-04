@@ -3714,3 +3714,13 @@ Commit `40221e149460671851e55feec0b5259332435cf4` removes notification enablemen
 This avoids duplicating delivery policy inside the domain projection and makes the data boundary clearer. It also keeps credentials, admin IDs, webhook secrets and quiet-hours values out of the detached domain snapshot.
 
 Exact-head run `47439516589` on `40221e149460671851e55feec0b5259332435cf4`: Frontend/Locale, ShellCheck/Packager, rustfmt and Clippy PASS; unit tests in progress; later portability and package checks pending.
+
+
+## 2026-12-05 — latest parent and device-detail qualification
+
+- Current #119 head: `40221e149460671851e55feec0b5259332435cf4`; run `47439516589`: ShellCheck/Packager and Frontend/Locale PASS; Rust unit tests running.
+- Current #143 head: `343e3c484ee75f8184a3878f94cd58c0cedbeae4`, based on #119 `40221e1`; run `47439898570`: ShellCheck/Packager and Frontend/Locale PASS; Rust toolchain setup in progress.
+- #143 ports the latest #138 menu source `55b1918339911d51154879290ffa10213402faa5`. It includes the lazy `DeviceDetailSnapshot`, small `DeviceViewEntry`, early store-lock release, separate live-vector read and registry-addition preallocation.
+- Source PR #138 run `47438524513`: ShellCheck/Packager and Frontend/Locale PASS; ARMv6/ARMv7 package build running.
+- #99 source changes are already incorporated into #119. Keep source PRs open until current parent/child exact-head CI completes, then close as superseded without merge.
+- PRs #137/#139/#140/#141/#142 are closed without merge; their branches remain for audit. No files or branches were deleted.
