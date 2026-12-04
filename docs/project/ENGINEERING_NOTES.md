@@ -1027,3 +1027,29 @@ This is a defensible reduction in avoidable CPU/randomness/path-probe work. It i
 
 - Inventory: 53 open PRs / 155 branches. DAG ahead/behind: #90 vs #82 55/7; #91 25/6; #96 38/11; #97 vs #90 23/31; #98 19/30; #99 vs #91 19/25; #93 vs #84 42/3; #100 vs #90 2/31. #87/#89/#92 are 32/17/10 ahead and 0 behind #48; #95 diverges 15/4 from #87.
 - No merge, release, package promotion, install, router write, service interruption, Tachyon Core change or additional deletion.
+
+## 23. Latest exact-head checkpoint — 2026-12-04 17:56 UTC
+
+### Snapshot optimization branches
+
+- #90 current branch head c56f7df1368fb7647c444464a76b48f86438ab16; run 47392150661: ShellCheck/packager succeeded, frontend/locale is running, Rust has not started/reported.
+- #91 current branch head b5d3a246337da62b98fde8585e870dc731754810; run 47392185003: ShellCheck/packager succeeded, frontend/locale is running, Rust has not started/reported. The previously qualified artifact belongs to an earlier source SHA and is not transferable.
+- #96 current branch head 9ff35dba93e486e789d1c0038784a4765a1f210e; run 47392200837: ShellCheck/packager succeeded, frontend/locale is running, Rust has not started/reported.
+- #97 current branch head 6ad3d3b9f5ee27e637b0f28a156147c7841f59de; run 47391559915: ShellCheck/frontend succeeded; Rust unit tests are running. Older run failed only at route_explain_snapshot_copies_only_routing_inputs because the assertion expected outbound_sources empty. Await latest exact-head tests before declaring resolution.
+- #98 latest recorded source 4003163b87b5a43e9482090631c680d4c1fee855; run 47391307191: older Clippy finding was needless_borrow at src/ubus_bridge.rs:18726 on a prior head and a separate Light-build dead_code finding for projection helpers. The current branch contains follow-up fixes; confirm the latest run rather than reusing earlier results.
+
+### Parser and module extraction branches
+
+- #87 WDTT/CSQTT parser module split: run 47386666727 all jobs SUCCESS on code-bearing SHA db919d2965d67d54c934400cb3d28c1efa05b254; current branch advanced to 78aad7cced35eed4a287b866cde4dc190d229ad4, which still needs exact-head CI.
+- #89 geo allocation reduction: run 47386686685 all jobs SUCCESS on dfb102d676b84223d794fddc1218b05ea220b2cf; current branch advanced to 642e206b746e32834ab3239e346b2038c5b45d7a, requiring requalification.
+- #92 incremental HTTP header parsing: run 47386836135 all jobs SUCCESS on 1f0dacb12dfd2034d260a112fd4b2288efb9d84c; current branch advanced to 27c67d53dfac9fe21003acc64e3298cebb12a1b9, requiring requalification.
+- #93 CLI module split: current head 8dde49e9e6cb2d3f1cc6fbcedc3ab9af96a7b943; exact-head run 47392295844 is running.
+- #94 geo helper extraction: run 47378623008 succeeded on recorded head 57e0c0a52968476b40d9986d0d59144378c87a49.
+- #95 proxy URI dispatcher extraction: run 47386479775 succeeded on code-bearing SHA 2f9186000c51417aaa5e28dd2e7eddc88052509b; current branch advanced to 4ced63b0b4260cf7ad05aad452e4a9076df88c9f, requiring requalification.
+
+### Quality and safety rules
+
+- CI status always attaches to an exact source SHA. A successful parent, prior branch head or earlier package cannot qualify a newer commit.
+- Avoid churn from timestamp-only generated locale commits; distinguish code-bearing SHA from generated-asset-only commits.
+- Keep cleanup evidence-based. Current audit found no additional safe orphan beyond the already removed legacy .lmo, divider SVG and stale SFTP example. Do not delete referenced assets, locale mirrors, package inputs, screenshots or platform modules.
+- Do not merge stacked PRs until parent-first DAG reconciliation and combined-head CI. Do not deploy or change router/Core/services. No numeric performance claim without same-device A/B.
