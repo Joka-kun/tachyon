@@ -17,7 +17,7 @@ use crate::core_mgr::CoreManager;
 use crate::crypto_gen::auto_configure_server;
 use crate::store::{
     AppState, InboundServer, LiveTelemetry, OutboundSource, ParentalProfile, ParsedProxyNode,
-    RouterStoreData, RoutingSection, unix_now_secs,
+    RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
 };
 use crate::sys_info::{
     LanDevice, collect_dnsmasq_status, collect_host_info, count_open_fds, daemon_uptime_secs,
@@ -158,6 +158,63 @@ impl ParentalProfileListEntry {
         } else {
             "-".to_owned()
         }
+    }
+}
+struct ScheduleListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    action: String,
+    start_time: String,
+    end_time: String,
+    days: String,
+}
+
+impl From<&ScheduleRule> for ScheduleListEntry {
+    fn from(schedule: &ScheduleRule) -> Self {
+        Self {
+            id: schedule.id.clone(),
+            enabled: schedule.enabled,
+            label: schedule.label.trim().to_owned(),
+            action: schedule.action.clone(),
+            start_time: schedule.start_time.clone(),
+            end_time: schedule.end_time.clone(),
+            days: schedule.days.join(","),
+        }
+    }
+}
+
+impl ScheduleListEntry {
+    fn display_name(&self) -> &str {
+        if self.label.is_empty() {
+            &self.id
+        } else {
+            &self.label
+        }
+    }
+
+    fn action_label(&self) -> &str {
+        if self.action.is_empty() {
+            "block"
+        } else {
+            &self.action
+        }
+    }
+
+    fn window_label(&self) -> String {
+        format!(
+            "{}-{}",
+            if self.start_time.is_empty() {
+                "00:00"
+            } else {
+                &self.start_time
+            },
+            if self.end_time.is_empty() {
+                "23:59"
+            } else {
+                &self.end_time
+            }
+        )
     }
 }
 
@@ -5124,10 +5181,24 @@ async fn render_schedules_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, schedule_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(d.schedules.len(), page, PER_PAGE);
+        let schedule_entries = d.schedules[start..end]
+            .iter()
+            .map(ScheduleListEntry::from)
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.schedules.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.schedules.iter().filter(|schedule| schedule.enabled).count(),
+            d.schedules.len(),
+            schedule_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -5136,12 +5207,12 @@ async fn render_schedules_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Правила расписания", "Schedule Rules"),
-        d.schedules.iter().filter(|s| s.enabled).count(),
-        d.schedules.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.schedules.is_empty() {
+    if total_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -5151,37 +5222,16 @@ async fn render_schedules_list(
             .to_string(),
         );
     } else {
-        for sched in &d.schedules[start..end] {
-            let sname = if sched.label.trim().is_empty() {
-                sched.id.as_str()
-            } else {
-                sched.label.trim()
-            };
-            let window = format!(
-                "{}-{}",
-                if sched.start_time.is_empty() {
-                    "00:00"
-                } else {
-                    &sched.start_time
-                },
-                if sched.end_time.is_empty() {
-                    "23:59"
-                } else {
-                    &sched.end_time
-                }
-            );
-            let act = if sched.action.is_empty() {
-                "block"
-            } else {
-                sched.action.as_str()
-            };
+        for sched in schedule_entries {
+            let sname = sched.display_name();
+            let window = sched.window_label();
             lines.push(format!(
                 "{} <b>{}</b> | <code>{}</code> | {} | {}",
                 status_badge(sched.enabled),
                 escape_html(sname),
-                escape_html(act),
+                escape_html(sched.action_label()),
                 escape_html(&window),
-                escape_html(&sched.days.join(","))
+                escape_html(&sched.days)
             ));
             rows.push(vec![cb_btn(
                 &format!(
@@ -5328,6 +5378,36 @@ mod list_projection_tests {
 
         let no_quota = OutboundSourceListEntry::from(&OutboundSource::default());
         assert!(no_quota.quota_label().is_empty());
+    }
+
+    #[test]
+    fn schedule_projection_preserves_display_defaults() {
+        let schedule = ScheduleRule {
+            id: "schedule-1".to_owned(),
+            enabled: true,
+            label: "  School nights  ".to_owned(),
+            action: String::new(),
+            start_time: String::new(),
+            end_time: "07:30".to_owned(),
+            days: vec!["mon".to_owned(), "wed".to_owned()],
+            ..Default::default()
+        };
+
+        let entry = ScheduleListEntry::from(&schedule);
+        assert_eq!(entry.id, "schedule-1");
+        assert!(entry.enabled);
+        assert_eq!(entry.display_name(), "School nights");
+        assert_eq!(entry.action_label(), "block");
+        assert_eq!(entry.window_label(), "00:00-07:30");
+        assert_eq!(entry.days, "mon,wed");
+
+        let fallback = ScheduleListEntry::from(&ScheduleRule {
+            id: "fallback-id".to_owned(),
+            ..Default::default()
+        });
+        assert_eq!(fallback.display_name(), "fallback-id");
+        assert_eq!(fallback.action_label(), "block");
+        assert_eq!(fallback.window_label(), "00:00-23:59");
     }
 
     #[test]
