@@ -278,11 +278,11 @@ The neutral-module direction remains sound:
 - `sync_primitives.rs` owns portable atomic behavior and the MIPS32 mutex fallback; `store` retains the compatibility type re-export.
 - The goal is to remove production `store -> config_gen` and `platform -> store` dependencies without changing public behavior.
 
-PR #119 contains an exact-head-qualified version on an older telemetry parent. PR #137 contains a newer but stale-base candidate and failed compilation against its old parent. Do not maintain both implementations or patch the stale branch independently; select and port one after the parent DAG is reconciled.
+PR #119 contains the exact-head-qualified geo/sync implementation on an older telemetry parent. PR #137 was closed without merge after exact blob checks proved its functional extraction identical to #119; its only remaining differences were a CI comment and formatting. Do not reopen or maintain the duplicate branch. Port the #119 changes only after the parent DAG is reconciled.
 
 ### Current integration constraint
 
-The branch graph is now a first-order maintenance risk: 59 open PRs, at least 100 listed branches, and current #99 diverges from qualified #125 by 41/149 commits. Stop creating sibling optimization branches. Use range-diff, source-level conflict review and exact-head combined CI before integrating.
+The branch graph is now a first-order maintenance risk: 58 open PRs, at least 100 listed branches, and current #99 diverges from qualified #125 by 41/149 commits. Stop creating sibling optimization branches. Use range-diff, source-level conflict review and exact-head combined CI before integrating.
 
 The remaining 23 full-store clones in Telegram menus are checked mutation/transaction candidates, not read-only views. Keep them until a separately designed transaction/delta mechanism proves equivalent concurrency, persistence and rollback guarantees.
 
@@ -291,7 +291,7 @@ The remaining 23 full-store clones in Telegram menus are checked mutation/transa
 
 The current unmerged candidate is PR #138, head `b87645a3fa73eec425446de133386d70f4d93a3f`, based on parent PR #99 head `4c5cb822391f2ab53b2caef223ab16d98bc49372`. It is not part of the qualified integration baseline yet.
 
-The candidate uses one detached `DeviceCollectionSnapshot` for the Telegram device list, detail, section assignment, block and Wake-on-LAN paths. It contains the registry overlay fields, first-match route-by-IP map, exclusion set, section-label map, and first six visible section entries. Read-only handlers acquire the store snapshot first, release the store guard, then copy only `LiveTelemetry.lan_devices`; the collection step owns the vector and runs after both locks are released.
+The candidate uses one detached `DeviceCollectionSnapshot` for the Telegram device list, detail, section assignment, block and Wake-on-LAN paths. It contains the registry overlay fields, first-match route-by-IP map, exclusion set, section-label map, and first six visible section entries. Read-only handlers acquire the store snapshot first, release the store guard, then copy only `LiveTelemetry.lan_devices`; the collection step owns the vector and runs after both locks are released. This shortens overlapping lock lifetime but means the store and live snapshots are not one atomic cross-store view: a store update can occur between reads. Treat the UI as eventually consistent only if that behavior is acceptable; otherwise add a revision check or bounded coherent snapshot, without moving discovery or rendering under locks.
 
 The two state-changing device handlers intentionally retain full checked store candidates because they mutate routing sections and commit through `commit_and_reload`. They are not candidates for replacing with the read-only projection.
 
