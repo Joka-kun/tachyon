@@ -14222,8 +14222,7 @@ async fn commit_telegram_cli_edit(
     if let Some(value) = enabled {
         candidate.telegram.enabled = value;
     }
-    transaction::commit_transaction_checked(state, candidate, "save", None, Some(expected))
-        .await?;
+    transaction::commit_transaction_checked(state, candidate, "save", None, Some(expected)).await?;
     Ok(true)
 }
 
