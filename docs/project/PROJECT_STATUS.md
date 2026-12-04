@@ -34,6 +34,8 @@ Last updated: 2026-12-05
 - Replaced detached JSON/UCI map publication in REST and UBUS snapshot restore, profile apply, ticket import, reset and UCI rollback with a canonical merge against the current committed store under its read guard.
 - Managed fields are regenerated from the current store; frontend-only/unknown fields remain sourced from the supplied map.
 - Removed redundant post-commit full-store clones in snapshot restore and ticket import, and removed the detached factory-default clone/serialization during reset.
+- Expanded the audit to Telegram snapshot restore/profile apply, quick-fix and Telegram settings updates; removed detached Telegram-config publication and routed these paths through the current guarded store.
+- The canonical JSON/UCI helper now requires a live `Deref` store guard at the type level.
 - Added a focused merge regression test. End-to-end REST/UBUS interleaving tests and exact-head CI remain pending.
 - Keep this follow-up Draft until its exact head and the parent integration head pass the required gates.
 
