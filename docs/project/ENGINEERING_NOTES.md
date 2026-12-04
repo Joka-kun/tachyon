@@ -1127,3 +1127,41 @@ Current #99 head is `74a88945669fd5434b55782158455ef6934d781a`; exact-head run `
 - #99 exact head 74a88945669fd5434b55782158455ef6934d781a, run 47393320060: ShellCheck/frontend PASS; musl cross-target checks running.
 - The previous #97 assertion and #98 Clippy failures belong to earlier heads; the current runs must finish before those branches are called green.
 - No new deletion, merge, release, package promotion, installation, router/Core/service change or deployment.
+
+
+## 24. Remaining clone audit and API snapshot boundaries — 2026-12-04 18:06 UTC
+
+### API clone classification (source inspected on the #90 qualification stack)
+
+- `commit_and_sync` reads `state.data.read().await.clone()` after a successful transaction and passes the clone to `sync_from_store_to_json_and_cache(&RouterStoreData)`. The callee accepts a borrow and does not mutate the store. A direct borrowed guard could remove one deep clone per successful mutation, but it would hold the read lock during `sync_store_to_json_sections` and `sync_section_cache`. Treat this as a benchmark candidate, not an unconditional win: measure writer wait and read-lock duration before changing it.
+- `run_route_trace` clones the full store for a read-only route trace. A route-specific projection already exists, but it is not currently a drop-in replacement: `reconcile_route_trace_with_engine_check` reads `store.outbound_sources` to resolve the selected server/protocol and reads `store.settings.proxy_mode` to choose TUN/TProxy behavior. The current `route_explain_snapshot` omits both. Before reusing it, add only those required fields and test output parity for direct, block, proxy, desync, TUN and normal TProxy paths, with Full/Light feature coverage.
+- The many `candidate = state.data.read().await.clone()` sites in `api.rs` are mutation candidates used by the checked transaction/commit path. Do not remove them based on a syntactic clone count; first prove atomicity, conflict detection and rollback semantics.
+
+### Broader remaining hotspots
+
+- The #90 source audit still finds full-store snapshots in `ubus_bridge.rs`, `diagnostics.rs`, `core_mgr.rs`, `watchdog.rs`, `smart_detect.rs` and `adguard_hosts.rs`. Classify each by lifetime and consumer before optimizing: mutation candidate, read-only projection, cross-await snapshot, or data passed to blocking work. The snapshot PRs #91/#96/#97/#98/#99 address separate consumers; avoid overlapping changes until their exact-head CI completes.
+- `sync_from_store_to_json_and_cache` serializes the whole store into the compatibility JSON cache and rebuilds the section cache. It is not a cheap pointer-only operation; moving it under a read guard can reduce allocation while increasing writer latency. Preserve this trade-off in the benchmark plan.
+
+### Current snapshot work
+
+- #97/#98 now call `base_with_settings(GlobalSettings::default())` directly for normal runtime constructors. This avoids constructing `GlobalSettings::projection_base()` and then replacing it. The inert projection path remains available for read-only telemetry snapshots and does not generate credentials or probe platform paths.
+- #99's `telemetry_store_snapshot` copies only the fields used by pure-Rust telemetry, tracks balancer member counts separately, and strips credential/subscription payloads. Its custom-JSON path still parses the source to extract the tag and serializes a minimal tag object; retain correctness before considering a raw-string scanner.
+- #100 removes full `RouterStoreData`/`LiveTelemetry` clones from bootstrap, but the full store serialization and live serialization still happen under their respective read guards. The later telemetry endpoint change similarly snapshots JSON before sending the response. These changes reduce intermediate copies and network-send lock time; they do not prove lower serialization lock time.
+
+### Exact-head CI snapshot — 2026-12-04 18:06 UTC
+
+- #90 `255dd444` / run `47394118859`: ShellCheck PASS; Frontend/Locale in progress; Rust pending.
+- #91 `cafabf1` / run `47392537075`: ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress.
+- #93 `f80364b` / run `47394203652`: ShellCheck PASS; Frontend/Locale in progress; Rust pending.
+- #96 `9ff35db` / run `47392200837`: ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress.
+- #97 `156517f` / run `47393619910`: ShellCheck/Frontend PASS; unit tests in progress.
+- #98 `8e71835` / run `47393635533`: ShellCheck/Frontend PASS; unit tests in progress.
+- #99 `74a8894` / run `47393320060`: ShellCheck/Frontend PASS; musl cross-compilation in progress.
+- #100 `ab107d3` / run `47392969543`: ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress. Previous 4/4 success was on `ed32099`, not this head.
+
+### DAG and cleanup discipline
+
+- Current ahead/behind: #82→#90 58/7; #82→#91 26/6; #82→#96 38/11; #90→#97 24/34; #90→#98 20/33; #91→#99 20/26; #90→#100 3/34; #84→#93 45/3.
+- Parent-first reconciliation and combined-head CI are mandatory. Do not merge a child just because its own branch CI is green.
+- No additional orphan was proven safe to delete in this pass. Keep platform modules, locale sources/mirrors, screenshots, package inputs and generated assets until reference/build evidence proves they are unused.
+- No merge, release, package promotion, install, router/Core/service change or deployment. No performance percentage is claimed; benchmark p50/p95, CPU, peak RSS and lock wait on the same target hardware/configuration.
