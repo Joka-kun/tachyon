@@ -352,3 +352,16 @@ Static source scan between #119 heads 411f4d8 and e851fc7:
 These are source-level clone-site counts, not runtime performance measurements. The remaining diagnostic full-store clones are in other paths and require individual review. New exact-head run 47435173331 is pending; no speedup or package qualification is claimed for e851fc7 until it passes.
 
 The next narrow candidate is the UBUS check_fakeip CLI path: it is dispatched only after a generic full-store clone and before a generic full-live clone, although it consumes only the FakeIP projection and two live scalars. Route it through the already-tested FakeIP projection before the generic snapshot path; preserve output parity and command dispatch tests. The #100 API bootstrap borrow path remains deferred because JSON redaction under a read guard may increase writer wait time.
+
+
+## Unified read-projection integration — 2026-12-05
+
+PR #140 (`73a8aed35e94cebd842266664a12d20ec483de66`) is the clean parent-first integration of the #119 architecture line with the three source files carrying #99/#138 read-projection work. Its first parent is the latest #119 head `e851fc7d34c5d866aa8f9e1a67e93733d047e31d`; its second parent is the earlier integration candidate `285e97c02de042c6ab62147918ae4ef5a21d77f5`. The branch was advanced without force-push.
+
+Three-way merge was performed against common ancestor `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` for `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`. Identical hunks were deduplicated and no non-identical overlapping hunks were detected. The resulting commit changes exactly those three source files; no files were deleted.
+
+The resulting code retains the geo module boundary and MIPS32 portable synchronization primitive; adds detached router-subscription and core-config projections; narrows Telegram copying to the routing-section reference; and combines server-client, guest-mode, source-tag, section-latency and LAN-device projections. Device read paths clone only the LAN-device vector, while mutation paths retain full candidate snapshots for transactional safety.
+
+The #99 observer rewrite in `src/tg_bot.rs` and its policy parity test in `src/tg_bot/tests.rs` were deliberately omitted. The qualified #119 parent already has `BotEventObserverStoreSnapshot`, detached live-event/honeypot inputs and a projection that excludes credentials and unrelated store state. The #99 `BotNotificationPolicy` is redundant with the projected Telegram notification flags and existing quiet-hours decision path. This avoids keeping two competing observer implementations.
+
+Qualification is not complete at this checkpoint: #119 exact-head Rust tests are running; #140 has passed ShellCheck/Packager while Frontend/Locale is running and Rust gates are pending. No runtime speedup is claimed without device benchmarks.
