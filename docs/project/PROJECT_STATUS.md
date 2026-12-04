@@ -26,7 +26,7 @@ Last checked: 2026-12-05
 | PR | Head | Exact-head CI | State |
 |---|---|---|---|
 | [#99](https://github.com/Joka-kun/tachyon/pull/99) — telemetry/read projections | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | [47427285511](https://github.com/Joka-kun/tachyon/actions/runs/47427285511): 4/4 PASS, including ARMv6/ARMv7 and ARM64 package | Draft; retargeted to #119; diverged/non-mergeable |
-| [#138](https://github.com/Joka-kun/tachyon/pull/138) — device projection | `1a2ba68751059175ce50a1cd9dbb81349d33be49` | [47432938522](https://github.com/Joka-kun/tachyon/actions/runs/47432938522): exact-head run in progress; previous code+docs head passed 4/4 | Draft; code-only child of #99 |
+| [#138](https://github.com/Joka-kun/tachyon/pull/138) — device projection | `1a2ba68751059175ce50a1cd9dbb81349d33be49` | Previous code-bearing head `b87645a3` run `47429563614`: 4/4 PASS and ARM64 artifact verified; current docs-only head run `47432938522` in progress | Draft; code-only child of #99 |
 | [#137](https://github.com/Joka-kun/tachyon/pull/137) — geo/sync boundaries | `7914893e994a650a86d9fbc041d4fcf270469a5a` | [47426566459](https://github.com/Joka-kun/tachyon/actions/runs/47426566459): compile/test API mismatches on stale base | Closed unmerged; superseded by #119 |
 | [#97](https://github.com/Joka-kun/tachyon/pull/97) — Doctor/AI Doctor/FakeIP snapshots | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | [47393619910](https://github.com/Joka-kun/tachyon/actions/runs/47393619910): 4/4 PASS on older parent | Draft; rebase/requalify |
 | [#98](https://github.com/Joka-kun/tachyon/pull/98) — UBUS Leak Check snapshot | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | [47393635533](https://github.com/Joka-kun/tachyon/actions/runs/47393635533): 4/4 PASS on older parent | Draft; rebase/requalify |
@@ -85,3 +85,14 @@ No router writes, service restarts, package install, release, promotion, deploym
 - #138 exact-head run `47429563614`: ShellCheck/Packager, Frontend/Locale, Rust formatting, Clippy, unit tests, service-probe, Pure-Rust musl audit, MIPS32, musl cross-targets and ARMv6/ARMv7 package build all PASS.
 - Separate ARM64 job `145388809171`: source identity and native architecture PASS; package build, ELF evidence and artifact upload are still in progress.
 - #138 remains Draft and based on #99 head `4c5cb822...`. #99 is now based on #119 head `411f4d832...` but is diverged 41 ahead / 153 behind and dirty. Do not merge or rebase #138 before resolving the parent.
+
+
+### Artifact provenance — PR #138 (previous code-bearing head)
+
+- Artifact ID: `15894500279`; artifact name `product-openwrt-aarch64-2.0.0-ci-b87645a3fa73eec425446de133386d70f4d93a3f`.
+- Artifact ZIP size: 8,391,925 bytes; ZIP SHA-256: `852c7c11a75f055ac469094fd6121087f6bd02f2ca0763a96b1e426b6dacd9cf`.
+- `source_commit` and `tested_source_commit`: `b87645a3fa73eec425446de133386d70f4d93a3f`.
+- Binary SHA-256: `6f334c3cebccf1c737fd9ed47bb5be733ad0f96606f92af49efd8342ff516e21`; payload size 5,174,728 bytes.
+- APK SHA-256: `0e409490f2993115d85ed732275b1a634988fee84b15f126b190db1494428689`; IPK SHA-256: `cf03bf79c30935c27f0a0ff743fe29e56e6d58d243dce82a75d5889b0518b4ca`.
+- Independent inspection confirmed APK/IPK embedded binaries are byte-identical, ELF is AArch64 with no dynamic interpreter, and every entry in `SHA256SUMS` matches.
+- Current #138 head `1a2ba68751059175ce50a1cd9dbb81349d33be49` changes documentation scope only; the three code-file blob SHAs are identical to the artifact's code-bearing head. Exact-head run `47432938522` remains required before qualification is attributed to the new commit.
