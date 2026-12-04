@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 20:03 UTC
+Last updated: 2026-12-04 20:05 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -37,6 +37,8 @@ Last updated: 2026-12-04 20:03 UTC
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
 | #99 | Pure-Rust telemetry + Telegram list projections | `6e42d8ace13ec452731fe065724dcb588e6eca5d` | `47414241455` | ShellCheck/Packager PASS; Frontend/Locale running; Rust, cross-target and package gates pending on this exact head. Earlier runs were cancelled after branch advances. Keep Draft. |
+| #105 | Combined #91 + #96 qualification stack | `253032fbdacc70ab12dbe6ed0c033445e6a90250` | `47411287623` | ShellCheck/Packager, Frontend/Locale and Rust Check/Test/Pure-Rust Audit PASS; ARM64 package build in progress. Draft, mergeable; no promotion. |
+| #107 | Store/platform boundary extraction | `8ba3e828738c57c55a919a41366c243086016fa3` | `47414301496` | ShellCheck/Packager PASS; Frontend/Locale running; Rust/package pending. Base is current #99 head; 2 ahead / 0 behind. Keep Draft. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
 | #103 | Latency failure reasons | 78dd19baf37f24f6ba7e03fc9c9817c25d0dda90 | 47398290924 | 4/4 on recorded exact head |
 
@@ -376,3 +378,21 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - #99 menu inventory: 41 direct full-store clones (18 read-only, 21 checked mutation candidates, 2 device-view snapshots) and 10 full LiveTelemetry clones.
 - No additional safe deletion candidate was found in the complete 632-blob tree scan. Preserve locale mirrors, generated assets and package inputs; keep known cleanup changes in their existing stack.
 - No merge, release, package promotion, install, router/Core/service change or deployment.
+
+
+## 2026-12-04 20:05 UTC — current stacked qualification
+
+### PR #99
+- Exact head `6e42d8ace13ec452731fe065724dcb588e6eca5d`, run `47414241455`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust and package gates pending.
+- Current ahead/behind: #91→#99 49/103; #96→#99 54/120; #90→#99 54/80. Keep Draft until exact-head CI and parent-first rebase complete.
+
+### PR #105
+- Combined #91+#96 stack head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, run `47411287623`: ShellCheck/Packager, Frontend/Locale and Rust Check/Test/Pure-Rust Audit passed; qualified ARM64 package job is in progress.
+- Draft and mergeable. No package promotion or merge.
+
+### PR #107
+- Store/platform boundary extraction head `8ba3e828738c57c55a919a41366c243086016fa3`; base is current #99 head `6e42d8ace13ec452731fe065724dcb588e6eca5d`. Compare #99→#107: 2 ahead / 0 behind.
+- Run `47414301496`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust and package gates pending. Previous run `47412780567` failed only rustfmt; commit `a97c80c` applied formatter output before rebase.
+- Keep Draft until exact-head combined CI completes.
+
+PRs #106/#108/#109 are closed as superseded; parental-profile projection and focused tests are in #99. No duplicate projection PR should be reopened. No PR merged, release, install, router/Core/service change or deployment.
