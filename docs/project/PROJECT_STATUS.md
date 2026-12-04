@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:55 UTC
+Last updated: 2026-12-04 20:03 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -36,7 +36,7 @@ Last updated: 2026-12-04 19:55 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry + Telegram list projections | `3c3077310a57fc2d571273f340f3863244c788b1` | `47410531338` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy and unit tests PASS; musl cross-compilation running; ARMv6/ARMv7 and ARM64 package gates pending. |
+| #99 | Pure-Rust telemetry + Telegram list projections | `6e42d8ace13ec452731fe065724dcb588e6eca5d` | `47414241455` | ShellCheck/Packager PASS; Frontend/Locale running; Rust, cross-target and package gates pending on this exact head. Earlier runs were cancelled after branch advances. Keep Draft. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
 | #103 | Latency failure reasons | 78dd19baf37f24f6ba7e03fc9c9817c25d0dda90 | 47398290924 | 4/4 on recorded exact head |
 
@@ -366,3 +366,13 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - At source head `791fe8f`, static inventory found 41 full-store clones and 10 full-live clones in `src/tg_bot/menus.rs`; 30 are mutation/transaction candidates, 9 read-only and 2 device-view snapshots. Re-scan latest head after CI.
 - Next safe candidates are three narrow read-only paths: FPTN shortcut (locale + selected IDs), section prompt (locale + label), source FPTN prompt (locale + label). A separate LiveTelemetry projection for `render_section_nodes` should copy only `core_running` and visible-page latencies.
 - No further files deleted. Locale duplicates are generated source/target mirrors. PR #82 remains the verified two-file cleanup; PR #83 deletion remains coordinated with #103.
+
+
+## 2026-12-04 20:03 UTC — current qualification snapshot
+
+- PR #99 current head `6e42d8ace13ec452731fe065724dcb588e6eca5d`, run `47414241455`: ShellCheck/Packager PASS; Frontend/Locale running; Rust, cross-target and package gates pending. Previous runs were cancelled after source branch advances and do not qualify this head.
+- PR #105 combined #91+#96 head `253032fbdacc70ab12dbe6ed0c033445e6a90250`, run `47411287623`: ShellCheck/Packager, Frontend/Locale and Rust Check/Test/Pure-Rust Audit PASS; ARM64 package build in progress.
+- #99 is 49 ahead / 144 behind #105 from common base `d38745b`; it requires a parent-first rebase and a new combined exact-head CI.
+- #99 menu inventory: 41 direct full-store clones (18 read-only, 21 checked mutation candidates, 2 device-view snapshots) and 10 full LiveTelemetry clones.
+- No additional safe deletion candidate was found in the complete 632-blob tree scan. Preserve locale mirrors, generated assets and package inputs; keep known cleanup changes in their existing stack.
+- No merge, release, package promotion, install, router/Core/service change or deployment.
