@@ -1077,3 +1077,41 @@ A recursive Git tree scan of qualification baseline branch identified src/config
 - core_mgr: next candidate for a lifecycle/telemetry ownership audit, not an immediate broad refactor.
 
 Generated LuCI JS, translations, generated RPC contracts and UI assets are runtime/build inputs, not cleanup targets. Large-file connector reads have a response-size boundary: never round-trip a large source file through a full-content update when the retrieved content is incomplete. Use narrow patch commits and verify file length/blob changes and rustfmt after edits. A prior #90 source truncation was caught by rustfmt and the omitted test tail was restored; the current branch diff is back to a small 52-addition/24-deletion ubus change.
+## 2026-12-04 18:02 UTC — source-file completeness and projection follow-up
+
+### Large-file update safety
+
+PR #90 exposed an important repository-editing failure mode. `src/ubus_bridge.rs` exceeded the 20,000-line range used by a previous fetch. Replacing the complete GitHub file with that partial response truncated the source at the end of a test call; CI correctly stopped at `cargo fmt` with an unclosed delimiter.
+
+Recovery:
+- Kept the branch-specific prefix and all intended PR #90 changes.
+- Retrieved the remaining source from the exact PR base branch, starting at the matching base-file continuation.
+- Restored 3,565 lines, including the rest of the test module and final closing braces.
+- The subsequent formatting commit is `72e1010d44420bcfb491330e36703924fd37d7d8`; its only changes are the formatter's indentation and final-newline corrections.
+- The exact-head run `47393350714` is in progress. The current #90 `src/ubus_bridge.rs` diff is 52 additions / 24 deletions, confirming that the accidental multi-thousand-line removal is gone.
+
+Permanent guard: for files larger than one retrieval range, fetch every chunk and reconstruct the exact file before editing. Check the last lines, final newline, expected closing delimiters and PR diff statistics. Never infer that a requested end line means the returned content was complete.
+
+### UBUS CLI extraction integrity
+
+PR #93 moves CLI handler bodies from `src/ubus_bridge.rs` into `cli_components.rs`, `cli_dns_fuzzer.rs`, `cli_early.rs` and `cli_routes.rs`. The current compare shows 3,663 parent deletions and 3,676 child-module additions, consistent with extraction rather than dropped implementation. The parent file's end-of-file tests and closing braces are present. Current head is `73ca15adbdc2d101c3d33f016873d97acb547bad`; exact-head run `47393371690` is in progress.
+
+The feature-gated imports remain explicit and narrow:
+- `mcp`: `requires_full_json`
+- `fuzzer`: desync strategy helpers and the UCI mutex
+- `server-inbounds`: inbound inspection helper
+- `tg-bot`: Telegram section synchronization
+
+Do not widen these to wildcard imports; the previous Rust errors were caused by feature-gating/import-boundary mismatches.
+
+### Narrower telemetry JSON decoding
+
+PR #99 adds `TelemetryCustomSourceTag` with only `tag: Option<String>` and deserializes custom-source JSON into that shape. It trims the tag, rejects empty values and re-serializes only the compact tag object. This avoids building a general `Value` tree for fields the telemetry projection discards. A regression fixture includes whitespace around the tag and a nested unused payload; preserve the normalized display tag and ensure unrelated configuration does not enter the snapshot.
+
+Current #99 head is `74a88945669fd5434b55782158455ef6934d781a`; exact-head run `47393320060` is in progress. No quantitative performance claim is made without same-device measurement.
+
+### Safety and qualification
+
+- #90, #91, #93, #96, #97, #98 and #99 remain unmerged; their exact-head CI is still running.
+- Parent-first branch reconciliation and combined-head CI remain mandatory.
+- No new deletion candidate is established. No merge, release, package promotion, install, router write, service interruption, deployment or Tachyon Core change was performed.
