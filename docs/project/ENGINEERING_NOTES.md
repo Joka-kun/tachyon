@@ -64,6 +64,7 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 ## Known qualification constraints
 
 - PR #119 remains Draft and stacked on an architecture parent that still requires reconciliation.
+- PR #168 and documentation PR #184 are separate Draft branches based on the current PR #119 head; neither is merged or qualified.
 - PR #143 is superseded by #119; do not duplicate its implementation.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.

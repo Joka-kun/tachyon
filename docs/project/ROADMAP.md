@@ -7,6 +7,7 @@ Last updated: 2026-12-05
 - Repository: `Joka-kun/tachyon`.
 - Working integration: PR #119, branch `qualification/product-upstream-architecture-stack-20261204`.
 - Parallel mirror-publication work: Draft PR #168, branch `fix/mirror-sync-order-lock-20261205`; not merged or qualified.
+- Documentation synchronization: Draft PR #184, branch `docs/mirror-sync-roadmap-20261205`; exact-head doc checks pending.
 - Preserve existing product behavior, Full/Light edition parity, feature-gated builds and upstream compatibility.
 - Do not modify Tachyon Core, the live router configuration, running services or deployed packages.
 - No merge, release, installation or deployment is authorized by this roadmap.
