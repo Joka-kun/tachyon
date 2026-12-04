@@ -3462,18 +3462,18 @@ async fn verify_luci_ubus_session(username: &str, password: &str) -> Result<bool
 }
 
 async fn verify_panel_credentials(state: &Arc<AppState>, username: &str, password: &str) -> bool {
+    let auth = {
+        let d = state.data.read().await;
+        PanelAuthFields::capture(&d.settings)
+    };
+    verify_panel_auth_fields(&auth, username, password).await
+}
+
+async fn verify_panel_auth_fields(auth: &PanelAuthFields, username: &str, password: &str) -> bool {
     if username.trim().is_empty() {
         return false;
     }
-    let (mode, expected_user, pass_hash, pass_salt) = {
-        let d = state.data.read().await;
-        (
-            crate::store::normalize_panel_auth_mode(&d.settings.panel_auth_mode),
-            d.settings.admin_user.clone(),
-            d.settings.admin_pass_hash.clone(),
-            d.settings.admin_pass_salt.clone(),
-        )
-    };
+    let mode = crate::store::normalize_panel_auth_mode(&auth.mode);
     if mode == "luci" && !crate::platform::is_entware() {
         match verify_luci_ubus_session(username.trim(), password).await {
             Ok(matched) => return matched,
@@ -3483,8 +3483,8 @@ async fn verify_panel_credentials(state: &Arc<AppState>, username: &str, passwor
             Err(_) => return false,
         }
     }
-    crypto_gen::constant_time_eq(username.trim(), &expected_user)
-        && crypto_gen::verify_password(password, &pass_salt, &pass_hash)
+    crypto_gen::constant_time_eq(username.trim(), &auth.user)
+        && crypto_gen::verify_password(password, &auth.salt, &auth.hash)
 }
 
 async fn handle_auth_status(
@@ -3554,6 +3554,64 @@ async fn handle_logout(
     Ok(())
 }
 
+// Authentication settings do not affect the generated Core configuration.
+// Check and persist only this small set of fields; never clone the whole store.
+#[derive(Clone, PartialEq, Eq)]
+struct PanelAuthFields {
+    enabled: bool,
+    mode: String,
+    user: String,
+    hash: String,
+    salt: String,
+}
+
+impl PanelAuthFields {
+    fn capture(settings: &crate::store::GlobalSettings) -> Self {
+        Self {
+            enabled: settings.panel_auth_enabled,
+            mode: settings.panel_auth_mode.clone(),
+            user: settings.admin_user.clone(),
+            hash: settings.admin_pass_hash.clone(),
+            salt: settings.admin_pass_salt.clone(),
+        }
+    }
+
+    fn apply(self, settings: &mut crate::store::GlobalSettings) {
+        settings.panel_auth_enabled = self.enabled;
+        settings.panel_auth_mode = self.mode;
+        settings.admin_user = self.user;
+        settings.admin_pass_hash = self.hash;
+        settings.admin_pass_salt = self.salt;
+    }
+}
+
+async fn persist_panel_auth_edit(
+    state: &AppState,
+    expected: PanelAuthFields,
+    updated: PanelAuthFields,
+) -> anyhow::Result<bool> {
+    let mut current = state.data.write().await;
+    if PanelAuthFields::capture(&current.settings) != expected {
+        return Ok(false);
+    }
+    if updated == expected {
+        return Ok(true);
+    }
+    updated.apply(&mut current.settings);
+    match state.save_locked(&current) {
+        Ok(written) => {
+            if !written {
+                state.bump_generation();
+            }
+            Ok(true)
+        }
+        Err(e) => {
+            expected.apply(&mut current.settings);
+            Err(e)
+        }
+    }
+}
+
 async fn handle_update_credentials(
     stream: &mut TcpStream,
     state: &Arc<AppState>,
@@ -3579,16 +3637,16 @@ async fn handle_update_credentials(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
 
-    let (cur_enabled, cur_mode, stored_user) = {
+    // Verify and later compare against one coherent authentication snapshot.
+    let current_auth = {
         let d = state.data.read().await;
-        (
-            d.settings.panel_auth_enabled,
-            crate::store::normalize_panel_auth_mode(&d.settings.panel_auth_mode),
-            d.settings.admin_user.clone(),
-        )
+        PanelAuthFields::capture(&d.settings)
     };
+    let cur_enabled = current_auth.enabled;
+    let cur_mode = crate::store::normalize_panel_auth_mode(&current_auth.mode);
+    let stored_user = current_auth.user.clone();
     let cur_login_user = if cur_mode == "custom" {
-        stored_user.clone()
+        stored_user
     } else {
         state
             .session_users
@@ -3612,7 +3670,7 @@ async fn handle_update_credentials(
             )
             .await;
         };
-        if !verify_panel_credentials(state, &cur_login_user, cur_pw).await {
+        if !verify_panel_auth_fields(&current_auth, &cur_login_user, cur_pw).await {
             return send_json(
                 stream,
                 403,
@@ -3654,34 +3712,38 @@ async fn handle_update_credentials(
         }
     }
 
-    let (eff_enabled, eff_mode, eff_user) = {
-        let mut d = state.data.write().await;
-        if target_mode == "custom" {
-            if let Some(u) = requested_user {
-                d.settings.admin_user = u;
-            }
-            if let Some(pw) = requested_new_pass {
-                let salt = crypto_gen::generate_hex(8);
-                let hash = crypto_gen::hash_password(pw, &salt);
-                d.settings.admin_pass_salt = salt;
-                d.settings.admin_pass_hash = hash;
-            }
+    let mut updated_auth = current_auth.clone();
+    if target_mode == "custom" {
+        if let Some(user) = requested_user.as_ref() {
+            updated_auth.user = user.clone();
         }
-        d.settings.panel_auth_mode = target_mode.clone();
-        if let Some(en) = requested_enabled {
-            d.settings.panel_auth_enabled = en;
+        if let Some(password) = requested_new_pass {
+            let salt = crypto_gen::generate_hex(8);
+            let hash = crypto_gen::hash_password(password, &salt);
+            updated_auth.salt = salt;
+            updated_auth.hash = hash;
         }
-        (
-            d.settings.panel_auth_enabled,
-            d.settings.panel_auth_mode.clone(),
-            if d.settings.panel_auth_mode == "custom" {
-                d.settings.admin_user.clone()
-            } else {
-                cur_login_user.clone()
-            },
-        )
+    }
+    updated_auth.mode = target_mode;
+    if let Some(enabled) = requested_enabled {
+        updated_auth.enabled = enabled;
+    }
+
+    let eff_enabled = updated_auth.enabled;
+    let eff_mode = updated_auth.mode.clone();
+    let eff_user = if eff_mode == "custom" {
+        updated_auth.user.clone()
+    } else {
+        cur_login_user
     };
-    state.save().await?;
+    if !persist_panel_auth_edit(state, current_auth, updated_auth).await? {
+        return send_json(
+            stream,
+            409,
+            &json!({"ok": false, "error": "Authentication settings changed concurrently; reload and retry"}),
+        )
+        .await;
+    }
 
     {
         let mut sessions = state.sessions.write().await;
@@ -5095,6 +5157,77 @@ mod p5_api_contract_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn test_panel_auth_edit_conflict_save_failure_and_unrelated_write() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-auth-edit-{}-{}",
+            std::process::id(),
+            crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let expected = {
+            let d = state.data.read().await;
+            PanelAuthFields::capture(&d.settings)
+        };
+        let mut updated = expected.clone();
+        updated.user = "updated-admin".into();
+        {
+            let mut d = state.data.write().await;
+            d.settings.admin_user = "concurrent-admin".into();
+            state.save_locked(&d).unwrap();
+        }
+        let before = std::fs::read(&state.path).unwrap();
+        assert!(
+            !persist_panel_auth_edit(&state, expected, updated)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            state.data.read().await.settings.admin_user,
+            "concurrent-admin"
+        );
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+
+        let expected = {
+            let d = state.data.read().await;
+            PanelAuthFields::capture(&d.settings)
+        };
+        let mut updated = expected.clone();
+        updated.user = "should-not-persist".into();
+        let generation = state.store_generation();
+        let saved = dir.join("original.json");
+        std::fs::rename(&state.path, &saved).unwrap();
+        std::fs::create_dir(&state.path).unwrap();
+        assert!(
+            persist_panel_auth_edit(&state, expected.clone(), updated)
+                .await
+                .is_err()
+        );
+        {
+            let d = state.data.read().await;
+            assert_eq!(PanelAuthFields::capture(&d.settings), expected);
+        }
+        assert_eq!(state.store_generation(), generation);
+        assert!(state.path.is_dir());
+        std::fs::remove_dir(&state.path).unwrap();
+        std::fs::rename(saved, &state.path).unwrap();
+
+        // Unrelated Store edits must not invalidate a field-scoped auth update.
+        let mut updated = expected.clone();
+        updated.user = "accepted-admin".into();
+        {
+            let mut d = state.data.write().await;
+            d.sections[0].label = "independent edit".into();
+            state.save_locked(&d).unwrap();
+        }
+        assert!(persist_panel_auth_edit(&state, expected, updated).await.unwrap());
+        let persisted: RouterStoreData =
+            serde_json::from_slice(&std::fs::read(&state.path).unwrap()).unwrap();
+        assert_eq!(persisted.settings.admin_user, "accepted-admin");
+        assert_eq!(persisted.sections[0].label, "independent edit");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 
     fn set_telegram_router_name(store: &mut RouterStoreData, name: &str) {
         #[cfg(feature = "tg-bot")]
