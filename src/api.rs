@@ -760,7 +760,10 @@ async fn sync_committed_store_to_json(
 ) {
     let committed = state.data.read().await;
     if let Some(sections) = replacement_sections {
-        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(&committed, sections);
+        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(
+            &committed,
+            sections,
+        );
     } else {
         ubus_bridge::sync_from_store_to_json_and_cache(&committed);
     }
@@ -2607,7 +2610,10 @@ async fn dispatch_api(
                 Ok((prof, restored_secs)) => {
                     {
                         let cur = state.data.read().await;
-                        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(&cur, restored_secs);
+                        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(
+                            &cur,
+                            restored_secs,
+                        );
                     }
                     let _ = core.apply_or_reload().await;
                     send_json(
@@ -2665,7 +2671,10 @@ async fn dispatch_api(
                 } => {
                     {
                         let cur = state.data.read().await;
-                        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(&cur, new_sections);
+                        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(
+                            &cur,
+                            new_sections,
+                        );
                     }
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &response).await
@@ -2692,7 +2701,10 @@ async fn dispatch_api(
                 } => {
                     {
                         let cur = state.data.read().await;
-                        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(&cur, new_sections);
+                        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(
+                            &cur,
+                            new_sections,
+                        );
                     }
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &response).await
@@ -2751,7 +2763,10 @@ async fn dispatch_api(
                 Ok((resp, default_secs)) => {
                     {
                         let cur = state.data.read().await;
-                        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(&cur, default_secs);
+                        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(
+                            &cur,
+                            default_secs,
+                        );
                     }
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &resp).await
