@@ -391,3 +391,40 @@ No PR merged, no package promoted, no release/install, and no router/Tachyon Cor
 - #99 current run `47407046163` on `6c86535` is in progress. ShellCheck/Packager succeeded; Frontend/Locale is still running; Rust/package jobs have not yet reported. Do not mark the branch qualified.
 - Current branch comparisons (ahead/behind): #84→#93 52/13; #90→#97 24/52, #90→#98 20/51, #90→#100 3/52; #91→#99 36/103. #93/#90 overlap in `src/ubus_bridge.rs`; #96/#99 overlap in `src/tg_bot.rs`.
 - All PRs remain unmerged. No release, package promotion, install, router/Core/service change, deployment or new source deletion occurred. No quantitative runtime gain is claimed.
+
+## 2026-12-04 19:15 UTC — refreshed CI, branch and workspace evidence
+
+### Exact-head CI refresh
+
+| PR | Recorded exact head | Run | Verified result |
+|---|---|---:|---|
+| #82 | `08bd4145664e8329786c709434af3ec4a9731b42` | `47390790507` | 4/4 SUCCESS |
+| #84 | `7badeca9f72532febdb6f10fec7b0721d190be5b` | `47394511412` | 4/4 SUCCESS |
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | `47395217062` | 4/4 SUCCESS |
+| #91 | `05f3590fb8f88445ee0eea8f3a4bb176268eaf92e` | `47395344882` | 4/4 SUCCESS |
+| #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `47395592676` | 4/4 SUCCESS |
+| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | 4/4 SUCCESS; still 13 commits behind current #84 |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | 4/4 SUCCESS on older #90 ancestry |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | 4/4 SUCCESS on older #90 ancestry |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | 4/4 SUCCESS on older #90 ancestry |
+| #103 | `78dd19baf37f24f6ba7e03fc9c9817c25d0dda90` | `47398290924` | 4/4 SUCCESS |
+
+These results qualify only the listed exact commits. They do not automatically qualify a later branch head or a combined parent/child stack.
+
+### PR #99 — exact-head reconciliation required
+
+- Rust job in run `47399220566` failed at `cargo fmt --all --check` on `f2b44fc193e2a4d602561eb32d81fe6cf20f06de`. The diff was three extra blank lines in `src/ubus_bridge.rs`; Clippy, tests and packaging were skipped.
+- The branch `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204` is now four commits ahead of that failed SHA. Current PR #99 changed-file list: `src/adguard_hosts.rs`, `src/store.rs`, `src/tg_bot.rs`, `src/tg_bot/menus.rs`, `src/ubus_bridge.rs`.
+- This does not match the PR body, which still describes a one-file `src/ubus_bridge.rs` change. The current branch HEAD and exact-head CI have not been independently established in this refresh.
+- Comparison against PR #96's recorded head is diverged 41 ahead / 50 behind. Do not treat the branch as a synchronized child of #96. Review the current diff and update the PR scope before any rebase or promotion.
+
+### Integration baseline and local workspace
+
+- `integration/product-upstream-20261204` still compares 90 commits ahead / 0 behind upstream `Dushnilin/tachyon:2.0`, base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Canonical local project registry entry is `VPN` at `/olympus/hermes-data/projects/VPN`. Its source checkout is on legacy `main`, HEAD `0f4e53e3d55ff95dcfc3c67b5c7f485ef00c244a`; `openwrt/ROADMAP.md` and `openwrt/STATUS.md` are modified and 27 untracked files are present. All were preserved untouched.
+- Local project index reports `HOLD_INVALID_INDEX_RECEIPT`; the root audit is `CANDIDATE_ROOT_REVIEW_REQUIRED` and not exhaustive. Do not use this local checkout for source writes until admission/index reconciliation is completed.
+- The documentation working copy remains the open, unmerged PR #42 branch `docs/project-source-of-truth-20261204`. This refresh added `docs/project/ARCHITECTURE.md` and linked it from `docs/project/README.md`; no runtime files were changed.
+
+### Safety
+
+No PR merge, release, package promotion, install, router configuration change, service interruption, Tachyon Core modification or deployment occurred.
