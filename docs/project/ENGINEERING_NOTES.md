@@ -351,13 +351,13 @@ The #48 base branch advanced from `474badac6ce8da9f2d997a36170398a32a27931a` to 
 - `smart_detect.rs` builds the status configuration from borrowed store state and narrows the worker snapshot. Regression tests compare snapshot behavior with the original full-store behavior and preserve the public status fields.
 - The PR remains Draft and unmerged. No same-device benchmark was run.
 
-### PR #96 — remaining Telegram full-store clone
+### PR #96 — Telegram observer projection and AI Doctor clone reduction
 
-- Exact head `a64f2fcb034f0a68f93c8d4c642b97455a2a4609`; run `47378947452` had Frontend/Locale and ShellCheck/Packager SUCCESS while Rust remained in progress.
-- `AiDoctorTelemetrySnapshot` copies the telemetry fields consumed by AI Doctor and excludes unrelated live history such as throughput history.
-- Telegram event observation now copies selected live fields (`core_pid`, `core_running`, WAN/DNS health, events and honeypot hits) rather than cloning all `LiveTelemetry`.
-- A separate `let d = state.data.read().await.clone()` remains in `observe_and_notify_events`. It clones all `RouterStoreData`, including outbound-source/cache data and collections not necessarily consumed by this observer. This is a valid next optimization candidate, but not a safe blind replacement.
-- Before narrowing this store snapshot, map the exact reads performed by `is_ru`, `notify_if_enabled`, `build_telemetry_tag_display_map`, `resolve_telemetry_tag_display_name`, section/Clash switch helpers, subscription updates, parental checks, Smart Detect counts and TLS certificate checks. Introduce a dedicated projection and output-parity tests only after the field/side-effect map is complete.
+- At the early head `a64f2fcb034f0a68f93c8d4c642b97455a2a4609`, the Telegram observer still cloned the full store. The follow-up introduced `BotEventObserverStoreSnapshot::from_store`, replacing that clone with a purpose-built `RouterStoreData::empty_base()` projection.
+- The projection retains only the inputs consumed by notifications: WAN failover setting; Telegram language, notification flags and quiet-hours settings; section IDs/labels/active tags/source and balancer refs; balancer IDs/names/modes; outbound-source display metadata; and enabled TLS server identity/certificate fields.
+- Custom outbound JSON is reduced to its `tag` only. Bot tokens, admin IDs, webhook secrets, managed-router data, source cache payloads and unrelated store collections are not copied. Subscription timestamps/errors and cached-node counts, parental-blocked status and Smart Detect domain count are derived into small side maps/scalars.
+- `bot_event_observer_snapshot_copies_only_notification_inputs` checks omission of secrets/cache payloads, tag-map and display-name parity, per-flow balancer behavior, language and notification/quiet-hours parity.
+- The observer still copies the bounded event and honeypot rings it must compare for sequence/deduplication. It releases the store read guard before Core requests and notification I/O. This supersedes the earlier full-store-clone follow-up; no numeric performance claim is made without device measurements.
 
 ### Branch hygiene and cleanup
 
@@ -400,10 +400,11 @@ Source inspected at branch head `d2debc8c86b5c4fc8fb516b4cab2e22397989a03`:
 - PR #90 head moved to `8edf5508b9fdbc49364f9af132399bbf3d6b252b`; the previous Rust/ARM64 attempt was cancelled after the branch advanced. Current ShellCheck passes, Frontend is in progress; exact-head Rust/package gates remain outstanding.
 - These changes reduce source-level copies/lock scope. No numeric CPU, latency, throughput or RSS improvement is claimed without a same-device benchmark.
 
-### Remaining AI Doctor and Telegram snapshot copies
+### Remaining snapshot and clone inventory
 
-- The two read-only AI Doctor `LiveTelemetry` clones in `execute_readonly_tool` (the `get_core_health` error fallback and `get_config_diff`) were replaced in current PR #96 head `86c532508fc7eefaace3cc9289c55b8fada20e86` with borrowed read guards and borrowed JSON fields, preserving the response shape. This addresses discussion comment `7418113287`; confirmation was posted on PR #96 (comment ID `7418306890`). Exact-head CI run `47381610217` is active (ShellCheck PASS; Frontend in progress; Rust not yet reported).
-- A separate full `RouterStoreData` clone remains in Telegram `observe_and_notify_events` (around line 2308). This observer reads several independent configuration groups, so map exact reads first, then build a typed projection with output-parity tests; do not keep the read lock during Core requests/notifications. This remains a follow-up, not part of the current telemetry-only patch.
+- The two read-only AI Doctor `LiveTelemetry` clones in `execute_readonly_tool` (`get_core_health` error fallback and `get_config_diff`) were replaced in #96 with borrowed read guards and borrowed JSON fields. Response keys/values are preserved; the read guard is held only while the JSON value is serialized.
+- The Telegram `observe_and_notify_events` full `RouterStoreData` clone has also been removed by `BotEventObserverStoreSnapshot`. The observer keeps only the notification/display fields and small derived maps; secrets and large cached payloads are omitted.
+- Bounded `LiveTelemetry.events` and `honeypot_hits` vectors remain copied because the observer compares them outside the lock for sequence/deduplication. Do not remove these without proving event replay and race semantics. Preserve candidate clones used by checked transactions.
 
 ### Cleanup result
 
@@ -425,7 +426,7 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - #92 code SHA `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7`; current HEAD `dbb48c7f25dc290c02b697f5f6ba6328df010a99` is locale-only. Run `47376015091` completed 4/4 SUCCESS including ARM64 package; old #48 base still requires reconciliation.
 - #93 exact head `9283f9a19860dbc0642f0d511814c88f07eb48b2`; run `47378354695`: Frontend/ShellCheck and Rust tests/static checks pass; ARMv6/ARMv7 package qualification is active. Four child modules still use `use super::*`; this remains an explicit-import review item.
 - #95 current HEAD `5b84c2fded32477e29064376ed56e193a50ce4c9`; code SHA `50452c48c26e2d2c3639e6d8e97269e3693c66be`; current HEAD is locale-only. The code commit replaces the wildcard import with an explicit import list. Run `47380474142`: Frontend/ShellCheck pass, Rust unit tests in progress. An earlier rustfmt failure on the import-list line break was corrected before this run.
-- #96 exact head `a64f2fcb034f0a68f93c8d4c642b97455a2a4609`; run `47378947452`: Frontend/ShellCheck pass, ARMv6/ARMv7 package qualification active. The full `RouterStoreData` clone in Telegram observer remains a follow-up; map helper reads before replacing it.
+- Historical checkpoint: at head `a64f2fcb034f0a68f93c8d4c642b97455a2a4609`, the Telegram full-store clone remained. Superseded by `BotEventObserverStoreSnapshot` and current #96 head `66d4f149aca4712ca91a38f176f7949bd0a80e11`.
 - #94 remains a duplicate geo extraction; keep only the #39/#89 implementation.
 
 ### Performance and cleanup boundary
@@ -470,17 +471,17 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - The fork base `6fc20c3019956927bb369460edb88ce31cc999f1` and upstream PR base `02d55d51a63f82f8c5e85c4fe54d2b9f7f4e6fc2` have identical blob SHAs for `src/tg_bot.rs` (`f4890371a0d6b47b4f88d25771d666c325e8f0ac`), `src/tg_bot/tests.rs` (`c1cd22fd6962da2e065481ce6803c18bf2ca1e90`) and `src/ai_doctor.rs` (`9b2b578380c211e36580cedfe6aa2fb8c9b9cfda`). This confirms the fork port starts from the same source blobs as upstream PRs #676/#677.
 - #96 narrows Telegram observer inputs to Core/WAN/DNS/event/honeypot fields and AI Doctor v4 to fields used in its report. It preserves event sequence/deduplication and AI Doctor context fields. Upstream PR #676 and #677 report full CI success.
 - A follow-up source review found two more full `LiveTelemetry` clones in `execute_readonly_tool`: the `get_core_health` error fallback and `get_config_diff`. Both are now removed in commit `86c532508fc7eefaace3cc9289c55b8fada20e86`: the former borrows only Core/WAN/DNS/outbound-health fields; the latter borrows config-drift and desired/applied digests. JSON keys and values are unchanged; the read guard is held only while the JSON value is serialized.
-- Current #96 head is `86c532508fc7eefaace3cc9289c55b8fada20e86`; run `47381610217` has Frontend/ShellCheck PASS and Rust unit tests in progress. The branch is still based on old #82 and must be reconciled before promotion. No numeric speedup is claimed.
+- Current #96 head is `66d4f149aca4712ca91a38f176f7949bd0a80e11`; run `47384246940` has ShellCheck/Packager and Frontend/Locale PASS, with Rust checks in progress. The Telegram observer uses a narrow snapshot and AI Doctor fallbacks borrow only the fields needed. The branch is still based on old #82 and must be reconciled before promotion. No numeric speedup is claimed.
 
 ### #90 and #91 — side-effect-free worker projections
 
-- #90's previous run `47379120063` failed Clippy because `explain_route_from_state` was compiled into a test target where its only caller was inactive. The helper is now gated by the MCP feature in commit `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a`. The route fixture was corrected to find the VPN section by ID, and the route projection now uses `RouterStoreData::empty_base()` rather than `Default::default()`; the latter imports legacy files and runs migrations. Current head `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4`; run `47381539881` has ShellCheck/Frontend PASS and Rust cross-target checks in progress.
-- #91's Smart Detect snapshot likewise uses `RouterStoreData::empty_base()` so a worker projection cannot trigger legacy-file import/migration side effects. Current head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; run `47380505668` has Frontend/ShellCheck PASS and ARMv6/ARMv7 package qualification in progress. Earlier head `d8b39d2630b904fd040c40009e5ac28857b07588` passed four jobs, but that result does not qualify the newer head.
+- #90's previous run `47379120063` failed Clippy because `explain_route_from_state` was compiled into a test target where its only caller was inactive. The helper is now gated by the MCP feature in commit `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a`. The route fixture was corrected to find the VPN section by ID, and the route projection now uses `RouterStoreData::empty_base()` rather than `Default::default()`; the latter imports legacy files and runs migrations. Current head `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4`; run `47381539881` has ShellCheck, Frontend/Locale and Rust/Full/Light PASS; ARM64 package build is still running.
+- #91's Smart Detect snapshot likewise uses `RouterStoreData::empty_base()` so a worker projection cannot trigger legacy-file import/migration side effects. Current head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; run `47380505668` passed 4/4, including ARM64 package qualification. Reconcile onto current #82 before promotion.
 
 ### Branch-DAG reconciliation — latest comparison
 
 - #48 current head `2f6194e9fb687caed05e97c09a578e4256c9219a` vs #87/#89: #87 is ahead 28 / behind 0; #89 ahead 13 / behind 0. Both are rebased and mergeable. Their prior runs `47377349206` and `47376023912` passed four jobs before rebase; no post-rebase exact-head CI was observed. #92 is now rebased onto #48 (ahead 5 / behind 0); run `47383228361` is in progress.
-- #82 current head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` vs #90/#91/#96: diverged 28/2, 5/2 and 4/2 ahead/behind. Reconcile onto the current cleanup base and rerun combined CI.
+- #82 current head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` vs #90/#91/#96: diverged 28/2, 5/2 and 4/2 ahead/behind. #91 has exact-head 4/4 evidence; #90 still has its ARM64 package job active; #96 has a new exact-head run in progress. Reconcile each stack onto current #82 and rerun combined CI.
 - #84 current head `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80` vs #93: diverged 15/3. Run `47378354695` passed four jobs before the latest import changes; current corrected head `1277aff18d3b9aca2a117c6deb252e105a76fe69` has a new pending run `47383478547`. Rebase onto current #84 before promotion.
 - #87 current head `73374c9044e212bce658ac250e4bd66333189e12` vs #95: diverged 9/4. #95 is unmergeable until rebased onto the current parent.
 - Cleanup chain #80 → #82 → #84 is aligned: #82 uses #80 head `0779925a6abcdf5900e64699ad1b2927b3097468`; #84 uses #82 head `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`. Current runs `47379867917` and `47380146614` are still active.
@@ -499,7 +500,7 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 
 ### #97 — Doctor / Leak Check / FakeIP projections
 
-- Current head `eeec99353b6e5d07d40b778b074556ee0747578`; run `47383082516` active. The PR is based on an older #90 head `32f02512a21747563db645be098367ffec24384e`; current #90 head has moved to `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4`. Rebase after #90 stabilizes.
+- Current head `fc88ef55a743664c544f4abd3ec56b5670f2d2f9`; now based on current #90 head `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` (ahead 9 / behind 0). Run `47383924189` was cancelled after branch update; no active exact-head run is visible.
 - `build_doctor_store_snapshot` must preserve the exact inputs used by `selective_tproxy_active`: settings `selective_tproxy`, `smart_detect`, `routing_strategy`, `proxy_mode`, `fakeip_enabled`; section `enabled`, `match_all`, `action`, `connection_type`. A review caught omissions in the first projection; these fields and a full-store-vs-snapshot parity test are now included.
 - Doctor report also reads referenced condition matchers to detect FakeIP-disabled domain sections. It checks only whether `domains`, `user_domains`, `community_lists` and `remote_domain_lists` are empty, so the snapshot preserves `condition_refs`, copies only referenced enabled/disabled condition identity and uses empty-string sentinels for non-empty matcher lists. Do not remove these conditions or refs: that would silently omit the doctor finding.
 - The route-snapshot fixture also needed to locate the VPN section by ID rather than assume it is element zero; `RouterStoreData::default()` seeds default sections. The fixture now uses `empty_base()` and ID-based lookup.
@@ -507,13 +508,13 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 
 ### #98 — UBUS leak-check projection
 
-- Current head `c97feb07de12fa6fef884babbdd92440521fee6d`; run `47381941389` active. It is based on older #90 head `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a`; rebase after #90 stabilizes.
+- Current head `f7b012d87c9373b32af63e355801e4cb40a6aca7`; it remains diverged from current #90 by 5 ahead / 3 behind. Run `47384419421`: ShellCheck PASS, Frontend/Locale in progress, Rust pending. Earlier run `47381941389` failed the inherited route-snapshot fixture test; rebase and rerun combined CI.
 - The flow obtains Core proxy metadata before the store read, then copies only leak-check settings and the resolved exit tag under the read guard; Core requests and final response construction happen after releasing the guard. Runtime `core_running` is read separately instead of cloning all live telemetry.
 - Keep output-parity tests for exit-tag selection, DNS/IPv6 settings and the final payload; no numeric latency or RSS gain is claimed.
 
 ### #99 — Pure-Rust Core telemetry projection
 
-- Current head `4a634c1f77b3ef432ccf01c70d39284f793fcc14`, stacked on #91 head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; exact-head CI `47383145877` pending.
+- Current head `80949cf3d2f0e37b78b7fe4df9606bea97dc8901`, stacked on #91 head `d38745b49600e9b88c718caaaae4d6425ba86c6a`; earlier run `47383145877` failed only rustfmt. Corrected run `47383761421` has ShellCheck/Frontend PASS and Rust tests/cross-target checks in progress.
 - `telemetry_store_snapshot` copies section IDs/labels/enabled flags and outbound/balancer refs, outbound source IDs/names/types and only the `tag` member from custom JSON, balancers, server inbound IDs/labels and AdGuard static/section DNS-host inputs. It omits passwords, subscription URLs, unrelated settings, cached nodes and unrelated collections.
 - It uses `RouterStoreData::empty_base()` to avoid legacy-file imports/migrations. Tests compare tag-display maps and AdGuard inline-rule output and assert secret/unrelated fields are absent. The snapshot reduces clone payload by design; benchmark before claiming runtime benefit.
 
