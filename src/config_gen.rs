@@ -38981,7 +38981,6 @@ mod router_subscription_snapshot_tests {
     }
 }
 
-
 #[cfg(test)]
 mod core_config_projection_parity_tests {
     use super::*;
@@ -39036,8 +39035,7 @@ mod core_config_projection_parity_tests {
         );
 
         let full_config = compile_core_config(&store).expect("compile full store");
-        let projected_config =
-            compile_core_config(&projection).expect("compile projected store");
+        let projected_config = compile_core_config(&projection).expect("compile projected store");
         assert_eq!(projected_config, full_config);
     }
 }
