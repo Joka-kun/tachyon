@@ -3665,3 +3665,28 @@ PR #138 head `55b1918339911d51154879290ffa10213402faa5` changes the device colle
 - PR #143 ports only `src/tg_bot/menus.rs` from that latest source onto current #119 head. It introduces list-only `DeviceViewEntry` and detail-only `DeviceDetailSnapshot`; exact-head run `47439127978` is pending.
 - Earlier attempts #140 and #142 were closed without merge because the parent incorporated their shared projection code and the latest #138 source superseded their menu implementation. PR #141, #137 and #139 are also closed without merge. Branches are retained for audit.
 - No files were deleted. No upstream Core code, production router or installed package was modified.
+
+## 2026-12-05 — device projection and observer integration review
+
+### Compact device model
+
+Ported the latest PR #138 `menus.rs` into the architecture candidate after a direct head-to-head diff confirmed that the file delta was confined to device snapshot code, device call sites and related tests. The new implementation:
+
+- Retains only registry MAC and custom-name fields.
+- Projects live `LanDevice` records into a small `DeviceViewEntry` containing fields rendered by Telegram; telemetry-only fields such as note/static-lease are not cloned.
+- Uses `DeviceDetailSnapshot` for exclusion indexes, section labels and the first six section buttons only on detail views.
+- Builds the IP membership index as `HashSet<&str>` over already-owned IP strings, avoiding a second allocation/copy of every live IP.
+- Reserves registry-only capacity and performs registry merge/sort after lock release.
+- Uses the established data→live lock order for list/detail capture; while both guards are held, only the bounded projection is performed. Discovery, merge and sort are outside both guards. Mutation handlers take the checked store candidate first and then read live telemetry separately.
+
+This is a defensible reduction in copied fields and unnecessary detail-index construction. It is not yet a measured CPU/RSS/latency improvement; benchmark on the target hardware before making that claim.
+
+### Observer and Core config
+
+The integrated observer now pairs `BotEventObserverStoreSnapshot` with `BotNotificationPolicy::from_config(&store.telegram)` under one store read guard, then reads only the live scalar fields plus events/honeypot records. The guards are released before notification outbox writes, Core `/proxies` requests and certificate file checks. Subscription node counts are projected directly rather than retaining full cached node vectors.
+
+The Core config parity test covers the actual compiler input collections and feature-gated server/parental/Telegram values. The projection copies only `telegram.bot_proxy_section`, not bot credentials, admin IDs, webhook secrets or other Telegram state.
+
+### Qualification
+
+PR #119 exact head `aaf3ec65d787d66436225e3da5c7050bbca8b57a` has pending run `47439419938`. Earlier #119 run `47438190314` failed formatting on its predecessor SHA and is not evidence for the current head. PR #138's latest branch run was cancelled during concurrent updates; the latest code is being qualified on #119 instead.
