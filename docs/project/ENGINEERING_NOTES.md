@@ -1266,3 +1266,35 @@ Design only; source baseline 3820165767c77011d4fcd39957b8ed8322f09f80. Read-only
 - Google domain routing (hl4252bdf-w4q): existing TrafficCondition and RoutingSection, community/local .trs, routed DNS. Separate AI, identity and ordinary Google; do not blindly import generic clients6.google.com or auto-expand google_services. Preserve owner-configured choices, test actual compiled route/DNS order. Current Google reported working; no live changes.
 - Yandex Ads (new Beads hl4252bdf-tkmf): existing block section/cond_ads_light, exact rule_set/community_subnets inventory and exceptions required first. Native routing block is baseline for Full/Light; Full supports adguard-hosts, Light does not (Cargo.toml). Optional DNS NXDOMAIN via existing adguard_hosts compiler only when needed and derived from same canonical list, not a separately maintained list or extra daemon. Check DNS exceptions vs route block precedence and shared domains; no blanket Yandex domain blocking or HTTPS interception. DNS cannot distinguish ads from content on same host.
 - UI: subscription/service filter settings and existing routing/conditions; status only on dashboard, no separate app. Existing updater/transaction/config compiler; no additional permanently running process. Acceptance: idempotent migration, positive/negative domain fixtures, DNS A/AAAA, IPv4/IPv6, cached IP/direct route, Google partial/empty/stale results, no changes to Global group, Full/Light and disabled. Measure CPU/RSS and DNS latency. Preserve original Tachyon Core, no router/merge/deployment changes.
+
+
+---
+
+## 24. Transaction lost-update reproduction and compatibility persistence audit (2026-12-04)
+
+### Confirmed regression
+- Diagnostic PR #57, run 47354593425: Rust 780 passed / 1 failed. Test test_stale_candidate_cannot_silently_erase_committed_edit failed at src/transaction.rs:1159; expected "first committed edit", actual "baseline label".
+- Two candidates were cloned from the same baseline. Candidate A changed a section label and committed. Candidate B changed disable_quic_mode and was then accepted, restoring the baseline label. This proves a lost update in live RouterStore state.
+- The test's persisted-store and Core-config assertions occur after the first failed assertion and were not reached. Add separate checks or reorder assertions before claiming disk/Core divergence. Frontend job failure on dashboard/render.ts formatting/generated-file drift is unrelated; no ARM64/package job. PR #57 remains Draft and must not be merged.
+
+### Transaction and generation ownership
+- transaction::commit_transaction_boxed_in_history_dir acquires the global commit lock only after callers have constructed raw RouterStoreData candidates. It has no expected-generation check, so serialized commits still accept stale snapshots.
+- AppState::save_locked increments store_generation when persisted bytes change. reload_from_disk bumps while holding the data write lock. CoreManager's memory-only section update calls sync_from_store_to_json_and_cache while holding the data write lock, drops the lock, and only then bumps generation. Move the bump into the same write-lock critical section; otherwise a cache lookup can observe changed state with the old generation.
+- Candidate partial-edit callers include API CRUD/settings/sections/conditions/sources/balancers/groups/servers/profiles/schedules/guest mode/Telegram; Smart Detect batch/remove; CoreManager subscription refresh, select_section_node, register_warp_source and set_device_rate_limit; UBUS CLI route save, Telegram settings, watchdog and UCI-to-Rust import. Full replacement paths include explicit config import, known-good restore, config-history rollback and UCI rollback; preserve their intentional replacement semantics.
+- Some callers already propagate transaction errors (API helper, Smart Detect, subscription refresh, UCI HTTP sync); others ignore them: CoreManager component_action and known-good restore, UBUS Telegram commits, watchdog commit and UCI rollback. Review each caller before changing semantics.
+
+### JSON/UCI compatibility persistence
+- persist_json_sections is a void helper. It ignores create_dir_all, JSON write and legacy UCI write failures; it updates LAST_UCI_MTIME_NS after the attempted UCI write even if the write failed.
+- set_json_sections_snapshot, sync_from_store_to_json_and_cache, sync_section_user_domains_to_json and sync_smart_detect_exclude_to_json have no error channel. Cache setters/getters silently ignore/convert poisoned RwLock state. API commit_and_sync and Smart Detect post-commit mirror sync therefore cannot report compatibility persistence failures.
+- UCI import returns an error for transaction commit failures, but several pure-Rust UCI mutation paths discard sync_uci_to_rust_store_inner errors. Other paths explicitly return an error; preserve that distinction while making failure reporting consistent.
+- CoreManager language save and UBUS language/lite-mode/Telegram/watchdog paths include ignored save or mirror persistence results. A failed disk write can leave in-memory state changed while disk/cache/mmtime bookkeeping is stale.
+
+### Minimal correction direction — not implemented
+1. Add a consistent store snapshot API that clones RouterStoreData and captures store_generation while the same read lock is held.
+2. Add a checked commit/edit path that verifies the expected generation under the data write lock after acquiring the existing commit lock and before publishing Core/store changes. On conflict, return a typed stale-snapshot error; do not write Core config or persistent store.
+3. Migrate partial-edit callers to checked snapshots or a mutation closure over the latest state. Keep explicit full-replacement/import/rollback semantics in a clearly named API; do not silently make every raw replacement a merge.
+4. Move every generation bump into the same data write-lock critical section as the mutation. Direct writers that fail persistence must either roll back the in-memory mutation or surface a partial-persistence state and bump/invalidate generation consistently.
+5. Make JSON/UCI persistence return structured, observable outcomes. Fault-inject JSON and legacy UCI destinations separately; test partial success, failure, recovery/retry, and ensure LAST_UCI_MTIME_NS/cache receipts advance only after the relevant write succeeds.
+6. Coordinate with Beads hl4252bdf-asj and blocked hl4252bdf-eh3. No production edits until the full caller inventory and intentional replacement semantics are reviewed.
+
+No production code, Core, router, DNS, WireGuard, firewall, routing or deployment changes were made in this audit.
