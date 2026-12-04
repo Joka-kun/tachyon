@@ -428,3 +428,11 @@ These results qualify only the listed exact commits. They do not automatically q
 ### Safety
 
 No PR merge, release, package promotion, install, router configuration change, service interruption, Tachyon Core modification or deployment occurred.
+
+
+## 2026-12-04 19:23 UTC — PR #99 formatting correction
+
+- PR #99 current head: `c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6`; exact-head CI run `47407602484` is active. At last inspection, ShellCheck/Packager passed, Frontend/Locale was in progress, and Rust/package jobs had not yet reported.
+- Previous exact-head run `47407046163` on `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` failed only `cargo fmt --all --check` in `src/tg_bot.rs`; commit `c3cc11f2` applies rustfmt's required line wrapping to the two snapshot resolver assignments. This is formatting-only.
+- Current branch comparisons (ahead/behind): #90→#91 = 28/0; #90→#96 = 40/0; #91→#99 = 37/103; #96→#99 = 42/120; #90→#99 = 42/80. The #99 stack still needs parent-first reconciliation and combined-head CI.
+- #90/#91/#96 remain 4/4 SUCCESS on their recorded exact heads; those results do not qualify the combined #99 stack. No merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred.
