@@ -815,6 +815,8 @@ mod tests {
         assert!(is_local_cli_subcommand("stop_and_restore_native"));
         assert!(is_local_cli_subcommand("daemon"));
         assert!(is_local_cli_subcommand("status"));
+        assert!(is_local_cli_subcommand("dns-selftest"));
+        assert!(is_local_cli_subcommand("dns"));
         assert!(!is_local_cli_subcommand("reload"));
         assert!(!is_local_cli_subcommand("start"));
         assert!(!is_local_cli_subcommand("stop"));
