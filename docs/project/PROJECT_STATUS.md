@@ -855,3 +855,11 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Parent #99 now contains the page-sized section-node latency snapshot at head `c89dbdb`; #133/#136 closed without merge as duplicate.
 - PR #107 is rebased to parent `c89dbdb`, head `bae88cf`; Frontend and ShellCheck passed, Rust/package jobs were cancelled during branch update and need a fresh exact-head run.
 - Parent #99 run `47422959913`: ShellCheck PASS, Frontend/Locale in progress.
+
+
+## 2026-12-04 20:54 UTC — page-only latency projection
+
+- Head `c89dbdb2024b8743471d960f2efe85fabf0225b9`; run `47422959913`.
+- Section node view copies only latency values for the visible page, preserving order and missing-value behavior.
+- Full `LiveTelemetry` clones in menus: zero. Full `RouterStoreData` clones: 27 = 4 read-only + 21 checked mutations + 2 device snapshots.
+- ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
