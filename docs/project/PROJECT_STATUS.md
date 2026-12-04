@@ -54,7 +54,7 @@ Tachyon Core source, live router, DNS/WireGuard configuration, production packag
 | Configuration compiler | `src/config_gen.rs`: 38,910 lines |
 | UBUS/LuCI bridge | `src/ubus_bridge.rs`: 23,542 lines |
 | State models | `src/store.rs`: 16,531 lines |
-| HTTP/API | `src/api.rs`: 6,203 lines; custom Tokio TCP HTTP handling |
+| HTTP/API | `src/api.rs`: 6,203 lines; custom Tokio TCP HTTP handling |\n| MCP | `src/mcp.rs`: 617 lines; 11 tools, 5 resources, 2 tests; advertises protocol `2024-11-05` |
 | Core lifecycle | `src/core_mgr.rs`: 12,133 lines |
 | Package builder | `tools/build_openwrt_pkg.py`: 1,095 lines, Python standard library |
 | Entware bundle | `tools/build_entware_pkg.py`: 240 lines, Python standard library |
@@ -80,6 +80,12 @@ Do not transfer CI results between commits. A green run qualifies only the exact
 - `ubus_bridge.rs` implements the LuCI SPA/static assets/translations, JSON-RPC 2.0, UCI actions and direct CGI helpers. It also owns JSON/UCI compatibility cache and lock state; reconcile this with `AppState` and `transaction` before adding more persistence code.
 - `config_gen.rs` combines proxy URI parsing and Tachyon Core configuration compilation. Existing parser extraction PRs should be reviewed and qualified before selecting another boundary.
 - `openwrt/tachyon.init` already uses native `procd` service supervision/respawn. Do not add a second process supervisor.
+
+### Current MCP conformance
+
+- The inspected `/mcp` HTTP route is POST-only and returns JSON. `mcp.rs` advertises `2024-11-05`; the handler does not implement the current Streamable HTTP metadata-header negotiation. The API returns a JSON `{}` body for accepted notifications rather than an empty 202 response.
+- The current `2026-07-28` specification requires `Accept: application/json, text/event-stream`, `MCP-Protocol-Version`, `Mcp-Method` and (for tool calls) `Mcp-Name`; accepted notification POSTs must return 202 with no body. Treat the current endpoint as a limited custom JSON-RPC-over-POST subset, not a fully conformant current Streamable HTTP server.
+- Official RMCP is version `3.12.1`, Rust MSRV `1.88`, and supports the `2026-07-28` specification plus backward compatibility with `2025-11-25`. Its server feature enables `schemars` and `uuid`; Streamable HTTP adds `http`, body, bytes, SSE, Tower and Tokio stream dependencies. This is a credible adoption candidate, but its dependency/size cost must be measured.
 
 ### Session scope
 
