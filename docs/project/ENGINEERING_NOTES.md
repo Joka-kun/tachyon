@@ -2736,3 +2736,11 @@ CI: PR #130 run `47421371251` has ShellCheck/Packager PASS, Frontend/Locale runn
 - The global tag index uses the same HashSet + Vec pattern in `collect_all_source_node_tags_from_inputs`.
 - This removes repeated linear duplicate scans for both source-local and global node tag lists. No new dependencies.
 - Current exact head `fe626d85a39d0a391948ebccfa36161b7c3b8b4d`, run `47422176923`: Frontend/Locale running, ShellCheck/Packager queued, Rust pending.
+
+ 
+## 2026-12-04 20:50 UTC — section-node latency projection
+
+- PR #133 introduces `snapshot_node_latencies(&LiveTelemetry, &[String]) -> Vec<Option<u32>>`. `render_section_nodes` now reads only `core_running` before the optional Core request and copies latency values only for `nodes[start..end]` after pagination. The render loop zips page tags with the detached latency vector, preserving tag order and missing-value behavior.
+- Regression tests cover requested order, missing tags and empty pages. The branch is based on #99 head `5a285179`; parent advanced to `fe626d85` with formatting changes in other `menus.rs` regions. Exact-head CI is running; rebase/reconcile before merge.
+- PR #117's full Rust and ARM package gates completed successfully. Parent #99 now contains a more complete device snapshot than #117 (registry metadata, first-match route map, excluded-IP set, section display entries), so the child PR is no longer needed once parent CI passes.
+- PR #107 has been rebased to parent `fe626d85`; exact-head CI is in Frontend/Locale after ShellCheck PASS. Its geo and synchronization extraction remains a separate architecture change and must pass Rust, portability and package gates before promotion.
