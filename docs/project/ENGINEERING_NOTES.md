@@ -1755,3 +1755,28 @@ On exact branch head `32f1d759fb2146004c9e9447049aac54cb45f1a4`, push run `47408
 - Frontend artifact download and ARMv6/ARMv7 package build: pending
 
 This is meaningful exact-head evidence after the Light-only dead-code correction, but it is not yet a completed package qualification. No ARM64 package job has been reported for this push run, and the branch still requires parent-first reconciliation plus combined-head CI. Keep #99 Draft.
+
+
+## 2026-12-04 19:33 UTC — Telegram Observer adopts the tag-display-only snapshot boundary
+
+### Source evidence
+
+- The current #99 source head is `32f1d759fb2146004c9e9447049aac54cb45f1a4`.
+- `src/ubus_bridge.rs` exposes `telemetry_tag_display_snapshot`, `build_telemetry_tag_display_map_from_snapshot` and `resolve_telemetry_tag_display_name_from_snapshot` for the Telegram feature.
+- `TelemetryStoreSnapshot::from_store_for_tag_display` copies section IDs/labels and source/balancer association metadata, selected display fields, optional server labels, and an empty AdGuard inline-rule snapshot. It does not carry the full `RouterStoreData` or the inline-rule payload used by the ingestion path.
+- `src/tg_bot.rs` uses that detached snapshot in both section-switch and Clash-switch observer paths. The map and resolver operate on the snapshot rather than the removed store-shaped helpers.
+- The constructor is gated by `#[cfg(feature = "tg-bot")]`; `Cargo.toml` declares that feature and `src/main.rs` gates the Telegram module with the same feature.
+
+### Integration failure and correction
+
+- Exact-head run `47402215434` on `619fed312c6cdd62a82f7503ccca2692e3d3053c` failed compilation because five Telegram call sites still referenced removed `build_telemetry_tag_display_map(RouterStoreData)` and `resolve_telemetry_tag_display_name(...)` functions.
+- The branch subsequently migrated those call sites to the typed snapshot API, applied rustfmt, and removed the remaining full-store clone in Telegram node selection.
+- Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` adds the feature gate to avoid an unused snapshot constructor in builds without `tg-bot`.
+- Exact-head run `47408638981`: ShellCheck/Packager and Frontend/Locale PASS; Rust unit tests are in progress. Cross-target and package qualification are not yet established.
+
+### Architectural assessment
+
+- This is a boundary correction, not a new abstraction: Telegram remains an adapter, and the shared telemetry/tag-resolution implementation stays in `ubus_bridge.rs`.
+- The snapshot is detached and intentionally small, but it still copies the fields required for display-name resolution. Do not describe it as zero-copy.
+- No new dependencies, Core changes, routing/DNS policy changes, configuration schema changes, router writes or deployment.
+- No quantitative speedup is claimed. Same-device before/after allocation, RSS, CPU and latency measurements remain required before making a performance claim.
