@@ -65,3 +65,11 @@ Last checked: 2026-12-05
 - No production router writes, service restart, package install, release, deployment or Tachyon Core modification.
 - No merge, product promotion, force-push or destructive history rewrite without separate approval.
 - Never record credentials, API keys, tunnel secrets or sensitive router configuration in project documentation.
+
+
+## 2026-12-05 — parent advance and validation projection audit
+
+- #138 current head is `586d07f9085d6aeddc127638e5ef47409c5796fd`; its only delta from `1a2ba687` is a test-only `#[cfg(test)]` annotation in `src/tg_bot/menus.rs`. Current exact-head run `47436188608`: ShellCheck passed, Frontend running at last poll.
+- #139 head remains `d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9`. Its run `47435244396`: ShellCheck/Packager and Frontend passed; Rust job was checking musl cross-compilation at last poll. Parent branch advanced two commits; compare is 2 ahead / 2 behind with merge base `1a2ba687`, changed paths disjoint, GitHub still reports mergeable.
+- Static exact-source scan: diagnostics full-state read-clone expressions reduced from 14 on #138 head `1a2ba687` to 7 on #139 head. Remaining seven are in quick-fix/rollback paths; preserve until separately audited. UBUS Leak Check removed its two full Store/LiveTelemetry copies; first DNS address is now borrowed.
+- Next bounded candidate: UBUS `handle_config_validate` full-store clone. The validation plan reads configuration settings, sections, conditions, outbound sources, balancers, outbound groups, servers, profiles and schedules. Existing `core_config_projection()` copies these but is feature-gated to `tg-bot`/tests; consider making it available in Light and adding Full/Light validation-plan + compiled JSON parity tests before replacing the clone.
