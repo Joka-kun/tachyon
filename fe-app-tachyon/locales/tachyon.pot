@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 15:11+0000\n"
-"PO-Revision-Date: 2026-12-04 15:11+0000\n"
+"POT-Creation-Date: 2026-12-04 18:30+0000\n"
+"PO-Revision-Date: 2026-12-04 18:30+0000\n"
 "Last-Translator: Tachyon <dushnilin@gmail.com>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
@@ -510,7 +510,7 @@ msgstr ""
 msgid "Active (Allowed)"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:261
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:268
 msgid "Active (Block)"
 msgstr ""
 
@@ -523,15 +523,15 @@ msgstr ""
 msgid "Active (Core)"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:273
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:280
 msgid "Active (DNS)"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:286
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:293
 msgid "Active (DPI)"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:267
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:274
 msgid "Active (Direct)"
 msgstr ""
 
@@ -2568,7 +2568,7 @@ msgstr ""
 #: src/tachyon/tabs/diagnostic/checks/runInboundsCheck.ts:182
 #: src/tachyon/tabs/diagnostic/checks/runNftCheck.ts:32
 #: src/tachyon/tabs/diagnostic/checks/runNftCheck.ts:46
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:155
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:160
 #: src/tachyon/tabs/diagnostic/checks/runTachyonCoreCheck.ts:28
 msgid "Cannot receive checks result"
 msgstr ""
@@ -2783,7 +2783,7 @@ msgstr ""
 #: src/tachyon/tabs/diagnostic/checks/runFakeIPCheck.ts:36
 #: src/tachyon/tabs/diagnostic/checks/runInboundsCheck.ts:170
 #: src/tachyon/tabs/diagnostic/checks/runNftCheck.ts:17
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:141
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:146
 #: src/tachyon/tabs/diagnostic/checks/runTachyonCoreCheck.ts:16
 #: src/tachyon/tabs/diagnostic/initController.ts:2202
 msgid "Checking, please wait"
@@ -3622,7 +3622,7 @@ msgstr ""
 
 #: src/tachyon/methods/custom/getDashboardSections.ts:4745
 #: src/tachyon/tabs/dashboard/partials/renderSections.ts:1841
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:306
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:313
 msgid "Conflict"
 msgstr ""
 
@@ -3731,7 +3731,8 @@ msgstr ""
 msgid "Connections from Pool (in Priority Order)"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:355
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:363
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:364
 msgid "Connectivity probe failed"
 msgstr ""
 
@@ -11196,8 +11197,8 @@ msgstr ""
 #: src/tachyon/methods/custom/getDashboardSections.ts:4748
 #: src/tachyon/tabs/dashboard/partials/renderSections.ts:1844
 #: src/tachyon/tabs/diagnostic/checks/runInboundsCheck.ts:47
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:281
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:317
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:288
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:324
 msgid "Not configured"
 msgstr ""
 
@@ -11249,13 +11250,14 @@ msgstr ""
 #: src/tachyon/tabs/dashboard/partials/renderSections.ts:3659
 #: src/tachyon/tabs/dashboard/partials/renderSections.ts:3668
 #: src/tachyon/tabs/diagnostic/checks/runDnsCheck.ts:79
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:213
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:214
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:246
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:247
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:253
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:369
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:370
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:218
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:219
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:251
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:252
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:259
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:260
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:378
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:379
 msgid "Not responding"
 msgstr ""
 
@@ -14288,7 +14290,7 @@ msgstr ""
 #: src/tachyon/tabs/dashboard/partials/renderOverviewRow.ts:3504
 #: src/tachyon/tabs/dashboard/partials/renderOverviewRow.ts:3573
 #: src/tachyon/tabs/dashboard/partials/renderSections.ts:1839
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:300
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:307
 #: src/tachyon/tabs/diagnostic/checks/runTachyonCoreCheck.ts:65
 #: src/tachyon/tabs/diagnostic/partials/renderStabilityModal.ts:438
 #: src/views/settings.ts:1034
@@ -16099,7 +16101,7 @@ msgstr ""
 #: src/tachyon/tabs/dashboard/partials/renderOverviewRow.ts:3574
 #: src/tachyon/tabs/dashboard/partials/renderSections.ts:1843
 #: src/tachyon/tabs/dashboard/partials/renderSections.ts:2480
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:312
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:319
 #: src/tachyon/tabs/diagnostic/checks/runTachyonCoreCheck.ts:66
 #: src/tachyon/tabs/diagnostic/partials/renderStabilityModal.ts:438
 #: src/views/settings.ts:1040
@@ -18099,7 +18101,7 @@ msgstr ""
 #: src/tachyon/switchHistory.ts:100
 #: src/tachyon/switchHistory.ts:96
 #: src/tachyon/tabs/dashboard/partials/renderSections.ts:1845
-#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:322
+#: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:329
 #: src/tachyon/tabs/diagnostic/partials/renderRouteExplainModal.ts:81
 #: src/views/settings.ts:1072
 #: src/views/settings.ts:7872
