@@ -1588,3 +1588,57 @@ Commit `6c86535e02a0d2ba39f9f0b1834b5dcea23d9351` changes only `src/tg_bot.rs`:
 - Exact-head run `47407602484` on `c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6` is active. At last inspection, ShellCheck/Packager passed and Frontend/Locale was in progress; Rust and qualified package results were not yet available.
 - Current comparisons (ahead/behind): #90→#91 = 28/0; #90→#96 = 40/0; #91→#99 = 37/103; #96→#99 = 42/120; #90→#99 = 42/80. Reconcile #91 and #96 on the qualified #90 base before integrating #99; inspect overlapping changes in `src/store.rs`, `src/adguard_hosts.rs`, `src/tg_bot.rs` and `src/ubus_bridge.rs` rather than copying whole files.
 - Keep PR #99 Draft until exact-head CI and combined-head CI pass. No merge, release, package promotion, install, router/Tachyon Core/service change or deployment occurred. No runtime speedup is claimed without matched-device benchmarks.
+
+
+## 2026-12-04 19:15 UTC — source-backed architecture reassessment
+
+### Raw source inspected
+
+The review used the Rust 2.0 integration branch source, not local legacy `main` or documentation-only assumptions. Exact source blob identities and the current module map are recorded in `ARCHITECTURE.md`.
+
+Observed build/runtime facts:
+
+- `Cargo.toml` declares one Rust 2024 binary package, default `full` and an empty `light` feature, with nine direct dependencies: anyhow, base64, num-bigint, rand, serde, serde_json, sha2, tokio and x25519-dalek.
+- The inspected branch has no `src/lib.rs`; `src/main.rs` is the binary composition root.
+- `main.rs` creates a current-thread Tokio runtime with four blocking threads and a 512 KiB thread stack.
+- `api.rs` implements its HTTP host over Tokio TCP rather than a web framework. The module documents a concurrency bound of 256; the request limit is 2 MiB.
+- The control-plane daemon owns `AppState`; `tachyon-core` is a separate process managed through `CoreManager`.
+- REST, UBUS/LuCI, MCP, Telegram and CLI are distinct entry points in the same binary. Optional features are selected through Cargo features.
+
+### Source concentration and dependency-direction findings
+
+The inspected source sizes are: `config_gen.rs` 38,910 lines / 1,471,893 bytes; `ubus_bridge.rs` 23,542 / 910,322; `store.rs` 16,531; `core_mgr.rs` 12,133 / 483,322; `api.rs` 6,203 / 249,438; `main.rs` 875 / 34,073.
+
+These are reviewability/ownership signals, not performance measurements.
+
+A concrete module cycle is present:
+
+- `store.rs` imports `config_gen`.
+- `config_gen.rs` imports the store domain types it compiles.
+- The production `store -> config_gen` call observed in this source is `config_gen::detect_country_code` (store line 11168). The two `compile_core_config` calls in store are test code (lines 14066 and 15708).
+- The narrowest route to remove the production edge is to put pure country detection behind the existing geo/domain extraction work, then remove the store's dependency on the compiler. Do not introduce a new crate or broad abstraction for this.
+
+The current state boundary also needs explicit ownership mapping:
+
+- `AppState` holds `RouterStoreData`, `LiveTelemetry`, sessions, dirty state, disk fingerprint and store generation.
+- `ubus_bridge.rs` also owns a UCI lock, cached JSON sections, mtime and pending-Core-reload state. These may be compatibility/derived state rather than a second persistent store; prove that from every writer and reader before consolidation.
+- `reload_from_disk` takes the store write lock before file read/parse/normalization; `save` persists while holding a store read guard. Narrowing these lock scopes may help contention, but only with generation/fingerprint revalidation and tests for external edits, concurrent checked transactions and lost-update races.
+- Existing PRs #90/#91/#96 reduce read-path copies. Keep candidate clones in checked mutation transactions until atomicity and rollback invariants are independently preserved.
+
+### Ready-made solution review
+
+No wholesale replacement is justified by the current source evidence. The nine-crate dependency footprint and single-process deployment are already small. Keep the Tokio HTTP host and current regex implementation until a candidate proves compatible and smaller in total resource/maintenance cost. Evaluate official Rust `rmcp` only against MCP HTTP/stdio parity, feature gates, target support and binary/RAM costs; evaluate native ubus integration only as an adapter, not as a presumed replacement for the embedded LuCI/UCI behavior. Prefer native `apk mkpkg` and `ipkg-build` for packaging if exact reproducibility and payload provenance remain intact.
+
+### Exact-head CI finding — PR #99
+
+Run `47399220566` checked commit `f2b44fc193e2a4d602561eb32d81fe6cf20f06de` and failed only at `cargo fmt --all --check`: three redundant blank lines in `src/ubus_bridge.rs`. Clippy, unit tests, cross-target and package steps were skipped. This is a formatting failure on that exact SHA, not a compiler/test failure.
+
+The branch `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204` has since advanced four commits. Its current PR changed-file list includes `src/adguard_hosts.rs`, `src/store.rs`, `src/tg_bot.rs`, `src/tg_bot/menus.rs` and `src/ubus_bridge.rs`, which does not match the one-file scope described in the PR body. Its exact current HEAD and current-head CI were not established in this review. Comparison with PR #96's recorded head is 41 ahead / 50 behind. Reconcile the current diff and PR description before any further integration.
+
+### Qualification evidence refreshed
+
+- #82, #84, #90, #91 and #96: recorded exact-head runs 47390790507, 47394511412, 47395217062, 47395344882 and 47395592676 are each 4/4 SUCCESS.
+- #93: 47395048572 is 4/4 SUCCESS but the branch remains 13 commits behind current #84.
+- #97, #98 and #100: each has 4/4 SUCCESS on an older #90 ancestry and still needs parent-first reconciliation plus combined-head CI.
+- #103: 47398290924 is 4/4 SUCCESS on its recorded exact head.
+- A successful parent/sibling run is not evidence for a later or combined head. No merge, release, install, package promotion or deployment was performed.
