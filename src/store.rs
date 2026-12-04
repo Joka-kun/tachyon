@@ -4046,7 +4046,6 @@ pub struct RouterStoreData {
 }
 
 impl RouterStoreData {
-    /// Build a projection-safe store without generating auth credentials or tokens.
     pub fn empty_base() -> Self {
         Self::with_settings(GlobalSettings::empty_base())
     }
@@ -12268,36 +12267,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn empty_base_settings_do_not_generate_auth_or_api_secrets() {
-        let settings = GlobalSettings::empty_base();
-        assert!(settings.admin_user.is_empty());
-        assert!(settings.admin_pass_hash.is_empty());
-        assert!(settings.admin_pass_salt.is_empty());
-        assert!(settings.session_secret.is_empty());
-        assert!(settings.clash_api_secret.is_empty());
-        assert!(settings.agent_api_token.is_empty());
-        assert!(settings.server_subscription_token.is_empty());
-        assert!(settings.source_network_interfaces.is_empty());
-
-        let store = RouterStoreData::empty_base();
-        assert!(store.settings.admin_pass_hash.is_empty());
-        assert!(store.settings.session_secret.is_empty());
-    }
-
-    #[test]
-    fn global_settings_default_still_creates_bootstrap_auth_material() {
-        let settings = GlobalSettings::default();
-        assert_eq!(settings.admin_user, "admin");
-        assert!(!settings.admin_pass_hash.is_empty());
-        assert!(!settings.admin_pass_salt.is_empty());
-        assert!(!settings.session_secret.is_empty());
-        assert!(!settings.clash_api_secret.is_empty());
-        assert!(!settings.agent_api_token.is_empty());
-        assert!(!settings.server_subscription_token.is_empty());
-        assert!(!settings.source_network_interfaces.is_empty());
-    }
-
-    #[test]
     fn test_import_legacy_falls_back_to_backup_uci_when_primary_missing() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -16585,5 +16554,34 @@ config section 'discord_tcp'
         store.settings.selective_tproxy = false;
         assert!(!store.apply_selective_tproxy_default_v1());
         assert!(!store.settings.selective_tproxy);
+    }
+    #[test]
+    fn empty_base_settings_do_not_generate_auth_or_api_secrets() {
+        let settings = GlobalSettings::empty_base();
+        assert!(settings.admin_user.is_empty());
+        assert!(settings.admin_pass_hash.is_empty());
+        assert!(settings.admin_pass_salt.is_empty());
+        assert!(settings.session_secret.is_empty());
+        assert!(settings.clash_api_secret.is_empty());
+        assert!(settings.agent_api_token.is_empty());
+        assert!(settings.server_subscription_token.is_empty());
+        assert!(settings.source_network_interfaces.is_empty());
+
+        let store = RouterStoreData::empty_base();
+        assert!(store.settings.admin_pass_hash.is_empty());
+        assert!(store.settings.session_secret.is_empty());
+    }
+
+    #[test]
+    fn global_settings_default_still_creates_bootstrap_auth_material() {
+        let settings = GlobalSettings::default();
+        assert_eq!(settings.admin_user, "admin");
+        assert!(!settings.admin_pass_hash.is_empty());
+        assert!(!settings.admin_pass_salt.is_empty());
+        assert!(!settings.session_secret.is_empty());
+        assert!(!settings.clash_api_secret.is_empty());
+        assert!(!settings.agent_api_token.is_empty());
+        assert!(!settings.server_subscription_token.is_empty());
+        assert!(!settings.source_network_interfaces.is_empty());
     }
 }
