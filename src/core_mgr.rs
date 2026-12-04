@@ -3427,56 +3427,65 @@ impl CoreManager {
         let _ =
             crate::config_history::mark_revision_status_in(&dir_buf, failed_opt, "failed", reason);
 
-        let candidate_opt: Option<Box<crate::store::RouterStoreData>> = {
+        let (candidate_opt, expected_revision) = {
             let cur_guard = self.state.data.read().await;
-            #[cfg(feature = "config-history")]
-            {
-                if let Some((_, store)) =
-                    crate::config_history::load_last_working_store_in(&dir_buf, Some(&cur_guard))
+            let candidate_opt = {
+                #[cfg(feature = "config-history")]
                 {
-                    Some(store)
-                } else if let Ok(mut lkg) = transaction::load_known_good_boxed(&self.state.lkg_path)
-                {
-                    crate::config_history::preserve_live_cached_nodes(&mut lkg, Some(&cur_guard));
-                    Some(lkg)
-                } else if !failed_rev_id.trim().is_empty() {
-                    crate::config_history::load_revision_store_in(
+                    if let Some((_, store)) = crate::config_history::load_last_working_store_in(
                         &dir_buf,
-                        &failed_rev_id,
-                        "before",
                         Some(&cur_guard),
-                    )
-                    .ok()
-                } else {
-                    None
-                }
-            }
-            #[cfg(not(feature = "config-history"))]
-            {
-                let _ = (&hist_dir, failed_opt, reason);
-                if let Ok(mut lkg) = transaction::load_known_good_boxed(&self.state.lkg_path) {
-                    for src in &mut lkg.outbound_sources {
-                        if let Some(cur_src) =
-                            cur_guard.outbound_sources.iter().find(|s| s.id == src.id)
-                            && !cur_src.cached_nodes.is_empty()
-                        {
-                            src.cached_nodes = cur_src.cached_nodes.clone();
-                        }
+                    ) {
+                        Some(store)
+                    } else if let Ok(mut lkg) =
+                        transaction::load_known_good_boxed(&self.state.lkg_path)
+                    {
+                        crate::config_history::preserve_live_cached_nodes(
+                            &mut lkg,
+                            Some(&cur_guard),
+                        );
+                        Some(lkg)
+                    } else if !failed_rev_id.trim().is_empty() {
+                        crate::config_history::load_revision_store_in(
+                            &dir_buf,
+                            &failed_rev_id,
+                            "before",
+                            Some(&cur_guard),
+                        )
+                        .ok()
+                    } else {
+                        None
                     }
-                    Some(lkg)
-                } else {
-                    None
                 }
-            }
+                #[cfg(not(feature = "config-history"))]
+                {
+                    let _ = (&hist_dir, failed_opt, reason);
+                    if let Ok(mut lkg) = transaction::load_known_good_boxed(&self.state.lkg_path) {
+                        for src in &mut lkg.outbound_sources {
+                            if let Some(cur_src) =
+                                cur_guard.outbound_sources.iter().find(|s| s.id == src.id)
+                                && !cur_src.cached_nodes.is_empty()
+                            {
+                                src.cached_nodes = cur_src.cached_nodes.clone();
+                            }
+                        }
+                        Some(lkg)
+                    } else {
+                        None
+                    }
+                }
+            };
+            (candidate_opt, cur_guard.base_revision)
         };
 
         let Some(working_store) = candidate_opt else {
             anyhow::bail!("Рабочий конфиг для автоматического отката не найден");
         };
 
-        transaction::commit_transaction_boxed_in_history_dir(
+        transaction::commit_transaction_boxed_replacement_in_history_dir(
             &self.state,
             working_store,
+            expected_revision,
             "auto_rollback",
             hist_dir,
         )
@@ -6027,7 +6036,10 @@ impl CoreManager {
                 );
                 return Err(e);
             }
-            crate::ubus_bridge::sync_from_store_to_json_and_cache(&candidate);
+            {
+                let committed = self.state.data.read().await;
+                crate::ubus_bridge::sync_from_store_to_json_and_cache(&committed);
+            }
             if core_reload_needed
                 && !self.is_manually_stopped()
                 && let Err(err) = boxed_fut(|| self.apply_or_reload()).await
@@ -7373,15 +7385,31 @@ impl CoreManager {
                             "error": format!("{e}")
                         }),
                     }
-                } else if let Ok(restored) = transaction::load_known_good(&self.state.lkg_path) {
-                    let _ = transaction::commit_transaction_with_source(
+                } else if let Some((restored, base_revision)) = {
+                    let base_revision = self.state.data.revision();
+                    transaction::load_known_good(&self.state.lkg_path)
+                        .ok()
+                        .map(|restored| (restored, base_revision))
+                } {
+                    match transaction::commit_transaction_replacement(
                         &self.state,
                         restored,
+                        base_revision,
                         "rollback",
                     )
-                    .await;
-                    let _ = self.apply_or_reload().await;
-                    json!({ "ok": true, "component": component, "action": "rollback", "changed": true, "message": "Выполнен откат к проверенной конфигурации (Last Known Good)" })
+                    .await
+                    {
+                        Ok(_) => {
+                            let _ = self.apply_or_reload().await;
+                            json!({ "ok": true, "component": component, "action": "rollback", "changed": true, "message": "Выполнен откат к проверенной конфигурации (Last Known Good)" })
+                        }
+                        Err(e) => json!({
+                            "ok": false,
+                            "component": component,
+                            "action": "rollback",
+                            "error": format!("{e:#}")
+                        }),
+                    }
                 } else {
                     json!({ "ok": false, "component": component, "error": "Резервная копия или снимок Last Known Good не найдены" })
                 }

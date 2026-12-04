@@ -1055,13 +1055,20 @@ pub async fn snapshot_restore(
     let dir = snapshots_dir(state);
     let path = resolve_snapshot_path(&dir, file_arg)
         .ok_or_else(|| anyhow::anyhow!("Снапшот '{file_arg}' не найден"))?;
+    let base_revision = state.data.revision();
     let mut prof = load_snapshot_profile_from_disk(&path)?;
     if prof.store_data.sections.is_empty() && !prof.config_sections.is_empty() {
         prof.store_data
             .import_from_json_sections(&prof.config_sections);
     }
+    transaction::commit_transaction_replacement(
+        state,
+        prof.store_data.clone(),
+        base_revision,
+        "snapshot",
+    )
+    .await?;
     restore_certs(state, &prof.certs);
-    transaction::commit_transaction_with_source(state, prof.store_data.clone(), "snapshot").await?;
     let committed = state.data.read().await.clone();
     let existing_val = Value::Object(prof.config_sections.clone());
     let sections = match crate::store::sync_store_to_json_sections(&committed, Some(&existing_val))
@@ -1753,10 +1760,9 @@ pub async fn snapshot_import(
         let _ = snapshot_save(state, current_sections, "pre-transfer").await;
 
         let current_store = state.data.read().await.clone();
-        let (next_store, next_sections) =
+        let (mut next_store, next_sections) =
             apply_profile_to_state_data(&current_store, current_sections, &prof, mode);
-        restore_certs(state, &prof.certs);
-
+        next_store.base_revision = current_store.base_revision;
         if let Ok(mut guard) = import_buffer().lock() {
             guard.clear();
             guard.shrink_to_fit();
@@ -1771,6 +1777,7 @@ pub async fn snapshot_import(
             }));
         }
 
+        restore_certs(state, &prof.certs);
         return ImportOutcome::AppliedState {
             response: json!({
                 "success": true,
@@ -1889,8 +1896,15 @@ pub async fn reset_settings_to_defaults(
         .unwrap_or("")
         .to_string();
 
+    let base_revision = state.data.revision();
     let default_store = RouterStoreData::factory_defaults();
-    transaction::commit_transaction_with_source(state, default_store.clone(), "reset").await?;
+    transaction::commit_transaction_replacement(
+        state,
+        default_store.clone(),
+        base_revision,
+        "reset",
+    )
+    .await?;
 
     let default_sections = match crate::store::sync_store_to_json_sections(&default_store, None) {
         Value::Object(map) => map,

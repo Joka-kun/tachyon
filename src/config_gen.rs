@@ -6077,159 +6077,8 @@ fn url_decode(s: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn extract_flag_emoji_country_code(label: &str) -> String {
-    let chars: Vec<char> = label.chars().collect();
-    for pair in chars.windows(2) {
-        let c0 = pair[0] as u32;
-        let c1 = pair[1] as u32;
-        if (0x1F1E6..=0x1F1FF).contains(&c0) && (0x1F1E6..=0x1F1FF).contains(&c1) {
-            let a = (b'A' + (c0 - 0x1F1E6) as u8) as char;
-            let b = (b'A' + (c1 - 0x1F1E6) as u8) as char;
-            return format!("{a}{b}");
-        }
-    }
-    String::new()
-}
-
-/// Detect 2-letter ISO country code from Unicode flag emojis (`🇳🇱`, `🇫🇮`, `🇩🇪`, etc.),
-/// Russian/English country names (`Нидерланды`, `Финляндия`, `Germany`, etc.), or ISO codes.
-pub fn detect_country_code(label: &str) -> String {
-    // 1. Decode any Unicode regional indicator symbol pair (U+1F1E6..=U+1F1FF)
-    let flag_cc = extract_flag_emoji_country_code(label);
-    if !flag_cc.is_empty() {
-        return flag_cc;
-    }
-
-    // 2. Check Russian & English country names
-    let lower = label.to_lowercase();
-    for (kw, cc) in [
-        ("нидерланды", "NL"),
-        ("netherlands", "NL"),
-        ("holland", "NL"),
-        ("германия", "DE"),
-        ("germany", "DE"),
-        ("frankfurt", "DE"),
-        ("финляндия", "FI"),
-        ("finland", "FI"),
-        ("helsinki", "FI"),
-        ("швеция", "SE"),
-        ("sweden", "SE"),
-        ("stockholm", "SE"),
-        ("эстония", "EE"),
-        ("estonia", "EE"),
-        ("латвия", "LV"),
-        ("latvia", "LV"),
-        ("литва", "LT"),
-        ("lithuania", "LT"),
-        ("польша", "PL"),
-        ("poland", "PL"),
-        ("warsaw", "PL"),
-        ("франция", "FR"),
-        ("france", "FR"),
-        ("paris", "FR"),
-        ("великобритания", "GB"),
-        ("англия", "GB"),
-        ("united kingdom", "GB"),
-        ("london", "GB"),
-        ("сша", "US"),
-        ("usa", "US"),
-        ("united states", "US"),
-        ("турция", "TR"),
-        ("turkey", "TR"),
-        ("istanbul", "TR"),
-        ("казахстан", "KZ"),
-        ("kazakhstan", "KZ"),
-        ("россия", "RU"),
-        ("russia", "RU"),
-        ("moscow", "RU"),
-        ("австрия", "AT"),
-        ("austria", "AT"),
-        ("vienna", "AT"),
-        ("швейцария", "CH"),
-        ("switzerland", "CH"),
-        ("zurich", "CH"),
-        ("сингапур", "SG"),
-        ("singapore", "SG"),
-        ("япония", "JP"),
-        ("japan", "JP"),
-        ("tokyo", "JP"),
-        ("корея", "KR"),
-        ("korea", "KR"),
-        ("seoul", "KR"),
-        ("гонконг", "HK"),
-        ("hong kong", "HK"),
-        ("канада", "CA"),
-        ("canada", "CA"),
-        ("италия", "IT"),
-        ("italy", "IT"),
-        ("испания", "ES"),
-        ("spain", "ES"),
-        ("чехия", "CZ"),
-        ("czech", "CZ"),
-        ("оаэ", "AE"),
-        ("uae", "AE"),
-        ("dubai", "AE"),
-    ] {
-        if lower.contains(kw) {
-            return cc.to_string();
-        }
-    }
-
-    // 3. Check standalone uppercase 2-letter ISO codes
-    for token in label.split(|c: char| !c.is_ascii_alphabetic()) {
-        let up = token.to_ascii_uppercase();
-        if matches!(
-            up.as_str(),
-            "NL" | "DE"
-                | "FI"
-                | "US"
-                | "GB"
-                | "UK"
-                | "FR"
-                | "SE"
-                | "PL"
-                | "TR"
-                | "SG"
-                | "JP"
-                | "KR"
-                | "HK"
-                | "KZ"
-                | "RU"
-                | "AT"
-                | "CH"
-                | "EE"
-                | "LV"
-                | "LT"
-                | "IE"
-                | "BE"
-                | "NO"
-                | "DK"
-                | "IT"
-                | "ES"
-                | "CZ"
-                | "AE"
-                | "CA"
-                | "BR"
-                | "IN"
-                | "AU"
-                | "UA"
-                | "MD"
-                | "RO"
-                | "BG"
-                | "GR"
-                | "PT"
-                | "HU"
-                | "SK"
-                | "SI"
-                | "HR"
-                | "RS"
-                | "IL"
-        ) {
-            return if up == "UK" { "GB".to_string() } else { up };
-        }
-    }
-    String::new()
-}
+pub use crate::geo::detect_country_code;
+pub(crate) use crate::geo::extract_flag_emoji_country_code;
 
 struct DesyncParams<'a> {
     opts: &'a str,
@@ -26649,17 +26498,34 @@ pub fn build_router_subscription_payload(
     host_override: Option<&str>,
     format: &str,
 ) -> String {
+    build_router_subscription_payload_from_snapshot(
+        &store.servers,
+        &store.settings.server_subscription_host,
+        host_override,
+        format,
+    )
+}
+
+/// Build a router subscription from the detached server and host settings needed by the exporter.
+/// This keeps read-only adapters from cloning the complete router store.
+#[cfg(feature = "server-inbounds")]
+pub(crate) fn build_router_subscription_payload_from_snapshot(
+    servers: &[InboundServer],
+    subscription_host: &str,
+    host_override: Option<&str>,
+    format: &str,
+) -> String {
     let effective_host = host_override
         .map(str::trim)
         .filter(|h| is_usable_external_sub_host(h))
         .or_else(|| {
-            let sub_host = store.settings.server_subscription_host.trim();
+            let sub_host = subscription_host.trim();
             is_usable_external_sub_host(sub_host).then_some(sub_host)
         })
         .or_else(|| host_override.map(str::trim).filter(|h| !h.is_empty()));
 
     let fmt = format.trim().to_ascii_lowercase();
-    let enabled_servers: Vec<&InboundServer> = store.servers.iter().filter(|s| s.enabled).collect();
+    let enabled_servers: Vec<&InboundServer> = servers.iter().filter(|s| s.enabled).collect();
 
     if matches!(fmt.as_str(), "wireguard" | "amnezia" | "conf" | "wg")
         && let Some(wg_srv) = enabled_servers
@@ -38905,5 +38771,304 @@ proxies:
             relay_a.outbound_json.clone(),
         );
         assert_eq!(outbound_dedup_key(&relay_a), outbound_dedup_key(&exact_dup));
+    }
+}
+
+#[cfg(all(test, feature = "server-inbounds"))]
+mod router_subscription_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn detached_server_projection_matches_store_subscription_export() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.server_subscription_host = "subscription.example.com".to_string();
+        store.servers = vec![
+            InboundServer {
+                id: "vless-main".to_string(),
+                enabled: true,
+                protocol: "vless".to_string(),
+                public_host: "node.example.com".to_string(),
+                listen_port: 443,
+                server_uuid: "00000000-0000-4000-8000-000000000001".to_string(),
+                ..Default::default()
+            },
+            InboundServer {
+                id: "disabled".to_string(),
+                enabled: false,
+                protocol: "vless".to_string(),
+                ..Default::default()
+            },
+            InboundServer {
+                id: "wg-main".to_string(),
+                enabled: true,
+                protocol: "wireguard".to_string(),
+                public_host: "wg.example.com".to_string(),
+                listen_port: 51820,
+                ..Default::default()
+            },
+        ];
+
+        let enabled_servers = store
+            .servers
+            .iter()
+            .filter(|server| server.enabled)
+            .cloned()
+            .collect::<Vec<_>>();
+
+        for format in ["plain", "base64", "clash", "json", "wireguard"] {
+            assert_eq!(
+                build_router_subscription_payload(&store, None, format),
+                build_router_subscription_payload_from_snapshot(
+                    &enabled_servers,
+                    &store.settings.server_subscription_host,
+                    None,
+                    format,
+                ),
+                "format: {format}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod core_config_projection_parity_tests {
+    use super::*;
+
+    #[test]
+    fn core_config_projection_matches_full_store_without_ui_only_state() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.settings.proxy_mode = "tun".to_owned();
+        store.sections.push(crate::store::RoutingSection {
+            id: "projection-section".to_owned(),
+            label: "Projection section".to_owned(),
+            connection_type: "direct".to_owned(),
+            domains: vec!["example.com".to_owned()],
+            ..Default::default()
+        });
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "projection-condition".to_owned(),
+            domains: vec!["condition.example".to_owned()],
+            ..Default::default()
+        });
+        store.sections[0]
+            .condition_refs
+            .push("projection-condition".to_owned());
+        store.sections[0].connection_type = "proxy".to_owned();
+        store.sections[0]
+            .outbound_source_refs
+            .push("projection-source".to_owned());
+        store.sections[0]
+            .balancer_refs
+            .push("projection-balancer".to_owned());
+        store.sections[0].outbound_group_ref = "projection-group".to_owned();
+
+        store.outbound_sources.push(crate::store::OutboundSource {
+            id: "projection-source".to_owned(),
+            enabled: true,
+            name: "Projection source".to_owned(),
+            source_type: "subscription".to_owned(),
+            subscription_urls: vec!["https://example.test/subscription".to_owned()],
+            ..Default::default()
+        });
+        store.balancers.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "projection-balancer",
+                "enabled": true,
+                "name": "Projection balancer",
+                "balancer_type": "urltest",
+                "balancer_pool": ["projection-source"]
+            }))
+            .expect("deserialize projection balancer"),
+        );
+        store.outbound_groups.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "projection-group",
+                "enabled": true,
+                "name": "Projection group",
+                "primary_refs": ["projection-source"]
+            }))
+            .expect("deserialize projection outbound group"),
+        );
+
+        #[cfg(feature = "server-inbounds")]
+        store.servers.push(crate::store::InboundServer {
+            id: "projection-server".to_owned(),
+            enabled: true,
+            label: "Projection SOCKS".to_owned(),
+            protocol: "socks".to_owned(),
+            listen: "127.0.0.1".to_owned(),
+            listen_port: 1080,
+            ..Default::default()
+        });
+        #[cfg(not(feature = "server-inbounds"))]
+        store.servers.push(serde_json::json!({
+            "id": "projection-server",
+            "enabled": true,
+            "label": "Projection SOCKS",
+            "protocol": "socks",
+            "listen": "127.0.0.1",
+            "listen_port": 1080
+        }));
+
+        #[cfg(feature = "parental")]
+        {
+            store.profiles.push(crate::store::ParentalProfile {
+                id: "projection-profile".to_owned(),
+                enabled: true,
+                label: "Projection profile".to_owned(),
+                device_ips: vec!["192.0.2.10".to_owned()],
+                blocked_domains: vec!["blocked.example".to_owned()],
+                schedule_ref: "projection-schedule".to_owned(),
+                ..Default::default()
+            });
+            store.schedules.push(crate::store::ScheduleRule {
+                id: "projection-schedule".to_owned(),
+                enabled: true,
+                label: "Projection schedule".to_owned(),
+                profile_refs: vec!["projection-profile".to_owned()],
+                device_ips: vec!["192.0.2.10".to_owned()],
+                start_time: "08:00".to_owned(),
+                end_time: "18:00".to_owned(),
+                days: vec!["mon".to_owned(), "tue".to_owned()],
+                action: "block".to_owned(),
+                ..Default::default()
+            });
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            store.profiles.push(serde_json::json!({
+                "id": "projection-profile",
+                "enabled": true,
+                "label": "Projection profile",
+                "device_ips": ["192.0.2.10"],
+                "blocked_domains": ["blocked.example"],
+                "schedule_ref": "projection-schedule"
+            }));
+            store.schedules.push(serde_json::json!({
+                "id": "projection-schedule",
+                "enabled": true,
+                "label": "Projection schedule",
+                "profile_refs": ["projection-profile"],
+                "device_ips": ["192.0.2.10"],
+                "start_time": "08:00",
+                "end_time": "18:00",
+                "days": ["mon", "tue"],
+                "action": "block"
+            }));
+        }
+
+        #[cfg(feature = "tg-bot")]
+        {
+            store.telegram.enabled = true;
+            store.telegram.language = "en".to_owned();
+            store.telegram.bot_token = "projection-bot-secret".to_owned();
+            store.telegram.admin_ids = vec![424242];
+            store.telegram.webhook_secret = "projection-webhook-secret".to_owned();
+            store.telegram.notify_crash = false;
+            store.telegram.bot_proxy_section = "projection-section".to_owned();
+            store
+                .telegram
+                .managed_routers
+                .push(crate::store::ManagedRouter {
+                    id: "managed-router".to_owned(),
+                    name: "Managed router".to_owned(),
+                    url: "https://router.example.test".to_owned(),
+                    api_token: "managed-router-secret".to_owned(),
+                    enabled: true,
+                });
+        }
+        #[cfg(not(feature = "tg-bot"))]
+        {
+            store.telegram = serde_json::json!({
+                "enabled": true,
+                "language": "en",
+                "bot_token": "projection-bot-secret",
+                "admin_ids": [424242],
+                "webhook_secret": "projection-webhook-secret",
+                "bot_proxy_section": "projection-section",
+                "managed_routers": [{
+                    "id": "managed-router",
+                    "api_token": "managed-router-secret"
+                }]
+            });
+        }
+        store.device_registry.insert(
+            "192.0.2.10".to_owned(),
+            crate::store::DeviceMeta {
+                custom_name: "UI-only device".to_owned(),
+                ..Default::default()
+            },
+        );
+        store.applied_migrations.push("ui-only-marker".to_owned());
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            store.guest_mode = serde_json::json!({"enabled": true});
+        }
+
+        let projection = store.core_config_projection();
+        assert_eq!(projection.sections.len(), 1);
+        assert_eq!(projection.conditions.len(), 1);
+        assert_eq!(projection.outbound_sources.len(), 1);
+        assert_eq!(projection.outbound_sources[0].id, "projection-source");
+        assert_eq!(projection.balancers.len(), 1);
+        assert_eq!(projection.balancers[0].id, "projection-balancer");
+        assert_eq!(projection.outbound_groups.len(), 1);
+        assert_eq!(projection.outbound_groups[0].id, "projection-group");
+        assert_eq!(projection.servers.len(), 1);
+        #[cfg(feature = "server-inbounds")]
+        assert_eq!(projection.servers[0].id, "projection-server");
+        #[cfg(not(feature = "server-inbounds"))]
+        assert_eq!(projection.servers[0]["id"], "projection-server");
+        assert_eq!(projection.profiles.len(), 1);
+        #[cfg(feature = "parental")]
+        assert_eq!(projection.profiles[0].id, "projection-profile");
+        #[cfg(not(feature = "parental"))]
+        assert_eq!(projection.profiles[0]["id"], "projection-profile");
+        assert_eq!(projection.schedules.len(), 1);
+        #[cfg(feature = "parental")]
+        assert_eq!(projection.schedules[0].id, "projection-schedule");
+        #[cfg(not(feature = "parental"))]
+        assert_eq!(projection.schedules[0]["id"], "projection-schedule");
+        #[cfg(feature = "tg-bot")]
+        {
+            let expected_telegram = crate::store::TgBotConfig {
+                bot_proxy_section: "projection-section".to_owned(),
+                ..Default::default()
+            };
+            assert_eq!(projection.telegram, expected_telegram);
+        }
+        #[cfg(not(feature = "tg-bot"))]
+        assert!(
+            projection
+                .telegram
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty)
+        );
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        #[cfg(feature = "parental")]
+        assert!(!projection.guest_mode.enabled);
+        #[cfg(not(feature = "parental"))]
+        assert!(
+            projection
+                .guest_mode
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty)
+        );
+
+        let full_config = compile_core_config(&store).expect("compile full store");
+        let projected_config = compile_core_config(&projection).expect("compile projected store");
+        assert_eq!(projected_config, full_config);
+
+        let full_plan = crate::transaction::analyze_config_plan(&store);
+        let projected_plan = crate::transaction::analyze_config_plan(&projection);
+        assert_eq!(projected_plan.valid, full_plan.valid);
+        assert_eq!(projected_plan.errors, full_plan.errors);
+        assert_eq!(projected_plan.warnings, full_plan.warnings);
+        assert_eq!(projected_plan.summary, full_plan.summary);
     }
 }

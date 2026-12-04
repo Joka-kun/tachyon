@@ -5,6 +5,7 @@
 //! have strict capacity caps and automatic TTL eviction.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,10 +14,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use crate::config_gen;
 use crate::crypto_gen;
+
+pub use crate::sync_primitives::PortableAtomicU64;
 use crate::sys_info::{LanDevice, ProcessIdentity};
 
 pub const MAX_THROUGHPUT_POINTS: usize = 60;
@@ -29,69 +31,6 @@ pub const MAX_NODE_LATENCIES: usize = 2048;
 pub const MAX_JOBS: usize = 16;
 pub const LEGACY_UCI_BACKUP_PATH: &str = "/etc/tachyon/backup-pre-2.0/tachyon.uci";
 pub const LEGACY_UCI_IMPORTED_MIGRATION: &str = "legacy_uci_imported_v1";
-
-#[cfg(any(not(target_has_atomic = "64"), test))]
-struct FallbackAtomicU64(std::sync::Mutex<u64>);
-
-#[cfg(any(not(target_has_atomic = "64"), test))]
-impl FallbackAtomicU64 {
-    const fn new(val: u64) -> Self {
-        Self(std::sync::Mutex::new(val))
-    }
-
-    fn load(&self, _order: Ordering) -> u64 {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn store(&self, val: u64, _order: Ordering) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = val;
-    }
-
-    fn fetch_add(&self, val: u64, _order: Ordering) -> u64 {
-        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = *guard;
-        *guard = prev.wrapping_add(val);
-        prev
-    }
-}
-
-/// Drop-in `AtomicU64` wrapper that uses native `std::sync::atomic::AtomicU64`
-/// when `target_has_atomic = "64"` and falls back to `Mutex<u64>` on MIPS32.
-pub struct PortableAtomicU64(
-    #[cfg(target_has_atomic = "64")] std::sync::atomic::AtomicU64,
-    #[cfg(not(target_has_atomic = "64"))] FallbackAtomicU64,
-);
-
-impl Default for PortableAtomicU64 {
-    fn default() -> Self {
-        Self::new(0)
-    }
-}
-
-impl PortableAtomicU64 {
-    pub const fn new(val: u64) -> Self {
-        #[cfg(target_has_atomic = "64")]
-        {
-            Self(std::sync::atomic::AtomicU64::new(val))
-        }
-        #[cfg(not(target_has_atomic = "64"))]
-        {
-            Self(FallbackAtomicU64::new(val))
-        }
-    }
-
-    pub fn load(&self, order: Ordering) -> u64 {
-        self.0.load(order)
-    }
-
-    pub fn store(&self, val: u64, order: Ordering) {
-        self.0.store(val, order);
-    }
-
-    pub fn fetch_add(&self, val: u64, order: Ordering) -> u64 {
-        self.0.fetch_add(val, order)
-    }
-}
 
 /// Effective Tachyon daemon version (supports prerelease SemVer via `TACHYON_BUILD_VERSION`).
 pub const TACHYON_VERSION: &str = match option_env!("TACHYON_BUILD_VERSION") {
@@ -4070,16 +4009,45 @@ pub struct RouterStoreData {
     pub device_registry: HashMap<String, DeviceMeta>,
     #[serde(default)]
     pub applied_migrations: Vec<String>,
+    /// In-memory revision from which this transaction candidate was cloned.
+    /// Never serialized: it is process-local concurrency metadata, not config schema.
+    #[serde(skip)]
+    pub(crate) base_revision: u64,
 }
 
 impl RouterStoreData {
     /// Create an inert empty store for projections and test fixtures.
     ///
     /// Unlike the Default constructor, this does not generate runtime credentials or probe platform paths.
-    // Snapshot call sites are edition-gated; the helper is intentionally unused in Light builds.
-    #[allow(dead_code)]
     pub fn empty_base() -> Self {
         Self::base_with_settings(GlobalSettings::projection_base())
+    }
+
+    /// Detached store inputs required by `config_gen::compile_core_config`.
+    ///
+    /// The config generator does not read guest-mode state, the LAN device registry,
+    /// or applied migration markers. Keeping those UI/runtime-only collections out
+    /// avoids copying them for read-only section screens.
+    /// Only the Telegram routing-section reference is copied; credentials and bot state stay default.
+    pub(crate) fn core_config_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.settings.clone_from(&self.settings);
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.balancers.clone_from(&self.balancers);
+        projection.outbound_groups.clone_from(&self.outbound_groups);
+        projection.servers.clone_from(&self.servers);
+        projection.profiles.clone_from(&self.profiles);
+        projection.schedules.clone_from(&self.schedules);
+        #[cfg(feature = "tg-bot")]
+        projection
+            .telegram
+            .bot_proxy_section
+            .clone_from(&self.telegram.bot_proxy_section);
+        projection
     }
 
     fn base_with_settings(settings: GlobalSettings) -> Self {
@@ -4103,6 +4071,7 @@ impl RouterStoreData {
             telegram: Value::Object(serde_json::Map::new()),
             device_registry: HashMap::new(),
             applied_migrations: Vec::new(),
+            base_revision: 0,
         }
     }
 
@@ -11225,7 +11194,7 @@ pub fn load_cached_subscription_nodes_from(src: &mut OutboundSource, cache_dir: 
             if let Some(obj) = outbound_json.as_object_mut() {
                 obj.remove("share_link");
             }
-            let country = config_gen::detect_country_code(&tag);
+            let country = crate::geo::detect_country_code(&tag);
             src.cached_nodes.push(ParsedProxyNode {
                 tag,
                 protocol: proto,
@@ -11868,10 +11837,112 @@ pub(crate) fn persist_web_sessions_in(
     }
 }
 
+/// Versioned lock for the canonical store. Every mutable guard advances the in-memory
+/// revision while still holding the write lock, so direct writers cannot bypass transaction
+/// freshness checks.
+pub struct StoreDataLock {
+    inner: RwLock<RouterStoreData>,
+    revision: PortableAtomicU64,
+}
+
+pub struct StoreDataReadGuard<'a> {
+    guard: RwLockReadGuard<'a, RouterStoreData>,
+}
+
+impl Deref for StoreDataReadGuard<'_> {
+    type Target = RouterStoreData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard
+    }
+}
+
+pub struct StoreDataWriteGuard<'a> {
+    guard: RwLockWriteGuard<'a, RouterStoreData>,
+    revision: &'a PortableAtomicU64,
+    mutated: bool,
+}
+
+impl StoreDataWriteGuard<'_> {
+    pub(crate) fn current_revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+}
+
+impl Deref for StoreDataWriteGuard<'_> {
+    type Target = RouterStoreData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard
+    }
+}
+
+impl DerefMut for StoreDataWriteGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.mutated = true;
+        &mut self.guard
+    }
+}
+
+impl Drop for StoreDataWriteGuard<'_> {
+    fn drop(&mut self) {
+        if self.mutated {
+            let next_revision = self.revision.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+            self.guard.base_revision = next_revision;
+        }
+    }
+}
+
+impl StoreDataLock {
+    pub(crate) fn new(mut data: RouterStoreData) -> Self {
+        const INITIAL_REVISION: u64 = 1;
+        data.base_revision = INITIAL_REVISION;
+        Self {
+            inner: RwLock::new(data),
+            revision: PortableAtomicU64::new(INITIAL_REVISION),
+        }
+    }
+
+    pub async fn read(&self) -> StoreDataReadGuard<'_> {
+        StoreDataReadGuard {
+            guard: self.inner.read().await,
+        }
+    }
+
+    pub async fn write(&self) -> StoreDataWriteGuard<'_> {
+        StoreDataWriteGuard {
+            guard: self.inner.write().await,
+            revision: &self.revision,
+            mutated: false,
+        }
+    }
+
+    // Synchronous lock access is intentionally available only to unit-test fixtures.
+    #[cfg(test)]
+    pub fn blocking_read(&self) -> StoreDataReadGuard<'_> {
+        StoreDataReadGuard {
+            guard: self.inner.blocking_read(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn blocking_write(&self) -> StoreDataWriteGuard<'_> {
+        StoreDataWriteGuard {
+            guard: self.inner.blocking_write(),
+            revision: &self.revision,
+            mutated: false,
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+}
+
 pub struct AppState {
     pub path: PathBuf,
     pub lkg_path: PathBuf,
-    pub data: RwLock<RouterStoreData>,
+    pub data: StoreDataLock,
     pub live: RwLock<LiveTelemetry>,
     /// Session token -> expiry unix timestamp (bounded to `MAX_SESSIONS`).
     pub sessions: RwLock<HashMap<String, i64>>,
@@ -12233,7 +12304,7 @@ impl AppState {
         Ok(Arc::new(Self {
             path,
             lkg_path,
-            data: RwLock::new(data),
+            data: StoreDataLock::new(data),
             live: RwLock::new(live),
             sessions: RwLock::new(loaded_sessions),
             session_users: RwLock::new(loaded_users),
@@ -13321,25 +13392,6 @@ config guest_mode 'guest'
                 .iter()
                 .any(|x| x == "google_services")
         );
-    }
-
-    #[test]
-    fn test_portable_and_fallback_atomic_u64() {
-        let p = PortableAtomicU64::default();
-        assert_eq!(p.load(Ordering::Acquire), 0);
-        p.store(42, Ordering::Release);
-        assert_eq!(p.load(Ordering::Acquire), 42);
-        assert_eq!(p.fetch_add(8, Ordering::AcqRel), 42);
-        assert_eq!(p.load(Ordering::Acquire), 50);
-
-        let fb = FallbackAtomicU64::new(u64::MAX - 1);
-        assert_eq!(fb.load(Ordering::Acquire), u64::MAX - 1);
-        assert_eq!(fb.fetch_add(1, Ordering::AcqRel), u64::MAX - 1);
-        assert_eq!(fb.load(Ordering::Acquire), u64::MAX);
-        assert_eq!(fb.fetch_add(2, Ordering::AcqRel), u64::MAX);
-        assert_eq!(fb.load(Ordering::Acquire), 1);
-        fb.store(99, Ordering::Release);
-        assert_eq!(fb.load(Ordering::Acquire), 99);
     }
 
     #[cfg(unix)]

@@ -2718,8 +2718,16 @@ async fn execute_pure_rust_uci_cli(
             (0, String::new(), String::new())
         }
         "revert" => {
-            let _ = revert_uci_rollback_baseline(state, core).await;
-            (0, String::new(), String::new())
+            if revert_uci_rollback_baseline(state, core).await {
+                (0, String::new(), String::new())
+            } else {
+                (
+                    1,
+                    String::new(),
+                    "UCI rollback baseline is missing or stale; no rollback was applied.\n"
+                        .to_string(),
+                )
+            }
         }
         _ => (0, String::new(), String::new()),
     }
@@ -4544,7 +4552,7 @@ async fn try_fast_diag_and_ruleset(
         "route_explain" => {
             let (client_ip, target, port, proto) =
                 parse_route_explain_cli_args("route_explain", rest);
-            let d = Box::new(state.data.read().await.clone());
+            let d = crate::diagnostics::route_explain_snapshot_from_state(state).await;
             let val = Box::pin(crate::diagnostics::explain_route_with_engine(
                 core, &d, &client_ip, &target, port, &proto,
             ))
@@ -7276,7 +7284,7 @@ async fn handle_clash_set_group_proxy(
         }
     }
     let _ = state.save().await;
-    let d_updated = state.data.read().await.clone();
+    let d_updated = state.data.read().await;
     sync_from_store_to_json_and_cache(&d_updated);
     Some((0, "{\"success\":true}\n".to_string(), String::new()))
 }
@@ -12347,6 +12355,7 @@ async fn handle_config_import(
             "error": format!("Файл конфигурации не найден: {}", src_path.display()),
         });
     }
+    let base_revision = state.data.revision();
     let src_clone = src_path.clone();
     let state_path_clone = state.path.clone();
     let parse_res = tokio::task::spawn_blocking(move || {
@@ -12364,7 +12373,14 @@ async fn handle_config_import(
             });
         }
     };
-    if let Err(e) = transaction::commit_transaction_boxed(state, candidate, "config_import").await {
+    if let Err(e) = transaction::commit_transaction_boxed_replacement(
+        state,
+        candidate,
+        base_revision,
+        "config_import",
+    )
+    .await
+    {
         return json!({
             "success": false,
             "error": format!("{e:#}"),
@@ -12435,7 +12451,9 @@ async fn handle_reload_with_disk_sync(state: &Arc<AppState>, core: &Arc<CoreMana
 fn validate_and_compile_store_sync(
     d: &crate::store::RouterStoreData,
 ) -> (Vec<String>, Vec<String>, Option<Value>) {
-    let plan = transaction::analyze_config_plan(d);
+    // The planner already compiles the Core config. Reuse that exact result instead
+    // of compiling the same store a second time for config_validate.
+    let (plan, compiled) = transaction::analyze_config_plan_with_compiled(d);
     let mut errors = plan.errors;
     let warnings = plan.warnings;
     for cond in &d.conditions {
@@ -12449,13 +12467,6 @@ fn validate_and_compile_store_sync(
             ));
         }
     }
-    let compiled = match config_gen::compile_core_config(d) {
-        Ok(cfg) => Some(cfg),
-        Err(e) => {
-            errors.push(format!("compile_core_config: {e:#}"));
-            None
-        }
-    };
     (errors, warnings, compiled)
 }
 
@@ -12477,13 +12488,59 @@ fn count_generated_balancer_outbounds(cfg: &Value) -> usize {
         .unwrap_or(0)
 }
 
+#[cfg(test)]
+mod config_validate_projection_tests {
+    use super::*;
+
+    #[test]
+    fn config_validation_projection_matches_full_store_and_keeps_time_window_errors() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.sections.push(crate::store::RoutingSection {
+            id: "validation-section".to_owned(),
+            label: "Validation section".to_owned(),
+            connection_type: "direct".to_owned(),
+            condition_refs: vec!["validation-condition".to_owned()],
+            ..Default::default()
+        });
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "validation-condition".to_owned(),
+            time_window: "not-a-time-window".to_owned(),
+            ..Default::default()
+        });
+        store.device_registry.insert(
+            "192.0.2.10".to_owned(),
+            crate::store::DeviceMeta {
+                custom_name: "UI-only".to_owned(),
+                ..Default::default()
+            },
+        );
+        store.applied_migrations.push("ui-only-marker".to_owned());
+
+        let full = validate_and_compile_store_sync(&store);
+        let projected_store = store.core_config_projection();
+        let projected = validate_and_compile_store_sync(&projected_store);
+
+        assert_eq!(projected.0, full.0);
+        assert_eq!(projected.1, full.1);
+        assert_eq!(projected.2, full.2);
+        assert!(
+            full.0
+                .iter()
+                .any(|error| error.contains("invalid time_window"))
+        );
+    }
+}
+
 async fn handle_config_validate(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
-    let d = Box::new(state.data.read().await.clone());
-    let (sections_len, outbounds_len, conditions_len) = (
-        d.sections.len(),
-        d.outbound_sources.len(),
-        d.conditions.len(),
-    );
+    let (d, sections_len, outbounds_len, conditions_len) = {
+        let store = state.data.read().await;
+        (
+            Box::new(store.core_config_projection()),
+            store.sections.len(),
+            store.outbound_sources.len(),
+            store.conditions.len(),
+        )
+    };
     let (mut errors, mut warnings, compiled) =
         tokio::task::spawn_blocking(move || validate_and_compile_store_sync(&d))
             .await
@@ -14065,9 +14122,9 @@ async fn execute_cli_part_dns_fuzzer(
                     response,
                     new_sections,
                 } => {
-                    set_json_sections_snapshot(new_sections);
                     {
                         let cur = state.data.read().await;
+                        set_json_sections_snapshot(new_sections);
                         sync_section_cache(&cur);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
@@ -14741,9 +14798,9 @@ async fn execute_cli_part_routes_state(
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
                 Ok((prof, restored_secs)) => {
-                    set_json_sections_snapshot(restored_secs);
                     {
                         let cur = state.data.read().await;
+                        set_json_sections_snapshot(restored_secs);
                         sync_section_cache(&cur);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
@@ -14797,9 +14854,9 @@ async fn execute_cli_part_routes_state(
                     response,
                     new_sections,
                 } => {
-                    set_json_sections_snapshot(new_sections);
                     {
                         let cur = state.data.read().await;
+                        set_json_sections_snapshot(new_sections);
                         sync_section_cache(&cur);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
@@ -14820,9 +14877,9 @@ async fn execute_cli_part_routes_state(
             .await
             {
                 Ok((resp, default_secs)) => {
-                    set_json_sections_snapshot(default_secs);
                     {
                         let cur = state.data.read().await;
+                        set_json_sections_snapshot(default_secs);
                         sync_section_cache(&cur);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
@@ -15060,12 +15117,14 @@ async fn execute_cli_part_routes_state(
             json!({ "success": ok, "ok": ok })
         }
         "known_good_restore" => {
+            let base_revision = state.data.revision();
             if let Ok(restored) = transaction::load_known_good(&state.lkg_path) {
-                if let Err(e) = Box::pin(transaction::commit_transaction_boxed(
+                if let Err(e) = transaction::commit_transaction_replacement(
                     state,
-                    Box::new(restored),
-                    "save",
-                ))
+                    restored,
+                    base_revision,
+                    "rollback",
+                )
                 .await
                 {
                     json!({ "success": false, "ok": false, "error": format!("{e:#}") })
@@ -15634,6 +15693,26 @@ async fn handle_uci_call_with_sync(
     handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
 }
 
+fn stamp_uci_rollback_store_revision(
+    saved: &mut Option<(String, Map<String, Value>, crate::store::RouterStoreData)>,
+    revision: u64,
+) {
+    if let Some((_, _, store)) = saved.as_mut() {
+        store.base_revision = revision;
+    }
+}
+
+fn expected_uci_post_commit_revision(base_revision: u64, current_revision: u64) -> Option<u64> {
+    let expected_revision = base_revision.checked_add(1)?;
+    (current_revision == expected_revision).then_some(expected_revision)
+}
+
+fn refresh_uci_rollback_baseline_revision(revision: u64) {
+    if let Ok(mut saved) = uci_rollback_slot().lock() {
+        stamp_uci_rollback_store_revision(&mut saved, revision);
+    }
+}
+
 async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     let already_pending = uci_rollback_slot()
         .lock()
@@ -15659,15 +15738,51 @@ fn clear_uci_rollback_baseline() {
 }
 
 async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreManager>) -> bool {
-    let saved = uci_rollback_slot().lock().ok().and_then(|mut g| g.take());
+    let saved = uci_rollback_slot()
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
     if let Some((_token, pre_sections, pre_store)) = saved {
-        set_json_sections_snapshot(pre_sections);
-        let _ = transaction::commit_transaction(state, pre_store.clone()).await;
-        sync_section_cache(&pre_store);
-        let _ = core.apply_or_reload().await;
+        if let Err(error) = transaction::commit_transaction(state, pre_store.clone()).await {
+            eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
+            return false;
+        }
+        {
+            let committed = state.data.read().await;
+            set_json_sections_snapshot(pre_sections);
+            sync_section_cache(&committed);
+        }
+        if let Err(error) = core.apply_or_reload().await {
+            eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
+        }
         true
     } else {
         false
+    }
+}
+
+#[cfg(test)]
+mod uci_rollback_revision_tests {
+    use super::*;
+
+    #[test]
+    fn expected_uci_sync_rebases_only_the_exact_post_commit_revision() {
+        assert_eq!(expected_uci_post_commit_revision(7, 8), Some(8));
+        assert_eq!(
+            expected_uci_post_commit_revision(7, 9),
+            None,
+            "a later unrelated write must not be absorbed into the UCI rollback baseline"
+        );
+        assert_eq!(expected_uci_post_commit_revision(u64::MAX, 0), None);
+
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.base_revision = 7;
+        let mut saved = Some(("token".to_owned(), Map::new(), store));
+
+        stamp_uci_rollback_store_revision(&mut saved, 8);
+
+        let (_, _, rollback_store) = saved.expect("rollback baseline remains present");
+        assert_eq!(rollback_store.base_revision, 8);
     }
 }
 
@@ -16137,6 +16252,7 @@ async fn sync_uci_to_rust_store_inner(
                     && !s.subscription_urls.is_empty()
                     && s.cached_nodes.is_empty()
             });
+            let base_revision = candidate.base_revision;
             if let Err(e) = transaction::commit_transaction(state, candidate.clone()).await {
                 let msg = format!("{e:#}");
                 if log_on_err {
@@ -16149,6 +16265,13 @@ async fn sync_uci_to_rust_store_inner(
                     );
                 }
                 return Err(msg);
+            }
+            // Rebase only if this is still the exact revision produced by this UCI commit.
+            // If another writer interleaved before this check, leave the rollback candidate stale.
+            if let Some(revision) =
+                expected_uci_post_commit_revision(base_revision, state.data.revision())
+            {
+                refresh_uci_rollback_baseline_revision(revision);
             }
             let mut updated_active_tags: Vec<(&str, &str)> = Vec::new();
             for sec in &candidate.sections {
@@ -16647,7 +16770,7 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                let d = state.data.read().await.clone();
+                let d = state.data.read().await;
                 sync_from_store_to_json_and_cache(&d);
             }
             let rt_tags = {
@@ -16852,8 +16975,11 @@ async fn handle_pure_rust_uci_with_sync(
             json!([0])
         }
         "revert" => {
-            let _ = revert_uci_rollback_baseline(state, core).await;
-            json!([0])
+            if revert_uci_rollback_baseline(state, core).await {
+                json!([0])
+            } else {
+                json!([1, { "error": "UCI rollback baseline is missing or stale" }])
+            }
         }
         _ => json!([0]),
     }
@@ -18661,39 +18787,77 @@ async fn probe_udp_dns_rtt_ms(target: &str, domain: &str) -> Result<f64, String>
     Ok((t0.elapsed().as_secs_f64() * 1000.0).max(0.5))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LeakCheckSettingsSnapshot {
+    fakeip_inet4_range: String,
+    fakeip_enabled: bool,
+    lang: String,
+    dns_type: String,
+    dns_server: String,
+}
+
+impl LeakCheckSettingsSnapshot {
+    fn from_store(store: &crate::store::RouterStoreData) -> Self {
+        let settings = &store.settings;
+        Self {
+            fakeip_inet4_range: settings.fakeip_inet4_range.clone(),
+            fakeip_enabled: settings.fakeip_enabled,
+            lang: settings.lang.clone(),
+            dns_type: settings.dns_type.clone(),
+            dns_server: settings
+                .dns_servers
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "1.1.1.1".to_string()),
+        }
+    }
+}
+
+fn first_dns_address(dns_probe: &Value) -> &str {
+    dns_probe
+        .get("addresses")
+        .and_then(Value::as_array)
+        .and_then(|addresses| addresses.first())
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finalize_ubus_leak_check_payload(
     base_report: Value,
-    d: &crate::store::RouterStoreData,
+    settings: &LeakCheckSettingsSnapshot,
     wan_ip: &str,
     exit_ip: &str,
     exit_country: &str,
     exit_org: &str,
-    dns_srv: &str,
     resolved_first: &str,
     core_running: bool,
 ) -> Value {
+    let mut out = match base_report {
+        Value::Object(object) => object,
+        _ => Map::new(),
+    };
     let ip_leaked = !wan_ip.is_empty() && !exit_ip.is_empty() && wan_ip == exit_ip;
-    let dns_reachable = base_report
+    let dns_reachable = out
         .get("dns_listener_reachable")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let fakeip_v4 = if d.settings.fakeip_inet4_range.trim().is_empty() {
+    let fakeip_v4 = if settings.fakeip_inet4_range.trim().is_empty() {
         "198.18.0.0/15"
     } else {
-        d.settings.fakeip_inet4_range.trim()
+        settings.fakeip_inet4_range.trim()
     };
-    let ipv6_leaked = base_report
+    let ipv6_leaked = out
         .get("ipv6_leaked")
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let dns_leaked = !dns_reachable
-        || (d.settings.fakeip_enabled
+        || (settings.fakeip_enabled
             && !resolved_first.is_empty()
             && !resolved_first.starts_with("198.18.")
             && !resolved_first.starts_with("198.19."));
 
-    let en = d.settings.lang.trim().eq_ignore_ascii_case("en");
+    let en = settings.lang.trim().eq_ignore_ascii_case("en");
     let mut warnings = Vec::new();
     if !core_running {
         warnings.push(if en {
@@ -18729,7 +18893,6 @@ fn finalize_ubus_leak_check_payload(
     } else {
         "safe"
     };
-    let mut out = base_report.as_object().cloned().unwrap_or_default();
     out.insert(
         "ip_leak".to_string(),
         json!({
@@ -18766,12 +18929,12 @@ fn finalize_ubus_leak_check_payload(
         "dns_leak".to_string(),
         json!({
             "leaked": dns_leaked,
-            "fakeip_working": d.settings.fakeip_enabled && dns_reachable,
-            "fakeip_enabled": d.settings.fakeip_enabled,
+            "fakeip_working": settings.fakeip_enabled && dns_reachable,
+            "fakeip_enabled": settings.fakeip_enabled,
             "fakeip_subnet": fakeip_v4,
             "resolved_ip": resolved_first,
             "dns_through_tunnel": dns_reachable && core_running,
-            "dns_servers": [{ "ip": dns_srv, "type": d.settings.dns_type }],
+            "dns_servers": [{ "ip": settings.dns_server.as_str(), "type": settings.dns_type.as_str() }],
             "router_dns_servers": [{ "ip": "127.0.0.42#53", "organization": "Tachyon Core DNS" }],
             "details": [out.get("verdict").and_then(Value::as_str).unwrap_or("")]
         }),
@@ -18789,29 +18952,36 @@ fn finalize_ubus_leak_check_payload(
 
 async fn run_full_ubus_leak_check(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
     let base_report = diagnostics::run_leak_check(state, Some(core)).await;
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
 
     let (_lan_ip, wan_ip) = tokio::task::spawn_blocking(sys_info::detect_router_ips)
         .await
         .unwrap_or_default();
     let dns_probe = diagnostics::run_dns_check_with_engine(core, "www.youtube.com").await;
+    let proxies_val = core.clash_request("GET", "/proxies", None).await.ok();
+    let proxies_map = proxies_val
+        .as_ref()
+        .and_then(|value| value.get("proxies"))
+        .and_then(Value::as_object);
 
-    let mut exit_tag = resolve_clash_group_for_target(&d, None, "Main");
-    if let Ok(proxies_val) = core.clash_request("GET", "/proxies", None).await
-        && let Some(proxies_map) = proxies_val.get("proxies").and_then(Value::as_object)
-    {
-        exit_tag = resolve_clash_group_for_target(&d, Some(proxies_map), "Main");
-        if let Some(now_node) = proxies_map
+    let (mut exit_tag, settings) = {
+        let store = state.data.read().await;
+        let exit_tag = resolve_clash_group_for_target(&store, proxies_map, "Main");
+        let settings = LeakCheckSettingsSnapshot::from_store(&store);
+        (exit_tag, settings)
+    };
+    let core_running = { state.live.read().await.core_running };
+
+    if let Some(map) = proxies_map
+        && let Some(now_node) = map
             .get(&exit_tag)
-            .and_then(|v| v.get("now"))
+            .and_then(|value| value.get("now"))
             .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            exit_tag = now_node.to_string();
-        }
+            .filter(|value| !value.is_empty())
+    {
+        exit_tag = now_node.to_string();
     }
-    let exit_info = if live.core_running && !exit_tag.is_empty() {
+
+    let exit_info = if core_running && !exit_tag.is_empty() {
         core.probe_node_exit_ip(&exit_tag).await
     } else {
         json!({ "ok": false })
@@ -18833,34 +19003,17 @@ async fn run_full_ubus_leak_check(state: &Arc<AppState>, core: &Arc<CoreManager>
         .and_then(Value::as_str)
         .unwrap_or(exit_tag.as_str())
         .to_string();
-
-    let resolved_ips = dns_probe
-        .get("addresses")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let resolved_first = resolved_ips
-        .first()
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let dns_srv = d
-        .settings
-        .dns_servers
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "1.1.1.1".to_string());
+    let resolved_first = first_dns_address(&dns_probe);
 
     finalize_ubus_leak_check_payload(
         base_report,
-        &d,
+        &settings,
         &wan_ip,
         &exit_ip,
         &exit_country,
         &exit_org,
-        &dns_srv,
-        &resolved_first,
-        live.core_running,
+        resolved_first,
+        core_running,
     )
 }
 
@@ -19385,6 +19538,73 @@ mod tests {
     }
 
     #[test]
+    fn leak_check_settings_snapshot_copies_only_finalizer_inputs() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.settings.fakeip_inet4_range = "203.0.113.0/24".to_string();
+        store.settings.fakeip_enabled = false;
+        store.settings.lang = "en".to_string();
+        store.settings.dns_type = "tls".to_string();
+        store.settings.dns_servers = vec!["9.9.9.9".to_string(), "1.1.1.1".to_string()];
+
+        let snapshot = LeakCheckSettingsSnapshot::from_store(&store);
+        assert_eq!(snapshot.fakeip_inet4_range, "203.0.113.0/24");
+        assert!(!snapshot.fakeip_enabled);
+        assert_eq!(snapshot.lang, "en");
+        assert_eq!(snapshot.dns_type, "tls");
+        assert_eq!(snapshot.dns_server, "9.9.9.9");
+    }
+
+    #[test]
+    fn first_dns_address_reads_only_the_first_string() {
+        assert_eq!(
+            first_dns_address(&json!({"addresses": ["198.18.0.1", "1.1.1.1"]})),
+            "198.18.0.1"
+        );
+        assert_eq!(first_dns_address(&json!({"addresses": []})), "");
+        assert_eq!(first_dns_address(&json!({"addresses": [7, "1.1.1.1"]})), "");
+        assert_eq!(first_dns_address(&json!({})), "");
+    }
+
+    #[test]
+    fn leak_check_main_route_resolver_preserves_store_leaf_fallback() {
+        let store = crate::store::RouterStoreData {
+            sections: vec![RoutingSection {
+                id: "Main".to_string(),
+                outbound_source_refs: vec!["links".to_string()],
+                ..Default::default()
+            }],
+            outbound_sources: vec![OutboundSource {
+                id: "links".to_string(),
+                enabled: true,
+                source_type: "proxy_links".to_string(),
+                proxy_links: vec![
+                    "vless://11111111-1111-4111-8111-111111111111@198.51.100.1:443#Fallback%20Node"
+                        .to_string(),
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let proxies = json!({
+            "Fallback Node": { "type": "VLESS" }
+        });
+
+        assert_eq!(
+            resolve_clash_group_for_target(&store, proxies.as_object(), "Main"),
+            "Fallback Node"
+        );
+    }
+
+    #[test]
+    fn leak_check_settings_snapshot_uses_default_dns_server_when_missing() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.settings.dns_servers.clear();
+
+        let snapshot = LeakCheckSettingsSnapshot::from_store(&store);
+        assert_eq!(snapshot.dns_server, "1.1.1.1");
+    }
+
+    #[test]
     fn ubus_leak_check_payload_places_ipv6_in_top_level_and_nested_ipv6_leak() {
         let mut store = crate::store::RouterStoreData::default();
         store.settings.ipv6_leak_guard = true;
@@ -19403,19 +19623,27 @@ mod tests {
             "direct_ipv6": "2001:4860::1",
             "ipv6_leaked": ipv6_leak["ipv6_leaked"],
             "ipv6_leak": ipv6_leak,
+            "base_marker": { "preserved": true },
         });
+        store.settings.dns_servers = vec!["1.1.1.1".to_string()];
+        let settings = LeakCheckSettingsSnapshot::from_store(&store);
         let payload = finalize_ubus_leak_check_payload(
             base_report,
-            &store,
+            &settings,
             "203.0.113.2",
             "198.51.100.9",
             "DE",
             "Node",
-            "1.1.1.1",
             "198.18.0.25",
             true,
         );
         assert_eq!(payload["direct_ipv6"], "2001:4860::1");
+        assert_eq!(payload["base_marker"]["preserved"], true);
+        assert_eq!(payload["dns_leak"]["dns_servers"][0]["ip"], "1.1.1.1");
+        assert_eq!(
+            payload["dns_leak"]["dns_servers"][0]["type"].as_str(),
+            Some(store.settings.dns_type.as_str())
+        );
         assert_eq!(payload["ipv6_leaked"], true);
         assert_eq!(payload["ipv6_leak"]["direct_ipv6"], "2001:4860::1");
         assert_eq!(payload["ipv6_leak"]["ipv6_leaked"], true);
@@ -23120,7 +23348,9 @@ tls=TLSv1.3
         let state = Arc::new(AppState {
             path: dir.join("tachyon.json"),
             lkg_path: dir.join("tachyon.known_good.json"),
-            data: tokio::sync::RwLock::new(crate::store::RouterStoreData::factory_defaults()),
+            data: crate::store::StoreDataLock::new(
+                crate::store::RouterStoreData::factory_defaults(),
+            ),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -23171,7 +23401,7 @@ tls=TLSv1.3
             path: std::env::temp_dir().join(format!("tachyon-status-{}", std::process::id())),
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-status-lkg-{}", std::process::id())),
-            data: tokio::sync::RwLock::new(crate::store::RouterStoreData::default()),
+            data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -23208,7 +23438,7 @@ tls=TLSv1.3
                 .join(format!("tachyon-engine-status-{}", std::process::id())),
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-engine-status-lkg-{}", std::process::id())),
-            data: tokio::sync::RwLock::new(crate::store::RouterStoreData::default()),
+            data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),

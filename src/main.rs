@@ -18,6 +18,7 @@ mod crypto_gen;
 mod diagnostics;
 #[cfg(feature = "fuzzer")]
 mod fuzzer;
+mod geo;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod net_stack;
@@ -31,6 +32,7 @@ mod snapshots;
 mod store;
 #[cfg(feature = "switch-history")]
 mod switch_history;
+mod sync_primitives;
 mod sys_info;
 #[cfg(feature = "tg-bot")]
 mod tg_bot;
@@ -446,7 +448,7 @@ fn main() -> anyhow::Result<()> {
             "explain" => {
                 let target = args.get(1).map(String::as_str).unwrap_or("www.youtube.com");
                 let client_ip = args.get(2).map(String::as_str).unwrap_or("192.168.1.100");
-                let d = state.data.read().await.clone();
+                let d = diagnostics::route_explain_snapshot_from_state(&state).await;
                 let res = diagnostics::explain_route_with_engine(
                     &core, &d, client_ip, target, 443, "tcp",
                 )
@@ -463,7 +465,7 @@ fn main() -> anyhow::Result<()> {
                     .unwrap_or(443);
                 let proto = args.get(4).map(String::as_str).unwrap_or("tcp");
                 let nft_active = net_stack::check_nft_table_active().await;
-                let d = state.data.read().await.clone();
+                let d = diagnostics::route_explain_snapshot_from_state(&state).await;
                 let res = diagnostics::build_route_trace_json(
                     &d,
                     client_ip,

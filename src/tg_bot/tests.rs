@@ -1327,6 +1327,54 @@ fn test_quiet_hours_suppresses_non_critical_keeps_critical() {
     d.telegram.quiet_hours_end = "07".to_string();
 
     let night_secs = 3600; // 01:00
+    let day_secs = 12 * 3600;
+    let policy = BotNotificationPolicy::from_config(&d.telegram);
+    let policy_cases = [
+        (
+            "server_switch",
+            "<b>Переключение узла:</b> Main -> Node",
+            night_secs,
+        ),
+        ("failover", "<b>Failover:</b> backup", night_secs),
+        (
+            "auto_update",
+            "[Tachyon] Tachyon успешно обновлён: 2.0.0-beta.9 -> 2.0.0-beta.10",
+            night_secs,
+        ),
+        (
+            "restart",
+            "<b>Перезапуск ядра:</b> новый PID 123",
+            night_secs,
+        ),
+        ("wan", "<b>WAN:</b> внешний канал восстановлен", night_secs),
+        (
+            "crash",
+            "<b>Сбой ядра:</b> stopped unexpectedly",
+            night_secs,
+        ),
+        (
+            "dns_leak",
+            "<b>DNS:</b> local resolver unreachable — DNS leak risk",
+            night_secs,
+        ),
+        (
+            "wan",
+            "<b>WAN:</b> потеря связи на внешнем канале",
+            night_secs,
+        ),
+        (
+            "server_switch",
+            "<b>Переключение узла:</b> Main -> Node",
+            day_secs,
+        ),
+    ];
+    for (kind, text, now) in policy_cases {
+        assert_eq!(
+            policy.should_emit_at(kind, text, now),
+            should_emit_notification_at(&d, kind, text, now),
+            "snapshot notification policy diverged for {kind} at {now}"
+        );
+    }
     assert!(!should_emit_notification_at(
         &d,
         "server_switch",
@@ -2661,7 +2709,7 @@ async fn update_fptn_prompts_normalize_token_and_count_all_servers() {
 }
 
 #[test]
-fn bot_event_observer_snapshot_copies_only_notification_inputs() {
+fn bot_event_observer_snapshot_excludes_credentials_and_delivery_policy() {
     let mut store = crate::store::RouterStoreData::empty_base();
     store.settings.wan_failover_enabled = true;
     store.settings.admin_pass_hash = "do-not-copy".to_string();
@@ -2797,13 +2845,28 @@ fn bot_event_observer_snapshot_copies_only_notification_inputs() {
         "main",
         "bal-main-b1"
     ));
-    assert_eq!(is_ru(&snapshot.data), is_ru(&store));
+    assert_eq!(snapshot.ru, is_ru(&store));
     assert_eq!(
-        should_emit_notification_at(&snapshot.data, "server_switch", "switch", 0),
+        snapshot.data.telegram.language,
+        crate::store::TgBotConfig::default().language
+    );
+    assert!(!snapshot.data.telegram.enabled);
+    assert_eq!(
+        snapshot.data.telegram.notify_server_switch,
+        crate::store::TgBotConfig::default().notify_server_switch
+    );
+    assert_ne!(
+        snapshot.data.telegram.notify_server_switch,
+        store.telegram.notify_server_switch
+    );
+    assert!(!snapshot.data.telegram.quiet_hours_enabled);
+    let policy = BotNotificationPolicy::from_config(&store.telegram);
+    assert_eq!(
+        policy.should_emit_at("server_switch", "switch", 0),
         should_emit_notification_at(&store, "server_switch", "switch", 0)
     );
     assert_eq!(
-        should_emit_notification_at(&snapshot.data, "crash", "crash", 0),
+        policy.should_emit_at("crash", "crash", 0),
         should_emit_notification_at(&store, "crash", "crash", 0)
     );
 }
