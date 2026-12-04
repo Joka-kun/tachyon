@@ -11227,16 +11227,19 @@ async fn execute_pure_rust_tachyon_cli(
     if let Some(res) = execute_cli_lightweight_methods(method, rest, state).await {
         return res;
     }
-    let d = Box::new(state.data.read().await.clone());
-    let live = Box::new(state.live.read().await.clone());
-
-    if let Some(res) = execute_cli_part_early_boxed(method, rest, state, core, &d, &live).await {
+    // Dispatch branches with narrower state needs before allocating full snapshots.
+    // The match arms are disjoint; keep components before routes for shared start/stop aliases.
+    if let Some(res) = execute_cli_part_dns_fuzzer_boxed(method, rest, state, core).await {
         return res;
     }
+
+    let d = Box::new(state.data.read().await.clone());
     if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, &d).await {
         return res;
     }
-    if let Some(res) = execute_cli_part_dns_fuzzer_boxed(method, rest, state, core).await {
+
+    let live = Box::new(state.live.read().await.clone());
+    if let Some(res) = execute_cli_part_early_boxed(method, rest, state, core, &d, &live).await {
         return res;
     }
     execute_cli_part_routes_state_boxed(method, rest, state, core, &d, &live).await
