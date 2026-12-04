@@ -138,11 +138,11 @@ impl From<&RouterStoreData> for DeviceCollectionSnapshot {
 }
 
 impl DeviceCollectionSnapshot {
-    fn collect_devices(&self, live_devices: &[LanDevice]) -> Vec<LanDevice> {
+    fn collect_devices(&self, live_devices: Vec<LanDevice>) -> Vec<LanDevice> {
         let mut devices = if live_devices.is_empty() {
             discover_lan_devices()
         } else {
-            live_devices.to_vec()
+            live_devices
         };
         let mut known_ips = devices
             .iter()
@@ -4900,10 +4900,10 @@ async fn render_devices_list(
     state.touch_telemetry_access();
     let (ru, snapshot) = {
         let data = state.data.read().await;
-        (is_ru(&data), DeviceCollectionSnapshot::from(&data))
+        (is_ru(&data), DeviceCollectionSnapshot::from(&*data))
     };
     let live_devices = state.live.read().await.lan_devices.clone();
-    let devices = snapshot.collect_devices(&live_devices);
+    let devices = snapshot.collect_devices(live_devices);
 
     let (safe_page, total_pages, start, end) = paginate(devices.len(), page, PER_PAGE);
     let mut lines = Vec::new();
@@ -4966,10 +4966,10 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
     state.touch_telemetry_access();
     let (ru, snapshot) = {
         let data = state.data.read().await;
-        (is_ru(&data), DeviceCollectionSnapshot::from(&data))
+        (is_ru(&data), DeviceCollectionSnapshot::from(&*data))
     };
     let live_devices = state.live.read().await.lan_devices.clone();
-    let devices = snapshot.collect_devices(&live_devices);
+    let devices = snapshot.collect_devices(live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5089,9 +5089,9 @@ async fn handle_dev_section(
 ) -> BotReply {
     let d_snap = Box::new(state.data.read().await.clone());
     let ru = is_ru(&d_snap);
-    let snapshot = DeviceCollectionSnapshot::from(&d_snap);
+    let snapshot = DeviceCollectionSnapshot::from(&*d_snap);
     let live_devices = state.live.read().await.lan_devices.clone();
-    let devices = snapshot.collect_devices(&live_devices);
+    let devices = snapshot.collect_devices(live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5149,9 +5149,9 @@ async fn handle_dev_section(
 async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let d_snap = Box::new(state.data.read().await.clone());
     let ru = is_ru(&d_snap);
-    let snapshot = DeviceCollectionSnapshot::from(&d_snap);
+    let snapshot = DeviceCollectionSnapshot::from(&*d_snap);
     let live_devices = state.live.read().await.lan_devices.clone();
-    let devices = snapshot.collect_devices(&live_devices);
+    let devices = snapshot.collect_devices(live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5207,10 +5207,10 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
 async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let (ru, snapshot) = {
         let data = state.data.read().await;
-        (is_ru(&data), DeviceCollectionSnapshot::from(&data))
+        (is_ru(&data), DeviceCollectionSnapshot::from(&*data))
     };
     let live_devices = state.live.read().await.lan_devices.clone();
-    let devices = snapshot.collect_devices(&live_devices);
+    let devices = snapshot.collect_devices(live_devices);
 
     let Some(dev) = devices.get(idx) else {
         return render_devices_list(
@@ -5254,10 +5254,10 @@ async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManage
 async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let (ru, snapshot) = {
         let data = state.data.read().await;
-        (is_ru(&data), DeviceCollectionSnapshot::from(&data))
+        (is_ru(&data), DeviceCollectionSnapshot::from(&*data))
     };
     let live_devices = state.live.read().await.lan_devices.clone();
-    let devices = snapshot.collect_devices(&live_devices);
+    let devices = snapshot.collect_devices(live_devices);
 
     if !arg.is_empty() {
         if let Some((idx, _)) = devices.iter().enumerate().find(|(_, dev)| {
@@ -6047,7 +6047,7 @@ mod device_collection_projection_tests {
                 ..Default::default()
             },
         ];
-        let devices = snapshot.collect_devices(&live_devices);
+        let devices = snapshot.collect_devices(live_devices);
         assert_eq!(
             devices
                 .iter()
