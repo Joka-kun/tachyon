@@ -707,3 +707,12 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 - #96 and #99 both extract custom-source tags by parsing JSON into `Value`, serializing a tag-only JSON string, then parsing that string again in the display-map builder. This is a small, measurable follow-up after both branches are integrated; do not add another parallel branch while their `ubus_bridge.rs` changes are active.
 - #100 is a memory/peak-allocation reduction, not a proven latency improvement: complete bootstrap serialization now occurs under read guards. Review comment #7418905333 requests measurement of lock-hold time/writer wait and peak RSS or explicit documentation of the tradeoff.
 - No additional safe file deletion has been proven. Preserve translations, generated assets, screenshots, package inputs and referenced modules.
+
+
+### #90 — final projection-base simplification
+
+- The previous separate empty-settings construction was consolidated into `GlobalSettings::build_default(generate_runtime_secrets, detect_platform_paths)`.
+- `projection_base()` passes `false, false`: no bootstrap password hashing, auth/API secret generation, path discovery or default LAN-interface probe.
+- `Default::default()` passes `true, true`: normal real-store credentials and platform defaults are preserved.
+- `RouterStoreData::empty_base()` uses the projection base; `RouterStoreData::default()` and `factory_defaults()` use real defaults. This removes duplicate default-building logic and makes side effects explicit.
+- Current head `21d3441c234a32f4d1d501a4d541d692c6959dee`; run `47388789767` in progress. Do not treat previous exact-head artifacts as qualification for this head.
