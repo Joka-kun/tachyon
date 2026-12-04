@@ -3568,9 +3568,10 @@ async fn render_source_view(
         .iter()
         .map(|node| node.tag.clone())
         .collect();
+    let mut seen_src_nodes: HashSet<String> = src_nodes.iter().cloned().collect();
     for (idx, link) in src.proxy_links.iter().enumerate() {
         if let Some(node) = parse_proxy_uri(link, idx)
-            && !src_nodes.contains(&node.tag)
+            && seen_src_nodes.insert(node.tag.clone())
         {
             src_nodes.push(node.tag);
         }
@@ -3588,7 +3589,7 @@ async fn render_source_view(
             src.fptn_bypass_method.trim(),
             src.fptn_preferred_server.trim(),
         ) {
-            if !src_nodes.contains(&tag) {
+            if seen_src_nodes.insert(tag.clone()) {
                 src_nodes.push(tag);
             }
         }
@@ -5945,7 +5946,7 @@ mod list_projection_tests {
 
         assert_eq!(
             collect_all_source_node_tags_from_inputs(&inputs),
-            vec!["node-a", "node-b", "node-c"]
+            vec!["node-a".to_owned(), "node-b".to_owned(), "node-c".to_owned()]
         );
     }
 
