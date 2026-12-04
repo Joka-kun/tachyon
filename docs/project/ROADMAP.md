@@ -149,7 +149,7 @@ Current exact head remains `32f1d759fb2146004c9e9447049aac54cb45f1a4`, run `4740
 - #90 CLI snapshot / JSON-copy and lock-scope reduction: head `b0d79e07132e3f937ca3cffb9f388db954648e53`, run `47400565214`, 4/4 SUCCESS including ARM64 package.
 - #91 AdGuard/Smart Detect snapshots: head `a94878361b84fc7bdbdaf034598db48d64acafb6`, run `47400725982`, 4/4 SUCCESS including ARM64 package.
 - #96 Telegram Observer/AI Doctor snapshots: head `152bf7fe77f32b03e183742ec966da9914937da5`, run `47400831544`, 4/4 SUCCESS including ARM64 package.
-- #99 current head `32f1d759fb2146004c9e9447049aac54cb45f1a4`; run `47408638981`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy Full/Light, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility PASS. Musl cross-compilation is in progress; frontend artifact download and ARMv6/ARMv7 package build remain pending. Keep Draft.
+- #99 current head `32f1d759fb2146004c9e9447049aac54cb45f1a4`; run `47408638981`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy Full/Light, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility PASS. Musl cross-compilation and frontend artifact download PASS; ARMv6/ARMv7 package build is in progress. Keep Draft until the package job completes and the exact-head run concludes.
 - #100 remains 4/4 SUCCESS on its recorded head `ab107d3fbc969070fc43e66385296146f1a6720d` (run `47392969543`); parent reconciliation remains required.
 - #103 remains 4/4 SUCCESS on its recorded head `78dd19baf37f24f6ba7e03fc9c9817c25d0dda90` (run `47398290924`).
 
