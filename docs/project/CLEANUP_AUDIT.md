@@ -149,3 +149,11 @@ PR #138 removes only duplicate documentation copies from its feature branch; no 
 - Recursive tree at #138 head `1a2ba68751059175ce50a1cd9dbb81349d33be49`: 632 blobs / 29,427,938 bytes, down from 635 blobs / 30,047,260 bytes before the three duplicate docs were removed.
 - No product/runtime source, test, generated asset or package input was removed. No additional orphan is established.
 - The #119 tree contains zero tracked `.lmo` files; the wildcard ignore rule does not hide any current tracked asset. Preserve PO/POT sources and generated locale inputs.
+
+
+## 2026-12-05 — PR #138 documentation deduplication
+
+- The three duplicate project documentation files formerly present in the #138 branch were removed after the original source head b87645a3fa73eec425446de133386d70f4d93a3f completed exact-head CI 4/4.
+- The current PR #138 diff is code-only: src/config_gen.rs, src/store.rs, src/tg_bot/menus.rs. The duplicate docs remain maintained in PR #42; no canonical documentation was deleted.
+- The previous #138 ARM64 artifact was downloaded and independently checksum-verified. No build/cache/temp artifacts were added to the repository.
+- No additional source, test, generated asset, localization or package file has been proven unused. Preserve all active PO/POT mirrors, generated frontend/LuCI assets, fixtures, screenshots, platform adapters and package inputs.
