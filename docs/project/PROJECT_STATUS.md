@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:36 UTC
+Last updated: 2026-12-04 19:37 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -35,7 +35,7 @@ Last updated: 2026-12-04 19:36 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry snapshot | `32f1d759fb2146004c9e9447049aac54cb45f1a4` | `47408638981` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomics PASS; musl cross-compilation running; frontend artifact download and ARMv6/ARMv7 package pending. Push-only run; no PR-event/ARM64 package evidence yet. |
+| #99 | Pure-Rust telemetry snapshot | `32f1d759fb2146004c9e9447049aac54cb45f1a4` | `47408638981` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomics PASS; musl cross-compilation running; frontend artifact download and ARMv6/ARMv7 package pending. Qualification branches use the push workflow; no PR-event run is expected for this base. ARM64 job is gated on Rust/Frontend/ShellCheck completion. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
 | #103 | Latency failure reasons | 78dd19baf37f24f6ba7e03fc9c9817c25d0dda90 | 47398290924 | 4/4 on recorded exact head |
 
@@ -126,7 +126,7 @@ No PR merged, no package promoted, no release/install, and no router/Tachyon Cor
 
 ## 2026-12-04 19:28 UTC — current #99 feature-gate checkpoint
 
-PR #99 current head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Push run `47408638981`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomic compatibility passed; musl cross-compilation is in progress; frontend artifact download and ARMv6/ARMv7 package build are pending. No PR-event run was returned.
+PR #99 current head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Push run `47408638981`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomic compatibility passed; musl cross-compilation is in progress; frontend artifact download and ARMv6/ARMv7 package build are pending. No PR-event run is expected: ci.yml limits pull_request to main/master/product/2.0; this PR targets a qualification branch and is validated by push.
 
 Run `47407906612` passed formatting but failed Clippy because `telemetry_tag_display_snapshot` was unused in Light, where `tg_bot` is excluded. Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` correctly gates that helper with `#[cfg(feature = "tg-bot")]`, matching the module declaration in `src/main.rs`; no dead-code suppression was added. The new exact-head run must pass all required jobs.
 
@@ -141,7 +141,7 @@ Current comparisons (ahead/behind): #91→#99 = 39/103; #96→#99 = 44/120; #90�
 - Confirmed PR #99 branch head is exactly `32f1d759fb2146004c9e9447049aac54cb45f1a4` (comparison branch-to-commit: identical).
 - Previous full PR run `47407906612` on `5ed0ab88fccfab8834033b8f42725e22b6c0b204` passed rustfmt, then failed `cargo clippy --all-targets --no-default-features --features light -- -D warnings`: `telemetry_tag_display_snapshot` was dead code when the `tg-bot` feature was disabled. The helper is consumed only by Telegram menu code.
 - Committed a minimal fix in `src/ubus_bridge.rs`: `#[cfg(feature = "tg-bot")]` on the Telegram-only wrapper. No broad lint allowance, dependency, public API or runtime behavior change.
-- Push workflow run `47408638981`: ShellCheck/Packager and Frontend/Locale SUCCESS; Rust Check/Test/Pure-Rust Audit is now in progress; no ARM64 package job has been reported yet. No PR-event run for `32f1d75` was returned at last inspection.
+- Push workflow run `47408638981`: ShellCheck/Packager and Frontend/Locale SUCCESS; Rust Check/Test/Pure-Rust Audit is now in progress; no ARM64 package job has been reported yet. No PR-event run is expected for this qualification-branch base; push is the configured qualification trigger.
 - PR #99 remains Draft. Its changed-file list still spans `src/adguard_hosts.rs`, `src/store.rs`, `src/tg_bot.rs`, `src/tg_bot/menus.rs` and `src/ubus_bridge.rs`; correct the PR description and reconcile the branch against current parents before review or promotion.
 - No merge, release, install, package promotion, router/Core/service change or deployment occurred.
 
