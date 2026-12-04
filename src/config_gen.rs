@@ -39004,6 +39004,122 @@ mod core_config_projection_parity_tests {
         store.sections[0]
             .condition_refs
             .push("projection-condition".to_owned());
+        store.sections[0].connection_type = "proxy".to_owned();
+        store.sections[0]
+            .outbound_source_refs
+            .push("projection-source".to_owned());
+        store.sections[0]
+            .balancer_refs
+            .push("projection-balancer".to_owned());
+        store.sections[0].outbound_group_ref = "projection-group".to_owned();
+
+        store.outbound_sources.push(crate::store::OutboundSource {
+            id: "projection-source".to_owned(),
+            enabled: true,
+            name: "Projection source".to_owned(),
+            source_type: "subscription".to_owned(),
+            subscription_urls: vec!["https://example.test/subscription".to_owned()],
+            ..Default::default()
+        });
+        store.balancers.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "projection-balancer",
+                "enabled": true,
+                "name": "Projection balancer",
+                "balancer_type": "urltest",
+                "balancer_pool": ["projection-source"]
+            }))
+            .expect("deserialize projection balancer"),
+        );
+        store.outbound_groups.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "projection-group",
+                "enabled": true,
+                "name": "Projection group",
+                "primary_refs": ["projection-source"]
+            }))
+            .expect("deserialize projection outbound group"),
+        );
+
+        #[cfg(feature = "server-inbounds")]
+        store.servers.push(crate::store::InboundServer {
+            id: "projection-server".to_owned(),
+            enabled: true,
+            label: "Projection SOCKS".to_owned(),
+            protocol: "socks".to_owned(),
+            listen: "127.0.0.1".to_owned(),
+            listen_port: 1080,
+            ..Default::default()
+        });
+        #[cfg(not(feature = "server-inbounds"))]
+        store.servers.push(serde_json::json!({
+            "id": "projection-server",
+            "enabled": true,
+            "label": "Projection SOCKS",
+            "protocol": "socks",
+            "listen": "127.0.0.1",
+            "listen_port": 1080
+        }));
+
+        #[cfg(feature = "parental")]
+        {
+            store.profiles.push(crate::store::ParentalProfile {
+                id: "projection-profile".to_owned(),
+                enabled: true,
+                label: "Projection profile".to_owned(),
+                device_ips: vec!["192.0.2.10".to_owned()],
+                blocked_domains: vec!["blocked.example".to_owned()],
+                schedule_ref: "projection-schedule".to_owned(),
+                ..Default::default()
+            });
+            store.schedules.push(crate::store::ScheduleRule {
+                id: "projection-schedule".to_owned(),
+                enabled: true,
+                label: "Projection schedule".to_owned(),
+                profile_refs: vec!["projection-profile".to_owned()],
+                device_ips: vec!["192.0.2.10".to_owned()],
+                start_time: "08:00".to_owned(),
+                end_time: "18:00".to_owned(),
+                days: vec!["mon".to_owned(), "tue".to_owned()],
+                action: "block".to_owned(),
+                ..Default::default()
+            });
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            store.profiles.push(serde_json::json!({
+                "id": "projection-profile",
+                "enabled": true,
+                "label": "Projection profile",
+                "device_ips": ["192.0.2.10"],
+                "blocked_domains": ["blocked.example"],
+                "schedule_ref": "projection-schedule"
+            }));
+            store.schedules.push(serde_json::json!({
+                "id": "projection-schedule",
+                "enabled": true,
+                "label": "Projection schedule",
+                "profile_refs": ["projection-profile"],
+                "device_ips": ["192.0.2.10"],
+                "start_time": "08:00",
+                "end_time": "18:00",
+                "days": ["mon", "tue"],
+                "action": "block"
+            }));
+        }
+
+        #[cfg(feature = "tg-bot")]
+        {
+            store.telegram.language = "en".to_owned();
+            store.telegram.bot_proxy_section = "projection-section".to_owned();
+        }
+        #[cfg(not(feature = "tg-bot"))]
+        {
+            store.telegram = serde_json::json!({
+                "language": "en",
+                "bot_proxy_section": "projection-section"
+            });
+        }
         store.device_registry.insert(
             "192.0.2.10".to_owned(),
             crate::store::DeviceMeta {
@@ -39022,6 +39138,34 @@ mod core_config_projection_parity_tests {
         }
 
         let projection = store.core_config_projection();
+        assert_eq!(projection.outbound_sources.len(), 1);
+        assert_eq!(projection.outbound_sources[0].id, "projection-source");
+        assert_eq!(projection.balancers.len(), 1);
+        assert_eq!(projection.balancers[0].id, "projection-balancer");
+        assert_eq!(projection.outbound_groups.len(), 1);
+        assert_eq!(projection.outbound_groups[0].id, "projection-group");
+        assert_eq!(projection.servers.len(), 1);
+        #[cfg(feature = "server-inbounds")]
+        assert_eq!(projection.servers[0].id, "projection-server");
+        #[cfg(not(feature = "server-inbounds"))]
+        assert_eq!(projection.servers[0]["id"], "projection-server");
+        assert_eq!(projection.profiles.len(), 1);
+        #[cfg(feature = "parental")]
+        assert_eq!(projection.profiles[0].id, "projection-profile");
+        #[cfg(not(feature = "parental"))]
+        assert_eq!(projection.profiles[0]["id"], "projection-profile");
+        assert_eq!(projection.schedules.len(), 1);
+        #[cfg(feature = "parental")]
+        assert_eq!(projection.schedules[0].id, "projection-schedule");
+        #[cfg(not(feature = "parental"))]
+        assert_eq!(projection.schedules[0]["id"], "projection-schedule");
+        #[cfg(feature = "tg-bot")]
+        {
+            assert_eq!(projection.telegram.language, "en");
+            assert_eq!(projection.telegram.bot_proxy_section, "projection-section");
+        }
+        #[cfg(not(feature = "tg-bot"))]
+        assert_eq!(projection.telegram["bot_proxy_section"], "projection-section");
         assert!(projection.device_registry.is_empty());
         assert!(projection.applied_migrations.is_empty());
         #[cfg(feature = "parental")]
