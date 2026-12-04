@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 18:20 UTC
+Last updated: 2026-12-04 18:21 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -234,3 +234,11 @@ Generated LuCI bundles, locale mirrors, contract files and UI assets are large b
 5. Continue deletion only when tracked references, generators, tests, packaging and runtime consumers prove a file is orphaned.
 
 No new source deletion, merge, release, package promotion, install, router/Core/service change or deployment was performed.
+
+## 2026-12-04 18:21 UTC — latest Rust CI progress
+
+- #90 run 47395217062: formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS all PASS; ARMv6/ARMv7 package build is running.
+- #91 run 47395344882: same checks PASS; ARMv6/ARMv7 package build is running.
+- #96 run 47395592676: same checks PASS; ARMv6/ARMv7 package build is running.
+- #99 run 47396673342: rustfmt PASS after commit 68e5e55; Clippy is running. Unit tests and cross-target/package checks have not started yet.
+- Keep all four branches open/Draft until their exact-head jobs complete. No merge or promotion based on partial CI.
