@@ -1,5 +1,11 @@
 # Tachyon — текущее состояние проекта
 
+## 2026-12-04 — REST coverage 25/27
+
+- #66: own commit 95a91b79e2dfe9c415a7b8ecdbc12b2c118c2add adds seven checked arms; 28 structural checks. Parallel descendant 2d2175073b51ec10f74392d67fd209ebc23e779c adds another seven; exact source scan 25/27 partial/merge calls, 3 intentional replacement calls untouched. Remaining Telegram save/import-legacy. Latest CI 47361109423 pending, not qualified.
+- #60 unit tests step SUCCESS, cross package active; raw log unavailable (BlobNotFound). No release, no deployment, no router/Core changes. UCI mirror race and client stale payload remain separate.
+
+
 ## Актуальный checkpoint — checked REST и нативные policy contracts, 2026-12-04
 
 - #60 combined run [47359602326](https://github.com/Joka-kun/tachyon/actions/runs/47359602326) on 2051a7a6a29cb392d13941d151ae294b21aca19c: Frontend and Packager SUCCESS; Rust job 145133267420 steps Check formatting, Run Clippy, Run unit tests SUCCESS, remaining audit/cross-target and ARM64 qualification not yet confirmed. Current f895202f05c76268261fb9a576fb68f20dc35dc3 is one direct child changing only four PO/POT files +2/-2 each (compare verified; full workflow still pending at observation). #61 independent run still pending; one shared implementation in #60.
