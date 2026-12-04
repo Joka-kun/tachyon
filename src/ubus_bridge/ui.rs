@@ -1209,4 +1209,3 @@ fn guess_mime_type(path: &str) -> &'static str {
     }
 }
 
-/// Handle `POST /ubus*` and `POST /cgi-bin/luci/admin/ubus*` (single or bounded-batch JSON-RPC 2.0).
