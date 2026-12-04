@@ -676,3 +676,10 @@ No merge, product promotion, release, deployment, router or Tachyon Core changes
 - Tachyon Core, router runtime, DNS, WireGuard, firewall, маршрутизация и production-конфигурация не изменяются.
 - Никакой установки, sysupgrade, firmware flash или reboot.
 - Не merge, не release, не product promotion и не deployment без отдельного разрешения.
+
+
+---
+
+## CI update — PR #43, 2026-12-04 13:59 UTC
+
+Run `47346915545` advanced on source code commit `114c5bf8b911cc572961aed65faefb3728a33e49`; PR branch HEAD is `8902bb3e51350f11107d47da24e9086e2fe02248`. The latter is the workflow-generated `[skip ci]` locale timestamp sync commit. Rust Check/Test/Pure-Rust Audit, Frontend CI & Locale Sync and ShellCheck & Packager Check are now SUCCESS. The separate Qualified product ARM64 package job has started: exact source identity/native architecture verification PASS; `Build package using existing packager` is IN_PROGRESS; package/ELF evidence binding and artifact upload are pending. Keep PR #43 Draft until the ARM64 job completes and the exact diff is reviewed.
