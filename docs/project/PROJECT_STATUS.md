@@ -66,3 +66,11 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - No production router writes, service restart, package install, release, deployment or Tachyon Core modification.
 - No merge, product promotion, force-push or destructive history rewrite without separate approval.
 - Never record credentials, API keys, tunnel secrets or sensitive router configuration in project documentation.
+
+## 2026-12-05 — current head bfbdb1ab
+
+- PR #119 exact head: `bfbdb1abbb0011287041851480211c1e8bb7e209`; run `47440439822`.
+- ShellCheck/Packager PASS; Frontend/Locale in progress; Rust Full/Light, tests and portability gates pending.
+- UBUS `config_validate` now uses the minimal Core config projection and reuses the planner's compiled result. It no longer clones the full store or compiles the same configuration twice.
+- New tests compare full-store and projected validation results, including errors/warnings/summary and malformed `time_window` input.
+- The observer-policy test was corrected to compare against `TgBotConfig::default()` while setting the source value to its inverse; this tests exclusion rather than assuming a false default.
