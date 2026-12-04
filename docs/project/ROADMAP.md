@@ -896,3 +896,13 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Closed PR #136 without merge because the exact change had already landed in the parent branch. PR #133 was also closed earlier; no duplicate latency PR remains open.
 - PR #107 has been rebased onto parent `c89dbdb` (head `bae88cfbe8fd08275a4d1216a3f7c514f20788bb`). Its changed files do not overlap the parent's latest one-file `menus.rs` commit. Latest observed run `47422791063` passed Frontend and ShellCheck, but Rust/package jobs were cancelled during branch update; require a fresh exact-head run.
 - Parent PR #99 run `47422959913`: ShellCheck PASS; Frontend/Locale in progress; Rust pending.
+
+
+## 2026-12-04 20:54 UTC — page-only node latency snapshot
+
+- Current #99 head: `c89dbdb2024b8743471d960f2efe85fabf0225b9`; exact-head push run `47422959913`.
+- `render_section_nodes` no longer creates even the small `SectionLiveSnapshot` map clone. It first paginates nodes, then copies only `Option<u32>` latency values for the visible tags.
+- Added `page_node_latency_snapshot_preserves_visible_order_and_missing_values` to check order and absent values.
+- No full `LiveTelemetry` clones remain in menus. Full `RouterStoreData` clone inventory remains 27 = 4 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- Exact-head run `47422959913`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
+- #99 is 75 ahead / 0 behind its base, and 75 ahead / 144 behind PR #105.
