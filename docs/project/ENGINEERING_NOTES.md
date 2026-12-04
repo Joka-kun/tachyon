@@ -2097,3 +2097,18 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - `render_section_nodes` has its tag-display snapshot/map declarations restored after a transient intermediate commit removed them while leaving their call sites.
 - Clone inventory remains 41 direct full-store clone sites: 18 read-only, 21 checked mutation candidates, 2 device-view snapshots.
 - At inspection, ShellCheck/Packager passed, Frontend/Locale was running, and Rust/package checks were pending.
+
+ 
+## 2026-12-04 20:02 UTC — correction of section-list transient defects
+
+- Commit `84d54b314421598d936c71b82207e783fc54136a` removed the stale `&d` / duplicate tag-map lines from `render_sections_list`; current function now uses only the captured `tag_snapshot` and its derived map after the store guard is released.
+- Commit `83fe722cce05bd297f8c5ab108d457b53dfff235` removed an old full-store tag-snapshot pair from `render_section_nodes`, but that function still resolves tags through `tag_map` and `tag_snapshot`. Commit `791fe8f2548281c9e22330c44c72465137d6119c` correctly restored those declarations from the existing detached `d` snapshot. Keep both functions distinct; do not remove the node-view declarations again.
+- Commit `6e42d8ace13ec452731fe065724dcb588e6eca5d` is formatting-only.
+- Current exact-head run `47414241455`: ShellCheck/Packager and Frontend/Locale PASS; Rust toolchain setup in progress. No Rust/test/package result yet.
+
+### Next safe candidates
+- `handle_fptn_shortcut`: replace full `RouterStoreData` clone with one short read snapshot of locale and optional FPTN section/source IDs; preserve section-first precedence.
+- `prompt_section_input`: snapshot locale plus escaped section display label (or ID fallback).
+- `prompt_source_fptn_input`: snapshot locale plus trimmed source name/ID fallback.
+- `render_section_nodes`: replace full `LiveTelemetry` clone with a scalar `core_running` read and a page-sized vector of optional node latencies after pagination. The full store clone is still needed by `resolve_section_outbounds`/ `compile_core_config`; do not change that boundary without profiling and a focused config projection.
+- Keep mutation candidate clones unchanged until concurrency-safe transaction handling is designed.
