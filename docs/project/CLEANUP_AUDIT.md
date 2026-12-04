@@ -184,3 +184,11 @@ PR #138 removes only duplicate documentation copies from its feature branch; no 
 - PR #138 advanced to `586d07f9085d6aeddc127638e5ef47409c5796fd`; the only parent change from the previous head is a `#[cfg(test)]` annotation on a test-only device collection helper. No file was added or removed.
 - PR #139 changes only `src/diagnostics.rs` and `src/ubus_bridge.rs`; it adds no generated file, dependency, package artifact or temporary output.
 - No additional tracked deletion candidate was proven. No file was deleted, moved or archived.
+
+
+## 2026-12-05 — PR #139 supersession and parent integration recheck
+
+- PR #139 was closed unmerged after its snapshot implementation and tests were verified as already present in #119/#140. No source functionality was removed by closing the PR; its branch remains for audit.
+- #140's source diff is limited to existing Rust files `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`; diagnostic/UBUS snapshots are inherited from the parent, not newly generated files.
+- No tracked file was deleted, moved or archived in this continuation.
+- No new unused-file candidate is proven. Preserve current localization mirrors, frontend/LuCI assets, fixtures, tests, package scripts, platform adapters and service hooks.
