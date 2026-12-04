@@ -641,3 +641,13 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
 - Commit since `2fc11ee` is formatting-only. The 39-clone inventory is unchanged (16 read-only, 21 checked mutation, 2 device).
 - Run `47418526213` was cancelled after the formatting commit; do not treat it as qualification.
+
+ 
+## 2026-12-04 20:28 UTC — current PR coordination
+
+- PR #113 closed without merge as duplicate of PR #116.
+- PR #116 preferred server/guest projection candidate, head `9716560352ed9af1c7847ce469727a7525f85ebc`; run `47418875637`: ShellCheck PASS, Frontend/Locale in progress, Rust pending.
+- PR #117 device snapshot follow-up, head `94303009e65683bd4bf0a8df7fe51c367f1ba881`; run `47418773116`: ShellCheck PASS, Frontend/Locale in progress, Rust pending. Its prior failure was rustfmt-only and has been corrected.
+- PR #99 latest head `5aac0948f1155deae4194478d72b1605d38ac386`; run `47418986875` queued. Previous run had frontend and shell checks pass but Rust cancelled. Not yet qualified.
+- PR #110 remains on older parent `33e61a5`; its latest runs are cancelled. Do not merge PR #110/#116/#117 until parent stack is reconciled.
+- Alternative device snapshot branch `f0de12a` has a broader DeviceMenuSnapshot implementation but is not an open PR; compare it with #117 before selecting a canonical device path.
