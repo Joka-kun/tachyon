@@ -11380,16 +11380,14 @@ async fn execute_pure_rust_tachyon_cli(
 
     // Component commands that do not depend on the detached store run before the full snapshot.
     if !cli_component_requires_store(method) {
-        if let Some(res) =
-            execute_cli_part_components_boxed(method, rest, state, core, None).await
+        if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, None).await
         {
             return res;
         }
     }
 
     let d = Box::new(state.data.read().await.clone());
-    if let Some(res) =
-        execute_cli_part_components_boxed(method, rest, state, core, Some(&d)).await
+    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, Some(&d)).await
     {
         return res;
     }
