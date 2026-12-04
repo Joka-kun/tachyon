@@ -3690,3 +3690,19 @@ The Core config parity test covers the actual compiler input collections and fea
 ### Qualification
 
 PR #119 exact head `aaf3ec65d787d66436225e3da5c7050bbca8b57a` has pending run `47439419938`. Earlier #119 run `47438190314` failed formatting on its predecessor SHA and is not evidence for the current head. PR #138's latest branch run was cancelled during concurrent updates; the latest code is being qualified on #119 instead.
+
+
+## 2026-12-05 — cleanup PR and reproducible package audit
+
+### Reproducible build
+
+- PR #53 head `84494a6992a7fa336cac7ea48ae6356553a1ba90` is already represented in the current #140 tree. `.github/workflows/build.yml` verifies `git rev-parse HEAD == TACHYON_BUILD_COMMIT`, derives `SOURCE_DATE_EPOCH` from the commit timestamp and exports it for all architecture/edition package builds.
+- `tools/test_openwrt_pkg.py` now verifies that changing the input binary mtime does not change IPK/APK bytes when the epoch is fixed, that changing the epoch changes package metadata/bytes, and that restoring the epoch restores the original output.
+- Both `tools/build_openwrt_pkg.py` and `tools/build_entware_pkg.py` still use `time.time()` if the environment variable is absent. Release CI is covered; local/manual invocation via `build.sh` is not guaranteed reproducible unless the caller sets it. Follow-up: add a deterministic default in `build.sh` from the current Git commit timestamp, with explicit override and a deterministic fallback for source archives without `.git`. Do not change the packagers' format contracts.
+
+### Existing cleanup candidates
+
+- PR #80 removes `luci-app-tachyon/po/ru/tachyon.ru.lmo` and adds `*.lmo` to `.gitignore`. The current package builder's `build_i18n_root` calls SDK `po2lmo` on `luci-app-tachyon/po/ru/tachyon.po` to create the packaged `.lmo`; the tracked compiled file is not the package input. Exact old-parent run `47375805717` passed. Rebase before merge.
+- PR #82 removes `assets/readme/divider_stream.svg` and `fe-app-tachyon/.env.example`. The root `README.md` does not reference the SVG. The example contains `SFTP_HOST=192.168.160.129` and `SFTP_USER=root`; frontend `package.json` has no deploy script consuming it. Removing it also avoids preserving environment-specific deployment details. Exact old-parent run `47390790507` passed. Recheck all docs/scripts after rebasing.
+- PR #83 removes root `tmp_msg.txt`, but this path is already absent from the current integration branch. It is not a candidate for another deletion.
+- These cleanup PRs are based on an older build-consolidation branch and are not yet integrated into #119/#140. Do not merge them during the active parent-first qualification freeze; port after the main stack stabilizes.
