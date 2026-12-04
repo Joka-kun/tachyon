@@ -55,3 +55,11 @@ A file is removable only after checking tracked references, generators, tests, b
 - PR #83 (head `3785b40fd671e75efbca6ba7cdb0210cc2ef6aad`) is also open Draft and targets the separate legacy `main` line. `tmp_msg.txt` is absent from the Rust 2.0 integration baseline; do not transplant that deletion.
 - PR #42 documentation branch is open and unmerged. Its removal of the divider asset is not yet applied to the integration baseline. Preserve the separation between documentation work and the cleanup stack.
 - No file was deleted in this continuation. No additional safe orphan deletion was found; integrate the verified cleanup stack on the correct product base and rerun exact-head package CI before treating any candidate as removed.
+
+## 2026-12-04 19:52 UTC — Cleanup stack ancestry — PR #90
+
+- The cleanup deletions are not present on the integration baseline `3820165767c77011d4fcd39957b8ed8322f09f80`, but they are already included in the qualification parent stack used by current optimization work.
+- PR ancestry: #80 head `0779925a6abcdf5900e64699ad1b2927b3097468` → #82 head `08bd4145664e8329786c709434af3ec4a9731b42` → #84 head `7badeca9f72532febdb6f10fec7b0721d190be5b` → #90 head `b0d79e07132e3f937ca3cffb9f388db954648e53`.
+- Compare #82→#90 is 69 ahead / 0 behind. The exact #90 tree has 632 blobs / 29,352,278 bytes and excludes the obsolete `.lmo`, `assets/readme/divider_stream.svg`, `fe-app-tachyon/.env.example` and `tmp_msg.txt`.
+- Therefore PR #105 (combined #91+#96 on top of #90) inherits the verified cleanup stack. Do not duplicate those deletions in another product branch or transplant legacy-main changes.
+- PR #80/#82 remain open Draft and unmerged into the integration baseline. Their deletion effects are present in the #90 qualification stack, not yet in `integration/product-upstream-20261204`.
