@@ -4920,8 +4920,9 @@ fn collect_devices(
         discover_lan_devices()
     };
 
+    let mut known_ips: HashSet<String> = devices.iter().map(|device| device.ip.clone()).collect();
     for (ip, meta) in registry {
-        if !devices.iter().any(|dev| dev.ip == *ip) {
+        if known_ips.insert(ip.clone()) {
             devices.push(LanDevice {
                 ip: ip.clone(),
                 mac: meta.mac.clone(),
@@ -6044,6 +6045,15 @@ mod device_collection_snapshot_tests {
                 ..Default::default()
             },
         );
+        store.device_registry.insert(
+            "192.0.2.1".to_owned(),
+            crate::store::DeviceMeta {
+                mac: "aa:bb:cc:dd:ee:99".to_owned(),
+                custom_name: "Registry overlay".to_owned(),
+                static_lease: true,
+                ..Default::default()
+            },
+        );
 
         let live_devices = vec![
             LanDevice {
@@ -6071,6 +6081,9 @@ mod device_collection_snapshot_tests {
             vec!["192.0.2.1", "192.0.2.2", "192.0.2.3"]
         );
         assert_eq!(devices[0].routed_section, "route-vpn");
+        assert_eq!(devices[0].custom_name, "Registry overlay");
+        assert_eq!(devices[0].mac, "aa:bb:cc:dd:ee:01");
+        assert!(devices[0].static_lease);
         assert_eq!(devices[1].custom_name, "Registry device");
         assert_eq!(devices[1].note, "managed");
         assert!(devices[1].static_lease);
