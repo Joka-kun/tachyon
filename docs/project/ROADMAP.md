@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 20:19 UTC
+Last updated: 2026-12-04 20:56 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -906,3 +906,16 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - No full `LiveTelemetry` clones remain in menus. Full `RouterStoreData` clone inventory remains 27 = 4 read-only, 21 checked mutation candidates, 2 device-view snapshots.
 - Exact-head run `47422959913`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
 - #99 is 75 ahead / 0 behind its base, and 75 ahead / 144 behind PR #105.
+
+
+## 2026-12-04 20:56 UTC — narrowed Telegram read models and subscription export
+
+- Canonical parent PR #99 head: `4a9458ae960d1735992cd2c3fc52afe0c831986b`; exact-head CI run `47423523291` is in progress. ShellCheck/Packager PASS; Frontend/Locale is running; Rust and ARM package gates have not completed.
+- Device mutation handlers now copy only `LiveTelemetry.lan_devices` instead of cloning all live telemetry. The device snapshot constructor accepts a device slice, while preserving registry overlays, route assignment, sorting and discovery fallback.
+- Server URI and WireGuard export handlers now snapshot one selected `InboundServer`, locale and configured subscription host instead of cloning the full router store.
+- Server subscription export now snapshots enabled servers, configured host and format. `config_gen::build_router_subscription_payload_from_snapshot` is shared by the Telegram adapter and the existing store-based public wrapper; a parity test covers plain, base64, Clash, JSON and WireGuard formats.
+- Section views now use a typed live telemetry projection. Section-node rendering reads `core_running` separately and copies only visible-page latency values in tag order; source detail likewise copies latency values only for the visible page.
+- Source detail now uses a purpose-built view DTO and computes source-local node tags from detached inputs. The global tag index is built once, with a HashMap lookup for callback indices rather than repeated linear searches.
+- Static scan of the current parent source: 26 full-store clone sites, 0 full-`LiveTelemetry` clone sites. Of the 26, 23 are transaction/mutation candidates and 3 belong to complex section views that still call `compile_core_config`.
+- Cleanup review found no new safe orphan. Mirrored PO/POT files and language-specific docs/screenshots have distinct build or localization consumers; do not delete them based on matching basenames or file sizes.
+- Next: prove a minimal, behavior-equivalent config projection for the three section views; retain mutation candidate snapshots until a separate transaction/concurrency design exists; qualify exact-head tests and target packages before promotion. No merge, installation or deployment.
