@@ -3165,3 +3165,9 @@ These are audit findings and next-step candidates only; no implementation or per
 ### Documentation ownership
 
 PR #42 remains the canonical documentation migration. PR #138 currently contains branch-local copies of ROADMAP, PROJECT_STATUS and ENGINEERING_NOTES. Keep one maintained source and consolidate those copies after the code branch is rebased onto the accepted documentation base.
+
+## 2026-12-04 21:38 UTC — qualification evidence for parent #99
+
+Run `47427285511` completed all four jobs successfully on exact source `4c5cb822391f2ab53b2caef223ab16d98bc49372`. This includes Full/Light Clippy and tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 compatibility, musl cross-compilation, ARMv6/ARMv7 packaging and the separate ARM64 package job. The ARM64 artifact is `15893182138` (`product-openwrt-aarch64-2.0.0-ci-4c5cb822391f2ab53b2caef223ab16d98bc49372`, 8,392,527 bytes); its job completed source identity, architecture and package/ELF binding checks.
+
+The qualification does not resolve Git ancestry: PR #99 still targets the old base SHA `d38745b49600e9b88c718caaaae4d6425ba86c6a` and is reported dirty/non-mergeable. Treat the next operation as a parent-first integration/rebase task, not as permission to merge. PR #138 is a child of #99; its exact-head run `47429563614` has passed the Rust source/test and cross-target checks but its ARMv6/ARMv7 package job remains in progress.
