@@ -2171,3 +2171,11 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - Earlier run results on stale/cancelled heads do not qualify `33e61a5`.
 - Current clone inventory remains 41 full-store clones (18 read-only, 21 checked mutation candidates, 2 device-view snapshots) and 10 full LiveTelemetry clones.
 - No new cleanup candidate; the 632-blob tree scan found no clear temporary/backup/build-output files. No new deletion.
+
+ 
+## 2026-12-04 20:06 UTC — rustfmt retry receipt
+
+- The rustfmt failure on run `47414241455` was confined to formatting in `src/tg_bot/menus.rs`: source quota expression, parental quota formatter, borrowed section-count loops, section-list tuple layout/tag-map line, schedule enabled-count chain and spacing between test modules.
+- Commit `41507eb1037a75fd47a3829df2d2b1c1524ee735` applied most of the reported diff. Commit `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` completed the remaining domain-count `if let` wrapping and removed the extra blank line.
+- New exact-head run `47414967746` is the first run for the fully formatted head. ShellCheck/Packager PASS; Frontend/Locale still in progress at last inspection. Do not infer formatting pass until the Rust job reports it.
+- PR #107's failure run used the previous base and stopped at the same rustfmt gate; no compiler/test evidence exists for that run.
