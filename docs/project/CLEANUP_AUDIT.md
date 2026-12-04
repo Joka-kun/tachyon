@@ -63,3 +63,13 @@ A file is removable only after checking tracked references, generators, tests, b
 - Compare #82→#90 is 69 ahead / 0 behind. The exact #90 tree has 632 blobs / 29,352,278 bytes and excludes the obsolete `.lmo`, `assets/readme/divider_stream.svg`, `fe-app-tachyon/.env.example` and `tmp_msg.txt`.
 - Therefore PR #105 (combined #91+#96 on top of #90) inherits the verified cleanup stack. Do not duplicate those deletions in another product branch or transplant legacy-main changes.
 - PR #80/#82 remain open Draft and unmerged into the integration baseline. Their deletion effects are present in the #90 qualification stack, not yet in `integration/product-upstream-20261204`.
+
+
+## 2026-12-04 19:55 UTC — exact-reference and package qualification recheck
+
+- Rust 2.0 integration baseline: `3820165767c77011d4fcd39957b8ed8322f09f80`. Its recursive tree contains 731 entries; `assets/readme/divider_stream.svg` and `fe-app-tachyon/.env.example` are present, while `tmp_msg.txt` is absent.
+- PR #82 current head: `08bd4145664e8329786c709434af3ec4a9731b42`; exact-head CI run `47390790507` completed all four jobs successfully, including the qualified ARM64 package job. The PR removes exactly the two paths above. It remains Draft/open and has not been merged into the integration baseline.
+- `fe-app-tachyon/.env.example` contains only an old SFTP upload template (`SFTP_HOST/PORT/USER/PASS`, `LOCAL_DIR_*`, `REMOTE_DIR_*`). The template is not referenced by tracked code: inspected `build.sh`, `install.sh`, `uninstall.sh`, `fe-app-tachyon/package.json`, frontend build/localization scripts, package builders, package tests, service tests and `docs/hooks.py`; none references `SFTP_HOST`, `LOCAL_DIR_FE`, `SFTP_PASS`, `dotenv` or the template. The only environment-variable consumers found in those tools are unrelated build inputs such as `SOURCE_DATE_EPOCH` and `IPC_TOK`. This supports treating the SFTP file as an orphaned manual deployment template, not runtime configuration.
+- `assets/readme/divider_stream.svg` is not referenced by either root `README.md` or `README.en.md`, nor by the inspected build/package scripts; repository code search returned no tracked reference. It is a standalone README asset with no current consumer.
+- PR #83 still targets legacy `main`; `tmp_msg.txt` is already absent from the Rust 2.0 integration tree. Do not transplant its deletion.
+- No further safe orphan deletion was established. Keep generated locale files, frontend bundles, documentation screenshots, tests/fixtures, contracts, package/build scripts, OpenWrt/Entware integrations and platform files.
