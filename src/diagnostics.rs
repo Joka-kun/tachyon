@@ -8745,11 +8745,10 @@ async fn assemble_support_bundle(state: &Arc<AppState>, doctor: DoctorReport) ->
             }
         }
     }
-    let redacted_store = crypto_gen::redact_json_value(&raw_store);
     let sys = sys_info::collect_host_info();
     let live = state.live.read().await;
 
-    let bundle = json!({
+    let mut bundle = json!({
         "bundle_version": crate::store::TACHYON_VERSION,
         "generated_at": unix_now_secs(),
         "system": sys,
@@ -8765,9 +8764,10 @@ async fn assemble_support_bundle(state: &Arc<AppState>, doctor: DoctorReport) ->
             "events": live.events,
             "recent_logs": live.recent_logs,
         },
-        "config_redacted": redacted_store,
+        "config_redacted": raw_store,
     });
-    crypto_gen::redact_json_value(&bundle)
+    crypto_gen::redact_json_value_in_place(&mut bundle);
+    bundle
 }
 
 /// Assemble a fully redacted Support Bundle JSON snapshot for sharing or AI Doctor analysis.
@@ -9079,7 +9079,7 @@ pub async fn build_diag_report(
         )
     };
 
-    let report = json!({
+    let mut report = json!({
         "generated_at": unix_now_secs(),
         "redacted": redacted,
         "versions": {
@@ -9098,17 +9098,12 @@ pub async fn build_diag_report(
             "events": events,
             "recent_logs": recent_logs,
         },
-        "config": if redacted {
-            crypto_gen::redact_json_value(&raw_store)
-        } else {
-            raw_store
-        },
+        "config": raw_store,
     });
     if redacted {
-        crypto_gen::redact_json_value(&report)
-    } else {
-        report
+        crypto_gen::redact_json_value_in_place(&mut report);
     }
+    report
 }
 
 fn skip_dns_name(buf: &[u8], mut pos: usize) -> Option<usize> {
