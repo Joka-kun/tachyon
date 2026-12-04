@@ -1,5 +1,14 @@
 # ROADMAP — Tachyon / Tachyon Core
 
+## Checkpoint: PR #51 — идемпотентная локализация — 2026-12-04
+
+- [PR #51](https://github.com/Joka-kun/tachyon/pull/51), Draft, code SHA `e0934b322cae8a1c6066866c717e6bbb4aa7f636`, base `3820165767c77011d4fcd39957b8ed8322f09f80`, Beads `hl4252bdf-vbl0`.
+- Общий PO/POT helper исключает timestamp-only churn, сохраняет старые bytes/mtime, не скрывает содержательные изменения. POT теперь fail-fast; 0 новых зависимостей. Node test изолирован от Vitest.
+- Независимая проверка Node 22.16.0: exact Git blobs `bd84c598ab08394b49feb34116d7ff0b7ee7d7e6`, `f4340a8e767cf1e0cbd6e2fcbf16f283da06e2ab` сверены git hash-object; node --test PASS 1/1. Полный CI `47352749811` in_progress; проверить два прогона locales:actualize и отсутствие timestamp-only bot commit.
+- #39/#44/#45 все 4 jobs PASS на соответствующих runs 47344422726/47348826446/47348663102. Подтверждён timestamp-only diff #39/#44; combined CI обязателен. #47 parallel fix `4c5e377` передаёт exact SHA из frontend job; #50 и #48 уже открыты. Не дублировать. Draft/Ready меняются параллельно, сверять live status.
+- P0 #47/#50 package evidence, #51 CI; P1 согласовать интеграцию #39/#44/#45/#48 и combined CI; P2 uci_compat после gate. Upstream/2.0 совпадают, Core и роутер не менялись. Без merge/promotion/deploy.
+
+
 ## Checkpoint 2026-12-04 — строгая цепочка source → frontend → package
 
 - CI #44 run 47348826446 и #45 run 47348663102: все четыре jobs SUCCESS, проверено через Actions jobs API. Старые ARM64 receipts не считать доказательством payload identity до переноса #47. #39 ранее 4/4 SUCCESS. #46 closed, #41 superseded.
