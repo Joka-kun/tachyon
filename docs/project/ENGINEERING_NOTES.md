@@ -30,6 +30,8 @@ External section maps from restore/import/reset are merge seeds, not authoritati
 
 Use `sync_from_store_to_json_and_cache_with_existing` for these paths. Do not call `set_json_sections_snapshot` directly from production restore/import/reset handlers; the canonical helper must perform the merge and derived-cache update as one guarded publication step.
 
+The canonical publication functions require a `Deref<Target = RouterStoreData>` guard rather than a raw `RouterStoreData` reference. This makes the live read/write guard requirement visible in the type system. Telegram handlers must not publish detached `TgBotConfig` copies; use the same guarded store publication path after commit.
+
 Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_json_and_cache` callers. Test-only helpers may continue using detached fixtures; production callers should use a current guarded store snapshot.
 
 ## Constrained async stack
