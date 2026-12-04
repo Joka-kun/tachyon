@@ -1123,7 +1123,7 @@ pub async fn run_ai_doctor_v4_with_endpoint(
         .filter_map(|i| serde_json::to_value(i).ok())
         .collect();
 
-    let redacted_context = crypto_gen::redact_json_value(&json!({
+    let mut redacted_context = json!({
         "platform_info": {
             "platform": sys.platform,
             "is_entware": crate::platform::is_entware(),
@@ -1161,7 +1161,8 @@ pub async fn run_ai_doctor_v4_with_endpoint(
         },
         "rag_hits": rag_hits,
         "recent_incidents": similar_incidents,
-    }));
+    });
+    crypto_gen::redact_json_value_in_place(&mut redacted_context);
 
     let mut tool_trace: Vec<Value> = Vec::new();
     let mut llm_error: Option<String> = None;
