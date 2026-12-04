@@ -1,6 +1,6 @@
 # Architecture — Tachyon Fork
 
-Last inspected: 2026-12-04 20:01 UTC
+Last inspected: 2026-12-04 20:14 UTC
 
 ## Scope and evidence
 
@@ -92,8 +92,8 @@ The counts show where review and ownership boundaries are difficult; they do **n
 - Keep the UBUS bridge as a compatibility façade while extracting cohesive CLI/UI/translation groups into private child modules with explicit imports and matching Full/Light feature gates.
 - Separate Core process lifecycle, API transport, subscription work and health/reconcile logic only where ownership becomes independently testable and updatable. Do not create another daemon or supervisor.
 - Keep REST, UBUS, MCP and Telegram as adapters over shared operations. Do not allow adapter-specific persistence paths to become competing state owners.
-- **Read-only Telegram views:** use page-scoped immutable DTOs rather than full `RouterStoreData` clones. At #99 head `6e42d8a`, current-page projections cover outbound sources, inbound servers, parental profiles, schedules and routing sections. Section list count-only display uses borrowed `HashSet<&str>` counters instead of allocating ordered `Vec<String>` values; parity tests compare those counts with the existing collectors. DTO tests cover label fallbacks, quota/node/client fields and schedule defaults. Full renderer/callback output parity is still a promotion gate. Keep checked mutation candidates intact; do not introduce a generic snapshot framework.
-- **Live telemetry read boundaries:** the current #99 menu scan finds 10 full `LiveTelemetry` clones in `tg_bot/menus.rs`. Six device handlers still pass the entire telemetry object to `collect_devices`, although that helper reads only `lan_devices` before applying `device_registry` and section-route metadata. After the active stack is qualified, replace that input with an owned `Vec<LanDevice>` cloned under the read guard; release the guard before `collect_devices`. Keep empty-list fallback discovery outside the lock and preserve duplicate-IP suppression, registry overlays, routed-section mapping and IP sorting. Other views consume only small core-status scalars or `node_latencies_ms`; snapshot those fields narrowly and never hold a Tokio read guard across an `await`.
+- **Read-only Telegram views:** use page-scoped immutable DTOs rather than full `RouterStoreData` clones. At #99 head `33e61a5`, projections cover outbound sources, inbound servers, parental profiles, schedules, routing sections, main menu and system status. Static scan: 41 full-store clones remain (20 read-only, 21 checked transaction/mutation paths); PR #110's stacked head `0235f4d` reduces this to 38. DTO tests cover display fields, fallback labels, quotas, page bounds and section-count parity; full callback/output parity remains a promotion gate. Keep checked mutation candidates intact; do not introduce a generic snapshot framework.
+- **Live telemetry read boundaries:** #99 head `33e61a5` has 10 full `LiveTelemetry` clones; PR #110's stacked head `0235f4d` reduces this to 9 by replacing the `render_section_nodes` clone with `core_running` plus visible-page latency values. Six device handlers still pass the full telemetry object to `collect_devices`, although it reads only `lan_devices` before applying `device_registry` and section-route metadata. After the active stack is qualified, clone only `live.lan_devices` into an owned `Vec<LanDevice>` under the read guard, release it, then move the vector into `collect_devices`. Keep empty-list fallback discovery outside the lock; preserve duplicate-IP suppression, registry overlays, routed-section mapping and IP sorting. Never hold a Tokio read guard across an `await`.
 
 ### P2 — simplify packaging and cleanup using proof
 
@@ -169,3 +169,8 @@ Every architectural change needs:
 - Do not merge, promote, release or deploy without separate authorization.
 - Do not introduce microservices, a second supervisor, another store, speculative dependencies or blanket compatibility layers.
 - Preserve the upstream license, notices and attribution. Keep the upstream mirror clean and product changes on qualification branches/PRs.
+
+### PR #105 exact artifact qualification
+
+- Combined #91+#96 stack on #90 passed 4/4 CI including native ARM64 package. Artifact source/tested SHA `253032fbdacc70ab12dbe6ed0c033445e6a90250`; `aarch64-musl`; APK/IPK binaries are identical and hash-verified. PR remains Draft/unmerged; no deployment.
+- PR #107 ports the exact #89 `geo.rs` blob and moves portable atomic behavior into `sync_primitives.rs`, removing `platform -> store` dependency while preserving compatibility re-exports.
