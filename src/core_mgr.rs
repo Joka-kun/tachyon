@@ -3430,45 +3430,47 @@ impl CoreManager {
         let candidate_opt: Option<Box<crate::store::RouterStoreData>> = {
             let cur_guard = self.state.data.read().await;
             let mut candidate_opt = {
-            #[cfg(feature = "config-history")]
-            {
-                if let Some((_, store)) =
-                    crate::config_history::load_last_working_store_in(&dir_buf, Some(&cur_guard))
+                #[cfg(feature = "config-history")]
                 {
-                    Some(store)
-                } else if let Ok(mut lkg) = transaction::load_known_good_boxed(&self.state.lkg_path)
-                {
-                    crate::config_history::preserve_live_cached_nodes(&mut lkg, Some(&cur_guard));
-                    Some(lkg)
-                } else if !failed_rev_id.trim().is_empty() {
-                    crate::config_history::load_revision_store_in(
+                    if let Some((_, store)) = crate::config_history::load_last_working_store_in(
                         &dir_buf,
-                        &failed_rev_id,
-                        "before",
                         Some(&cur_guard),
-                    )
-                    .ok()
-                } else {
-                    None
-                }
-            }
-            #[cfg(not(feature = "config-history"))]
-            {
-                let _ = (&hist_dir, failed_opt, reason);
-                if let Ok(mut lkg) = transaction::load_known_good_boxed(&self.state.lkg_path) {
-                    for src in &mut lkg.outbound_sources {
-                        if let Some(cur_src) =
-                            cur_guard.outbound_sources.iter().find(|s| s.id == src.id)
-                            && !cur_src.cached_nodes.is_empty()
-                        {
-                            src.cached_nodes = cur_src.cached_nodes.clone();
-                        }
+                    ) {
+                        Some(store)
+                    } else if let Ok(mut lkg) =
+                        transaction::load_known_good_boxed(&self.state.lkg_path)
+                    {
+                        crate::config_history::preserve_live_cached_nodes(&mut lkg, Some(&cur_guard));
+                        Some(lkg)
+                    } else if !failed_rev_id.trim().is_empty() {
+                        crate::config_history::load_revision_store_in(
+                            &dir_buf,
+                            &failed_rev_id,
+                            "before",
+                            Some(&cur_guard),
+                        )
+                        .ok()
+                    } else {
+                        None
                     }
-                    Some(lkg)
-                } else {
-                    None
                 }
-            }
+                #[cfg(not(feature = "config-history"))]
+                {
+                    let _ = (&hist_dir, failed_opt, reason);
+                    if let Ok(mut lkg) = transaction::load_known_good_boxed(&self.state.lkg_path) {
+                        for src in &mut lkg.outbound_sources {
+                            if let Some(cur_src) =
+                                cur_guard.outbound_sources.iter().find(|s| s.id == src.id)
+                                && !cur_src.cached_nodes.is_empty()
+                            {
+                                src.cached_nodes = cur_src.cached_nodes.clone();
+                            }
+                        }
+                        Some(lkg)
+                    } else {
+                        None
+                    }
+                }
             };
             if let Some(candidate) = candidate_opt.as_mut() {
                 candidate.base_revision = cur_guard.base_revision;
