@@ -79,3 +79,16 @@ The current common base is moving. Compare commit DAGs, not just PR metadata or 
 - Regression parity for REST/UBUS/MCP, generated Core JSON, URI parsing, checked transactions, backup/rollback and recovery.
 - Read-only router provenance/RAM/flash checks before any deployment decision.
 - No deployment or performance claim without independent evidence.
+
+
+## 2026-12-04 17:40 UTC — latest branch heads and CI
+
+- #90 current head `9f30bdc4321d77e0999391e4aab5505c886ddaae`; run `47389074838` active (ShellCheck PASS, Frontend/Locale running). Current branch still derives from old #82 and GitHub reports it unmergeable; reconcile after the parent stack stabilizes.
+- #93 current head `09a55145d4c21989adb1f25c6cf9d846611c3b06`; run `47389188695` queued (ShellCheck PASS, Frontend installing). Feature-specific imports are now gated; keep explicit imports and verify reduced-feature matrix.
+- #96 current head `cf32847246af9cb07ed93a2b76d36d9164a14b33`; run `47389105634` active (ShellCheck PASS, Frontend running). It still targets old #82 and is unmergeable.
+- #97 current head `c3edc56f6c4c29c059aac21d584bb38028016621`; run `47388997095` active (ShellCheck PASS, Frontend running). Includes the three `GlobalSettings::empty_base()` diagnostic snapshot fixes and credential/default-interface assertions.
+- #98 current head `bf3b141ff5e61347b56f7d5ace64a26248e699cb`; run `47389010190` active (ShellCheck PASS, Frontend running). Its base is old #90; current PR is now mergeable but still requires base reconciliation.
+- #99 current head `73d96ff4a8468b1a24e5aca93e270a2b4dfb5408`; the latest commit only removes a trailing blank line in `src/ubus_bridge.rs`. The code-bearing predecessor `f2bba959` had run `47388919514`, cancelled after this formatting-only push. No exact-head CI is visible for `73d96ff`; rerun before promotion. PR currently reports unmergeable.
+- #100 current head `ed32099e94f5ccc510f579c9741e24cace7b95c4`; run `47387932191` active at real ARMv6/ARMv7 package build after Frontend/ShellCheck PASS. Adds YACD/GitHub credential redaction; previous code-only bootstrap snapshot head passed 4/4.
+- #91 remains 4/4 green including qualified ARM64 package. #100's predecessor also passed 4/4; these results do not qualify newer heads or combined stacks.
+- Keep the current integration order and safety boundary. No merge, package promotion, install, router change or service interruption. No further safe deletion is proven.
