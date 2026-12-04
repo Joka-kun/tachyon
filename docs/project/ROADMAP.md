@@ -457,3 +457,7 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 ## 2026-12-04 — exact-head Rust qualification progress
 
 On current source head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746` now reports ShellCheck/Packager PASS, Frontend/Locale PASS, rustfmt PASS and Clippy PASS. Unit tests are still running; service-probe, Pure-Rust musl audit, MIPS32, musl cross-target and ARMv6/ARMv7 package steps are pending. The exact head is not yet fully qualified. Do not start another source push until this run finishes unless a correctness blocker is found; a new push cancels this qualification run.
+
+## 2026-12-04 — unit and portability gates passed
+
+Run `47414967746` on exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` has now passed rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility. Musl cross-target verification is running. Frontend/Locale and ShellCheck/Packager are already PASS. Frontend artifact download and ARMv6/ARMv7 package build remain pending. Do not mark the head fully qualified until those final steps succeed.
