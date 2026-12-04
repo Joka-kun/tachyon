@@ -4584,24 +4584,27 @@ async fn render_server_clients(
 ) -> BotReply {
     let server = {
         let data = state.data.read().await;
-        data.servers.iter().find(|server| server.id == srv_id).map(|server| {
-            let (safe_page, total_pages, start, end) =
-                paginate(server.clients.len(), page, PER_PAGE);
-            let clients = server.clients[start..end]
-                .iter()
-                .map(InboundServerClientListEntry::from)
-                .collect::<Vec<_>>();
-            (
-                is_ru(&data),
-                server.id.clone(),
-                server.label.clone(),
-                server.clients.len(),
-                safe_page,
-                total_pages,
-                start,
-                clients,
-            )
-        })
+        data.servers
+            .iter()
+            .find(|server| server.id == srv_id)
+            .map(|server| {
+                let (safe_page, total_pages, start, end) =
+                    paginate(server.clients.len(), page, PER_PAGE);
+                let clients = server.clients[start..end]
+                    .iter()
+                    .map(InboundServerClientListEntry::from)
+                    .collect::<Vec<_>>();
+                (
+                    is_ru(&data),
+                    server.id.clone(),
+                    server.label.clone(),
+                    server.clients.len(),
+                    safe_page,
+                    total_pages,
+                    start,
+                    clients,
+                )
+            })
     };
     let Some((ru, server_id, server_label, client_count, safe_page, total_pages, start, clients)) =
         server
@@ -5708,7 +5711,6 @@ mod section_count_projection_tests {
         );
     }
 }
-
 
 #[cfg(test)]
 mod telegram_detail_projection_tests {
