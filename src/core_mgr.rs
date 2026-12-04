@@ -3427,9 +3427,9 @@ impl CoreManager {
         let _ =
             crate::config_history::mark_revision_status_in(&dir_buf, failed_opt, "failed", reason);
 
-        let candidate_opt: Option<Box<crate::store::RouterStoreData>> = {
+        let (candidate_opt, expected_revision) = {
             let cur_guard = self.state.data.read().await;
-            let mut candidate_opt = {
+            let candidate_opt = {
                 #[cfg(feature = "config-history")]
                 {
                     if let Some((_, store)) = crate::config_history::load_last_working_store_in(
@@ -3472,19 +3472,17 @@ impl CoreManager {
                     }
                 }
             };
-            if let Some(candidate) = candidate_opt.as_mut() {
-                candidate.base_revision = cur_guard.base_revision;
-            }
-            candidate_opt
+            (candidate_opt, cur_guard.base_revision)
         };
 
         let Some(working_store) = candidate_opt else {
             anyhow::bail!("Рабочий конфиг для автоматического отката не найден");
         };
 
-        transaction::commit_transaction_boxed_in_history_dir(
+        transaction::commit_transaction_boxed_replacement_in_history_dir(
             &self.state,
             working_store,
+            expected_revision,
             "auto_rollback",
             hist_dir,
         )
@@ -7381,23 +7379,31 @@ impl CoreManager {
                             "error": format!("{e}")
                         }),
                     }
-                } else if let Some(restored) = {
+                } else if let Some((restored, base_revision)) = {
                     let base_revision = self.state.data.revision();
                     transaction::load_known_good(&self.state.lkg_path)
                         .ok()
-                        .map(|mut restored| {
-                            restored.base_revision = base_revision;
-                            restored
-                        })
+                        .map(|restored| (restored, base_revision))
                 } {
-                    let _ = transaction::commit_transaction_with_source(
+                    match transaction::commit_transaction_replacement(
                         &self.state,
                         restored,
+                        base_revision,
                         "rollback",
                     )
-                    .await;
-                    let _ = self.apply_or_reload().await;
-                    json!({ "ok": true, "component": component, "action": "rollback", "changed": true, "message": "Выполнен откат к проверенной конфигурации (Last Known Good)" })
+                    .await
+                    {
+                        Ok(_) => {
+                            let _ = self.apply_or_reload().await;
+                            json!({ "ok": true, "component": component, "action": "rollback", "changed": true, "message": "Выполнен откат к проверенной конфигурации (Last Known Good)" })
+                        }
+                        Err(e) => json!({
+                            "ok": false,
+                            "component": component,
+                            "action": "rollback",
+                            "error": format!("{e:#}")
+                        }),
+                    }
                 } else {
                     json!({ "ok": false, "component": component, "error": "Резервная копия или снимок Last Known Good не найдены" })
                 }
