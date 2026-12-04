@@ -315,8 +315,6 @@ fn apply_telegram_config_to_sections_map(
     changed
 }
 
-/// Synchronize `TgBotConfig` back into `json_sections_store()["telegram"]` without unnecessary flash writes.
-#[cfg(feature = "tg-bot")]
 #[cfg(feature = "smart-detect")]
 fn apply_user_domains_to_json_obj(
     obj: &mut serde_json::Map<String, Value>,
@@ -18725,7 +18723,10 @@ where
 /// Publish a caller-supplied UCI map only from a live store guard, rebasing it on the
 /// current committed store. This preserves frontend/unknown fields while preventing an
 /// older detached map from overwriting fields changed by a newer transaction.
-pub fn sync_from_store_to_json_and_cache_with_existing<G>(store: &G, existing_sections: Map<String, Value>)
+pub fn sync_from_store_to_json_and_cache_with_existing<G>(
+    store: &G,
+    existing_sections: Map<String, Value>,
+)
 where
     G: std::ops::Deref<Target = crate::store::RouterStoreData>,
 {
