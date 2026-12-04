@@ -2313,21 +2313,8 @@ struct BotEventObserverStoreSnapshot {
 
 impl BotEventObserverStoreSnapshot {
     fn from_store(store: &RouterStoreData, now: i64) -> Self {
-        // Avoid RouterStoreData::default() legacy imports, and strip default-generated
-        // credentials because none of them are observer inputs.
+        // The projection-safe base avoids legacy imports and does not generate credentials.
         let mut data = RouterStoreData::empty_base();
-        data.settings.admin_pass_hash.clear();
-        data.settings.admin_pass_salt.clear();
-        data.settings.session_secret.clear();
-        data.settings.clash_api_secret.clear();
-        data.settings.agent_api_token.clear();
-        data.settings.yacd_secret_key.clear();
-        data.settings.github_token.clear();
-        data.settings.server_subscription_token.clear();
-        data.settings.ai_doctor_api_key.clear();
-        data.telegram.bot_token.clear();
-        data.telegram.admin_ids.clear();
-        data.telegram.webhook_secret.clear();
         data.settings.wan_failover_enabled = store.settings.wan_failover_enabled;
         data.telegram.enabled = store.telegram.enabled;
         data.telegram.notify_crash = store.telegram.notify_crash;
