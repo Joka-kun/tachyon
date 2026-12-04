@@ -883,3 +883,10 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Section-node and source-detail views copy latency values only for the visible page. Source detail uses a dedicated DTO and indexed tag lookup. Focused parity/order tests were added for the new projections.
 - Cleanup scan: 632 tracked blobs in the current qualification tree; no new safe orphan deletion. Locale catalogs, generated LuCI assets, language-specific docs/screenshots and test/package inputs remain required.
 - No merge, installation, service restart, router modification or deployment has been performed.
+
+
+## 2026-12-04 20:58 UTC — current exact-head qualification
+
+- Head `222353b77f2d6c59fe236aec786f78d1273b9975`; run `47423746260`.
+- Formatting-only change in the source-tag test; clone inventory unchanged at 26 (3 read-only, 21 checked mutations, 2 device snapshots).
+- Frontend/Locale and ShellCheck/Packager running; Rust and target/package gates pending.
