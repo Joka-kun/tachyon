@@ -4572,7 +4572,7 @@ fn client_matches_entry(
 }
 
 /// Trace packet route across `RouterStoreData` (`route_explain`).
-#[cfg(any(feature = "mcp", test))]
+#[cfg(test)]
 pub fn explain_route(
     store: &RouterStoreData,
     client_ip: &str,
