@@ -946,3 +946,37 @@ PR #43 source changes and its CI checks passed, but artifact `15849572187` has i
 - PR #48 — отдельный draft MASQUE extraction на базе #39; не дублировать. Проверить Rust/API compatibility и отсутствие новых зависимостей по exact source.
 - Следующие gates: #47 полный CI, извлечь usr/bin/tachyon из обоих пакетов и сравнить с metadata и SHA имени artifact, затем перенести canonical fix на актуальные qualification ветки с повторным CI. Не считать старые artifact hashes пригодными для установки без проверки. После интеграции #39/#44/#45 вернуться к единственному UCI/JSON state owner и UI extraction; не создавать параллельный bridge diff.
 - Beads hl4252bdf-bgp обновлён. No merge, no deployment, no production router/Core changes.
+
+
+---
+
+## Final CI checkpoint — 2026-12-04 14:15 UTC
+
+### Consolidated parent PR #39
+
+- PR #39 is open, Ready for review, mergeable, not merged; head `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- CI run `47344422726` fully SUCCESS, including qualified ARM64 package.
+- ARM64 artifact: `product-openwrt-aarch64-2.0.0-ci-a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`, artifact ID `15848391345`, 8,351,597 bytes; source-bearing code commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`. Current head adds only four generated PO/POT timestamp-header updates.
+
+### CoreManager / Diagnostics boundary — PR #44
+
+- PR #44 is open, Ready for review, mergeable, not merged; branch `qualification/product-upstream-diagnostics-boundary-20261204`, head `53a645bb5ef660abc680cc0b9676683fb37580c9`, base PR #39 head `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- Source-bearing code commit: `a7dd56fd2fcec7706262a60d407f662321284043`. Current head differs only by timestamp headers in four generated PO/POT files.
+- CI run `47348826446` fully SUCCESS: formatting, Clippy, tests, service prerequisites, Pure-Rust audit, MIPS32, musl, ARMv6/ARMv7, Frontend/Locale, ShellCheck/Packager and Qualified product ARM64 package.
+- ARM64 artifact: `product-openwrt-aarch64-2.0.0-ci-a7dd56fd2fcec7706262a60d407f662321284043`, artifact ID `15850599819`, 8,351,478 bytes; generated frontend artifact ID `15850260873`, 959 bytes.
+- Diff: six source files plus four timestamp-only generated PO/POT files; +200/-199. No review threads. No merge/deployment.
+
+### Exit-country extraction — PR #45
+
+- PR #45 is open, Ready for review, mergeable, not merged; branch `qualification/product-upstream-20261204-ubus-exit-country-v2`, head `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`, based on the same PR #39 head.
+- Diff: four files, +749/-638: CI timestamp-only locale filter, dedicated `src/ubus_bridge/exit_country.rs`, facade update in `src/ubus_bridge.rs`, and `docs/ubus-bridge-architecture.md`.
+- CI run `47348663102` fully SUCCESS, including qualified ARM64 package. Review threads: 0.
+- ARM64 artifact: `product-openwrt-aarch64-2.0.0-ci-0cdb2421a4accf828c6aadf9db2a1a063c2125b4`, artifact ID `15850616830`, 8,351,684 bytes; generated frontend artifact ID `15850405519`, 961 bytes.
+- PR #44 and #45 are sibling branches off PR #39 and modify separate functional regions of `ubus_bridge.rs`. Review both before integrating; recheck the second branch against the updated qualification head after the first integration.
+
+### Documentation and superseded PRs
+
+- Documentation PR #42 is open, Ready for review, mergeable, not merged. It contains the canonical engineering docs under `docs/project/` and root README links.
+- PR #37, #38, #41 and #46 are closed unmerged/superseded; do not merge or reuse their stale branches. PR #45 is the current exit-country reapplication.
+- UBUS UI/static-assets extraction remains blocked until PR #44 and #45 are reviewed and integrated. PR #46 was an unqualified scratch candidate and must not be reused; re-audit and create a fresh branch after the two current PRs land.
+- No merges, product promotion, release, deployment, router/Tachyon Core runtime, DNS policy, WireGuard, firewall, routing or production configuration changes.
