@@ -667,3 +667,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #99 head `05e2a62`, run `47419277697`: ShellCheck PASS, Frontend/Locale in progress, Rust pending.
 - PR #116 head `9716560`, run `47419293046`: ShellCheck PASS, Frontend/Locale in progress, Rust pending.
 - PR #117 head `9430300`, run `47418773116`: ShellCheck/Frontend PASS, Rust in progress.
+
+
+## 2026-12-04 20:32 UTC — observer outbox refactor checkpoint
+
+- Current head `05e2a62ca586731a0f6aaffe2d03c32cb8190e5e`; run `47419277697`.
+- ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust/package gates pending.
+- Observer notifications are now accumulated under store read guards and enqueued after guards drop; no full-store/live telemetry clones are used in this observer.
+- Added representative parity checks for `BotNotificationPolicy`; full kind/disabled/empty/quiet-off coverage and post-await fresh-settings semantics remain under review.
+- Menu clone inventory: 39 = 16 read-only + 21 checked mutations + 2 device snapshots.
