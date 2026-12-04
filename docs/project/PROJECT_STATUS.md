@@ -271,7 +271,7 @@ No merge, release, package promotion, install, router/Core/service write or depl
 | #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `47395592676` | Frontend/ShellCheck PASS; ARMv6/ARMv7 packaging in progress |
 | #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | Frontend/ShellCheck/Rust PASS; ARM64 package in progress |
 | #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | Frontend/ShellCheck PASS; ARMv6/ARMv7 packaging in progress |
-| #99 | `68e5e55cedbcf64ab06436b79174a245dcca2408` | `47396673342` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
+| #99 | `50ce05d5b73394408a80fe3027acb0199d556cd4` | `47397367708` | ShellCheck/Packager PASS; Frontend/Locale in progress; Rust pending after dead-adapter cleanup |
 | #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | 4/4 SUCCESS including ARM64 package |
 
 ### New implementation details
@@ -287,3 +287,9 @@ No merge, release, package promotion, install, router/Core/service write or depl
 - #93 remains 52/13 diverged from current #84. #97/#98/#100 remain stale against #90; #99 remains stale against #91. Reconcile child stacks only after parent exact-head CI completes.
 - #100 has completed all four CI jobs including ARM64 package. #82 has completed all four jobs. #84's Rust qualification is green; ARM64 package job is queued.
 - No additional file deletion, PR merge, release, package promotion, install, router/Core/service change or deployment.
+
+## 2026-12-04 — PR #99 dead-code cleanup
+
+- Current code head 50ce05d5b73394408a80fe3027acb0199d556cd4; run 47397367708 has ShellCheck/Packager PASS, Frontend/Locale in progress, Rust pending.
+- Clippy identified two now-unused store-shaped AdGuard telemetry adapters after the caller switched to InlineRulesInputSnapshot. Both adapters were removed; the snapshot entrypoint retains the familiar ingest_core_telemetry_payloads_in name.
+- No runtime benchmark yet; no file deletion, merge, package promotion, install or deployment.

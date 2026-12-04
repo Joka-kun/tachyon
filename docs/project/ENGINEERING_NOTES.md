@@ -1435,3 +1435,10 @@ PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The re
 - No PR was merged. No release, package promotion, installation, router write, service interruption, Core change or deployment occurred.
 - No further deletion is justified. Preserve translations, generated assets, package inputs, screenshots and referenced modules.
 - No quantitative performance claim without same-device p50/p95 latency, CPU, peak RSS and lock-hold measurements under identical configuration/workload.
+
+## 2026-12-04 — PR #99 obsolete AdGuard adapter cleanup
+
+- Clippy on run 47396673342 identified dead-code warnings for ingest_core_telemetry_payloads_in(&RouterStoreData) and ingest_core_telemetry_payloads_tracked_in after the caller migrated to a detached InlineRulesInputSnapshot.
+- Commit 50ce05d5b73394408a80fe3027acb0199d556cd4 removes both unused adapters, renames the active snapshot-taking entrypoint to ingest_core_telemetry_payloads_in, and updates the UBUS caller. The tracked_with_inputs implementation remains the single processing path.
+- This removes unreachable code and a redundant store-to-snapshot adapter layer; it does not change parsing, deduplication or event ingestion semantics. Exact-head run 47397367708 is in progress: ShellCheck/Packager PASS, Frontend/Locale running, Rust pending.
+- No benchmark or runtime gain is claimed until exact-head qualification and matched-device A/B measurements.

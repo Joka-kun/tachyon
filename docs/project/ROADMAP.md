@@ -212,7 +212,7 @@ Generated LuCI bundles, locale mirrors, contract files and UI assets are large b
 | #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `6fc20c3019956927bb369460edb88ce31cc999f1` | `47392200837` | Rust Check/Test/Pure-Rust PASS; ARM64 package job cancelled |
 | #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `32f02512a21747563db645be098367ffec24384e` | `47393619910` | ShellCheck/Frontend PASS; Rust qualification running |
 | #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | `47393635533` | ShellCheck/Frontend PASS; Rust qualification running |
-| #99 | `68e5e55cedbcf64ab06436b79174a245dcca2408` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | `47396673342` | ShellCheck PASS; Frontend/Locale running; Rust pending |
+| #99 | `50ce05d5b73394408a80fe3027acb0199d556cd4` | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `47397367708` | ShellCheck/Packager PASS; Frontend/Locale running; Rust pending after dead-adapter cleanup |
 | #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | `47392969543` | All four CI jobs PASS, including ARM64 package qualification |
 
 ### Parent synchronization and branch graph
@@ -251,3 +251,10 @@ No new source deletion, merge, release, package promotion, install, router/Core/
 - #93's full-edition fallback helper is no longer incorrectly gated on MCP. Imports are gated by the features that actually disable the corresponding fuzzer, AdGuard and Telegram call sites.
 - Exact-head CI remains active for #84/#90/#91/#93/#96/#97/#98/#99. #100 is 4/4 SUCCESS including ARM64 package. See PROJECT_STATUS for run IDs and branch topology.
 - No new qualification branch, additional deletion, PR merge, release, install, router/Core/service change or deployment. No quantitative performance claim without same-device A/B measurement.
+
+## 2026-12-04 — PR #99 dead-code cleanup
+
+- Clippy on run 47396673342 identified two dead functions: the old ingest_core_telemetry_payloads_in(&RouterStoreData) adapter and ingest_core_telemetry_payloads_tracked_in. They became unreachable after telemetry switched to the detached InlineRulesInputSnapshot.
+- Commit 50ce05d5b73394408a80fe3027acb0199d556cd4 removes those adapters, renames the live snapshot-taking entrypoint to ingest_core_telemetry_payloads_in, and updates the UBUS call site. The processing path remains ingest_core_telemetry_payloads_tracked_with_inputs_in.
+- Exact-head run 47397367708: ShellCheck/Packager PASS; Frontend/Locale running; Rust pending. Do not mark qualified until Clippy, tests, cross-target checks and ARM packaging finish.
+- No files deleted; this cleanup removes dead functions only. No merge, release, install or deployment.
