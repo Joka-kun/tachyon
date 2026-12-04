@@ -68,3 +68,9 @@ No router writes, service restarts, package install, release, promotion, deploym
 - PR #99 exact-head CI remains 4/4 PASS on `4c5cb822...`; qualification is for that head only and does not qualify a rebased combined head.
 - PR #138 remains based on #99 head `4c5cb822...`; keep it Draft until the parent is reconciled and its own ARM package job completes.
 - Required next operation: parent-first Git rebase/port with conflict review, then full combined CI and package provenance. No merge, force-push, package promotion or deployment.
+
+## 2026-12-04 21:47 UTC — overlap review
+
+- PR #119 changes `config_gen.rs`, `store.rs`, `tg_bot/menus.rs`, and adds `geo.rs` and `sync_primitives.rs`; it also changes platform/main/CI wiring.
+- PR #99 changes `config_gen.rs`, `store.rs`, `tg_bot.rs`, `tg_bot/menus.rs`, and `tg_bot/tests.rs` relative to #119.
+- Conflict hotspots: `menus.rs` (schedule/server-client/guest/parental views), `store.rs`, and `config_gen.rs`. Preserve #119's new geo/sync modules and platform boundaries; preserve #99's later telemetry, notification-policy and menu snapshot work.
