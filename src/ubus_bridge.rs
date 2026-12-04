@@ -8914,7 +8914,9 @@ fn enrich_leak_telemetry(
     leak
 }
 
-fn telemetry_store_snapshot(store: &crate::store::RouterStoreData) -> crate::store::RouterStoreData {
+fn telemetry_store_snapshot(
+    store: &crate::store::RouterStoreData,
+) -> crate::store::RouterStoreData {
     let mut snapshot = crate::store::RouterStoreData::empty_base();
     snapshot.settings.static_hosts = store.settings.static_hosts.clone();
     snapshot.sections = store
@@ -19954,13 +19956,11 @@ mod tests {
         d.settings.static_hosts = vec!["||global-inline.example^".to_string()];
         d.settings.github_token = "fixture-token-must-not-be-copied".to_string();
         d.sections[1].dns_hosts = "||section-inline.example^".to_string();
-        d.outbound_sources[2].subscription_urls = vec![
-            "https://example.invalid/private-subscription".to_string(),
-        ];
+        d.outbound_sources[2].subscription_urls =
+            vec!["https://example.invalid/private-subscription".to_string()];
         d.outbound_sources[2].password = "fixture-password-must-not-be-copied".to_string();
         d.outbound_sources[2].custom_json =
-            r#"{"type":"wireguard","tag":"custom-wg-leaf","password":"fixture"}"#
-                .to_string();
+            r#"{"type":"wireguard","tag":"custom-wg-leaf","password":"fixture"}"#.to_string();
         #[cfg(feature = "server-inbounds")]
         d.servers.push(crate::store::InboundServer {
             id: "inbound-vless".to_string(),
@@ -19972,13 +19972,19 @@ mod tests {
         let map = build_telemetry_tag_display_map(&d);
         let snapshot = telemetry_store_snapshot(&d);
         let snapshot_map = build_telemetry_tag_display_map(&snapshot);
-        assert_eq!(snapshot_map, map, "narrow snapshot must preserve tag labels");
+        assert_eq!(
+            snapshot_map, map,
+            "narrow snapshot must preserve tag labels"
+        );
         assert_eq!(snapshot.settings.static_hosts, d.settings.static_hosts);
         assert_eq!(snapshot.sections[1].dns_hosts, d.sections[1].dns_hosts);
         assert!(snapshot.settings.github_token.is_empty());
         assert!(snapshot.outbound_sources[2].subscription_urls.is_empty());
         assert!(snapshot.outbound_sources[2].password.is_empty());
-        assert_eq!(snapshot.outbound_sources[2].custom_json, r#"{"tag":"custom-wg-leaf"}"#);
+        assert_eq!(
+            snapshot.outbound_sources[2].custom_json,
+            r#"{"tag":"custom-wg-leaf"}"#
+        );
         assert!(snapshot.sections[1].description.is_empty());
         assert!(snapshot.conditions.is_empty());
         assert!(snapshot.outbound_groups.is_empty());
