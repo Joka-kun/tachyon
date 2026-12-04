@@ -4715,7 +4715,7 @@ fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
 #[cfg(feature = "mcp")]
 // The production MCP dispatcher calls this path; the unit-test binary does not
 // exercise the HTTP/MCP entrypoint, so this helper is intentionally test-unused.
-#[cfg_attr(test, allow(dead_code))]
+#[cfg(feature = "mcp")]
 pub(crate) async fn explain_route_from_state(
     state: &AppState,
     client_ip: &str,
