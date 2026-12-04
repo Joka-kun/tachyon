@@ -6358,7 +6358,6 @@ mod device_collection_snapshot_tests {
     }
 }
 
-
 #[cfg(test)]
 mod section_live_snapshot_tests {
     use super::*;
