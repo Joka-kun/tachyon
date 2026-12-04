@@ -2944,3 +2944,25 @@ Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
 - `core_config_projection_parity_tests::core_config_projection_matches_full_store_without_ui_only_state` compares the generated Core JSON for full and projected stores after populating section/condition state and UI-only fields.
 - Static scan at this head: 23 full-store clone expressions remain, all in checked mutation/transaction handlers; zero full-store clone expressions in read-only views; zero full-`LiveTelemetry` clones.
 - Exact-head CI run `47425049361` is in progress: ShellCheck/Packager passed; Frontend/Locale is running; Rust and ARM package gates have not completed. No benchmark or deployment claim is made.
+
+
+## 2026-12-04 21:05 UTC — Core-config projection boundary
+
+### Dependency audit
+- `compile_core_config_with_rt_dir` consumes `settings`, `sections`, `conditions`, `outbound_sources`, `balancers`, `outbound_groups`, `servers`, `profiles`, `schedules` and `telegram` (including values consumed by its in-module helpers).
+- Repository-wide scan of `src/config_gen.rs` found no reads of `guest_mode`, `device_registry` or `applied_migrations`.
+- `TelemetryStoreSnapshot::from_store_for_tag_display`, used by the section renderers, reads sections, outbound sources, balancers and (when enabled) server IDs/labels. Those are all retained by the projection.
+- The three section render paths additionally read `settings.core_bin_path`, section condition references, source data and routing fields; those are included.
+
+### Implementation
+- `RouterStoreData::core_config_projection()` starts from `empty_base()` (no runtime credential generation or platform probing), then clones only the config-generator input fields above.
+- UI/runtime-only guest mode, device registry and migration markers remain at inert defaults. No schema, serialization, config-generation policy or store mutation behavior changes.
+- `render_section_view_no_core`, `render_section_view` and `render_section_nodes` now receive this projection instead of a full-store clone. Network requests still occur after the store read guard is released.
+- Regression test compares the exact `serde_json::Value` output of `compile_core_config` for the full store and the projection, with guest-mode, device-registry and migration-marker state populated on the full store.
+- Static source scan: `menus.rs` full-store clones 26 → 23; the three read-only section renderers are removed from that inventory. The remaining 23 are state-changing or checked-candidate paths and are deliberately retained.
+
+### Qualification
+- Parent PR #99 exact head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`; run `47425049361`.
+- ShellCheck/Packager PASS; Frontend/Locale in progress at last inspection; Rust and target/package gates pending.
+- No measured performance percentage is claimed. Benchmark allocation count, clone bytes, lock duration and menu latency on representative router hardware before claiming a numerical gain.
+
