@@ -533,3 +533,42 @@ The separate Home Lab AI-Dev project named `VPN` reports `HOLD_INVALID_INDEX_REC
 - `hl4252bdf-yfv`: PortableAtomicU64 / sync_primitives qualification; remains open until PR #39 completes qualified ARM64 package evidence and diff review.
 - PR #41 exit-country work is not yet a Beads-closed task: its CI passed, but its base is the closed #38 branch and it must be reapplied/rebased on #39 after ARM64 qualification.
 
+
+
+---
+
+## Verified checkpoint — 2026-12-04 13:56 UTC
+
+### Repository topology
+| Item | Verified state |
+|---|---|
+| Upstream `Dushnilin/tachyon:main` | `0d3109340aad4ccbbce6602b6c9bac3f1a555e13` |
+| Fork mirror `Joka-kun/tachyon:2.0` | Exact match with upstream |
+| Qualification | `3820165767c77011d4fcd39957b8ed8322f09f80`; 90 ahead / 0 behind `2.0` |
+| PR #42 docs | Open, not Draft, mergeable; HEAD `83a95ac644500a2ea4f89613f0bcbdd67e64ba22` |
+| Product | Not promoted |
+
+### Active PR / CI matrix
+| PR | State / base | Current head | CI |
+|---|---|---|---|
+| #37 | Closed, not merged; superseded by #39 | `a4c70edd3d38c9c5a25a0e0ea3259a01a353f62f` | Historical only |
+| #38 | Closed, not merged; superseded by #39 | `a3bda6651f04f67ee0c92c2d8502b864543e34ad` | Historical only |
+| #39 | Open, Ready for review; base current qualification | `0c3c692ccdfecd57941c09895a49e2955e0d82de` | Run `47344422726`: all 4 jobs SUCCESS, including ARM64 package |
+| #41 | Open Draft; base stale architecture-v1 branch from closed #38 | `2f3d7043a74b5cac2edb0d0190250ee1ac28c021` | Run `47342819973`: all 4 jobs SUCCESS; must be reapplied to current qualification after #39 |
+| #42 | Open, not Draft, documentation-only | `83a95ac644500a2ea4f89613f0bcbdd67e64ba22` | Not merged |
+| #43 | Open Draft; base current qualification | `8902bb3e51350f11107d47da24e9086e2fe02248` | Run `47346915545` on code commit `114c5bf8b911cc572961aed65faefb3728a33e49`: Frontend and ShellCheck PASS; Rust job in progress |
+
+### PR #43 source-import details
+- 8 commits, 21 files, +2660/-851.
+- Four visibility entries are present in TypeScript source and generated LuCI `settings.js`; generated blob SHA `5f0a490e5b97b1a0bc6533cdbb4b68ef44edc8b1`.
+- Frontend CI & Locale Sync and ShellCheck & Packager Check passed. Rust formatting, Clippy, unit tests, service prerequisites, Pure-Rust audit, MIPS32 guard and musl checks passed; ARMv6/ARMv7 package step was still running at last inspection.
+- No completed ARM64 package job was visible for this run at the last inspection. Keep PR Draft.
+- Router-local source archive remains outside the package builder.
+
+### Local project workspace
+- Home Lab AI-Dev project `VPN`: index freshness `HOLD_INVALID_INDEX_RECEIPT`.
+- Local worktree is dirty: two tracked docs modified and 27 untracked entries. No source writes were made.
+- Beads `hl4252bdf-0mk` and `hl4252bdf-707` remain open; the imported source is not yet a qualified installable feature.
+
+### Runtime safety
+No router write, service restart, firmware operation, reboot, Tachyon Core modification, DNS/WireGuard/firewall/routing change, merge, product promotion or release was performed.
