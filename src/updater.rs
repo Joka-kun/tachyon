@@ -3955,8 +3955,7 @@ async fn install_tachyon_release(
             Some("backup"),
             &format!("[INFO] Создание резервной копии текущей версии ({current})..."),
         );
-        if let Err(e) =
-            create_required_backup(&data_dir, "tachyon", &self_bin_path, &current).await
+        if let Err(e) = create_required_backup(&data_dir, "tachyon", &self_bin_path, &current).await
         {
             let _ = std::fs::remove_dir_all(&stage_dir);
             return component_error_payload(
