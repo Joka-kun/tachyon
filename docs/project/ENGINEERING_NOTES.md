@@ -525,3 +525,13 @@ The UBUS architecture map identifies UI/static assets/translations as the next s
 - Home Lab AI-Dev project `VPN` currently has `HOLD_INVALID_INDEX_RECEIPT` and `CANDIDATE_ROOT_REVIEW_REQUIRED`; no local source writes were made through that workspace.
 - No merge, product promotion, release, router deployment or Tachyon Core modification was performed.
 
+### 2026-12-04 — architecture branch audit and PR consolidation
+
+- Rejected `qualification/product-upstream-20261204-architecture`: its 609-line `geo.rs` also contains XHTTP transport/parser helpers, crossing unrelated module boundaries.
+- Rejected `qualification/product-upstream-20261204-architecture-clean`: it duplicates the chosen work, uses an intermediate `Vec<char>` for flag parsing, and adds a root roadmap duplicate.
+- Selected the iterator-based geo extraction and portable atomic module from the combined PR #39 candidate.
+- PR #39 now targets `qualification/product-upstream-20261204` and contains both dependency-boundary extractions. PR #37 and #38 were closed as duplicates; their source work is represented in #39.
+- PR #41 remains an independent exit-country follow-up, but its base branch is now superseded. Do not merge it until only its exit-country changes are reapplied/rebased on the current qualification base after #39.
+- Canonical roadmap and status are kept under `docs/project/`; root `ROADMAP.md` copies are not carried into the consolidated architecture PR.
+- CI run `47344422726`: all checks except the ARMv6/ARMv7 package step had passed at the last inspection; keep #39 Draft until the complete run passes.
+- No router, Tachyon Core, runtime, DNS, WireGuard, firewall, routing or production configuration changes; no merge or deployment.
