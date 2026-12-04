@@ -1,44 +1,32 @@
-# Tachyon --- текущее состояние проекта
+# Tachyon — текущее состояние проекта
 
-## Дополнительная сверка первичных данных — 2026-12-04
+**Обновлено:** 2026-12-04 14:12 UTC — точный GitHub/CI checkpoint
 
-- Подтверждён реальный compare qualification/upstream: 90 ahead / 0 behind, всего 12 изменённых путей; legacy main/upstream сравнивать по деревьям, не использовать его как продуктовую базу. Product 79 ahead / 143 behind.
-- CI #44 run [47348826446](https://github.com/Joka-kun/tachyon/actions/runs/47348826446): frontend и shellcheck success; Rust job in_progress. CI #45 run [47348663102](https://github.com/Joka-kun/tachyon/actions/runs/47348663102) на точном head 0cdb2421a4accf828c6aadf9db2a1a063c2125b4: Rust/frontend/shellcheck success, Qualified product ARM64 package in_progress. Полный PASS не подтверждён.
-- #45 меняет CI, документ архитектуры и переносит exit-country из ubus_bridge.rs в дочерний модуль; #44 меняет тот же bridge и DNS/list helpers. Совместное поведение не проверено; не интегрировать #41 параллельно с #45.
-- В ROADMAP добавлены варианты архитектуры и критерии приёмки. Код и production не изменялись.
-
-
-## Переоценка архитектуры с нуля — 2026-12-04
-
-- Проверены реальные `Cargo.toml`, `src/main.rs` на integration/product-upstream-20261204 и `src/sync_primitives.rs`, `src/platform.rs` на qualification/product-upstream-portable-atomic-20261204. Rust 2024, 9 прямых зависимостей, single-binary, 11 optional feature flags в full. Не вводить новые службы или альтернативное ядро.
-- Рабочая qualification base `3820165767c77011d4fcd39957b8ed8322f09f80`; #39 Ready (head `0c3c692ccdfecd57941c09895a49e2955e0d82de`); #44 Draft (head `53a645bb5ef660abc680cc0b9676683fb37580c9`); #45 Draft (head `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`), новая exit-country ветка на #39, вместо устаревшей #41. #44/#45 обе затрагивают ubus_bridge.rs — проверить совместный diff/CI после последовательной интеграции, не считать старые PASS доказательством нового head. API workflow lookup на heads #44/#45 не вернул runs; финальный CI не подтверждён в этой сессии. #43 остаётся reference-only. #42 — каноническая рабочая документация до merge.
-- GitHub compare main с Dushnilin:main и с integration/docs branches вернул No common ancestor. Локальный VPN HEAD `0f4e53e3d55ff95dcfc3c67b5c7f485ef00c244a`, dirty ROADMAP/STATUS, >=27 untracked; не использовать как clean source checkout и не чистить автоматически.
-- P0: верифицировать точные upstream/product SHA, повторно проверить CI #44/#45, согласовать #39. P1: собрать карту владельцев конфигурации, runtime lifecycle и API/UBUS/CLI; проверить reuse native procd/ubus и existing upstream features вместо новых локальных сервисов. P1: оценить portable-atomic против текущего 3-operation std/Mutex wrapper на MIPS32; не добавлять зависимость без тестов. P2: отдельно проверить Full/Light, универсальность #43 и независимые обновления Core/оркестратора/списков.
-- Acceptance gates: cargo fmt/clippy/test locked Full/Light, MIPS32 + ARMv6/ARMv7 + ARM64 APK/IPK build, чистая установка и upgrade/rollback в изолированном OpenWrt, parity API/config fixtures, измерения RSS/PSS/CPU/flash и размер пакета до/после. Никаких заявлений о выигрыше без измерений.
-- Никаких router/Core/runtime writes, merge/promotion/deploy; изменения этой сессии только документационные. Не создавать дублирующие PR и roadmap.
-
-
-**Обновлено:** 2026-12-04 — актуальное состояние PR #39/#44/#41/#43
-
-## Текущий checkpoint — 2026-12-04 (latest GitHub observation)
+## Текущий checkpoint — 2026-12-04
 
 ### Fork и upstream
-- Upstream `Dushnilin/tachyon:main` и fork mirror `Joka-kun/tachyon:2.0` совпадают: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Upstream `Dushnilin/tachyon:main` и fork mirror `Joka-kun/tachyon:2.0` совпадают на `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
 - Qualification base `qualification/product-upstream-20261204`: HEAD `3820165767c77011d4fcd39957b8ed8322f09f80`, 90 ahead / 0 behind от `2.0`.
-- Fork `main` имеет отдельную историю; `product` остаётся divergent/stale. Promotion не выполнялся.
+- Fork `main` имеет отдельную историю; `product` divergent/stale. Promotion не выполнялся.
 
-### Открытые PR
-- #39 — Ready for review, не слит; CI `47344422726` полностью SUCCESS, включая ARM64 package qualification. Artifact ID `15848391345`, 8,351,597 bytes, SHA-256 `964373554971153c670a952dcfb4d428a4e323c77bfb1bbb49569be30f0e9792`; source code commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`. Текущий HEAD отличается только generated PO/POT timestamps.
-- #44 — Draft, stacked на #39; source-bearing commit `a7dd56fd2fcec7706262a60d407f662321284043`; current HEAD `53a645bb5ef660abc680cc0b9676683fb37580c9` отличается только generated PO/POT timestamps. CI `47348826446`: formatting, Clippy, unit tests, service prerequisites, Pure-Rust, MIPS32, musl, Frontend/Locale, ShellCheck — PASS; ARMv6/ARMv7 package build выполняется; полный workflow ещё in progress.
-- #41 — Draft; CI `47342819973` SUCCESS на его HEAD, но PR основан на закрытой ветке #38 и требует переноса diff после интеграции #39 и завершения #44.
-- #42 — документационный PR, open/not merged; рабочая ветка `docs/project-source-of-truth-20261204`; текущие ROADMAP/STATUS/ENGINEERING_NOTES обновлены в этом checkpoint.
-- #43 — Draft; импорт локальных UI-расширений с конкретного роутера, только reference/audit, не включать в пакет.
+### Текущая матрица PR
+- **#39** — Ready for review, open/not merged; HEAD `0c3c692ccdfecd57941c09895a49e2955e0d82de`; CI `47344422726` SUCCESS all 4 jobs, включая qualified ARM64 package.
+- **#44** — Draft, open, sibling #45 на базе #39; code parent `a7dd56fd2fcec7706262a60d407f662321284043`, current HEAD `53a645bb5ef660abc680cc0b9676683fb37580c9` (timestamp-only PO/POT после code parent). CI `47348826446`: ShellCheck/Packager, Frontend/Locale, fmt, Clippy, tests, service prerequisites, Pure-Rust, MIPS32 и musl PASS; ARMv6/ARMv7 package SUCCESS; workflow IN PROGRESS; ARM64 job in_progress/no conclusion.
+- **#45** — Draft, open, sibling #44 на базе #39; HEAD `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`. CI `47348663102`: ShellCheck/Packager, Frontend/Locale, fmt, Clippy, tests, service prerequisites, Pure-Rust, MIPS32 и musl PASS; ARMv6/ARMv7 package SUCCESS; workflow IN PROGRESS; ARM64 job in_progress/no conclusion.
+- **#43** — Draft, open; HEAD `8902bb3e51350f11107d47da24e9086e2fe02248`; CI `47346915545` SUCCESS, all 4 jobs including qualified ARM64. Содержимое остаётся reference-only из-за router-specific происхождения.
+- **#42** — документационный PR, open/non-Draft/not merged; branch `docs/project-source-of-truth-20261204`; текущие канонические документы обновляются в этом checkpoint.
+- **#41** — старый Draft на obsolete base PR #38; исторический CI не квалифицирует текущую базу, не merge.
+- **#46** — закрыт unmerged как преждевременный UI extraction candidate; CI `47350660899` failed at Rust formatting из-за orphaned doc comment. Ветка сохранена только как невалидированный scratch candidate.
 
-### Архитектурный приоритет
-PR #44 устраняет helper coupling `core_mgr/updater -> diagnostics` и два соответствующих caller-а в `ubus_bridge.rs`. Следующая архитектурная задача — Beads `hl4252bdf-eh3`: единый владелец JSON/UCI compatibility state в `uci_compat.rs`; задача теперь зависит от #44, чтобы не менять `ubus_bridge.rs` параллельно.
+### Архитектурная очередь и Beads
+- `hl4252bdf-yfv` — PR #39 portable atomic boundary; PR #39 Ready for review, но не merged.
+- `hl4252bdf-gxe` — diagnostics/DNS ownership boundary, PR #44; in progress до полного package qualification и review.
+- `hl4252bdf-vd2` — exit-country extraction, PR #45; in progress до полного package qualification и review.
+- `hl4252bdf-mee` — UI/static assets extraction; open и blocked зависимостями #44 и #45. Преждевременный PR #46 закрыт без merge. Не возобновлять до прохождения gates.
+- PR #44 и #45 — sibling branches на базе PR #39; не считать один включённым в другой.
 
 ### Source / runtime safety
-Home Lab local source root остаётся `CANDIDATE_ROOT_REVIEW_REQUIRED`; source index freshness — `HOLD_INVALID_INDEX_RECEIPT`. Локальные source writes и index refresh не выполнялись. Изменения находятся в GitHub qualification/docs branches. Tachyon Core, router runtime/configuration, DNS policy, WireGuard, firewall, routing и services не менялись. Merge, promotion, release и deployment не выполнялись.
+Home Lab local source root остаётся `CANDIDATE_ROOT_REVIEW_REQUIRED`; source index freshness — `HOLD_INVALID_INDEX_RECEIPT`. Локальные source writes и index refresh не выполнялись. Все текущие изменения находятся в GitHub qualification/docs branches. Tachyon Core, router runtime/configuration, DNS policy, WireGuard, firewall, routing и services не менялись. Merge, promotion, release и deployment не выполнялись.
 
 ## 1. Цель и постоянные ограничения
 
