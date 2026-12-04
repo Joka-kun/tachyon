@@ -189,3 +189,8 @@ The menu layer should render detached, purpose-built projections rather than clo
 The current Telegram qualification stack applies this to routing sections, sources, servers, parental profiles, schedules, system status, server detail/client pages and guest mode. PR #114 is stacked on PR #110 and still requires exact-head CI. The current source inventory at #114 head is 35 full store clones (6 read-only, 29 transaction/mutation) and 9 full live telemetry clones; the remaining read-only paths are being reviewed individually.
 
 Full candidate clones in checked mutation handlers are intentionally retained. They provide a stable candidate for validation, persistence and rollback; replacing them with field-level writes requires a separate concurrency and transaction design. Structural clone counts are diagnostic only. Runtime improvement must be established with same-device allocation, lock wait/hold, CPU/RSS and p50/p95 measurements.
+
+
+### LAN device telemetry boundary
+
+Telegram device flows should consume an owned `Vec<LanDevice>`, not a clone of `LiveTelemetry`. The vector is cloned while holding the live read lock, then moved into `collect_devices`; registry reconciliation, section routing lookup, sorting and host discovery happen after lock release. This preserves the current empty-snapshot discovery fallback while avoiding copies of unrelated counters, logs, latency maps and Core state. The remaining section/source views are handled separately because their displayed latency values can be narrowed to the active node or visible page.
