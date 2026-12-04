@@ -1681,19 +1681,10 @@ async fn handle_fptn_shortcut(state: &Arc<AppState>) -> BotReply {
     render_sections_list(state, 0, Some(note)).await
 }
 
-struct SectionLiveSnapshot {
-    core_running: bool,
-    node_latencies_ms: HashMap<String, u32>,
+fn section_active_latency_ms(live: &LiveTelemetry, active_tag: &str) -> Option<u32> {
+    live.node_latencies_ms.get(active_tag).copied()
 }
 
-impl From<&LiveTelemetry> for SectionLiveSnapshot {
-    fn from(live: &LiveTelemetry) -> Self {
-        Self {
-            core_running: live.core_running,
-            node_latencies_ms: live.node_latencies_ms.clone(),
-        }
-    }
-}
 fn snapshot_node_latencies(live: &LiveTelemetry, tags: &[String]) -> Vec<Option<u32>> {
     tags.iter()
         .map(|tag| live.node_latencies_ms.get(tag).copied())
@@ -1706,11 +1697,7 @@ async fn render_section_view_no_core(
     notice: Option<String>,
 ) -> BotReply {
     let d = state.data.read().await.core_config_projection();
-    let live = {
-        let live = state.live.read().await;
-        SectionLiveSnapshot::from(&live)
-    };
-    render_section_view_inner(&d, &live, None, sec_id, notice)
+    render_section_view_inner(&d, state, None, sec_id, notice).await
 }
 
 async fn render_section_view(
@@ -1720,23 +1707,20 @@ async fn render_section_view(
     notice: Option<String>,
 ) -> BotReply {
     let d = state.data.read().await.core_config_projection();
-    let live = {
-        let live = state.live.read().await;
-        SectionLiveSnapshot::from(&live)
-    };
-    let clash_proxies = if live.core_running {
+    let core_running = state.live.read().await.core_running;
+    let clash_proxies = if core_running {
         Box::pin(core.clash_request("GET", "/proxies", None))
             .await
             .ok()
     } else {
         None
     };
-    render_section_view_inner(&d, &live, clash_proxies.as_ref(), sec_id, notice)
+    render_section_view_inner(&d, state, clash_proxies.as_ref(), sec_id, notice).await
 }
 
-fn render_section_view_inner(
+async fn render_section_view_inner(
     d: &RouterStoreData,
-    live: &SectionLiveSnapshot,
+    state: &Arc<AppState>,
     clash_proxies: Option<&Value>,
     sec_id: &str,
     notice: Option<String>,
@@ -1797,9 +1781,11 @@ fn render_section_view_inner(
             &tag_map,
             &tag_snapshot,
         );
-        let rtt = live
-            .node_latencies_ms
-            .get(&active_tag)
+        let rtt_ms = {
+            let live = state.live.read().await;
+            section_active_latency_ms(&live, &active_tag)
+        };
+        let rtt = rtt_ms
             .map(|ms| format!(" ({ms} ms)"))
             .unwrap_or_default();
         lines.push(format!(
@@ -6458,21 +6444,16 @@ mod device_collection_snapshot_tests {
 }
 
 #[cfg(test)]
-mod section_live_snapshot_tests {
+mod section_active_latency_tests {
     use super::*;
 
     #[test]
-    fn section_live_snapshot_keeps_only_rendered_telemetry() {
+    fn section_view_reads_only_the_active_node_latency() {
         let mut live = LiveTelemetry::default();
-        live.core_running = true;
         live.node_latencies_ms.insert("node-a".to_string(), 42);
-        live.throughput_history.push((1, 2, 3));
-        live.recent_logs.push("unrelated log".to_string());
+        live.node_latencies_ms.insert("node-b".to_string(), 17);
 
-        let snapshot = SectionLiveSnapshot::from(&live);
-
-        assert!(snapshot.core_running);
-        assert_eq!(snapshot.node_latencies_ms.get("node-a"), Some(&42));
-        assert_eq!(snapshot.node_latencies_ms.len(), 1);
+        assert_eq!(section_active_latency_ms(&live, "node-a"), Some(42));
+        assert_eq!(section_active_latency_ms(&live, "missing"), None);
     }
 }
