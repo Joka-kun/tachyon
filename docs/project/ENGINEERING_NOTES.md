@@ -1879,3 +1879,11 @@ Audit `render_parental_list` next: it displays only profile ID/enabled/label/dev
 ## 2026-12-04 — exact-head CI progress refresh
 
 Current #99 head remains `3c3077310a57fc2d571273f340f3863244c788b1`, run `47410531338`. ShellCheck/Packager and Frontend/Locale passed. In Rust Check/Test/Pure-Rust Audit, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility have passed. Musl cross-compilation target check is running; frontend artifact download and ARMv6/ARMv7 package qualification have not yet started/completed. Do not mark the exact head fully qualified until the remaining steps and package gate pass.
+
+
+### Regression-test gap for page projections
+
+- A source scan of `src/tg_bot/tests.rs` at commit `3c3077310a57fc2d571273f340f3863244c788b1` found no direct tests or references for `render_sources_list` / `render_servers_list`. The suite does cover adjacent FPTN import/server-count behavior, but that does not exercise the two new page DTO projections.
+- The existing `dispatch_text_message` test route calls `menus::try_handle_menu`; `/sources` and `/servers` are already explicit menu routes. Add regression tests through this route rather than making the render functions public.
+- Cover empty state and page boundaries, whitespace label fallback to IDs, source node-count selection (`cached_nodes` else `proxy_links`), saturating upload+download quota arithmetic, and server protocol/listen-port/client-count display. Use the existing test environment and no new dependency.
+- Keep the 21 mutable checked-transaction clones untouched. Add these tests only after the current exact-head run `47410531338` finishes, then rerun the exact head before parent reconciliation.
