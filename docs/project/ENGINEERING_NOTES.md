@@ -2793,3 +2793,13 @@ CI: PR #134 run `47422519204` has ShellCheck PASS, Frontend running, Rust pendin
 - Parent #99's current `src/tg_bot/menus.rs` contains the final implementation: `core_running` is read as a scalar before the optional Core request; after pagination, only the visible page's `Option<u32>` latency values are copied. The reusable `SectionLiveSnapshot` remains for other screens, but `render_section_nodes` no longer clones its full latency map.
 - PR #133 and its rebased replacement #136 were both closed without merge after the parent integrated the same implementation. Keep parent #99 as the single source of truth.
 - PR #107 now bases on `c89dbdb`; its file set is disjoint from the parent commit that added the latency projection. Exact-head Rust and package checks still need completion.
+
+
+## 2026-12-04 20:54 UTC — page-only node latency snapshot
+
+- `snapshot_node_latencies(live, tags)` returns one `Option<u32>` per visible tag in input order.
+- `render_section_nodes` reads `core_running` as a scalar before the optional Core request, builds the node list, paginates, then snapshots latency values only for `nodes[start..end]`.
+- This removes the prior map clone from the section-node screen and avoids copying latency entries for off-page nodes.
+- Regression test `page_node_latency_snapshot_preserves_visible_order_and_missing_values` covers present/missing/present values and their order.
+- Full LiveTelemetry clones remain zero in `menus.rs`; full RouterStoreData clones remain 27 (4 read-only, 21 checked mutation candidates, 2 device snapshots).
+- Exact-head run `47422959913`: ShellCheck/Packager passed; Frontend/Locale running; Rust and target/package gates pending.
