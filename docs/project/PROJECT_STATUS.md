@@ -1,27 +1,26 @@
 # Tachyon --- текущее состояние проекта
 
-**Обновлено:** 2026-12-04 14:02 UTC — актуальное состояние PR #39/#44/#41/#42/#43
+**Обновлено:** 2026-12-04 — актуальное состояние PR #39/#44/#41/#43
 
 ## Текущий checkpoint — 2026-12-04 (latest GitHub observation)
 
 ### Fork и upstream
-- Upstream `Dushnilin/tachyon:main`: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
-- Fork mirror `Joka-kun/tachyon:2.0`: exact match на том же SHA.
-- Qualification base: `qualification/product-upstream-20261204`, HEAD `3820165767c77011d4fcd39957b8ed8322f09f80`; 90 ahead / 0 behind от `2.0`.
+- Upstream `Dushnilin/tachyon:main` и fork mirror `Joka-kun/tachyon:2.0` совпадают: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Qualification base `qualification/product-upstream-20261204`: HEAD `3820165767c77011d4fcd39957b8ed8322f09f80`, 90 ahead / 0 behind от `2.0`.
 - Fork `main` имеет отдельную историю; `product` остаётся divergent/stale. Promotion не выполнялся.
 
 ### Открытые PR
-- #39 — Ready for review, не слит; полный CI run `47344422726` SUCCESS. Текущий HEAD `0c3c692ccdfecd57941c09895a49e2955e0d82de`, функциональный код проверен на `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; отличие — только generated PO/POT timestamps.
-- #44 — Draft, stacked на #39; branch HEAD `53a645bb5ef660abc680cc0b9676683fb37580c9`, code parent `a7dd56fd2fcec7706262a60d407f662321284043`. CI `47348826446` выполняется: ShellCheck/Packager и Frontend/Locale PASS; Rust прошёл Clippy/tests/service prerequisites/Pure-Rust/MIPS32/musl, ARMv6/ARMv7 package ещё выполняется; ARM64 job ожидает. Run `47347961706` failed formatting; `47348428419` passed formatting but failed compile due two stale callers in `ubus_bridge.rs`, fixed in `a7dd56f`.
-- #41 — Draft; CI `47342819973` SUCCESS на его текущем HEAD, но PR основан на закрытой ветке #38 и требует переноса diff после интеграции #39.
-- #42 — документационный PR, open/not merged; рабочая ветка `docs/project-source-of-truth-20261204`, current head `b3ac9a13acaca2e04bbd3530c4e8347856c5dda3`. Этот checkpoint обновляет его.
-- #43 — Draft; импорт локальных UI-расширений с конкретного роутера, только reference/audit, не включать в пакет. Run `47346915545`: Rust/Frontend/ShellCheck PASS; Qualified ARM64 package job выполняется.
+- #39 — Ready for review, не слит; CI `47344422726` полностью SUCCESS, включая ARM64 package qualification. Artifact ID `15848391345`, 8,351,597 bytes, SHA-256 `964373554971153c670a952dcfb4d428a4e323c77bfb1bbb49569be30f0e9792`; source code commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`. Текущий HEAD отличается только generated PO/POT timestamps.
+- #44 — Draft, stacked на #39; source-bearing commit `a7dd56fd2fcec7706262a60d407f662321284043`; current HEAD `53a645bb5ef660abc680cc0b9676683fb37580c9` отличается только generated PO/POT timestamps. CI `47348826446`: formatting, Clippy, unit tests, service prerequisites, Pure-Rust, MIPS32, musl, Frontend/Locale, ShellCheck — PASS; ARMv6/ARMv7 package build выполняется; полный workflow ещё in progress.
+- #41 — Draft; CI `47342819973` SUCCESS на его HEAD, но PR основан на закрытой ветке #38 и требует переноса diff после интеграции #39 и завершения #44.
+- #42 — документационный PR, open/not merged; рабочая ветка `docs/project-source-of-truth-20261204`; текущие ROADMAP/STATUS/ENGINEERING_NOTES обновлены в этом checkpoint.
+- #43 — Draft; импорт локальных UI-расширений с конкретного роутера, только reference/audit, не включать в пакет.
 
 ### Архитектурный приоритет
-Следующий активный шаг — PR #44: убрать обратную зависимость `core_mgr -> diagnostics` и ненужную `updater -> diagnostics`, а также обновить два соответствующих caller-а в `ubus_bridge.rs`. Техническая карта и точные SHA зафиксированы в ENGINEERING_NOTES.md.
+PR #44 устраняет helper coupling `core_mgr/updater -> diagnostics` и два соответствующих caller-а в `ubus_bridge.rs`. Следующая архитектурная задача — Beads `hl4252bdf-eh3`: единый владелец JSON/UCI compatibility state в `uci_compat.rs`; задача теперь зависит от #44, чтобы не менять `ubus_bridge.rs` параллельно.
 
 ### Source / runtime safety
-Home Lab local source root остаётся `CANDIDATE_ROOT_REVIEW_REQUIRED`; source index freshness — `HOLD_INVALID_INDEX_RECEIPT`. Локальные source writes и index refresh не выполнялись. Все текущие изменения находятся в GitHub qualification/docs branches. Tachyon Core, router runtime/configuration, DNS policy, WireGuard, firewall, routing и services не менялись. Merge, promotion, release и deployment не выполнялись.
+Home Lab local source root остаётся `CANDIDATE_ROOT_REVIEW_REQUIRED`; source index freshness — `HOLD_INVALID_INDEX_RECEIPT`. Локальные source writes и index refresh не выполнялись. Изменения находятся в GitHub qualification/docs branches. Tachyon Core, router runtime/configuration, DNS policy, WireGuard, firewall, routing и services не менялись. Merge, promotion, release и deployment не выполнялись.
 
 ## 1. Цель и постоянные ограничения
 
