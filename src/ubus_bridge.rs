@@ -28,8 +28,8 @@ use crate::transaction;
 
 mod ui;
 pub use self::ui::{
-    resolve_static_asset, serve_login_page, serve_luci_shell, serve_translations_js,
-    translations_etag, TACHYON_FAVICON_SVG,
+    TACHYON_FAVICON_SVG, resolve_static_asset, serve_login_page, serve_luci_shell,
+    serve_translations_js, translations_etag,
 };
 pub(super) use self::ui::{resolve_static_asset_in_roots, sanitize_luci_subview};
 static PURE_UCI_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
