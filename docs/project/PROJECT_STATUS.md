@@ -120,7 +120,7 @@ All PRs above remain unmerged. A successful parent/sibling run is not evidence f
 | #93 | `bab036282b44f91c2fc7b544f100be1d42812557` | old #84 head `4bd6a88` | Run `47385576041` failed only rustfmt after imports were resolved; formatted current head has pending run `47386212327`. Diverged 23/3 from current #84. |
 | #95 | `2f9186000c51417aaa5e28dd2e7eddc88052509b` | #87 current head | Ahead 14 / behind 0 of current #87; no exact-head CI observed. |
 | #96 | `2f1272095d7ef6dfb378943afc27d6708e86631a` | old #82 head `6fc20c3` | Run `47386567342` pending; current PR unmergeable and diverged 16/2 from #82. |
-| #97 | `1653da44c5307135c90e322ae0ef73259e7854b5` | old #90 ancestry | Run `47384471544` active at ARMv6/ARMv7 package build; diverged 10/4 from current #90. |
+| #97 | `2771f88a14df3169753f41c259b1f38e49892256` | old #90 ancestry | Run `47387697758`: ShellCheck PASS, Frontend/Locale running. Three diagnostic settings snapshots now use `GlobalSettings::empty_base()`; exact-head Rust/package gates pending. |
 | #98 | `238a1ab33fc09a3054965099ba3df64b73d94bdd` | old #90 ancestry | Run `47384915573` active at ARMv6/ARMv7 package build; diverged 7/3 from current #90. |
 | #99 | `93c7b3ae49cbe102179155ce02978fb3333435e2` | #91 current head | Run `47385107209` active at ARMv6/ARMv7 package build; ahead 4 / behind 0 of #91. |
 | #100 | `1b36606102c7de6355437aea7aa386210bdbc8da` | old #90 head | Run `47383839721` active at ARMv6/ARMv7 package build; only `src/api.rs` changed. |
