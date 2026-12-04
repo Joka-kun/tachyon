@@ -61,3 +61,10 @@ No merge, release, package promotion, install, deployment, router configuration 
 - #99 exact-head CI remains 4/4 PASS on `4c5cb822...`, but GitHub reports the retargeted PR dirty/non-mergeable. Do not merge or replace any of the five files wholesale.
 - This is a real history reconciliation task: rebase/port the 41 unique commits onto #119 with symbol-level conflict resolution, preserving #119's geo/synchronization boundaries and the newer #99 telemetry/snapshot work. Re-run complete combined Full/Light and package qualification after the resulting head is created.
 - PR #138 remains a child of #99 and must wait for the parent integration. Do not rebase #138 independently onto #119 or create another branch.
+
+## 2026-12-04 21:47 UTC — conflict map for #99 onto #119
+
+- PR #119's own diff changes `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`; it also adds `src/geo.rs` and `src/sync_primitives.rs` and adjusts platform/main/CI wiring.
+- PR #99's diff against #119 changes five files. The highest-risk overlap is `src/tg_bot/menus.rs`: both sides touch the schedule-entry/helper region near the top and server-client/guest/parental view code. `src/store.rs` and `src/config_gen.rs` also need semantic review even where Git can apply hunks cleanly.
+- #99-only paths in this compare are `src/tg_bot.rs` and `src/tg_bot/tests.rs`; #119-only additions/boundaries `geo.rs` and `sync_primitives.rs` must be preserved.
+- Reconcile from merge base `33e61a5` using function-level conflict resolution; verify each shared helper's callers and feature gates. Do not copy entire `menus.rs`, `store.rs` or `config_gen.rs` from either branch.
