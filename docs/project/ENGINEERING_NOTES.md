@@ -2646,3 +2646,10 @@ At the same time:
 ### Static clone inventory on PR #128 head
 
 - `src/tg_bot/menus.rs` contains 35 explicit full-store clones and 9 explicit full-live clones on PR #128 head `5037707`, compared with 35/10 on its parent `b7b65a9`. This isolates one remaining LiveTelemetry clone removal; it is a source inventory only, not a runtime benchmark.
+
+
+## 2026-12-04 20:40 UTC — formatting repair after exact-head check
+
+- Run `47420168252` on `b7b65a9` stopped at `cargo fmt --all --check`; the log identified formatting only in `prompt_section_input`, `render_server_view`, the menu test module spacing and two notification-policy tuple cases.
+- Applied rustfmt-equivalent edits to `src/tg_bot/menus.rs` and `src/tg_bot/tests.rs`, with no semantic change.
+- Current head `6da93a2aeb4543a23f3727fcc9085478bbae7448`, run `47420741985`: ShellCheck/Packager passed, Frontend/Locale running, Rust pending.
