@@ -93,3 +93,6 @@
 - Перемещены translation `OnceLock` caches вместе с их единственным потребителем; общий `file_mtime_ns` не дублируется.
 - HTTP routes и все JSON/HTML/ETag/MIME/static-root behavior не переписывались; тесты разделены по владельцу: UI helpers в `ui.rs`, внешний shell contract — в родительском test module.
 - Изменение структурное: без новых зависимостей, сервисов, процессов, runtime behavior или Tachyon Core/router изменений. Требуются Full/Light Rust tests, fmt, Clippy и cross-target CI.
+
+
+Implementation note: UI submodule owns its translation caches and root-scoped asset resolver; the parent bridge exposes only the pre-existing entry points. Tests for path sanitization and static-root traversal stay with the UI owner, while HTTP shell contract tests remain at the bridge boundary. This extraction intentionally does not split UBUS RPC, UCI persistence or CLI dispatch.
