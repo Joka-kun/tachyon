@@ -3918,11 +3918,8 @@ impl CoreManager {
                 else {
                     continue;
                 };
-                let (is_fakeip, ip, rcode) = crate::dns_packet::parse_dns_fakeip_response(
-                    &buf[..n],
-                    &fakeip_v4,
-                    &fakeip_v6,
-                );
+                let (is_fakeip, ip, rcode) =
+                    crate::dns_packet::parse_dns_fakeip_response(&buf[..n], &fakeip_v4, &fakeip_v6);
                 if rcode == 0
                     && !is_fakeip
                     && !ip.is_empty()
