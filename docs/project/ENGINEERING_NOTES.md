@@ -2908,3 +2908,10 @@ Parent PR #99 exact head: `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`.
 - `collect_section_lists`, `collect_section_domains`, `candidate_section_group_tags` and `resolve_section_outbounds` now use HashSet membership while retaining output order. Discovered proxy groups are still sorted; configured balancer refs still come first; string matching remains case-sensitive.
 - These are algorithmic/copy-volume improvements, not measured end-to-end speedup. No benchmark or target-device profile has been run.
 - CI: exact current head `c9f1304585d00e7517f4d0b5b88821758ee3c01b`, run `47424795752` in progress. The preceding run failed only formatting in the new outbound predicate; corrected in `c9f1304`. Do not claim Rust tests passed until the current run completes.
+
+
+## 2026-12-04 21:04 UTC — rustfmt correction after ordered collector changes
+
+- The only rustfmt diff on head `30b46bf3` was the long `is_urltest` assignment in `resolve_section_outbounds`.
+- It is split into the formatter's two-line form on current head `c9f1304585d00e7517f4d0b5b88821758ee3c01b`.
+- Exact-head run `47424795752`: ShellCheck/Packager passed; Frontend/Locale running; Rust pending.
