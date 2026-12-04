@@ -181,7 +181,7 @@ fn mcp_read_resource<'a>(
     uri: &'a str,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send + 'a>> {
     Box::pin(async move {
-        let res_val = match uri {
+        let mut res_val = match uri {
             "tachyon://status" => mcp_build_support_bundle(state, core).await,
             "tachyon://config-plan" => {
                 let d = state.data.read().await;
@@ -200,7 +200,7 @@ fn mcp_read_resource<'a>(
                 .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() })),
             _ => json!({ "error": format!("Unknown resource URI: {uri}") }),
         };
-        let redacted = crypto_gen::redact_json_value(&res_val);
+        crypto_gen::redact_json_value_in_place(&mut res_val);
         json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -208,7 +208,7 @@ fn mcp_read_resource<'a>(
                 "contents": [{
                     "uri": uri,
                     "mimeType": "application/json",
-                    "text": serde_json::to_string_pretty(&redacted).unwrap_or_default()
+                    "text": serde_json::to_string_pretty(&res_val).unwrap_or_default()
                 }]
             }
         })
@@ -243,7 +243,7 @@ fn mcp_tools_call<'a>(
         let canonical_tool = tool_name.strip_prefix("tachyon_").unwrap_or(tool_name);
         let empty_args = Value::Null;
         let args = params.get("arguments").unwrap_or(&empty_args);
-        let output = match canonical_tool {
+        let mut output = match canonical_tool {
             "get_status" => mcp_build_support_bundle(state, core).await,
             "route_explain" => {
                 let client_ip = args
@@ -339,14 +339,14 @@ fn mcp_tools_call<'a>(
             }
             _ => json!({ "error": format!("Unknown tool: {tool_name}") }),
         };
-        let redacted = crypto_gen::redact_json_value(&output);
+        crypto_gen::redact_json_value_in_place(&mut output);
         json!({
             "jsonrpc": "2.0",
             "id": id,
             "result": {
                 "content": [{
                     "type": "text",
-                    "text": serde_json::to_string_pretty(&redacted).unwrap_or_default()
+                    "text": serde_json::to_string_pretty(&output).unwrap_or_default()
                 }]
             }
         })
