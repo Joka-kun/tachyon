@@ -3842,8 +3842,10 @@ Static direct-call counts at #119 head `34c6637`:
 ### Sibling candidates
 
 - #148: typed eight-field `FlowOffloadGuardSnapshot` for fw4 quick-fix I/O; good narrow projection candidate, but rebase onto the qualified parent before adoption.
-- #159: skip the component-CLI Store clone for commands that do not consume it; the method allowlist must remain covered by a test as handlers evolve.
+- #182: skip the component-CLI Store clone for commands that do not consume it; the method allowlist must remain covered by a test as handlers evolve. #159 and #167 are stale-base predecessors and are closed.
 - #160: deserialize only snapshot-list metadata and use `IgnoredAny` for large payload fields; fallback to the full parser for legacy profiles. Verify native/wrapped/legacy fixtures and large-file memory behavior.
+- #177: keep the envelope visitor streaming; do not use `#[serde(untagged)]` for the large payload envelope. Reject duplicate `profile` keys before wrapped-profile precedence is applied; test object/object and null/object duplicates.
+- #178: use a narrow settings projection for config validation; make the config_gen transitive read-set explicit and guard it with projection parity tests.
 - #157/#161: scoped panel-auth compare and subscription revision handling. Prefer #161's no-op early return before mutable guard dereference; avoid incrementing Store revision for a no-op edit.
 
 ## 2026-12-05 — Clippy gate findings and resolution
@@ -3865,4 +3867,19 @@ Static direct-call counts at #119 head `34c6637`:
 
 - The Full unit-test run on #119 head `377f8a4` reached the AI Doctor v4 tool-loop test and aborted with stack overflow under `RUST_MIN_STACK=524288`. Formatting and both Clippy configurations had passed; test compilation also passed.
 - Fix commit `693d4140f87ca9ac110dde23dd5e491ffca542f4` heap-boxes the large `run_ai_doctor_v4_with_endpoint` future at the public `run_ai_doctor_v4` wrapper and direct test call sites (tool-loop, no-key fallback and HTTP-error fallback). This keeps the constrained stack unchanged and moves the large future to the heap.
-- Exact-head run `47448461811` on `4b043a9` is the retest. ShellCheck/Packager and Frontend/Locale passed; Rust/Clippy/tests plus cross-target and ARM64 qualification remain pending. Do not claim the stack fix is verified until the test completes.
+- Exact-head run `47448913835` on `e3a8510` is the retest after formatting. ShellCheck/Packager and Frontend/Locale passed; Rust/Clippy/tests plus cross-target and ARM64 qualification remain pending. Do not claim the stack fix is verified until the test completes.
+
+
+## 2026-12-05 — mirror publication lock review
+
+- PR #168 serializes mirror publishers and captures an owned Store snapshot before filesystem cache work. Its supplied-section path still needs to merge managed fields against that captured snapshot and avoid persisting an unmerged map twice.
+- PR #174 fixes stale imported UCI section maps but currently keeps the Store read guard through `sync_section_cache`, which performs per-section file writes and stale-file deletion. This can block Store writers.
+- Target composition: acquire mirror mutex; under a short Store read guard merge supplied UCI fields and build a narrow owned section-cache publication plan; release Store guard; publish JSON/UCI and cache files once while holding the mirror mutex. Avoid cloning full `RouterStoreData` and avoid holding the Store lock during I/O.
+
+## 2026-12-05 — follow-up projection and streaming candidates
+
+- PR #181 is the current-parent replay of the node-status source projection. The older #169 branch failed compilation because three UBUS call sites still passed `&RouterStoreData`; #181 updates all three.
+- PR #182 is the current-parent replay of the CLI lazy Store snapshot. The older #167/#159 branches are closed; keep the classification regression test and four-command Store-dependent allowlist.
+- PR #177 replaces the untagged snapshot-header envelope with a streaming `MapAccess` visitor. A review note requires duplicate `profile` keys (including null/object duplicates) to fail before wrapped-profile precedence is returned.
+- PR #178 narrows the config-validation settings projection. Keep the transitive compiler read-set documented and prevent its copy inventory/test inventory from drifting together.
+- PR #173 was closed after the parent adopted direct future boxing at the production wrapper and three test call sites; the parent exact-head run remains the verification gate.
