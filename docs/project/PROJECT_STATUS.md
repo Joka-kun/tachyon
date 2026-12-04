@@ -262,3 +262,17 @@ All CI states are point-in-time and apply only to the exact SHAs above. No merge
 - Current branch comparisons: #82→#90 58/7; #82→#91 26/6; #82→#96 38/11; #91→#99 20/26; #90→#91 58/27; #90→#96 62/38. Reconcile parent-first and require combined-head CI.
 - API run_route_trace and AI Doctor explain_route still use full-store clones. The existing MCP route projection omits settings.proxy_mode and outbound-source metadata consumed by engine reconciliation; extend only after field-level dependency analysis and parity tests.
 - No additional safe file deletion, merge, release, package promotion, install, router/Core/service change or deployment. No performance percentage is claimed without same-device A/B.
+## 2026-12-04 18:13 UTC — current qualification snapshot
+
+| PR | Head | Latest run | State |
+|---|---|---|---|
+| #90 | 5f053de447b6190d7de0873aa7346baa51234f2a | 47395217062 | Pending; complete UBUS bridge file verified (23,569 lines). |
+| #91 | cafabf175b8149fa95de490e403d4f4988c127a7 | 47392537075 | In progress; prior ShellCheck/Frontend jobs passed, ARM packaging still running. |
+| #93 | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | In progress after feature-gating/import-order corrections. |
+| #96 | 9ff35dba93e486e789d1c0038784a4765a1f210e | 47392200837 | In progress; prior ShellCheck/Frontend jobs passed, ARM packaging still running. |
+| #97 | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | In progress; prior ShellCheck/Frontend jobs passed, musl checks still running. |
+| #98 | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | In progress; prior ShellCheck/Frontend jobs passed, musl checks still running. |
+| #99 | 54359f4e66438e71a36711d69d2e925678feaf9c | 47395310835 | In progress after rustfmt-only correction. |
+| #100 | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | In progress; ShellCheck/Frontend passed, ARMv6/ARMv7 packaging running. |
+
+All rows remain open/Draft and are not merge approvals. Do not reconcile child branches before parent-first CI and combined-head checks. No new source deletions, merges, releases, installs or router/Core/service changes.
