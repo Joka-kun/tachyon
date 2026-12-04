@@ -24,7 +24,7 @@ mod masque;
 mod uri_common;
 mod wdtt;
 pub(crate) use self::uri_common::url_decode_percent;
-pub(super) use self::uri_common::{parse_query_params, split_host_port, url_decode};
+pub(super) use self::uri_common::{decode_b64_flex, parse_query_params, split_host_port, url_decode};
 use self::masque::{
     build_masque_config_entry_outbound, convert_usque_config_to_masque_outbound,
     normalize_masque_key_b64, normalize_masque_vhttp,
@@ -1150,26 +1150,6 @@ pub fn parse_proxy_uri(uri: &str, idx: usize) -> Option<ParsedProxyNode> {
         raw_uri: uri.to_string(),
         outbound_json,
     })
-}
-
-pub(super) fn decode_b64_flex(s: &str) -> Option<Vec<u8>> {
-    let clean: String = s
-        .trim()
-        .trim_end_matches('/')
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    if clean.is_empty() {
-        return None;
-    }
-    let mut padded = clean.replace('-', "+").replace('_', "/");
-    while !padded.len().is_multiple_of(4) {
-        padded.push('=');
-    }
-    B64_STD
-        .decode(&padded)
-        .or_else(|_| B64_URL.decode(clean.trim_end_matches('=')))
-        .ok()
 }
 
 fn parse_vmess_uri(full_uri: &str, b64_part: &str, idx: usize) -> Option<ParsedProxyNode> {
