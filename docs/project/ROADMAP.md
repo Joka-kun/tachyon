@@ -1234,3 +1234,8 @@ PR #43 source changes and its CI checks passed, but artifact `15849572187` has i
 - Next: qualify #47/#50/#51/#53 packaging stack, #39/#44/#45/#48 architecture stack, #52/#56 backup stack. Keep jtiy native SDK comparison open. No merge, release, deployment, router or Tachyon Core changes.
 
 - #56 CI 47354254145: ShellCheck/Packager PASS, Rust stopped at formatting (one test path expression, verified job log 145114447014); Clippy/unit tests not run. Applied exact rustfmt diff in commit `7f9ed9d9cb4a04b2079bcdd270f050023a2a2804`; no logic changes. Recheck new CI on corrected source; keep Draft.
+
+
+## PR #48 ARM64 provenance gate — 2026-12-04 14:30 UTC
+
+PR #48's Rust checks are progressing, but its ARM64 job uses mutable `github.ref_name` in the current base workflow. Frontend CI has already advanced the branch from code commit `eba8aee7bf6af98f790f90b64cf2e35970d2cde0` to generated-only HEAD `474badac6ce8da9f2d997a36170398a32a27931a`; the artifact name still uses the event SHA. Therefore a green ARM64 job from this run must not be accepted as exact-source provenance. PR #47 contains the immutable source-SHA handoff and package-payload binding; current run `47354132407` is still in progress. **Gate:** integrate/rebase #47's correction into the qualification stack, preserve #39/#44/#45 workflow changes, then rerun combined CI before artifact qualification. No duplicate workflow implementation, merge or deployment in this step.
