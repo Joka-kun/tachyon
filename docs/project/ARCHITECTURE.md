@@ -1,6 +1,6 @@
 # Architecture — Tachyon Fork
 
-Last inspected: 2026-12-04 20:14 UTC
+Last inspected: 2026-12-04 20:16 UTC
 
 ## Scope and evidence
 
