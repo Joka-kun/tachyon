@@ -175,7 +175,7 @@ export async function runSectionsCheck() {
 
         return {
           state: 'error',
-          latency: `${_('Not responding')}${reason ? `: ${reason}` : ''}`,
+          latency: `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}${reason ? `: ${reason}` : ''}`,
         };
       }
 
