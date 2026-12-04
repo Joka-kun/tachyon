@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 18:09 UTC
+Last updated: 2026-12-04 18:12 UTC
 
 > Snapshot of the GitHub project at the time of this update. Generated PO/POT timestamp commits can move branch heads without changing source behavior; use the exact current PR head before any action.
 
@@ -28,22 +28,23 @@ Last updated: 2026-12-04 18:09 UTC
 | #47 | Package provenance | `22a14801cf7836d035084f6a327c310b3546d3f8` | `3820165767c77011d4fcd39957b8ed8322f09f80` | Draft. Artifact payload/source binding remains a release gate. |
 | #48 | MASQUE module | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | `0c3c692ccdfecd57941c09895a49e2955e0d82de` | Ready for review. Code-bearing run `47383046180` passed 4/4; latest head is PO/POT timestamp-only. ARM64 artifact provenance is not accepted. |
 | #80 | Remove stale `.lmo` | `0779925a6abcdf5900e64699ad1b2927b3097468` | `0d6221e95f59684df4cc1efeb8fafbc35589a487` | Draft. Run `47375805717` passed 4/4. |
-| #82 | Safe file cleanup | `06bcead0309cff5605cad537a040b2afa46423f8` | `0779925a6abcdf5900e64699ad1b2927b3097468` | Draft. Run `47389569899` queued after moving production-only projection helpers out of the cleanup parent; `empty_base` is test-only here. |
+| #82 | Safe file cleanup | `08bd4145664e8329786c709434af3ec4a9731b42` | `0779925a6abcdf5900e64699ad1b2927b3097468` | Draft. Run `47390790507` passed 4/4, including ARM64 package build. |
 | #84 | DNS CLI parser | `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80` | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Draft. Run `47380146614` passed 4/4 on an older base; current #82 to #84 is diverged 7/6. Rebase required. |
 | #87 | WDTT/CSQTT parser | `78aad7cced35eed4a287b866cde4dc190d229ad4` | `2f6194e9fb687caed05e97c09a578e4256c9219a` | Draft. Current #48 is an ancestor (32/0); latest commit changes only PO/POT timestamps. Code-bearing run `47386666727` was still running at last check. |
 | #88 | Rollback receipts | `a5d8cda3aa373a8b1377f3f687f0c84d67998b74` | `ac373f98776ecded4a16c8befa4e73af9176455c` | Draft; exact current-head CI and full failure-path qualification required. |
 | #89 | Geo allocation | `642e206b746e32834ab3239e346b2038c5b45d7a` | `2f6194e9fb687caed05e97c09a578e4256c9219a` | Draft. Current #48 is an ancestor (17/0); latest commit changes only PO/POT timestamps. Code-bearing run `47386686685` was still running at last check. |
-| #90 | Lazy/narrow CLI snapshots | `255dd444fd2c55d2616b7b3515fa439f14f487d2` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. #82→#90 diverged 58/7. Run `47394118859`: ShellCheck/Frontend PASS; Rust qualification running. Full UBUS source/test tail restored; diff is 51 additions / 23 deletions. |
-| #91 | AdGuard/Smart Detect snapshots | `cafabf175b8149fa95de490e403d4f4988c127a7` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. #82→#91 diverged 26/6. Run `47392537075`: ShellCheck/Frontend PASS; Rust qualification running. |
+| #90 | Lazy/narrow CLI snapshots | `2232c180298492a1f652a7be4ea8a0c12a485354` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. Run `47394676099`: ShellCheck PASS; frontend in progress; Rust pending. Prior head failed only rustfmt on version_ok; current head applies formatter output after full source restoration. |
+| #91 | AdGuard/Smart Detect snapshots | `cafabf175b8149fa95de490e403d4f4988c127a7` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. Run `47392537075`: ShellCheck/frontend, formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package in progress. |
 | #92 | Incremental HTTP header scan | `27c67d53dfac9fe21003acc64e3298cebb12a1b9` | `2f6194e9fb687caed05e97c09a578e4256c9219a` | Draft. Current #48 is an ancestor (10/0); latest commit changes only PO/POT timestamps. Code-bearing run `47386836135` was in progress at last check. |
 | #93 | UBUS CLI extraction | `c62121dfb775ff2f4b3eb58930c24e321affbfbd` | `4bd6a88800eab6c7be5c60465a629decd08e1d06` | Draft. #84→#93 diverged 47/3. Run `47394344802`: ShellCheck PASS; Frontend/Locale running; Rust pending. Explicit feature-gated imports retained. |
 | #94 | Duplicate geo extraction | `57e0c0a52968476b40d9986d0d59144378c87a49` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft duplicate of geo extraction already present in #39/#89; do not merge separately. |
 | #95 | URI dispatcher | `4ced63b0b4260cf7ad05aad452e4a9076df88c9f` | `b96cf3b3e44d007c86165b565decec04cefb0553` | Draft. Current #87 to #95 is diverged 15/4. Explicit imports replaced `use super::*`; code-bearing run `47386479775` was in progress before latest PO/POT-only commit. |
-| #96 | Telegram/AI Doctor snapshots | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. #82→#96 diverged 38/11. Run `47392200837`: ShellCheck/Frontend PASS; Rust qualification running. |
+| #96 | Telegram/AI Doctor snapshots | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. Run `47392200837`: ShellCheck/frontend, formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package in progress. |
 | #97 | Doctor/Leak/FakeIP snapshots | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `32f02512a21747563db645be098367ffec24384e` | Draft. #90→#97 diverged 24/34. Run `47393619910`: ShellCheck/Frontend PASS; Rust qualification running. Still needs parent rebase. |
 | #98 | UBUS leak-check snapshot | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | Draft. #90→#98 diverged 20/33. Run `47393635533`: ShellCheck/Frontend PASS; Rust qualification running. Still needs parent rebase. |
-| #99 | Pure-Rust telemetry snapshot | `74a88945669fd5434b55782158455ef6934d781a` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Draft. #91→#99 diverged 20/26. Run `47393320060`: ShellCheck/Frontend PASS; Rust qualification running. |
+| #99 | Pure-Rust telemetry snapshot | `993c27aa63658eb9156e0435c61aa217f0c3f7b2` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Draft. Run `47394760432` queued; no current-head qualification yet. Previous run was cancelled after the branch advanced. |
 | #100 | API bootstrap snapshot | `ab107d3fbc969070fc43e66385296146f1a6720d` | `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | Draft. #90→#100 diverged 3/34. Run `47392969543`: ShellCheck/Frontend PASS; Rust qualification running. |
+| #101 | Duplicate inert settings constructor | `d71a5275a5cc429fab60e9fbd324732a2df6abeb` | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Closed; superseded by the shared inert projection base in #90/#91/#96/#99. Do not reopen. |
 
 All PRs remain unmerged. A successful parent/sibling run is not evidence for a newer or combined HEAD.
 
@@ -249,3 +250,15 @@ All listed CI states are point-in-time observations and apply only to the exact 
 - No new source deletion is justified by the current reference/build/runtime audit.
 
 All CI states are point-in-time and apply only to the exact SHAs above. No merge, release, package promotion, install, router/Core/service write or deployment was performed.
+
+## 2026-12-04 18:12 UTC — snapshot stack integrity checkpoint
+
+- #82 is 4/4 SUCCESS including ARM64 package qualification.
+- #90 current head 2232c180298492a1f652a7be4ea8a0c12a485354 / run 47394676099: ShellCheck PASS, frontend running, Rust pending. The prior 255dd head failed only rustfmt; the current head corrects the version_ok expression.
+- #90 src/ubus_bridge.rs is restored to the complete 23,570-line source; the earlier truncated test tail is no longer present. Do not accept the branch until the new exact-head Rust job passes.
+- #91 and #96 have passed formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS; their ARMv6/ARMv7 package builds are running.
+- #99 current head 993c27aa63658eb9156e0435c61aa217f0c3f7b2 / run 47394760432 is queued; no current-head qualification yet.
+- #101 is closed and superseded; no duplicate constructor branch should be revived.
+- Current branch comparisons: #82→#90 58/7; #82→#91 26/6; #82→#96 38/11; #91→#99 20/26; #90→#91 58/27; #90→#96 62/38. Reconcile parent-first and require combined-head CI.
+- API run_route_trace and AI Doctor explain_route still use full-store clones. The existing MCP route projection omits settings.proxy_mode and outbound-source metadata consumed by engine reconciliation; extend only after field-level dependency analysis and parity tests.
+- No additional safe file deletion, merge, release, package promotion, install, router/Core/service change or deployment. No performance percentage is claimed without same-device A/B.
