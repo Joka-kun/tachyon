@@ -55,6 +55,8 @@ The metadata-only listing path must not use `#[serde(untagged)]` for its direct/
 - Keep the full parser as the compatibility path for non-native/incomplete formats. Wrapped profile support must preserve its precedence over unrelated outer fields.
 - Treat this as a source-level allocation design improvement only; verify with exact-head tests and same-device allocation/RSS measurements before claiming a runtime gain.
 
+- Keep the native-header acceptance predicate in one `if` chain (including `let Some(counts)`) rather than a nested `if let`; this satisfies Clippy without changing fallback semantics.
+
 ## Cleanup policy
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
