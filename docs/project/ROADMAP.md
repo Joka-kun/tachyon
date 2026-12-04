@@ -672,3 +672,13 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #99 current head `05e2a62ca586731a0f6aaffe2d03c32cb8190e5e`, run `47419277697`: Frontend/Locale in progress; ShellCheck queued; Rust and package gates pending.
 - PR #110 remains unique for FPTN shortcut/prompt projections and page-scoped LiveTelemetry reads. Its own exact-head run `47415741780` passed all four jobs including ARM package, but its base SHA is still `33e61a5`; the parent has advanced to `05e2a62`. Keep Draft and rebase/requalify on the latest parent before integration.
 - PR #121 notification-lock follow-up closed as duplicate of #99 commit `5aac094`; no code from that duplicate branch was merged.
+
+ 
+## 2026-12-04 20:32 UTC — confirmed orphan helper cleanup
+
+- Opened Draft PR #122: https://github.com/Joka-kun/tachyon/pull/122, branch `cleanup/remove-orphan-copy-helper-20261204`, head `599905eeb83306d03f0be7cc2e6fa68a8b0555fd`. Deletes only `fe-app-tachyon/src/helpers/copyToClipboard.ts` (16 tracked lines).
+- Evidence: the helper is not exported by `src/helpers/index.ts`; it is a leaf function using legacy `document.execCommand('copy')`; repository code search for `copyToClipboard`, `copyToClipboard.ts` and `copy-to-clipboard` returned no references. No runtime replacement was needed. Exact-head frontend lint/test/build CI is still required.
+- PR #122 base branch advanced to parent head `05e2a62ca586731a0f6aaffe2d03c32cb8190e5e` after the cleanup branch was created at `5aac094`; reconcile/rebase the cleanup branch to current parent before merge.
+- PR #99 current head `05e2a62`, run `47419277697`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust pending.
+- PR #116 head `9716560`, run `47419293046`: ShellCheck PASS; Frontend/Locale in progress; Rust pending. Earlier retry `47419215345` was cancelled.
+- PR #117 head `9430300`, run `47418773116`: ShellCheck and Frontend/Locale PASS; Rust Check/Test/Pure-Rust Audit in progress.
