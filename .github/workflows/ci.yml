@@ -180,6 +180,30 @@ jobs:
             git status --short >&2
             exit 1
           fi
+
+          # A rerun may start from the original event SHA after the first attempt
+          # already pushed its generated-assets child. Reuse that immutable child
+          # instead of trying to push a second child from the stale checkout.
+          remote_sha="$(git ls-remote origin "refs/heads/${GITHUB_REF_NAME}" | cut -f1)"
+          test -n "$remote_sha"
+          if [ "$remote_sha" != "$GITHUB_SHA" ]; then
+            git fetch --no-tags origin "$remote_sha"
+            test "$(git rev-parse "$remote_sha^")" = "$GITHUB_SHA"
+            test "$(git rev-list --count "$GITHUB_SHA..$remote_sha")" = 1
+            while IFS= read -r path; do
+              case "$path" in
+                fe-app-tachyon/locales/tachyon.pot|fe-app-tachyon/locales/tachyon.ru.po|luci-app-tachyon/po/ru/tachyon.po|luci-app-tachyon/po/templates/tachyon.pot|luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/*) ;;
+                *)
+                  echo "Unexpected path in existing generated-assets child: $path" >&2
+                  exit 1
+                  ;;
+              esac
+            done < <(git diff --name-only "$GITHUB_SHA" "$remote_sha")
+            git reset --hard "$remote_sha"
+            echo "Reusing generated frontend commit $remote_sha"
+            exit 0
+          fi
+
           if git diff --cached --quiet; then
             echo "Generated frontend assets already match source."
             exit 0
