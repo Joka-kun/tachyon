@@ -373,3 +373,19 @@ Source PR #138 head is `55b1918339911d51154879290ffa10213402faa5`; run `47438524
 Three read-only Route Explain adapter callsites still clone full `RouterStoreData`: AI Doctor (`src/ai_doctor.rs`), API (`src/api.rs`) and UBUS (`src/ubus_bridge.rs`). The existing `diagnostics::route_explain_snapshot` and route parity tests provide a reusable projection, but the helper is currently feature-gated for MCP/tests and the three adapters do not use it. The next bounded refactor is one shared async helper that snapshots under the store read guard and invokes the existing engine after releasing it; widen the gate only as required and preserve route-result parity.
 
 PRs #137, #139, #140, #141 and #142 are closed without merge; their branches are retained for audit. No files or branches were deleted. No runtime speedup is claimed without same-device benchmarks.
+
+
+## Current architecture status — 2026-12-05
+
+- Parent PR #119 current head: `8f8d1676f35208df5e81c161bcb5661d16710d99`; exact-head run `47440879853` has ShellCheck/Packager and Frontend/Locale passed; Rust qualification is running.
+- Device projection child PR #143 current head: `d5b19de52fef702fb8af75871d423a52c85d6aa6`, based on #119 `8f8d1676`; exact-head run `47440947139` has ShellCheck/Packager and Frontend/Locale passed; Rust qualification is running. The diff is only `src/tg_bot/menus.rs`.
+- #119 includes the compact `DeviceViewEntry` and `DeviceDetailSnapshot` read model; #143 adds the final #138 lock-scope/preallocation refinements. The list/detail path captures store-derived projection data, releases the store guard, then reads live LAN state separately. This intentionally permits a small eventual-consistency window rather than holding both store and live locks. Discovery, registry merge, sort and render happen after guard release. Mutation paths retain checked candidates.
+- UBUS `handle_config_validate` now captures `core_config_projection()` plus response counts under the store read lock, then validates in `spawn_blocking`. `analyze_config_plan_with_compiled()` supplies the compiled JSON to avoid a second Core compilation. Full/Light parity tests cover errors, warnings, summary and malformed time-window input.
+
+## Transaction publication invariant — unresolved P0
+
+The global transaction mutex serializes publication, but callers clone and mutate whole-store candidates before acquiring it. The transaction path does not compare the candidate's source revision immediately before swapping it into `state.data`. `store_generation` is not a complete in-memory revision: `save_locked()` advances it only when serialized disk bytes change, while reload and rollback have separate increments. A successful in-memory publication that produces no disk-byte change may not advance it. Consequently, two candidates from one revision can be committed serially and the later stale candidate may overwrite the earlier successful change.
+
+Preserve checked whole-store candidates until a dedicated monotonic in-memory revision is advanced by every mutable store write under the same write lock. Capture the revision atomically with the read-locked candidate clone; compare it under the write lock immediately before publication; return a conflict on mismatch without changing disk, Core config or LKG. Add a deterministic two-candidate lost-update test and explicitly classify import/restore/reset/rollback as conditional mutations or intentional overwrites. Do not introduce delta transactions before this contract is complete.
+
+The `GlobalSettings` portion of `core_config_projection()` is still cloned wholesale. It contains 229 fields; the main compiler body directly references 58 plus helper-mediated dependencies. The projection is narrower at the `RouterStoreData` level, not a minimal settings DTO, and no numeric speedup is claimed.
