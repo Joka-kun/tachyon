@@ -595,3 +595,41 @@ No router write, service restart, firmware operation, reboot, Tachyon Core modif
 - After PR #44 CI is green, reapply the exit-country extraction onto the current consolidated stack, preserving the #44 helper-owner changes. Keep the existing CI improvement from #41 that ignores timestamp-only POT/PO metadata differences.
 - The UI/static assets extraction task `hl4252bdf-mee` is now additionally blocked by `hl4252bdf-gxe`; do not start it before the exit-country rebase is reviewed.
 - No merge, promotion, release, deployment, router, Tachyon Core runtime, DNS policy, WireGuard, firewall, routing or production configuration changes.
+
+
+
+---
+
+## Latest verified checkpoint — 2026-12-04 14:06 UTC
+
+### Repository topology
+| Item | Verified state |
+|---|---|
+| Upstream `Dushnilin/tachyon:main` | `0d3109340aad4ccbbce6602b6c9bac3f1a555e13` |
+| Fork mirror `Joka-kun/tachyon:2.0` | Exact match with upstream |
+| Qualification base | `3820165767c77011d4fcd39957b8ed8322f09f80`; 90 ahead / 0 behind `2.0` |
+| Product branch | Diverged: 79 ahead / 143 behind upstream; not promoted |
+| Documentation PR #42 | Open, non-Draft, mergeable, documentation-only; updated by this checkpoint |
+
+### Active PR matrix
+| PR | State | Base / head | CI |
+|---|---|---|---|
+| #39 | Open, Ready for review, not merged | Base qualification; head `0c3c692ccdfecd57941c09895a49e2955e0d82de` | `47344422726`: all 4 jobs SUCCESS, including ARM64 package |
+| #44 | Open Draft | Base PR #39 branch; code head `a7dd56fd2fcec7706262a60d407f662321284043`; current branch head `53a645bb5ef660abc680cc0b9676683fb37580c9` | `47348826446`: ShellCheck/Packager + Frontend/Locale PASS; Rust job at ARMv6/ARMv7 package build |
+| #45 | Open Draft | Base PR #39 branch; head `0cdb2421a4accf828c6aadf9db2a1a063c2125b4` | `47348663102`: ShellCheck/Packager + Frontend/Locale PASS; Rust job at ARMv6/ARMv7 package build |
+| #43 | Open Draft | Base qualification; code head `114c5bf8b911cc572961aed65faefb3728a33e49`; current branch head `8902bb3e51350f11107d47da24e9086e2fe02248` | `47346915545`: Rust/Frontend/ShellCheck PASS; qualified ARM64 package build in progress |
+| #41 | Open Draft, superseded | Still based on closed #38 branch | Historical CI `47342819973` passed; not valid for current reapplication. Do not merge. |
+| #42 | Open, non-Draft | Documentation-only | Current documentation checkpoint; not merged. |
+| #37 / #38 / #40 | Closed, not merged | Superseded duplicates | Historical only. |
+
+### Beads
+- `hl4252bdf-yfv`: PortableAtomicU64 / PR #39; in progress pending review/integration.
+- `hl4252bdf-gxe`: diagnostics dependency cleanup / PR #44; in progress, depends on `yfv`.
+- `hl4252bdf-vd2`: exit-country rebase / PR #45; open, depends on `yfv`.
+- `hl4252bdf-mee`: UI/static assets extraction; open, blocked by `gxe` and `vd2`.
+
+### Home Lab source boundary
+The Home Lab AI-Dev project `VPN` still reports `HOLD_INVALID_INDEX_RECEIPT`. Its local worktree is dirty and not admitted as the current source baseline. No local source writes, cleanup or index refresh were performed. GitHub qualification branches remain the source of truth for this continuation.
+
+### Runtime and release safety
+No router write, service restart, firmware operation, reboot, Tachyon Core modification, DNS/WireGuard/firewall/routing change, merge, product promotion, release or deployment was performed.
