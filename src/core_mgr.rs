@@ -7057,7 +7057,7 @@ impl CoreManager {
         })
     }
 
-    fn lkg_rollback_response(
+        fn lkg_rollback_response(
         component: &str,
         commit_result: anyhow::Result<()>,
         apply_result: Option<anyhow::Result<()>>,
