@@ -259,7 +259,7 @@ All CI states are point-in-time and apply only to the exact SHAs above. No merge
 - #91 and #96 have passed formatting, Clippy, unit tests, service-probe prerequisites, musl and MIPS; their ARMv6/ARMv7 package builds are running.
 - #99 current head 993c27aa63658eb9156e0435c61aa217f0c3f7b2 / run 47394760432 is queued; no current-head qualification yet.
 - #101 is closed and superseded; no duplicate constructor branch should be revived.
-- Current branch comparisons: #82→#90 58/7; #82→#91 26/6; #82→#96 38/11; #91→#99 20/26; #90→#91 58/27; #90→#96 62/38. Reconcile parent-first and require combined-head CI.
+- Current branch comparisons: #82→#90 58/7; #82→#91 26/6; #82→#96 38/11; #91→#99 20/26; #90→#91 27/58; #90→#96 38/62. Reconcile parent-first and require combined-head CI.
 - API run_route_trace and AI Doctor explain_route still use full-store clones. The existing MCP route projection omits settings.proxy_mode and outbound-source metadata consumed by engine reconciliation; extend only after field-level dependency analysis and parity tests.
 - No additional safe file deletion, merge, release, package promotion, install, router/Core/service change or deployment. No performance percentage is claimed without same-device A/B.
 ## 2026-12-04 18:13 UTC — current qualification snapshot
