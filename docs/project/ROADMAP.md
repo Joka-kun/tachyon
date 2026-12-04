@@ -76,3 +76,11 @@ No upstream Core changes, production router writes, service restarts, package in
 - The observer projection still copies notification flags and quiet-hours values that are also copied into `BotNotificationPolicy`. However, `collect_clash_node_switch_notifications_at` reads `d.telegram.notify_server_switch`; retain that behavior by passing the policy boolean explicitly before dropping the duplicate projected field. Review comment `7425970937` records this field-level refinement.
 - #140 remains at `54cf7a4a5a18a848af7710c146361193569b48af`; run `47437403115`: ShellCheck and Frontend PASS; Rust is building ARMv6/ARMv7 packages. Current #119 is `538053a`; compare is 5 ahead / 3 behind with merge base `e851fc7`, so #140 remains non-mergeable pending parent-first reconciliation.
 - #138 remains at `368c620db08f5265a211559b9f72da1bdfad1f3e`; run `47437228740`: Frontend and ShellCheck PASS; Rust is building ARMv6/ARMv7 packages.
+
+
+## 2026-12-05 — latest branch heads and device lock-scope refinement
+
+- #119 current head `3746405c03dca31fa2ecee9f19cc3f69df32467e`; run `47438613573`: ShellCheck/Packager PASS; Frontend/Locale running; Rust job queued. This includes the earlier observer queue/return fix plus rustfmt. Notification-policy duplicate-field reduction remains a follow-up.
+- #138 current head `55b1918339911d51154879290ffa10213402faa5`; run `47438524513`: ShellCheck/Packager and Frontend/Locale PASS; Rust job queued. Device collection now snapshots store data, releases the store guard, then reads/projects only `live.lan_devices` under the live guard; discovery, registry merging and sorting occur after release. Store and live snapshots are intentionally non-atomic.
+- #140 current head `54cf7a4a5a18a848af7710c146361193569b48af`; run `47437403115`: ShellCheck/Packager and Frontend/Locale PASS; Rust is building ARMv6/ARMv7 packages. Compared with current #119 `3746405`, it is 5 ahead / 4 behind with merge base `e851fc7`; GitHub reports non-mergeable. Do not merge until parent-first reconciliation.
+- Keep the device UI's eventual-consistency trade-off separate from checked mutation transactions; do not reuse these independently captured snapshots for writes.
