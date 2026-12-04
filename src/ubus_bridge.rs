@@ -14124,8 +14124,7 @@ async fn execute_cli_part_dns_fuzzer(
                 } => {
                     {
                         let cur = state.data.read().await;
-                        set_json_sections_snapshot(new_sections);
-                        sync_section_cache(&cur);
+                        sync_from_store_to_json_and_cache_with_existing(&cur, new_sections);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
@@ -14800,8 +14799,7 @@ async fn execute_cli_part_routes_state(
                 Ok((prof, restored_secs)) => {
                     {
                         let cur = state.data.read().await;
-                        set_json_sections_snapshot(restored_secs);
-                        sync_section_cache(&cur);
+                        sync_from_store_to_json_and_cache_with_existing(&cur, restored_secs);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
@@ -14856,8 +14854,7 @@ async fn execute_cli_part_routes_state(
                 } => {
                     {
                         let cur = state.data.read().await;
-                        set_json_sections_snapshot(new_sections);
-                        sync_section_cache(&cur);
+                        sync_from_store_to_json_and_cache_with_existing(&cur, new_sections);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
@@ -14879,8 +14876,7 @@ async fn execute_cli_part_routes_state(
                 Ok((resp, default_secs)) => {
                     {
                         let cur = state.data.read().await;
-                        set_json_sections_snapshot(default_secs);
-                        sync_section_cache(&cur);
+                        sync_from_store_to_json_and_cache_with_existing(&cur, default_secs);
                     }
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
@@ -15749,8 +15745,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
         }
         {
             let committed = state.data.read().await;
-            set_json_sections_snapshot(pre_sections);
-            sync_section_cache(&committed);
+            sync_from_store_to_json_and_cache_with_existing(&committed, pre_sections);
         }
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
@@ -18713,13 +18708,30 @@ async fn handle_probe_outbound_url_batch(
     })
 }
 
-pub fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
-    let existing = Value::Object(get_json_sections_snapshot());
-    if let Value::Object(new_map) =
-        crate::store::sync_store_to_json_sections(store, Some(&existing))
-    {
-        set_json_sections_snapshot(new_map);
+fn merge_json_sections_for_store(
+    store: &crate::store::RouterStoreData,
+    existing_sections: Map<String, Value>,
+) -> Map<String, Value> {
+    let existing = Value::Object(existing_sections);
+    match crate::store::sync_store_to_json_sections(store, Some(&existing)) {
+        Value::Object(new_map) => new_map,
+        _ => existing.as_object().cloned().unwrap_or_default(),
     }
+}
+
+pub fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
+    sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
+}
+
+/// Publish a caller-supplied UCI map only after rebasing it on the current committed store.
+/// This preserves frontend/unknown fields while preventing an older detached map from
+/// overwriting fields changed by a newer transaction.
+pub fn sync_from_store_to_json_and_cache_with_existing(
+    store: &crate::store::RouterStoreData,
+    existing_sections: Map<String, Value>,
+) {
+    let new_map = merge_json_sections_for_store(store, existing_sections);
+    set_json_sections_snapshot(new_map);
     sync_section_cache(store);
 }
 
@@ -24015,5 +24027,35 @@ tls=TLSv1.3
         assert_eq!(sn_meta["nodeCount"], json!(2));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+
+#[cfg(test)]
+mod committed_json_publication_tests {
+    use super::merge_json_sections_for_store;
+    use serde_json::{Map, Value, json};
+
+    #[test]
+    fn imported_sections_are_rebased_on_current_store_and_keep_frontend_fields() {
+        let mut current = crate::store::RouterStoreData::default();
+        current.settings.listen_port = 18081;
+
+        let mut settings = Map::new();
+        settings.insert(".type".to_string(), json!("settings"));
+        settings.insert(".name".to_string(), json!("settings"));
+        settings.insert("listen_port".to_string(), json!("9999"));
+        settings.insert("ui_prefs_json".to_string(), json!(r#"{"theme":"dark"}"#));
+
+        let mut existing = Map::new();
+        existing.insert("settings".to_string(), Value::Object(settings));
+
+        let merged = merge_json_sections_for_store(&current, existing);
+        assert_eq!(merged["settings"]["listen_port"], json!("18081"));
+        assert_eq!(
+            merged["settings"]["ui_prefs_json"],
+            json!(r#"{"theme":"dark"}"#),
+            "frontend-only fields must survive publication rebasing"
+        );
     }
 }
