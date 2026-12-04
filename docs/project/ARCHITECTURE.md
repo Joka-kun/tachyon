@@ -1,6 +1,6 @@
 # Architecture — Tachyon Fork
 
-Last inspected: 2026-12-04 20:16 UTC
+Last inspected: 2026-12-04 20:56 UTC
 
 ## Scope and evidence
 
@@ -210,11 +210,20 @@ Telegram export handlers no longer need a full `RouterStoreData` clone:
 - Source detail takes one source, Core binary path and source-tag inputs (cached tags, proxy links and FPTN expansion parameters). The global tag index is built after the read lock is released.
 - Exit-IP callbacks snapshot those tag inputs only for numeric global indices; direct tag callbacks skip the index build.
 
-The current menu source has 30 full store clone sites and zero full live telemetry clones. The remaining two read-only full-store snapshots are section-view wrappers: their outbound resolution calls `compile_core_config`, which consumes wider store configuration. Keep those snapshots until a minimal configuration projection is proven equivalent with tests. Other full-store clones are retained transaction candidates.
+At parent PR #99 head `4a9458ae960d1735992cd2c3fc52afe0c831986b`, the menu source has 26 full-store clone sites and zero full-live telemetry clones. Twenty-three are checked mutation/transaction candidates; three are complex read-only section views whose outbound resolution calls `compile_core_config`. Keep those three until a minimal configuration projection is proven equivalent with tests. The transaction candidates remain intentional until a separate concurrency and persistence design replaces them.
 
 
 ### Device registry and route projection
 
 LAN device menus no longer clone the entire router store. They snapshot the device registry and a first-match IP-to-section map. The detail screen additionally snapshots the excluded-IP set and section display labels/IDs, not complete section records. The live device vector is moved into the collector; registry overlay, sorting and discovery fallback remain unchanged.
 
-At PR #134 head the Telegram menu has 26 full-store clone sites and zero full LiveTelemetry clone sites. Twenty-three full-store clones remain as mutation/transaction candidates. Three complex section views still require a broader configuration path through `compile_core_config`; those are not narrowed without a proven projection and parity tests.
+At parent PR #99 head `4a9458ae960d1735992cd2c3fc52afe0c831986b`, the Telegram menu has 26 full-store clone sites and zero full `LiveTelemetry` clone sites. The 23 mutation/transaction candidates include the device route/block transactions; the three complex section views still require a broader configuration path through `compile_core_config`. No further narrowing is justified until a smaller configuration input is proven equivalent and measured.
+
+
+### Detached export and page telemetry update — 2026-12-04
+
+- Device route/block handlers clone only the LAN-device vector from live telemetry. The device collection snapshot has a slice-based constructor; registry reconciliation and route mapping remain detached from the state lock.
+- Server URI/WireGuard exports copy one selected inbound server plus locale and the configured public-host override.
+- Subscription export copies enabled inbound servers, subscription host and format. The REST-facing store-based function remains as a wrapper around the same detached-input payload builder used by Telegram.
+- Section detail copies only `core_running` and the node-latency map. Section-node and source-detail views copy only the current page's latency values after pagination.
+- The current exact parent head is PR #99 `4a9458ae960d1735992cd2c3fc52afe0c831986b`; exact-head CI run `47423523291` was in progress at the last status inspection. ShellCheck/Packager passed; frontend and Rust/package qualification remained incomplete.
