@@ -3677,7 +3677,7 @@ Ported the latest PR #138 `menus.rs` into the architecture candidate after a dir
 - Uses `DeviceDetailSnapshot` for exclusion indexes, section labels and the first six section buttons only on detail views.
 - Builds the IP membership index as `HashSet<&str>` over already-owned IP strings, avoiding a second allocation/copy of every live IP.
 - Reserves registry-only capacity and performs registry merge/sort after lock release.
-- Uses the established data→live lock order for list/detail capture; while both guards are held, only the bounded projection is performed. Discovery, merge and sort are outside both guards. Mutation handlers take the checked store candidate first and then read live telemetry separately.
+- The final #138 source commit `55b1918` deliberately releases the store guard before acquiring the live read guard for list/detail capture. This accepts a small eventual-consistency window between store and live telemetry rather than holding two locks or extending store-lock hold time. Discovery, registry merge and sorting remain after guard release. Mutation handlers take the checked store candidate first and then read live telemetry separately.
 
 This is a defensible reduction in copied fields and unnecessary detail-index construction. It is not yet a measured CPU/RSS/latency improvement; benchmark on the target hardware before making that claim.
 
@@ -3718,8 +3718,8 @@ Exact-head run `47439516589` on `40221e149460671851e55feec0b5259332435cf4`: Fron
 
 ## 2026-12-05 — latest parent and device-detail qualification
 
-- Current #119 head: `40221e149460671851e55feec0b5259332435cf4`; run `47439516589`: ShellCheck/Packager and Frontend/Locale PASS; Rust unit tests running.
-- Current #143 head: `343e3c484ee75f8184a3878f94cd58c0cedbeae4`, based on #119 `40221e1`; run `47439898570`: ShellCheck/Packager and Frontend/Locale PASS; Rust toolchain setup in progress.
+- Current #119 head: `8f8d1676f35208df5e81c161bcb5661d16710d99`; run `47440879853`: ShellCheck/Packager and Frontend/Locale PASS; Rust qualification running.
+- Current #143 head: `d5b19de52fef702fb8af75871d423a52c85d6aa6`, based on #119 `8f8d1676`; run `47440947139`: ShellCheck/Packager and Frontend/Locale PASS; Rust qualification running.
 - #143 ports the latest #138 menu source `55b1918339911d51154879290ffa10213402faa5`. It includes the lazy `DeviceDetailSnapshot`, small `DeviceViewEntry`, early store-lock release, separate live-vector read and registry-addition preallocation.
 - Source PR #138 run `47438524513`: ShellCheck/Packager and Frontend/Locale PASS; ARMv6/ARMv7 package build running.
 - #99 source changes are already incorporated into #119. Keep source PRs open until current parent/child exact-head CI completes, then close as superseded without merge.
@@ -3741,3 +3741,23 @@ Tests compare the projected and full-store validation tuple and explicitly prese
 - `handle_config_validate` now builds `core_config_projection()` and response counts under the store read lock, then releases the guard before `spawn_blocking`. `analyze_config_plan_with_compiled` returns both plan and compiled Core config so the handler no longer compiles twice. Full-store/projection parity tests cover errors, warnings, summary and invalid time-window input.
 - Static scan of #119 `8f8d167` still finds three read-only full-store clones in Route Explain: `src/ai_doctor.rs`, `src/api.rs` and `src/ubus_bridge.rs`. The existing `route_explain_snapshot` and route-result parity tests can be reused through one shared async helper. No code change made yet.
 - Recursive tracked tree: #119 `8f8d167` has 634 blobs / 29,508,148 bytes; #143 `d5b19de` has 634 blobs / 29,507,798 bytes. Only the two active PO/POT locale mirror groups remain duplicated; no safe orphan deletion was found.
+
+
+## 2026-12-05 — transaction publication freshness audit
+
+### Confirmed behavior at #119 head `8f8d1676f35208df5e81c161bcb5661d16710d99`
+
+- Callers create and mutate whole-store candidates before entering `commit_transaction_boxed_in_history_dir`. The global `commit_lock` serializes the later validation/publication phase but does not validate the candidate's source revision.
+- The transaction then acquires `state.data.write()`, swaps the candidate, persists it and may write the compiled Core config. There is no captured expected revision checked immediately before the swap.
+- `AppState::store_generation` is not a complete in-memory revision. `save_locked()` advances it only when serialized disk bytes change; disk reload and rollback have separate increments. A successful in-memory publication that produces no disk-byte change is not guaranteed to advance it.
+- Therefore two candidates cloned from one revision can be committed serially; the later candidate may overwrite the earlier successful change. This is a pre-existing correctness risk, not introduced by the read-projection work.
+- Do not replace checked full-store candidates with deltas until this is fixed. Required behavior: a dedicated monotonic in-memory revision that advances on every mutable store write while the write lock is held; candidate revision capture must be atomic with the read-locked clone; comparison must happen under the write lock immediately before swap. A stale candidate returns conflict without modifying disk, Core config or LKG.
+- Add a deterministic two-candidate regression: clone A and B at revision N; commit A; B must conflict and preserve A's field. Explicit import, known-good restore, rollback and reset must declare whether they are conditional mutations or intentional overwrites.
+
+### Centralized implementation candidate — not yet adopted
+
+A `VersionedStoreLock` wrapper around Tokio's `RwLock` may centralize revision tracking. A custom write guard can mark itself dirty on first `DerefMut` and increment the separate in-memory revision in `Drop` before the inner write guard is released. This covers direct writers without manual bumps at every call site. Before adoption, audit `try_read`/`try_write`, blocking/owned guards, `get_mut`, explicit guard type signatures and all lock bypasses. Keep persistence-oriented `store_generation` separate for disk/cache invalidation.
+
+### Core config projection scope
+
+`core_config_projection()` now also serves UBUS `handle_config_validate` in Light and Full. It removes the full `RouterStoreData` clone from that read path, and `analyze_config_plan_with_compiled()` avoids compiling the same projected snapshot twice. It still clones `GlobalSettings` wholesale: 229 fields exist, 58 are directly referenced in the compiler body, with additional helper-mediated inputs. No minimal settings DTO or numeric speedup is claimed.
