@@ -1,5 +1,15 @@
 # Tachyon — текущее состояние проекта
 
+## Checkpoint: CI повторной сборки и cleanup/CLI PR — 2026-12-04
+
+- #78 run 47363207451 attempt 2 latest Rust job 145152341575: formatting, Clippy, Full/Light unit tests, service-probe fixture compile, Pure-Rust audit, MIPS32 atomic audit and all musl target checks SUCCESS. ARMv6/ARMv7 release package build is the only remaining Rust-job step in progress. First attempt had one Light MASQUE rename test failure (776 Full PASS, 608 Light PASS/1 fail); attempt 2 passed all tests without code changes. Treat first result as non-reproducible at current evidence, do not suppress test. #78 product ARM64 qualification job awaits Rust job completion.
+- #84 current head 5e0f54dd6f574611ad5213fd841cf6b1dd66a7e5, src/main.rs only; latest commit fixes type mismatch by accepting &Arc<AppState> in shared DNS selftest runner. Initial CI 47364685887 rustfmt-only failure was corrected by generated style commit de22fd029bd38dfd0c8a90ec77dd7d12edaf9de7; new run 47366284989 is in progress. Earlier latest compile found E0308 expected &Arc<AppState>, fixed in 5e0f54d. Do not claim PASS until new CI.
+- #85 exact one-file deletion remains in progress: run 47364931873, ShellCheck/Packager and Frontend PASS, Rust checks and ARMv6/ARMv7 package build in progress. Only verified unreferenced assets/readme/divider_stream.svg removed. No other candidate files deleted.
+- #73 rustfmt correction was followed by generated locale commit; latest branch head ae3e46b465e882fae12fd12aa0715357bfc74516 and run 47365315311 in progress; Rust reached ARMv6/ARMv7 packaging, frontend PASS. No final qualification yet.
+- Docs cleanup audit added: docs/project/CLEANUP_AUDIT.md commit abe7a29eca25d9f851755a50c7b4d2ab6ae55fb1; ROADMAP ccbb573dedcf07b3355baaa03c85ad12d73620f1; PROJECT_STATUS effafe56cb3ad7895317ce7c9387ea8364fb35dc; ENGINEERING_NOTES d0174b3714449e9184abcaf1b88516ca8db23160. Beads hl4252bdf-bgp and hl4252bdf-0fvm updated.
+- Next: wait #78 ARMv6/ARMv7 build and product ARM64 job; qualify #84/#85; only then combine #78/#84/#85 into one product candidate. Continue only evidence-backed cleanup. No merge/release/deploy/router/Core/upstream changes, no runtime performance claim.
+
+
 ## Checkpoint: безопасная очистка и устранение дублирования CLI — 2026-12-04
 
 - #78 Draft candidate commit 0d6221e95f59684df4cc1efeb8fafbc35589a487: ShellCheck/Packager and Frontend/Locale CI SUCCESS. First Rust attempt had 776 Full tests pass, Light suite 608 pass / 1 fail at unrelated-to-diff existing ubus_bridge::tests::masque_node_rename_persists_active_selected_tag_across_save_and_apply_sync, expect("Main") src/ubus_bridge.rs:22307. Run 47363207451 attempt 2 currently rerunning Rust; no qualification claim until complete. Do not mask test or assume flake; investigate only if repeat.
