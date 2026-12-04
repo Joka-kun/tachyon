@@ -718,7 +718,11 @@ impl<'de> Deserialize<'de> for SnapshotProfileHeaderEnvelope {
                                 map.next_value::<Option<serde::de::IgnoredAny>>()?.is_some();
                             direct_fields.insert(
                                 key,
-                                if present { Value::Bool(true) } else { Value::Null },
+                                if present {
+                                    Value::Bool(true)
+                                } else {
+                                    Value::Null
+                                },
                             );
                         }
                         "format" | "engine" | "version" | "name" | "stamp" | "created_at"
