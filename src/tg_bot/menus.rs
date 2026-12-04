@@ -3213,8 +3213,6 @@ async fn prompt_source_fptn_input(chat_id: i64, state: &Arc<AppState>, src_id: &
     )
 }
 
-}
-
 async fn handle_update_source_fptn_prompt(
     src_id: &str,
     input: &str,
