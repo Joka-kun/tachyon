@@ -211,3 +211,10 @@ Telegram export handlers no longer need a full `RouterStoreData` clone:
 - Exit-IP callbacks snapshot those tag inputs only for numeric global indices; direct tag callbacks skip the index build.
 
 The current menu source has 30 full store clone sites and zero full live telemetry clones. The remaining two read-only full-store snapshots are section-view wrappers: their outbound resolution calls `compile_core_config`, which consumes wider store configuration. Keep those snapshots until a minimal configuration projection is proven equivalent with tests. Other full-store clones are retained transaction candidates.
+
+
+### Device registry and route projection
+
+LAN device menus no longer clone the entire router store. They snapshot the device registry and a first-match IP-to-section map. The detail screen additionally snapshots the excluded-IP set and section display labels/IDs, not complete section records. The live device vector is moved into the collector; registry overlay, sorting and discovery fallback remain unchanged.
+
+At PR #134 head the Telegram menu has 26 full-store clone sites and zero full LiveTelemetry clone sites. Twenty-three full-store clones remain as mutation/transaction candidates. Three complex section views still require a broader configuration path through `compile_core_config`; those are not narrowed without a proven projection and parity tests.
