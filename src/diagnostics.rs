@@ -13431,22 +13431,10 @@ IP address       HW type     Flags       HW address            Mask     Device
 
         store.sections[1].match_all = false;
         let snapshot = route_explain_snapshot(&store);
-        let expected = explain_route_with_mac_table(
-            &store,
-            "192.168.1.50",
-            "unknown.example.org",
-            443,
-            "tcp",
-            &table,
-        );
-        let actual = explain_route_with_mac_table(
-            &snapshot,
-            "192.168.1.50",
-            "unknown.example.org",
-            443,
-            "tcp",
-            &table,
-        );
+        let expected =
+            explain_route_with_mac_table(&store, "192.168.1.50", "unknown.example.org", 443, "tcp", &table);
+        let actual =
+            explain_route_with_mac_table(&snapshot, "192.168.1.50", "unknown.example.org", 443, "tcp", &table);
         assert_eq!(
             serde_json::to_value(actual).unwrap(),
             serde_json::to_value(expected).unwrap(),
