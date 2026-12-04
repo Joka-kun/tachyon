@@ -5652,7 +5652,7 @@ mod list_projection_tests {
     #[test]
     fn guest_mode_snapshot_contains_only_fields_used_by_the_view() {
         let mut data = RouterStoreData::empty_base();
-        data.settings.language = "en".to_owned();
+        data.telegram.language = "en".to_owned();
         data.guest_mode.enabled = true;
         data.guest_mode.mode = "all".to_owned();
         data.guest_mode.isolate_lan = false;
