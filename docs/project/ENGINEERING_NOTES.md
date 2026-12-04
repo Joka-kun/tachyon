@@ -802,3 +802,23 @@ Beads tasks `hl4252bdf-olr`, `hl4252bdf-evi` and `hl4252bdf-3xk` are marked supe
 - PR #45 diff: `.github/workflows/ci.yml`, `docs/ubus-bridge-architecture.md`, `src/ubus_bridge.rs`, `src/ubus_bridge/exit_country.rs`; +749/-638. CI run `47348663102`: ShellCheck/Packager and Frontend/Locale PASS; Rust job at ARMv6/ARMv7 packaging at last check; ARM64 pending.
 - PR #45 is a sibling of PR #44; both target PR #39. PR #41 remains the old-base predecessor and must not be merged.
 - `hl4252bdf-mee` depends on both `hl4252bdf-gxe` and `hl4252bdf-vd2`. Accidental duplicate `hl4252bdf-hot` was closed and removed from the dependency graph.
+
+
+## Архитектурная ревизия с нуля — 2026-12-04 (после checkpoint 14:10 UTC)
+
+Проверено непосредственно через GitHub API: upstream main и зеркало 2.0 совпадают на `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. Fork main = `dc2f08a1e26bd716f75df4baad090f338a276c05`; compare upstream main...fork main возвращает 404 No common ancestor. Не считать README старого main описанием Rust 2.0. Источник ревизии — qualification ветки с exact SHA.
+
+- PR #39: open/ready/mergeable, head `0c3c692ccdfecd57941c09895a49e2955e0d82de`, run 47344422726 completed SUCCESS на code commit `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`.
+- PR #44: open Draft, run 47348826446 in_progress на `a7dd56fd2fcec7706262a60d407f662321284043`; #45 open Draft, run 47348663102 in_progress на `0cdb2421a4accf828c6aadf9db2a1a063c2125b4`. Оба остаются sibling branches.
+- PR #43 run 47346915545 **completed SUCCESS** на `114c5bf8b911cc572961aed65faefb3728a33e49`; PR body содержит SHA256 и описание инспекции APK/IPK. Снимки router-local — reference-only; не активировать backend.
+- PR #46 CLOSED без merge: UI extraction преждевременна; не использовать закрытый draft как основание. #41 остаётся старым predecessor #45.
+- Home Lab VPN index: HOLD_INVALID_INDEX_RECEIPT; не обходить admission gate.
+
+### Целевая гипотеза и решение build/adopt
+
+Сохранить оригинальный Tachyon Core и один Rust-бинарник оркестратора. На квалифицированной ветке #39 прочитаны Cargo.toml и src/sync_primitives.rs: 9 прямых зависимостей, full/light feature set, 3 операции PortableAtomicU64 (load/store/fetch_add), std AtomicU64 и Mutex fallback с тестом wraparound. Сравнить готовый portable-atomic (https://docs.rs/portable-atomic/latest/portable_atomic/) с существующим небольшим std-only wrapper. Предварительное решение: оставить wrapper в нейтральном модуле, пока реальный MIPS32 build, размер бинарника, семантика памяти и benchmark не докажут преимущество новой зависимости. Не вводить новый runtime ради модульности.
+
+Три варианты: A — минимальный upstream delta и внутренние модули (рекомендован для проверки); B — замена конкретных вторичных механизмов штатными OpenWrt procd/ubus/UCI и APK/IPK (только после проверки контрактов); C — отдельные процессы для UI/диагностики/обновлений (отклонён по умолчанию: больше IPC, памяти и lifecycle, выгода не измерена). Источник штатного service lifecycle: https://github.com/openwrt/procd/blob/main/README.md. Не заменять Core или сетевые алгоритмы.
+
+
+Полный план и критерии: ROADMAP.md, текущая архитектурная ревизия.
