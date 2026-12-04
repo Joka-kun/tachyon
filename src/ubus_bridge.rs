@@ -9090,7 +9090,7 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
     );
     let live_logs_snap = { state.live.read().await.recent_logs.clone() };
     #[cfg(feature = "adguard-hosts")]
-    let _ = crate::adguard_hosts::ingest_core_telemetry_payloads_in(
+    let _ = crate::adguard_hosts::ingest_core_telemetry_payloads_with_inputs_in(
         &crate::store::runtime_state_dir(),
         &store_snap.inline_rules,
         &live_logs_snap,
