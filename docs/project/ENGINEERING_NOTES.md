@@ -736,3 +736,6 @@ No additional orphan file was proven by this pass. Keep the existing cleanup sco
 
 - #100's store/live serialization under read guards remains a memory-vs-lock-duration tradeoff; do not claim latency improvement without measuring lock hold time, writer wait and peak RSS.
 - Preserve the current cleanup boundary: no further safe deletions are established.
+
+
+- #90 moved from `21d3441c` to `9f30bdc4` with a rustfmt-only normalization of the empty-settings changes. Current exact-head run `47389074838` is active; the prior run was cancelled after the push. Qualification remains pending.
