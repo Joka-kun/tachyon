@@ -382,7 +382,7 @@ PRs #137, #139, #140, #141 and #142 are closed without merge; their branches are
 - #119 includes the compact `DeviceViewEntry` and `DeviceDetailSnapshot` read model; #143 adds the final #138 lock-scope/preallocation refinements. The list/detail path captures store-derived projection data, releases the store guard, then reads live LAN state separately. This intentionally permits a small eventual-consistency window rather than holding both store and live locks. Discovery, registry merge, sort and render happen after guard release. Mutation paths retain checked candidates.
 - UBUS `handle_config_validate` now captures `core_config_projection()` plus response counts under the store read lock, then validates in `spawn_blocking`. `analyze_config_plan_with_compiled()` supplies the compiled JSON to avoid a second Core compilation. Full/Light parity tests cover errors, warnings, summary and malformed time-window input.
 
-## Transaction publication invariant — unresolved P0
+## Transaction publication invariant — original risk (resolved in current #119 candidate; CI pending)
 
 The global transaction mutex serializes publication, but callers clone and mutate whole-store candidates before acquiring it. The transaction path does not compare the candidate's source revision immediately before swapping it into `state.data`. `store_generation` is not a complete in-memory revision: `save_locked()` advances it only when serialized disk bytes change, while reload and rollback have separate increments. A successful in-memory publication that produces no disk-byte change may not advance it. Consequently, two candidates from one revision can be committed serially and the later stale candidate may overwrite the earlier successful change.
 
@@ -399,3 +399,17 @@ The `GlobalSettings` portion of `core_config_projection()` is still cloned whole
 - Tests compare full-store and projected validation validity/errors/warnings/summary and preserve malformed time-window errors.
 - PR #143 head d5b19de52fef702fb8af75871d423a52c85d6aa6 is a one-file child of #119. It keeps compact device rows and detail-only indexes, releases the store guard before reading live LAN telemetry, and performs fallback/merge/sort after lock release. Exact-head run 47440947139 is in progress.
 - No runtime speedup is claimed without same-device benchmarks; no new dependencies or files were deleted.
+
+
+## Versioned full-store transaction publication — 2026-12-05
+
+The original lost-update risk is addressed in the current #119 candidate head `6ad097f6c9e641e1ee2121321abdfcfbf190f8aa`:
+
+- `AppState.data` is a `StoreDataLock` wrapper over the existing Tokio RwLock. A mutable write guard advances a dedicated `PortableAtomicU64` revision on drop while the underlying write lock is still held, then updates the live store's process-local `base_revision`.
+- `RouterStoreData.base_revision` is skipped by serde. It is not part of config JSON, backup format, API schema or history snapshots. Cloning the live store carries the revision automatically.
+- The transaction checks the candidate revision before expensive plan/compile work, then checks again under the write lock immediately before publication. This closes the window where a direct writer changes the store while validation is running.
+- The existing `store_generation` remains a persistence/disk-change counter; it is deliberately not treated as a complete in-memory revision.
+- External full replacements stamp the revision captured before their read/parse work: config import, raw/profile restore, snapshot restore, factory reset, known-good restore and history/automatic rollback. Snapshot certificate files are restored only after the store transaction succeeds.
+- A deterministic regression test covers same-revision candidate conflict, direct-write invalidation and no store/Core byte changes after stale rejection.
+
+The revision guard preserves full-store candidate semantics; it does not yet introduce delta transactions or remove mutation clones. Stale conflicts are returned to callers rather than automatically retried, because arbitrary whole-store mutations cannot be safely replayed without knowing the user's intent. The current exact-head CI run is `47442161567`; until it passes Full/Light Rust, tests, portability and package provenance, this remains a candidate implementation rather than qualified release evidence.
