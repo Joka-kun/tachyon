@@ -3578,3 +3578,27 @@ A potentially simpler implementation is a small versioned wrapper around the can
 - A candidate snapshot helper acquires the read guard, reads the revision and clones the store under that same guard. The transaction acquires the write guard, compares the expected revision before any mutable dereference, and only then swaps/persists.
 - This could avoid fragile manual revision bumps at every direct writer site. It is not yet approved: first audit all access modes (`try_read`/`try_write`, owned/blocking guards, `get_mut`, explicit guard type signatures and any lock bypasses), preserve API compatibility, and add tests proving no mutation can escape revision tracking.
 - A write guard that is acquired but never mutably dereferenced should not advance the revision. A mutably dereferenced guard may advance it even if the eventual operation is a no-op; that conservative conflict is preferable to a lost update, but its impact should be measured.
+
+
+## 2026-12-05 — post-port clone inventory and next UBUS candidate
+
+### Static clone inventory
+
+- On #138 head `1a2ba68751059175ce50a1cd9dbb81349d33be49`, `src/diagnostics.rs` had 14 full Store/Live read-clone expressions. On #139 head `d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9`, seven remain. The seven removed are the full Local Doctor Store+Live copies, AI Doctor Store+Live copies, Leak Check Store+Live copies, and FakeIP probe Store copy.
+- Remaining diagnostics full clones are in checked quick-fix/rollback operations (including the candidate/previous snapshot) and should not be removed without examining recovery and transaction semantics.
+- UBUS `run_full_ubus_leak_check` no longer clones full Store or LiveTelemetry. The exact finalizer inputs are copied into `LeakCheckSettingsSnapshot`, `core_running` is read as one scalar, and only the first DNS address is borrowed. Other UBUS full clones remain in unrelated CLI/config/rollback/cache paths and need function-level audits; broad regex counts also include field-only clones and tests.
+
+### Next candidate: `handle_config_validate`
+
+- Current implementation clones the full `RouterStoreData` at `src/ubus_bridge.rs` and sends it to `validate_and_compile_store_sync` on a blocking worker.
+- `validate_and_compile_store_sync` invokes `transaction::analyze_config_plan` and `config_gen::compile_core_config`.
+- `analyze_config_plan_with_compiled` reads configuration fields only: settings; sections; conditions; outbound sources; balancers; outbound groups; servers; profiles; schedules. It does not read `guest_mode`, `device_registry` or `applied_migrations`.
+- Existing `RouterStoreData::core_config_projection()` copies the configuration collections required by both the plan and compiler, including full settings, and omits UI/device/migration state. It is currently gated with `#[cfg(any(feature = "tg-bot", test))]`, so using it in the always-compiled UBUS validation path requires making the helper available in Light builds (the Telegram-only field copy is already feature-gated inside the method).
+- Before changing the caller, add a populated Full/Light parity test comparing validation errors, warnings, summary counts and compiled Core JSON for full store vs projection. Include dangling references, enabled/disabled sources, balancers/groups, inbound servers, profiles/schedules, CIDR/TUN settings and local ruleset inputs.
+- Keep the blocking-worker boundary: do not run the expensive plan/compiler while holding the Tokio store read guard. Snapshot under a short guard, then move the projection into `spawn_blocking`.
+- This is a source-backed next candidate, not an implemented or measured optimization.
+
+### Parent branch movement
+
+- #138 advanced to `586d07f9085d6aeddc127638e5ef47409c5796fd` with a test-only `#[cfg(test)]` annotation in `src/tg_bot/menus.rs`. It does not overlap #139's two modified files.
+- #139 remains at `d9d807cba2bf5f3f48e4fc6378fa7905c81fe3a9`; the parent moved two commits after its original base. The current comparison is 2 ahead / 2 behind with no changed-path overlap and GitHub reports mergeable. Do not rewrite the head while its CI is active.
