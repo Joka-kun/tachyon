@@ -18716,7 +18716,6 @@ pub(crate) async fn sync_app_state_telegram_section_to_json(state: &AppState) {
     sync_telegram_section_to_json(&snapshot.telegram);
 }
 
-
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
     if message == "timeout" {
         return json!({
@@ -24014,7 +24013,6 @@ tls=TLSv1.3
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-
 
 #[cfg(test)]
 mod mirror_sync_snapshot_tests {

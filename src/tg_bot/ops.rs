@@ -2268,7 +2268,8 @@ async fn restore_snapshot_reply(
             ubus_bridge::sync_app_state_to_json_and_cache(
                 state,
                 (!restored_secs.is_empty()).then_some(restored_secs),
-            ).await;
+            )
+            .await;
             notify_bot_wakeup();
             reload_core_boxed(core).await;
             BotReply::with_kb(
@@ -2466,7 +2467,8 @@ async fn import_snapshot_payload_reply(
             ubus_bridge::sync_app_state_to_json_and_cache(
                 state,
                 (!new_sections.is_empty()).then_some(new_sections),
-            ).await;
+            )
+            .await;
             notify_bot_wakeup();
             reload_core_boxed(core).await;
             let scope = response
