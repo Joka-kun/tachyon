@@ -1510,41 +1510,65 @@ pub struct GlobalSettings {
 }
 
 impl GlobalSettings {
-    /// Deterministic settings skeleton for read-only projections.
-    ///
-    /// Unlike `Default`, this does not generate authentication/API secrets or hash
-    /// the bootstrap password. Use `Default` when creating a real new store.
-    pub fn empty_base() -> Self {
-        #[cfg(target_os = "linux")]
-        let (default_core_bin, default_core_cfg, default_rulesets) = {
-            let p = crate::platform::paths();
-            (
-                p.bin_dir
-                    .join("tachyon-core")
-                    .to_string_lossy()
-                    .into_owned(),
-                p.core_config_dir
-                    .join("config.json")
-                    .to_string_lossy()
-                    .into_owned(),
-                p.rulesets_dir.to_string_lossy().into_owned(),
-            )
+    fn projection_base() -> Self {
+        Self::build_default(false, false)
+    }
+
+    fn build_default(generate_runtime_secrets: bool, detect_platform_paths: bool) -> Self {
+        let salt = if generate_runtime_secrets {
+            crypto_gen::generate_hex(8)
+        } else {
+            String::new()
         };
+        let pass_hash = if generate_runtime_secrets {
+            crypto_gen::hash_password("admin", &salt)
+        } else {
+            String::new()
+        };
+        #[cfg(target_os = "linux")]
+        let (default_core_bin, default_core_cfg, default_rulesets, default_lan) =
+            if detect_platform_paths {
+                let p = crate::platform::paths();
+                (
+                    p.bin_dir
+                        .join("tachyon-core")
+                        .to_string_lossy()
+                        .into_owned(),
+                    p.core_config_dir
+                        .join("config.json")
+                        .to_string_lossy()
+                        .into_owned(),
+                    p.rulesets_dir.to_string_lossy().into_owned(),
+                    crate::platform::detect_default_lan_iface(),
+                )
+            } else {
+                (String::new(), String::new(), String::new(), String::new())
+            };
         #[cfg(not(target_os = "linux"))]
-        let (default_core_bin, default_core_cfg, default_rulesets) = (
-            "/usr/bin/tachyon-core".to_string(),
-            "/etc/tachyon-core/config.json".to_string(),
-            "/etc/tachyon/rulesets".to_string(),
-        );
+        let (default_core_bin, default_core_cfg, default_rulesets, default_lan) =
+            if detect_platform_paths {
+                (
+                    "/usr/bin/tachyon-core".to_string(),
+                    "/etc/tachyon-core/config.json".to_string(),
+                    "/etc/tachyon/rulesets".to_string(),
+                    "br-lan".to_string(),
+                )
+            } else {
+                (String::new(), String::new(), String::new(), String::new())
+            };
         Self {
             config_version: "2.0.0".to_string(),
             listen_addr: "0.0.0.0".to_string(),
             listen_port: 1680,
             web_base_path: "/".to_string(),
-            admin_user: String::new(),
-            admin_pass_hash: String::new(),
-            admin_pass_salt: String::new(),
-            session_secret: String::new(),
+            admin_user: "admin".to_string(),
+            admin_pass_hash: pass_hash,
+            admin_pass_salt: salt,
+            session_secret: if generate_runtime_secrets {
+                crypto_gen::generate_hex(32)
+            } else {
+                String::new()
+            },
             panel_auth_enabled: true,
             panel_auth_mode: "luci".to_string(),
             ui_mode: "simple".to_string(),
@@ -1588,8 +1612,16 @@ impl GlobalSettings {
             cache_path: "/tmp/tachyon-core/cache.db".to_string(),
             rulesets_dir: default_rulesets,
             clash_api_addr: "127.0.0.1:9090".to_string(),
-            clash_api_secret: String::new(),
-            agent_api_token: String::new(),
+            clash_api_secret: if generate_runtime_secrets {
+                crypto_gen::generate_alnum(24)
+            } else {
+                String::new()
+            },
+            agent_api_token: if generate_runtime_secrets {
+                crypto_gen::generate_alnum(32)
+            } else {
+                String::new()
+            },
             routing_strategy: "split".to_string(),
             default_tunnel_section: "Main".to_string(),
             proxy_mode: "tproxy".to_string(),
@@ -1611,7 +1643,7 @@ impl GlobalSettings {
             tcp_profile: "default".to_string(),
             tcp_bbr: true,
             selector_auto_failover: true,
-            source_network_interfaces: Vec::new(),
+            source_network_interfaces: vec![default_lan],
             enable_output_network_interface: false,
             excluded_ips: Vec::new(),
             output_network_interface: String::new(),
@@ -1725,7 +1757,11 @@ impl GlobalSettings {
             latency_test_mode: "standard".to_string(),
             engine_variant: "tachyon-core".to_string(),
             server_subscription_enabled: true,
-            server_subscription_token: String::new(),
+            server_subscription_token: if generate_runtime_secrets {
+                crypto_gen::generate_hex(24)
+            } else {
+                String::new()
+            },
             server_subscription_host: String::new(),
             server_subscription_format: "base64".to_string(),
             server_subscription_title: "Tachyon Router".to_string(),
@@ -1783,29 +1819,12 @@ impl GlobalSettings {
     }
 }
 
+
 impl Default for GlobalSettings {
     fn default() -> Self {
-        let mut settings = Self::empty_base();
-        #[cfg(target_os = "linux")]
-        {
-            settings.source_network_interfaces = vec![crate::platform::detect_default_lan_iface()];
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            settings.source_network_interfaces = vec!["br-lan".to_string()];
-        }
-        let salt = crypto_gen::generate_hex(8);
-        settings.admin_user = "admin".to_string();
-        settings.admin_pass_hash = crypto_gen::hash_password("admin", &salt);
-        settings.admin_pass_salt = salt;
-        settings.session_secret = crypto_gen::generate_hex(32);
-        settings.clash_api_secret = crypto_gen::generate_alnum(24);
-        settings.agent_api_token = crypto_gen::generate_alnum(32);
-        settings.server_subscription_token = crypto_gen::generate_hex(24);
-        settings
+        Self::build_default(true, true)
     }
 }
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RoutingSection {
     pub id: String,
@@ -4045,11 +4064,14 @@ pub struct RouterStoreData {
 }
 
 impl RouterStoreData {
+    /// Create an inert empty store for projections and test fixtures.
+    ///
+    /// Unlike the Default constructor, this does not generate runtime credentials or probe platform paths.
     pub fn empty_base() -> Self {
-        Self::with_settings(GlobalSettings::empty_base())
+        Self::base_with_settings(GlobalSettings::projection_base())
     }
 
-    fn with_settings(settings: GlobalSettings) -> Self {
+    fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
             sections: Vec::new(),
@@ -4173,7 +4195,7 @@ impl RouterStoreData {
     }
 
     pub fn factory_defaults() -> Self {
-        let mut s = Self::with_settings(GlobalSettings::default());
+        let mut s = Self::base_with_settings(GlobalSettings::default());
         s.seed_defaults();
         s.apply_relax_probe_intervals_v1();
         s.apply_fail_closed_auto_defaults();
@@ -4187,7 +4209,7 @@ impl RouterStoreData {
 
 impl Default for RouterStoreData {
     fn default() -> Self {
-        let mut s = Self::with_settings(GlobalSettings::default());
+        let mut s = Self::base_with_settings(GlobalSettings::default());
         if s.import_legacy_router_files() == 0 {
             s.seed_defaults();
         }
@@ -12266,6 +12288,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn empty_base_omits_runtime_credentials_and_platform_paths() {
+        let store = RouterStoreData::empty_base();
+        assert!(store.settings.admin_pass_hash.is_empty());
+        assert!(store.settings.admin_pass_salt.is_empty());
+        assert!(store.settings.session_secret.is_empty());
+        assert!(store.settings.clash_api_secret.is_empty());
+        assert!(store.settings.agent_api_token.is_empty());
+        assert!(store.settings.server_subscription_token.is_empty());
+        assert!(store.settings.core_bin_path.is_empty());
+        assert!(store.settings.core_config_path.is_empty());
+        assert!(store.settings.rulesets_dir.is_empty());
+    }
+
+    #[test]
+    fn global_settings_default_still_generates_runtime_credentials() {
+        let settings = GlobalSettings::default();
+        assert!(!settings.admin_pass_hash.is_empty());
+        assert!(!settings.admin_pass_salt.is_empty());
+        assert!(!settings.session_secret.is_empty());
+        assert!(!settings.clash_api_secret.is_empty());
+        assert!(!settings.agent_api_token.is_empty());
+        assert!(!settings.server_subscription_token.is_empty());
+    }
+
+    #[test]
     fn test_import_legacy_falls_back_to_backup_uci_when_primary_missing() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -16553,34 +16600,5 @@ config section 'discord_tcp'
         store.settings.selective_tproxy = false;
         assert!(!store.apply_selective_tproxy_default_v1());
         assert!(!store.settings.selective_tproxy);
-    }
-    #[test]
-    fn empty_base_settings_do_not_generate_auth_or_api_secrets() {
-        let settings = GlobalSettings::empty_base();
-        assert!(settings.admin_user.is_empty());
-        assert!(settings.admin_pass_hash.is_empty());
-        assert!(settings.admin_pass_salt.is_empty());
-        assert!(settings.session_secret.is_empty());
-        assert!(settings.clash_api_secret.is_empty());
-        assert!(settings.agent_api_token.is_empty());
-        assert!(settings.server_subscription_token.is_empty());
-        assert!(settings.source_network_interfaces.is_empty());
-
-        let store = RouterStoreData::empty_base();
-        assert!(store.settings.admin_pass_hash.is_empty());
-        assert!(store.settings.session_secret.is_empty());
-    }
-
-    #[test]
-    fn global_settings_default_still_creates_bootstrap_auth_material() {
-        let settings = GlobalSettings::default();
-        assert_eq!(settings.admin_user, "admin");
-        assert!(!settings.admin_pass_hash.is_empty());
-        assert!(!settings.admin_pass_salt.is_empty());
-        assert!(!settings.session_secret.is_empty());
-        assert!(!settings.clash_api_secret.is_empty());
-        assert!(!settings.agent_api_token.is_empty());
-        assert!(!settings.server_subscription_token.is_empty());
-        assert!(!settings.source_network_interfaces.is_empty());
     }
 }
