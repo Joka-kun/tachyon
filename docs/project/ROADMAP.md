@@ -876,3 +876,15 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #134 replaces four full-store clones in device list/detail/WoL flows with registry + IP-to-section routing snapshots; device detail adds only section labels/IDs and excluded-IP set. It preserves first-section route precedence, registry overlays, sorting and discovery fallback.
 - Static scan at #134 head: 26 full-store clone sites and zero full LiveTelemetry clone sites in `menus.rs`. Breakdown: 23 candidate clones in mutation/transaction handlers and 3 complex read-only section views (`render_section_view_no_core`, `render_section_view`, `render_section_nodes`). Correction to the previous inventory: `render_section_nodes` is the third complex view, not a removable mutation snapshot.
 - No files removed; no additional safe orphan found. No merge, installation or deployment.
+
+
+## 2026-12-04 20:52 UTC — eliminate full LiveTelemetry clones from menus
+
+- Current #99 head: `4088b1852f08e342102a6dc9ff5d8dab9b0e751a`; exact-head push run `47422700547`.
+- `SectionLiveSnapshot` now carries only `core_running` and `node_latencies_ms` for `render_section_view_no_core`, `render_section_view` and `render_section_nodes`.
+- Together with the device-LAN snapshot changes, a fresh scan of `src/tg_bot/menus.rs` finds zero full `LiveTelemetry` clones.
+- Full `RouterStoreData` clone inventory: 27 = 4 read-only, 21 checked mutation candidates, 2 device-view snapshots.
+- Added a test confirming the section telemetry snapshot retains the fields used by the renderer while excluding unrelated telemetry.
+- Exact-head run `47422700547`: Frontend/Locale and ShellCheck/Packager are running; Rust and target/package gates are pending.
+- #99 is 74 ahead / 0 behind its base, and 74 ahead / 144 behind PR #105.
+- Next remaining full-store read-only candidates: `render_section_view_no_core`, `render_section_view`, `render_section_nodes`, and `handle_srv_sub`. The latter's subscription builder reads only enabled servers and server-subscription settings; design a slice-based helper with parity tests. Preserve the 21 checked mutations and two device candidate snapshots.
