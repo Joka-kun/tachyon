@@ -232,7 +232,7 @@ fn set_json_sections_snapshot(map: Map<String, Value>) {
     }
 }
 
-#[cfg(feature = "tg-bot")]
+#[cfg(all(feature = "tg-bot", test))]
 fn apply_telegram_config_to_sections_map(
     store: &mut Map<String, Value>,
     tg: &crate::store::TgBotConfig,
