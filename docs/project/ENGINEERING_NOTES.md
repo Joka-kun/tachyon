@@ -1816,3 +1816,13 @@ This is meaningful exact-head evidence after the Light-only dead-code correction
 - Live branch refs: PR #48 head `c0cdf9043e2e9a23fead40bf3171898608cdf684`; PR #89 head `642e206b746e32834ab3239e346b2038c5b45d7a`. GitHub compare reports #89 is 17 commits ahead / 0 behind #48, and the diff from #48 head contains `src/geo.rs` plus four PO/POT timestamp files.
 - Code-bearing run `47386686685` on SHA `dfb102d676b84223d794fddc1218b05ea220b2cf` passed all four jobs, including the ARM64 package job. The current #89 head differs from that tested SHA by one commit touching only the four PO/POT timestamp files. Treat the source-code tests as evidence for unchanged code, but do not claim a package artifact built from current head `642e206` until its source/artifact provenance is verified.
 - Decision: reuse PR #89's `geo.rs` implementation to break the store/compiler cycle after the parser parent stack is qualified. Do not create a second country/geo module or cherry-pick duplicate code. No runtime source was changed in this audit.
+
+
+### First low-risk follow-up candidate: `render_main_menu`
+
+Source inspection of `src/tg_bot/menus.rs` at #99 head `32f1d759fb2146004c9e9447049aac54cb45f1a4` shows `render_main_menu` clones all of `RouterStoreData` and all of `LiveTelemetry`, but consumes only:
+
+- Store: locale selection plus enabled/total counts for sections, outbound sources and servers.
+- Live telemetry: `core_version`, `core_running`, `core_uptime_secs` and `active_connections`.
+
+The handler performs no `await` after these reads. After parent-first branch reconciliation, this is the best first low-risk menu experiment: compute a small tuple of counts/locale under a short store read guard, then copy only the four live fields under a separate read guard; clone only the version string. Preserve the current sequential store-then-live read order and release both guards before `collect_host_info()` / CPU sampling. No new DTO, generic snapshot framework or dependency is required. Validate with exact-head CI and same-device before/after allocation, lock-duration and latency measurements; do not claim a numeric gain from source inspection alone.
