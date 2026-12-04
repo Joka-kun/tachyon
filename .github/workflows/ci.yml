@@ -137,6 +137,26 @@ jobs:
           # npm run ci runs Prettier write-mode; assert its source normalization is complete.
           npm exec -- prettier --check src
 
+      - name: Ignore timestamp-only locale churn
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ignore only the two exact gettext date headers, not message-body translations.
+          if git diff \
+            -I '^"(POT-Creation-Date|PO-Revision-Date): [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}[+-][0-9]{4}\\\\n"$' \
+            --quiet -- \
+            fe-app-tachyon/locales/tachyon.pot \
+            fe-app-tachyon/locales/tachyon.ru.po \
+            luci-app-tachyon/po/ru/tachyon.po \
+            luci-app-tachyon/po/templates/tachyon.pot; then
+            git restore -- \
+              fe-app-tachyon/locales/tachyon.pot \
+              fe-app-tachyon/locales/tachyon.ru.po \
+              luci-app-tachyon/po/ru/tachyon.po \
+              luci-app-tachyon/po/templates/tachyon.pot
+          fi
+
       - name: Capture generated product frontend candidate
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/product' || startsWith(github.ref, 'refs/heads/qualification/product-upstream-'))) || (github.event_name == 'pull_request' && github.base_ref == 'product')
         shell: bash
@@ -198,6 +218,9 @@ jobs:
         if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')) }}
         run: |
           set -euo pipefail
+          if git diff -I '^["]POT-Creation-Date: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}[+-][0-9]{4}[\\]n["]$' -I '^["]PO-Revision-Date: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}[+-][0-9]{4}[\\]n["]$' --quiet -- fe-app-tachyon/locales luci-app-tachyon/po; then
+            git checkout -- fe-app-tachyon/locales/*.pot fe-app-tachyon/locales/*.po luci-app-tachyon/po/ 2>/dev/null || true
+          fi
           if ! git diff --quiet; then
             echo "Generated frontend or locale files are out of date:" >&2
             git status --short >&2
@@ -413,6 +436,9 @@ jobs:
         if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')) }}
         run: |
           set -euo pipefail
+          if git diff -I '^["]POT-Creation-Date: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}[+-][0-9]{4}[\\]n["]$' -I '^["]PO-Revision-Date: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}[+-][0-9]{4}[\\]n["]$' --quiet -- fe-app-tachyon/locales luci-app-tachyon/po; then
+            git checkout -- fe-app-tachyon/locales/*.pot fe-app-tachyon/locales/*.po luci-app-tachyon/po/ 2>/dev/null || true
+          fi
           if ! git diff --quiet; then
             echo "Generated frontend or locale files are out of date:" >&2
             git status --short >&2
@@ -629,6 +655,9 @@ jobs:
         run: |
           set -euo pipefail
           # Ignore only exact gettext date-header lines; a translation containing the keyword must remain visible.
+          if git diff -I '^["]POT-Creation-Date: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}[+-][0-9]{4}[\\]n["]$' -I '^["]PO-Revision-Date: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}[+-][0-9]{4}[\\]n["]$' --quiet -- fe-app-tachyon/locales luci-app-tachyon/po; then
+            git checkout -- fe-app-tachyon/locales/*.pot fe-app-tachyon/locales/*.po luci-app-tachyon/po/ 2>/dev/null || true
+          fi
           if ! git diff --quiet; then
             echo "Generated frontend or locale files are out of date:" >&2
             git status --short >&2
