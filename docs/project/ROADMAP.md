@@ -443,3 +443,13 @@ PR #82 still contains only the two verified orphan/stale files and its exact-hea
 - This rebase incorporates the parent's rustfmt corrections, so the prior PR #107 formatting failure on old parent `6e42d8a` is superseded. Only the new exact-head run can qualify it.
 - PR #105 combined #91+#96 remains 4/4 green at `253032f`, including ARM64 package provenance.
 - Next: finish #99 and #107 exact-head runs; create a draft integration qualification of #99 on #105, then add #107 and run CI on the final combined tree. No merge or promotion.
+
+ 
+## 2026-12-04 20:10 UTC — PR #110: narrow remaining Telegram read snapshots
+
+- Opened Draft PR #110: https://github.com/Joka-kun/tachyon/pull/110, branch qualification/product-upstream-telegram-read-snapshots-20261204, head 0235f4d80acebfbbc0da23b1fba63b70fc44c35b, based on PR #99 head 33e61a5d2216928c8a23617a5a1142f6dcdb5e55.
+- Three read-only full-store clones were removed: FPTN shortcut now snapshots locale + section/source ID (section priority preserved); section prompt snapshots locale + escaped section label; source FPTN prompt snapshots locale + source label/ID fallback.
+- render_section_nodes no longer clones full LiveTelemetry: it reads only core_running, then copies optional latency values for the visible page. Its full store snapshot remains intentionally for resolve_section_outbounds/compile_core_config.
+- Static inventory on #110 head: 38 full-store clone sites and 9 full-live clone sites in src/tg_bot/menus.rs, versus 41/10 on #99 parent head. This is a source count, not a measured runtime improvement.
+- PR #110 exact-head run 47415741780: ShellCheck queued; Frontend/Locale in progress at last inspection. Rust/Clippy/tests and package gates pending. Keep Draft until all gates pass.
+- Parent PR #99 run 47414967746: Frontend/Locale PASS; ShellCheck/Packager PASS; Rust Check/Test/Pure-Rust Audit in progress. Parent exact head remains 33e61a5 at last inspection.
