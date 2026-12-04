@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:37 UTC
+Last updated: 2026-12-04 19:44 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -36,7 +36,7 @@ Last updated: 2026-12-04 19:37 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry snapshot | `32f1d759fb2146004c9e9447049aac54cb45f1a4` | `47408638981` | Push-only run: ShellCheck/Packager, Frontend/Locale, rustfmt, Full/Light Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomics PASS; musl cross-compilation running; frontend artifact download and ARMv6/ARMv7 package pending. No PR-event/ARM64 package evidence yet. |
+| #99 | Pure-Rust telemetry snapshot + page-only Telegram list projections | `3c3077310a57fc2d571273f340f3863244c788b1` | `47410531338` | Push run: ShellCheck/Packager, Frontend/Locale and rustfmt PASS; Clippy running. Tests, cross-target and package gates pending. Previous run `47408638981` was cancelled after this newer push. No ARM64 package result yet. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
 | #103 | Latency failure reasons | 78dd19baf37f24f6ba7e03fc9c9817c25d0dda90 | 47398290924 | 4/4 on recorded exact head |
 
@@ -44,7 +44,8 @@ A passing parent or sibling run does not qualify a rebased or combined head. All
 
 ## PR #99 — current implementation and blockers
 
-Current head is `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Push run `47408638981` (event `push`) has ShellCheck/Packager, Frontend/Locale, rustfmt, Full/Light Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomic checks SUCCESS. Musl cross-compilation is in progress; frontend artifact download and ARMv6/ARMv7 packaging are pending. The run has no ARM64 package job and is not the full PR-event qualification workflow.
+Current head is `3c3077310a57fc2d571273f340f3863244c788b1`. Push run `47410531338`: ShellCheck/Packager and Frontend/Locale SUCCESS; rustfmt SUCCESS; Clippy is in progress. Unit tests, cross-target and package qualification have not completed. The previous push run `47408638981` on head `32f1d75` was cancelled after a newer commit; it is not a full pass or a source failure.
+
 
 - src/ubus_bridge.rs defines the typed TelemetryStoreSnapshot and snapshot-based tag display map/resolver.
 - Tag-display-only paths avoid copying AdGuard inline-rule inputs. Full telemetry attaches the detached InlineRulesInputSnapshot only where ingestion needs it.
@@ -133,7 +134,7 @@ PR #99 current head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Push run `47408
 
 Run `47407906612` passed formatting but failed Clippy because `telemetry_tag_display_snapshot` was unused in Light, where `tg_bot` is excluded. Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` correctly gates that helper with `#[cfg(feature = "tg-bot")]`, matching the module declaration in `src/main.rs`; no dead-code suppression was added. The new exact-head run must pass all required jobs.
 
-The menu source inventory found 54 full-store clone sites in `src/tg_bot/menus.rs`: 31 read-only snapshots, 21 mutable transaction candidates and 2 device-view snapshots. These are classified for follow-up, not mass deletion. Mutation candidates retain checked transaction semantics; read-only handlers need field-use and await-boundary review before a narrower projection is proposed.
+The menu source inventory at head `3c30773` finds 52 remaining explicit full-store clone sites in `src/tg_bot/menus.rs`: 29 general read-only snapshots, 21 mutable transaction candidates and 2 device-view snapshots, plus 12 live telemetry clones. Commit `3c30773` removed two full-store clones by projecting only visible source/server list fields. These counts classify call sites, not a bulk-deletion target.
 
 Current comparisons (ahead/behind): #91→#99 = 39/103; #96→#99 = 44/120; #90→#99 = 44/80. Parent-first reconciliation and combined-head CI remain mandatory. No PR merged, package promoted, release/install or router/Tachyon Core/service deployment.
 
