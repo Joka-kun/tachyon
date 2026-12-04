@@ -1785,9 +1785,7 @@ async fn render_section_view_inner(
             let live = state.live.read().await;
             section_active_latency_ms(&live, &active_tag)
         };
-        let rtt = rtt_ms
-            .map(|ms| format!(" ({ms} ms)"))
-            .unwrap_or_default();
+        let rtt = rtt_ms.map(|ms| format!(" ({ms} ms)")).unwrap_or_default();
         lines.push(format!(
             "{}: <code>{}</code>{}",
             tr(ru, "Активный узел", "Active node"),
