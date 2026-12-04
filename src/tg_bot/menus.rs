@@ -752,23 +752,13 @@ fn dispatch_menu_lan<'a>(
             let page = parse_usize_or(arg, 0);
             Some(Box::pin(render_devices_list(state, page, None)))
         }
-        "dev_view" => {
-            let idx = parse_usize_or(arg, usize::MAX);
-            Some(Box::pin(render_device_view(state, idx, None)))
-        }
+        "dev_view" => Some(Box::pin(render_device_view(state, arg.trim(), None))),
         "dev_sec" => {
-            let (idx_s, sec_arg) = split_pair(arg);
-            let idx = parse_usize_or(idx_s, usize::MAX);
-            Some(Box::pin(handle_dev_section(idx, sec_arg, state, core)))
+            let (ip, sec_arg) = split_pair(arg);
+            Some(Box::pin(handle_dev_section(ip, sec_arg, state, core)))
         }
-        "dev_block" => {
-            let idx = parse_usize_or(arg, usize::MAX);
-            Some(Box::pin(handle_dev_block(idx, state, core)))
-        }
-        "dev_wol" => {
-            let idx = parse_usize_or(arg, usize::MAX);
-            Some(Box::pin(handle_dev_wol(idx, state, core)))
-        }
+        "dev_block" => Some(Box::pin(handle_dev_block(arg.trim(), state, core))),
+        "dev_wol" => Some(Box::pin(handle_dev_wol(arg.trim(), state, core))),
         "/parental" | "par_list" => {
             let page = parse_usize_or(arg, 0);
             Some(Box::pin(render_parental_list(state, page, None)))
@@ -5144,6 +5134,10 @@ fn device_display_name(dev: &DeviceViewEntry) -> &str {
     }
 }
 
+fn find_device_index_by_ip(devices: &[DeviceViewEntry], ip: &str) -> Option<usize> {
+    devices.iter().position(|device| device.ip == ip)
+}
+
 async fn render_devices_list(
     state: &Arc<AppState>,
     page: usize,
@@ -5176,8 +5170,7 @@ async fn render_devices_list(
             .to_string(),
         );
     } else {
-        for (offset, dev) in devices[start..end].iter().enumerate() {
-            let idx = start + offset;
+        for dev in &devices[start..end] {
             let name = device_display_name(dev);
             let route = if dev.routed_section.is_empty() {
                 tr(ru, "правила", "rules")
@@ -5193,7 +5186,7 @@ async fn render_devices_list(
             ));
             rows.push(vec![cb_btn(
                 &format!("{} ({})", truncate_label(name, 16), dev.ip),
-                &format!("dev_view {idx}"),
+                &format!("dev_view {}", dev.ip),
             )]);
         }
     }
@@ -5210,13 +5203,13 @@ async fn render_devices_list(
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
 }
 
-async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<String>) -> BotReply {
+async fn render_device_view(state: &Arc<AppState>, ip: &str, notice: Option<String>) -> BotReply {
     state.touch_telemetry_access();
     let (snapshot, detail_snapshot, devices) = collect_device_snapshot(state, true).await;
     let detail_snapshot = detail_snapshot.expect("device detail snapshot requested");
     let ru = snapshot.ru;
 
-    let Some(dev) = devices.get(idx) else {
+    let Some(idx) = find_device_index_by_ip(&devices, ip) else {
         return render_devices_list(
             state,
             0,
@@ -5224,6 +5217,7 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
         )
         .await;
     };
+    let dev = &devices[idx];
 
     let name = device_display_name(dev);
     let is_excluded = detail_snapshot.excluded_ips.contains(&dev.ip);
@@ -5288,7 +5282,7 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
             };
             cb_btn(
                 &format!("{mark}{}", truncate_label(&section.display_name, 16)),
-                &format!("dev_sec {idx} {}", section.id),
+                &format!("dev_sec {} {}", dev.ip, section.id),
             )
         })
         .collect();
@@ -5299,20 +5293,20 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
     rows.push(vec![
         cb_btn(
             tr(ru, "Сброс (правила)", "Default (Clear)"),
-            &format!("dev_sec {idx} clear"),
+            &format!("dev_sec {} clear", dev.ip),
         ),
         cb_btn(
             tr(ru, "Исключить (Direct)", "Exclude IP"),
-            &format!("dev_sec {idx} exclude"),
+            &format!("dev_sec {} exclude", dev.ip),
         ),
     ]);
 
     let mut action_row = vec![cb_btn(
         tr(ru, "Заблокировать", "Block Device"),
-        &format!("dev_block {idx}"),
+        &format!("dev_block {}", dev.ip),
     )];
     if !dev.mac.is_empty() {
-        action_row.push(cb_btn("Wake-on-LAN", &format!("dev_wol {idx}")));
+        action_row.push(cb_btn("Wake-on-LAN", &format!("dev_wol {}", dev.ip)));
     }
     rows.push(action_row);
     rows.push(vec![
@@ -5327,7 +5321,7 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
 }
 
 async fn handle_dev_section(
-    idx: usize,
+    ip: &str,
     sec_arg: &str,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
@@ -5337,7 +5331,7 @@ async fn handle_dev_section(
     let ru = snapshot.ru;
     let devices = collect_device_entries(state, &snapshot).await;
 
-    let Some(dev) = devices.get(idx) else {
+    let Some(idx) = find_device_index_by_ip(&devices, ip) else {
         return render_devices_list(
             state,
             0,
@@ -5345,12 +5339,12 @@ async fn handle_dev_section(
         )
         .await;
     };
-    let ip = dev.ip.clone();
+    let device_ip = devices[idx].ip.clone();
     let mut candidate = d_snap;
 
     for s in &mut candidate.sections {
-        s.fully_routed_ips.retain(|x| x != &ip);
-        s.excluded_ips.retain(|x| x != &ip);
+        s.fully_routed_ips.retain(|x| x != &device_ip);
+        s.excluded_ips.retain(|x| x != &device_ip);
     }
 
     let action_desc = if sec_arg.is_empty() || sec_arg == "clear" || sec_arg == "default" {
@@ -5358,7 +5352,7 @@ async fn handle_dev_section(
     } else if sec_arg == "exclude" {
         for s in &mut candidate.sections {
             if s.connection_type != "direct" && s.connection_type != "block" {
-                s.excluded_ips.push(ip.clone());
+                s.excluded_ips.push(device_ip.clone());
             }
         }
         tr(
@@ -5368,7 +5362,7 @@ async fn handle_dev_section(
         )
         .to_string()
     } else if let Some(target_sec) = candidate.sections.iter_mut().find(|s| s.id == sec_arg) {
-        target_sec.fully_routed_ips.push(ip.clone());
+        target_sec.fully_routed_ips.push(device_ip.clone());
         format!(
             "{} -> {}",
             tr(ru, "Направлено в", "Routed to"),
@@ -5377,7 +5371,7 @@ async fn handle_dev_section(
     } else {
         return render_device_view(
             state,
-            idx,
+            &device_ip,
             Some(tr(ru, "[ERR] Секция не найдена", "[ERR] Section not found").to_string()),
         )
         .await;
@@ -5387,16 +5381,16 @@ async fn handle_dev_section(
         Ok(()) => format!("[OK] {action_desc}"),
         Err(e) => format!("[ERR] {}", escape_html(&e.to_string())),
     };
-    render_device_view(state, idx, Some(note)).await
+    render_device_view(state, &device_ip, Some(note)).await
 }
 
-async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
+async fn handle_dev_block(ip: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let d_snap = Box::new(state.data.read().await.clone());
     let snapshot = DeviceCollectionSnapshot::from_store(&d_snap);
     let ru = snapshot.ru;
     let devices = collect_device_entries(state, &snapshot).await;
 
-    let Some(dev) = devices.get(idx) else {
+    let Some(idx) = find_device_index_by_ip(&devices, ip) else {
         return render_devices_list(
             state,
             0,
@@ -5404,12 +5398,12 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
         )
         .await;
     };
-    let ip = dev.ip.clone();
+    let device_ip = devices[idx].ip.clone();
     let mut candidate = d_snap;
 
     for s in &mut candidate.sections {
-        s.fully_routed_ips.retain(|x| x != &ip);
-        s.excluded_ips.retain(|x| x != &ip);
+        s.fully_routed_ips.retain(|x| x != &device_ip);
+        s.excluded_ips.retain(|x| x != &device_ip);
     }
 
     if let Some(block_sec) = candidate
@@ -5418,8 +5412,8 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
         .find(|s| s.connection_type == "block" || s.id == "block" || s.id == "sec_block")
     {
         block_sec.enabled = true;
-        if !block_sec.fully_routed_ips.contains(&ip) {
-            block_sec.fully_routed_ips.push(ip.clone());
+        if !block_sec.fully_routed_ips.contains(&device_ip) {
+            block_sec.fully_routed_ips.push(device_ip.clone());
         }
     } else {
         candidate.sections.insert(
@@ -5430,7 +5424,7 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
                 label: "Blocked Devices".to_string(),
                 connection_type: "block".to_string(),
                 action: "block".to_string(),
-                fully_routed_ips: vec![ip.clone()],
+                fully_routed_ips: vec![device_ip.clone()],
                 ..Default::default()
             },
         );
@@ -5440,18 +5434,18 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
         Ok(()) => format!(
             "[OK] {} <code>{}</code>",
             tr(ru, "Устройство заблокировано", "Blocked device"),
-            escape_html(&ip)
+            escape_html(&device_ip)
         ),
         Err(e) => format!("[ERR] {}", escape_html(&e.to_string())),
     };
-    render_device_view(state, idx, Some(note)).await
+    render_device_view(state, &device_ip, Some(note)).await
 }
 
-async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
+async fn handle_dev_wol(ip: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let (snapshot, _, devices) = collect_device_snapshot(state, false).await;
     let ru = snapshot.ru;
 
-    let Some(dev) = devices.get(idx) else {
+    let Some(idx) = find_device_index_by_ip(&devices, ip) else {
         return render_devices_list(
             state,
             0,
@@ -5459,10 +5453,12 @@ async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManage
         )
         .await;
     };
+    let dev = &devices[idx];
+    let device_ip = dev.ip.clone();
     if dev.mac.trim().is_empty() {
         return render_device_view(
             state,
-            idx,
+            &device_ip,
             Some(
                 tr(
                     ru,
@@ -5488,7 +5484,7 @@ async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManage
         ),
         Err(e) => format!("[ERR] WoL: {}", escape_html(&e.to_string())),
     };
-    render_device_view(state, idx, Some(note)).await
+    render_device_view(state, &device_ip, Some(note)).await
 }
 
 async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
@@ -5496,13 +5492,17 @@ async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreMan
     let ru = snapshot.ru;
 
     if !arg.is_empty() {
-        if let Some((idx, _)) = devices.iter().enumerate().find(|(_, dev)| {
-            dev.mac.eq_ignore_ascii_case(arg)
-                || dev.ip == arg
-                || dev.hostname.eq_ignore_ascii_case(arg)
-                || dev.custom_name.eq_ignore_ascii_case(arg)
-        }) {
-            return handle_dev_wol(idx, state, core).await;
+        if let Some(device_ip) = devices
+            .iter()
+            .find(|dev| {
+                dev.mac.eq_ignore_ascii_case(arg)
+                    || dev.ip == arg
+                    || dev.hostname.eq_ignore_ascii_case(arg)
+                    || dev.custom_name.eq_ignore_ascii_case(arg)
+            })
+            .map(|dev| dev.ip.clone())
+        {
+            return handle_dev_wol(&device_ip, state, core).await;
         }
         let msg = match Box::pin(core.send_wake_on_lan(arg, "br-lan")).await {
             Ok(()) => format!("[OK] WoL -> <code>{}</code>", escape_html(arg)),
@@ -5526,7 +5526,7 @@ async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreMan
         )
     )];
     let mut rows = Vec::new();
-    for (idx, dev) in devices.iter().enumerate() {
+    for dev in &devices {
         if dev.mac.is_empty() || rows.len() >= PER_PAGE {
             continue;
         }
@@ -5539,7 +5539,7 @@ async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreMan
         ));
         rows.push(vec![cb_btn(
             &format!("WoL: {} ({})", truncate_label(name, 16), dev.mac),
-            &format!("dev_wol {idx}"),
+            &format!("dev_wol {}", dev.ip),
         )]);
     }
     if rows.is_empty() {
