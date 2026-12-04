@@ -2744,3 +2744,10 @@ CI: PR #130 run `47421371251` has ShellCheck/Packager PASS, Frontend/Locale runn
 - Regression tests cover requested order, missing tags and empty pages. The branch is based on #99 head `5a285179`; parent advanced to `fe626d85` with formatting changes in other `menus.rs` regions. Exact-head CI is running; rebase/reconcile before merge.
 - PR #117's full Rust and ARM package gates completed successfully. Parent #99 now contains a more complete device snapshot than #117 (registry metadata, first-match route map, excluded-IP set, section display entries), so the child PR is no longer needed once parent CI passes.
 - PR #107 has been rebased to parent `fe626d85`; exact-head CI is in Frontend/Locale after ShellCheck PASS. Its geo and synchronization extraction remains a separate architecture change and must pass Rust, portability and package gates before promotion.
+
+ 
+## 2026-12-04 20:51 UTC — canonical Telegram optimization line
+
+- Parent #99 is the source of truth for server/guest and LAN device snapshots. #114/#116/#117 were closed without merge to prevent duplicate implementations; #117's full CI passed but its device snapshot was superseded by the richer parent implementation.
+- #133 now carries the only remaining part of #110 not yet present in the parent: a scalar `core_running` read plus a page-sized latency vector for `render_section_nodes`.
+- Do not resurrect old branches wholesale. Future device optimization should be a narrow follow-up on #99: HashSet-backed IP membership, live-device-only snapshots for mutation handlers, and sequential lock acquisition to reduce read-lock overlap.
