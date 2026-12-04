@@ -799,6 +799,37 @@ fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usi
         .flat_map(|section| section.condition_refs.iter().map(String::as_str))
         .collect();
 
+    let conditions = store
+        .conditions
+        .iter()
+        .filter(|condition| condition_ids.contains(condition.id.as_str()))
+        .map(|condition| crate::store::TrafficCondition {
+            id: condition.id.clone(),
+            enabled: condition.enabled,
+            domains: if condition.domains.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            user_domains: if condition.user_domains.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            community_lists: if condition.community_lists.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            remote_domain_lists: if condition.remote_domain_lists.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            ..Default::default()
+        })
+        .collect();
+
     let sections = store
         .sections
         .iter()
