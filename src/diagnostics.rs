@@ -4710,9 +4710,8 @@ fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
 
 /// Explain a route from live state without cloning the full store.
 ///
-/// Read the small system ARP/lease inputs before acquiring the store lock so
-/// filesystem I/O never extends the critical section. The remaining analysis
-/// is synchronous and only borrows the guarded store.
+/// Read system ARP/lease inputs first, then copy only route-relevant fields under the
+/// store lock. Drop the guard before route analysis: rule-set matching performs filesystem I/O.
 #[cfg(any(feature = "mcp", test))]
 pub(crate) async fn explain_route_from_state(
     state: &AppState,
