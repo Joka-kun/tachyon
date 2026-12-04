@@ -32,6 +32,25 @@ use super::{
 const PER_PAGE: usize = 6;
 const LISTS_PER_PAGE: usize = 8;
 
+struct InboundServerListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    protocol: String,
+    listen_port: u16,
+    client_count: usize,
+}
+
+struct OutboundSourceListEntry {
+    id: String,
+    enabled: bool,
+    name: String,
+    source_type: String,
+    node_count: usize,
+    used_bytes: u64,
+    total_bytes: u64,
+}
+
 const COMMUNITY_LIST_CATALOG: &[&str] = &[
     "youtube",
     "discord",
@@ -2765,10 +2784,37 @@ async fn render_sources_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, source_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) =
+            paginate(d.outbound_sources.len(), page, PER_PAGE);
+        let source_entries = d.outbound_sources[start..end]
+            .iter()
+            .map(|src| OutboundSourceListEntry {
+                id: src.id.clone(),
+                enabled: src.enabled,
+                name: src.name.trim().to_owned(),
+                source_type: src.source_type.clone(),
+                node_count: if !src.cached_nodes.is_empty() {
+                    src.cached_nodes.len()
+                } else {
+                    src.proxy_links.len()
+                },
+                used_bytes: src.sub_upload_bytes.saturating_add(src.sub_download_bytes),
+                total_bytes: src.sub_total_bytes,
+            })
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.outbound_sources.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.outbound_sources.iter().filter(|src| src.enabled).count(),
+            d.outbound_sources.len(),
+            source_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -2777,12 +2823,12 @@ async fn render_sources_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Источники и подписки", "Outbound Sources"),
-        d.outbound_sources.iter().filter(|s| s.enabled).count(),
-        d.outbound_sources.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.outbound_sources.is_empty() {
+    if total_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -2792,20 +2838,18 @@ async fn render_sources_list(
             .to_string(),
         );
     } else {
-        for src in &d.outbound_sources[start..end] {
-            let sname = if src.name.trim().is_empty() {
+        for src in source_entries {
+            let sname = if src.name.is_empty() {
                 src.id.as_str()
             } else {
-                src.name.trim()
+                src.name.as_str()
             };
-            let nodes_cnt = if !src.cached_nodes.is_empty() {
-                src.cached_nodes.len()
-            } else {
-                src.proxy_links.len()
-            };
-            let quota_str = if src.sub_total_bytes > 0 {
-                let used = src.sub_upload_bytes.saturating_add(src.sub_download_bytes);
-                format!(" | {}/{}", fmt_bytes(used), fmt_bytes(src.sub_total_bytes))
+            let quota_str = if src.total_bytes > 0 {
+                format!(
+                    " | {}/{}",
+                    fmt_bytes(src.used_bytes),
+                    fmt_bytes(src.total_bytes)
+                )
             } else {
                 String::new()
             };
@@ -2815,7 +2859,7 @@ async fn render_sources_list(
                 escape_html(sname),
                 escape_html(&src.source_type),
                 tr(ru, "узлов", "nodes"),
-                nodes_cnt,
+                src.node_count,
                 quota_str
             ));
             rows.push(vec![
@@ -3563,10 +3607,31 @@ async fn render_servers_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, server_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(d.servers.len(), page, PER_PAGE);
+        let server_entries = d.servers[start..end]
+            .iter()
+            .map(|srv| InboundServerListEntry {
+                id: srv.id.clone(),
+                enabled: srv.enabled,
+                label: srv.label.trim().to_owned(),
+                protocol: srv.protocol.clone(),
+                listen_port: srv.listen_port,
+                client_count: srv.clients.len(),
+            })
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.servers.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.servers.iter().filter(|srv| srv.enabled).count(),
+            d.servers.len(),
+            server_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -3575,19 +3640,19 @@ async fn render_servers_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Входящие VPN-серверы", "Inbound VPN Servers"),
-        d.servers.iter().filter(|s| s.enabled).count(),
-        d.servers.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.servers.is_empty() {
+    if total_count == 0 {
         lines.push(tr(ru, "Серверов пока нет.", "No inbound servers configured.").to_string());
     } else {
-        for srv in &d.servers[start..end] {
-            let label = if srv.label.trim().is_empty() {
+        for srv in server_entries {
+            let label = if srv.label.is_empty() {
                 srv.id.as_str()
             } else {
-                srv.label.trim()
+                srv.label.as_str()
             };
             lines.push(format!(
                 "{} <b>{}</b> | <code>{}</code> :{} | {}: {}",
@@ -3596,7 +3661,7 @@ async fn render_servers_list(
                 escape_html(&srv.protocol),
                 srv.listen_port,
                 tr(ru, "клиенты", "clients"),
-                srv.clients.len()
+                srv.client_count
             ));
             rows.push(vec![
                 cb_btn(
