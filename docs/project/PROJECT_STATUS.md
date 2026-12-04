@@ -82,3 +82,12 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - PR #53 (head `84494a6992a7fa336cac7ea48ae6356553a1ba90`) is already represented in the current #140 tree: release CI derives `SOURCE_DATE_EPOCH` from the checked-out Git commit; package tests verify fixed-epoch determinism. The standalone packagers still fall back to wall clock when the variable is omitted; local build.sh fallback remains a later task.
 - PR #80 (head `0779925a6abcdf5900e64699ad1b2927b3097468`, run `47375805717` PASS) and PR #82 (head `08bd4145664e8329786c709434af3ec4a9731b42`, run `47390790507` PASS) are old-parent cleanup candidates, not yet in the current #119/#140 stack. Rebase after parent qualification and recheck references.
 - PR #83 removes `tmp_msg.txt`, which is already absent from the current integration branch; do not port.
+
+## 2026-12-05 — current qualification head 40221e14
+
+- PR #119 exact head: `40221e149460671851e55feec0b5259332435cf4`; run `47439516589`.
+- PASS: Frontend/Locale, ShellCheck/Packager, rustfmt, Clippy. IN PROGRESS: Rust unit tests. Later portability and ARM package gates are pending.
+- The latest observer change keeps delivery policy outside `BotEventObserverStoreSnapshot`; only language remains in the Telegram portion of the domain projection. Policy is captured separately from the source config and passed explicitly to Clash notification classification.
+- The latest compact device projection from PR #138 is on this head. No old full-device clone helper or `live.lan_devices.clone()` remains in `menus.rs`.
+- Tree audit: 634 blobs / 29,506,095 bytes, complete and not truncated; no suspicious temporary/backup/cache/build/log/swap/orig/reject paths.
+- PR #119 remains Draft. PR #99 and #138 remain open until the exact integrated head completes qualification. Backup branch `backup/pr99-before-integration-20261205` remains intact.
