@@ -270,7 +270,7 @@ class OpenWrtPackageTest(unittest.TestCase):
             self.assertFalse(ipk.exists())
             self.assertFalse(apk.exists())
 
-            good = run("vendor-profile", "aarch64-unknown-linux-musl")
+            good = run("aarch64", "aarch64-unknown-linux-musl")
             self.assertEqual(good.returncode, 0, good.stderr)
 
             expected_keep = (
@@ -295,10 +295,16 @@ class OpenWrtPackageTest(unittest.TestCase):
 
             with tarfile.open(ipk, "r:gz") as outer:
                 data = outer.extractfile("./data.tar.gz").read()
+                control = outer.extractfile("./control.tar.gz").read()
+            with tarfile.open(fileobj=io.BytesIO(control), mode="r:gz") as control_archive:
+                control_text = control_archive.extractfile("./control").read().decode()
+            self.assertIn("Architecture: aarch64\\n", control_text)
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
                 assert_payload(archive, "./")
             with tarfile.open(fileobj=io.BytesIO(gzip.decompress(apk.read_bytes())),
                               mode="r:", ignore_zeros=True) as archive:
+                pkginfo = archive.extractfile(".PKGINFO").read().decode()
+                self.assertIn("arch = aarch64\\n", pkginfo)
                 assert_payload(archive, "")
 
 

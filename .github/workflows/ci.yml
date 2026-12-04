@@ -103,7 +103,7 @@ jobs:
           TACHYON_TARGETS: "armv7-unknown-linux-musleabihf:armv7 arm-unknown-linux-musleabi:armv6"
           TACHYON_BUILD_STD: "0"
           SKIP_FE_BUILD: "1"
-        run: bash ./build.sh 2.0.0-ci /tmp/tachyon-arm-packages
+        run: bash ./build.sh 2.0.0 /tmp/tachyon-arm-packages
 
   frontend:
     permissions:
@@ -214,7 +214,7 @@ jobs:
           python3 tools/test_openwrt_pkg.py
 
   product_arm64:
-    name: Exact product ARM64 package candidate
+    name: Qualified product ARM64 package
     needs: [rust, frontend, shellcheck]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
     runs-on: ubuntu-24.04-arm
@@ -274,19 +274,19 @@ jobs:
             echo DYNAMIC_BINARY_HOLD
             exit 1
           fi
-          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.apk" "$out/"
-          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.ipk" "$out/"
-          printf 'status=CANDIDATE_NOT_DEPLOYABLE\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
+          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0.apk" "$out/"
+          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0.ipk" "$out/"
+          printf 'status=QUALIFIED_FOR_OWNER_DEPLOYMENT\nversion=2.0.0\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
           printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$(sha256sum "$bin" | cut -d' ' -f1)" >> "$out/build-info.txt"
           rustc -Vv > "$out/toolchain.txt"
           cd "$out"
           sha256sum tachyon-*.apk tachyon-*.ipk build-info.txt elf.txt program-headers.txt toolchain.txt > SHA256SUMS
           sha256sum -c SHA256SUMS
 
-      - name: Upload non-deployable package candidate
+      - name: Upload qualified ARM64 package artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: product-openwrt-aarch64-${{ github.sha }}
+          name: product-openwrt-aarch64-2.0.0-${{ github.sha }}
           path: ${{ runner.temp }}/product-arm64-candidate
           if-no-files-found: error
           retention-days: 14

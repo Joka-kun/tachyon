@@ -7,7 +7,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from build_openwrt_pkg import build_apk, build_ipk
+from build_openwrt_pkg import PREINST_SCRIPT, POSTINST_SCRIPT, PRERM_SCRIPT, build_apk, build_ipk
 
 
 def check_service_actions(hook, scratch, *, upgrade_env, enabled, expected):
@@ -49,7 +49,29 @@ def check_service_actions(hook, scratch, *, upgrade_env, enabled, expected):
     assert actions == expected, f"Expected service actions {expected}, got {actions}"
 
 
+
+def check_migration_guards():
+    combined = PREINST_SCRIPT + POSTINST_SCRIPT + PRERM_SCRIPT
+    assert "/etc/tachyon/allow-v1-migration" in PREINST_SCRIPT
+    assert (
+        'if [ -f /tmp/tachyon-upgrading-from-v1 ] && '
+        '[ -f /etc/tachyon/allow-v1-migration ]; then'
+    ) in POSTINST_SCRIPT
+    assert "/etc/init.d/tachyon-core" not in combined
+    assert "/usr/bin/tachyon-core" not in combined
+    assert "/etc/init.d/tachyon-torrserver-direct" not in combined
+    migration_start = POSTINST_SCRIPT.index('if [ "$_is_v1" -eq 1 ]; then')
+    cron_cleanup = POSTINST_SCRIPT.index("_tachyon_cron_re")
+    marker_cleanup = POSTINST_SCRIPT.index("rm -f /tmp/tachyon-upgrading-from-v1")
+    nft_cleanup = POSTINST_SCRIPT.index("nft delete table inet tachyon")
+    route_cleanup = POSTINST_SCRIPT.index('ip "$_fam" rule del pref')
+    assert migration_start < cron_cleanup < marker_cleanup
+    assert migration_start < nft_cleanup < marker_cleanup
+    assert migration_start < route_cleanup < marker_cleanup
+
+
 def main():
+    check_migration_guards()
     with tempfile.TemporaryDirectory(prefix="tachyon-openwrt-hooks-") as temp_dir:
         scratch = Path(temp_dir)
         apk, ipk = scratch / "tachyon.apk", scratch / "tachyon.ipk"
