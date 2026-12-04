@@ -25,6 +25,8 @@
 - Внешняя точка входа `ubus_bridge::get_exit_country` сохранена через re-export; маршрут `GET /api/exit-country` и JSON-контракт не меняются.
 - Внутренние helper-функции и существующие регрессионные тесты сохранены; тестовый модуль получает их через test-only import.
 - Изменение изолировано в отдельном stacked PR поверх PR #38; оно не трогает Tachyon Core, router runtime, DNS, WireGuard или настройки роутера.
+
+- Добавлена архитектурная карта `docs/ubus-bridge-architecture.md`: внешние точки интеграции, доменные границы, порядок декомпозиции и правила безопасного переноса.
 - Следующие естественные границы для отдельной декомпозиции: LuCI static/UI delivery, UBUS RPC/file operations, CLI dispatch, Clash API/telemetry, firewall/DNS diagnostics, UCI sync и service probes. Переносить их по одной границе после проверки call graph.
 
 ## Следующие этапы
