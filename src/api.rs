@@ -3629,6 +3629,62 @@ async fn handle_logout(
     Ok(())
 }
 
+// Authentication settings do not affect the generated Core configuration.
+// Check and persist only this small set of fields; never clone the whole store.
+#[derive(Clone, PartialEq, Eq)]
+struct PanelAuthFields {
+    enabled: bool,
+    mode: String,
+    user: String,
+    hash: String,
+    salt: String,
+}
+
+impl PanelAuthFields {
+    fn capture(settings: &crate::store::GlobalSettings) -> Self {
+        Self {
+            enabled: settings.panel_auth_enabled,
+            mode: settings.panel_auth_mode.clone(),
+            user: settings.admin_user.clone(),
+            hash: settings.admin_pass_hash.clone(),
+            salt: settings.admin_pass_salt.clone(),
+        }
+    }
+
+    fn apply(self, settings: &mut crate::store::GlobalSettings) {
+        settings.panel_auth_enabled = self.enabled;
+        settings.panel_auth_mode = self.mode;
+        settings.admin_user = self.user;
+        settings.admin_pass_hash = self.hash;
+        settings.admin_pass_salt = self.salt;
+    }
+}
+
+async fn persist_panel_auth_edit(
+    state: &AppState,
+    expected: PanelAuthFields,
+    updated: PanelAuthFields,
+) -> anyhow::Result<bool> {
+    let mut current = state.data.write().await;
+    if PanelAuthFields::capture(&current.settings) != expected {
+        return Ok(false);
+    }
+    let changed = updated != expected;
+    updated.apply(&mut current.settings);
+    match state.save_locked(&current) {
+        Ok(written) => {
+            if changed && !written {
+                state.bump_generation();
+            }
+            Ok(true)
+        }
+        Err(e) => {
+            expected.apply(&mut current.settings);
+            Err(e)
+        }
+    }
+}
+
 async fn handle_update_credentials(
     stream: &mut TcpStream,
     state: &Arc<AppState>,
@@ -3654,14 +3710,13 @@ async fn handle_update_credentials(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
 
-    let (cur_enabled, cur_mode, stored_user) = {
+    let expected_auth = {
         let d = state.data.read().await;
-        (
-            d.settings.panel_auth_enabled,
-            crate::store::normalize_panel_auth_mode(&d.settings.panel_auth_mode),
-            d.settings.admin_user.clone(),
-        )
+        PanelAuthFields::capture(&d.settings)
     };
+    let cur_enabled = expected_auth.enabled;
+    let cur_mode = crate::store::normalize_panel_auth_mode(&expected_auth.mode);
+    let stored_user = expected_auth.user.clone();
     let cur_login_user = if cur_mode == "custom" {
         stored_user.clone()
     } else {
@@ -3729,34 +3784,46 @@ async fn handle_update_credentials(
         }
     }
 
-    let (eff_enabled, eff_mode, eff_user) = {
-        let mut d = state.data.write().await;
-        if target_mode == "custom" {
-            if let Some(u) = requested_user {
-                d.settings.admin_user = u;
-            }
-            if let Some(pw) = requested_new_pass {
-                let salt = crypto_gen::generate_hex(8);
-                let hash = crypto_gen::hash_password(pw, &salt);
-                d.settings.admin_pass_salt = salt;
-                d.settings.admin_pass_hash = hash;
-            }
+    let mut updated = expected_auth.clone();
+    if target_mode == "custom" {
+        if let Some(u) = requested_user {
+            updated.user = u;
         }
-        d.settings.panel_auth_mode = target_mode.clone();
-        if let Some(en) = requested_enabled {
-            d.settings.panel_auth_enabled = en;
+        if let Some(pw) = requested_new_pass {
+            updated.salt = crypto_gen::generate_hex(8);
+            updated.hash = crypto_gen::hash_password(pw, &updated.salt);
         }
-        (
-            d.settings.panel_auth_enabled,
-            d.settings.panel_auth_mode.clone(),
-            if d.settings.panel_auth_mode == "custom" {
-                d.settings.admin_user.clone()
-            } else {
-                cur_login_user.clone()
-            },
-        )
+    }
+    updated.mode = target_mode;
+    if let Some(en) = requested_enabled {
+        updated.enabled = en;
+    }
+    let eff_enabled = updated.enabled;
+    let eff_mode = updated.mode.clone();
+    let eff_user = if eff_mode == "custom" {
+        updated.user.clone()
+    } else {
+        cur_login_user
     };
-    state.save().await?;
+    match persist_panel_auth_edit(state, expected_auth, updated).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return send_json(
+                stream,
+                400,
+                &json!({"ok": false, "error": "Authentication settings changed; retry"}),
+            )
+            .await;
+        }
+        Err(_) => {
+            return send_json(
+                stream,
+                500,
+                &json!({"ok": false, "error": "Failed to save authentication settings"}),
+            )
+            .await;
+        }
+    }
 
     {
         let mut sessions = state.sessions.write().await;
@@ -5233,6 +5300,81 @@ mod tests {
         );
         assert_eq!(std::fs::read(&state.path).unwrap(), before);
         assert!(!state.lkg_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_panel_auth_edit_conflict_and_save_failure() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-auth-edit-{}-{}",
+            std::process::id(),
+            crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let expected = {
+            let d = state.data.read().await;
+            PanelAuthFields::capture(&d.settings)
+        };
+        let mut updated = expected.clone();
+        updated.user = "updated-admin".into();
+        {
+            let mut d = state.data.write().await;
+            d.settings.admin_user = "concurrent-admin".into();
+            state.save_locked(&d).unwrap();
+        }
+        let before = std::fs::read(&state.path).unwrap();
+        assert!(
+            !persist_panel_auth_edit(&state, expected, updated)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            state.data.read().await.settings.admin_user,
+            "concurrent-admin"
+        );
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+
+        let expected = {
+            let d = state.data.read().await;
+            PanelAuthFields::capture(&d.settings)
+        };
+        let mut updated = expected.clone();
+        updated.user = "should-not-persist".into();
+        let generation = state.store_generation();
+        let saved = dir.join("original.json");
+        std::fs::rename(&state.path, &saved).unwrap();
+        std::fs::create_dir(&state.path).unwrap();
+        assert!(
+            persist_panel_auth_edit(&state, expected.clone(), updated)
+                .await
+                .is_err()
+        );
+        {
+            let d = state.data.read().await;
+            assert!(PanelAuthFields::capture(&d.settings) == expected);
+        }
+        assert_eq!(state.store_generation(), generation);
+        assert!(state.path.is_dir());
+        std::fs::remove_dir(&state.path).unwrap();
+        std::fs::rename(saved, &state.path).unwrap();
+
+        // Unrelated edits do not make a scoped authentication snapshot stale.
+        let mut updated = expected.clone();
+        updated.user = "accepted-admin".into();
+        {
+            let mut d = state.data.write().await;
+            d.sections[0].label = "independent edit".into();
+            state.save_locked(&d).unwrap();
+        }
+        assert!(
+            persist_panel_auth_edit(&state, expected, updated)
+                .await
+                .unwrap()
+        );
+        let persisted: RouterStoreData =
+            serde_json::from_slice(&std::fs::read(&state.path).unwrap()).unwrap();
+        assert_eq!(persisted.settings.admin_user, "accepted-admin");
+        assert_eq!(persisted.sections[0].label, "independent edit");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
