@@ -13380,7 +13380,8 @@ IP address       HW type     Flags       HW address            Mask     Device
             "info findings must not be promoted to root cause: {root_causes:?}"
         );
         assert!(!findings[1].root_cause);
-    } 
+    }
+
     #[test]
     fn route_explain_snapshot_copies_only_routing_inputs() {
         let mut store = RouterStoreData::default();
@@ -13420,5 +13421,4 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert!(snapshot.outbound_sources.is_empty());
         assert!(snapshot.device_registry.is_empty());
     }
-
 }
