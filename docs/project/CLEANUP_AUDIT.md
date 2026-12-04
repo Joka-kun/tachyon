@@ -192,3 +192,10 @@ PR #138 removes only duplicate documentation copies from its feature branch; no 
 - #140's source diff is limited to existing Rust files `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`; diagnostic/UBUS snapshots are inherited from the parent, not newly generated files.
 - No tracked file was deleted, moved or archived in this continuation.
 - No new unused-file candidate is proven. Preserve current localization mirrors, frontend/LuCI assets, fixtures, tests, package scripts, platform adapters and service hooks.
+
+## 2026-12-05 — cleanup and duplication checkpoint
+
+- PR #119 is the active integration candidate; PR #141 was closed without merge and its candidate branch is retained for audit. The original #99 head is protected by `backup/pr99-before-integration-20261205`.
+- The latest device snapshot port changes existing Rust source and tests only; it introduces no new files, dependencies or generated artifacts.
+- No new safe source-file deletions were identified. Keep locale mirrors, generated frontend/LuCI assets, fixtures and package inputs.
+- PR #138's duplicate project documentation files were removed from its branch earlier; canonical project docs remain on the PR #42 documentation branch. Do not delete the only copy of project documentation from the active architecture stack until the canonical documentation branch is inherited.
