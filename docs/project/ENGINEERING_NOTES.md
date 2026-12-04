@@ -3706,3 +3706,11 @@ PR #119 exact head `aaf3ec65d787d66436225e3da5c7050bbca8b57a` has pending run `4
 - PR #82 removes `assets/readme/divider_stream.svg` and `fe-app-tachyon/.env.example`. The root `README.md` does not reference the SVG. The example contains `SFTP_HOST=192.168.160.129` and `SFTP_USER=root`; frontend `package.json` has no deploy script consuming it. Removing it also avoids preserving environment-specific deployment details. Exact old-parent run `47390790507` passed. Recheck all docs/scripts after rebasing.
 - PR #83 removes root `tmp_msg.txt`, but this path is already absent from the current integration branch. It is not a candidate for another deletion.
 - These cleanup PRs are based on an older build-consolidation branch and are not yet integrated into #119/#140. Do not merge them during the active parent-first qualification freeze; port after the main stack stabilizes.
+
+## 2026-12-05 — delivery policy removed from observer domain snapshot
+
+Commit `40221e149460671851e55feec0b5259332435cf4` removes notification enablement and quiet-hours fields from `BotEventObserverStoreSnapshot`. The projection retains only the language needed by domain message formatting; delivery settings live in `BotNotificationPolicy`, captured once from the source Telegram config under the store read guard. The Clash collector's production path now receives the policy boolean explicitly; a `#[cfg(test)]` wrapper preserves direct test coverage. The updated test asserts the snapshot leaves Telegram enabled/notify/quiet-hour values at defaults and compares policy decisions with the full config.
+
+This avoids duplicating delivery policy inside the domain projection and makes the data boundary clearer. It also keeps credentials, admin IDs, webhook secrets and quiet-hours values out of the detached domain snapshot.
+
+Exact-head run `47439516589` on `40221e149460671851e55feec0b5259332435cf4`: Frontend/Locale, ShellCheck/Packager, rustfmt and Clippy PASS; unit tests in progress; later portability and package checks pending.
