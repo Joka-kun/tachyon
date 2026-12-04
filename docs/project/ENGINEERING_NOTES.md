@@ -1367,3 +1367,31 @@ PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The re
 - #82→#90 60/0; #82→#91 27/0; #82→#96 39/0; #90→#97 24/43; #90→#98 20/42; #91→#99 24/33; #90→#100 3/43; #84→#93 52/13.
 - #100's green CI does not remove its 43-commit behind-count against current #90. Rebase parent-first and rerun combined-head CI before merge.
 - No new source deletion or runtime behavior change in this checkpoint. No merge, release, package promotion, install, router/Core/service change or deployment.
+
+## 31. Latest telemetry formatting correction and package gates — 2026-12-04 18:20 UTC
+
+### PR #99 formatting repair
+
+- Exact-head run 47396036028 for head 842bcc4 failed only at cargo fmt --all --check in src/ubus_bridge.rs: the inline_rules assignment needed a wrapped right-hand side, while telemetry_tag_display_snapshot's signature needed to collapse to one line.
+- Applied exactly those two rustfmt changes in commit 68e5e55cedbcf64ab06436b79174a245dcca2408. Before writing, verified the fetched source was complete (23,771 lines); after writing it is 23,770 lines with the final module braces and newline intact.
+- New exact-head run 47396673342: ShellCheck PASS; frontend/locale running; Rust pending. Do not treat the failed 842bcc4 run as evidence against the corrected head.
+
+### Current parent-aligned snapshot CI
+
+- #82 08bd4145664e8329786c709434af3ec4a9731b42 / 47390790507: 4/4 SUCCESS including ARM64 package.
+- #90 5f053de447b6190d7de0873aa7346baa51234f2a / 47395217062: Frontend/ShellCheck PASS; Rust formatting, Clippy, tests, service prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package running.
+- #91 05f3590fb8f88445e0eea8f3a4bb176268eaf92e / 47395344882: Frontend/ShellCheck PASS; same Rust checks PASS; ARMv6/ARMv7 package running.
+- #96 0ab91d78578ffc4b1df38445f972a9e508140c76 / 47395592676: Frontend/ShellCheck PASS; same Rust checks PASS; ARMv6/ARMv7 package running.
+- #99 68e5e55cedbcf64ab06436b79174a245dcca2408 / 47396673342: ShellCheck PASS; frontend running; Rust pending.
+
+### Branch topology
+
+- #90/#91/#96 are now directly based on #82 head 08bd414. Ahead/behind comparisons: #90 60/0, #91 27/0, #96 39/0.
+- #99 remains based on old #91 head d38745b; current #91 to #99 comparison is 27/33 diverged. Reconcile only after #91 exact-head package qualification succeeds.
+- #97/#98/#100 still target earlier #90 ancestry and must wait for #90 qualification.
+
+### Guardrails
+
+- Keep API route-trace and AI Doctor full-store snapshots unchanged until a complete engine-path projection and parity tests cover outbound-source metadata, DNS/FakeIP, firewall and TUN behavior.
+- Do not remove checked mutation candidate clones or replace them with read guards spanning filesystem/network work without lock-wait measurements.
+- No additional safe file deletion has been proven. No merge, release, package promotion, install, router/Core/service change or deployment. No performance percentage is claimed.
