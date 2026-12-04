@@ -1,6 +1,6 @@
 # Architecture — Tachyon Fork
 
-Last inspected: 2026-12-04 21:05 UTC
+Last inspected: 2026-12-04 21:14 UTC
 
 ## Scope and evidence
 
@@ -249,3 +249,11 @@ Historical 21:01 checkpoint: parent PR #99 head `30b46bf3e0b35090dbb4f2711d1906a
 The three section views now use this projection before invoking `compile_core_config`; the canonical read lock is released before config generation and Core calls. A parity test asserts that full-store and projected-store compilation produce identical Core JSON with UI-only state populated.
 
 Current parent PR #99 head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`: 23 full-store clone sites remain, all in transaction/mutation handlers; zero full-store clone sites remain in read-only Telegram screens; zero full-live telemetry clone sites remain. Exact-head CI run `47425049361` is in progress.
+
+### Qualification state — 2026-12-04 21:14 UTC
+
+- Current #99 head `a86f69655346962db89dc138522ffbd9a99038c0`; run `47426558104`: ShellCheck/Packager PASS, Frontend/Locale running, Rust and package checks pending.
+- The current menu read path has zero full `RouterStoreData` clones and zero full `LiveTelemetry` clones. Twenty-three full-store clones remain only in checked mutation paths (21 regular transaction handlers and two device mutations).
+- All three section screens use `core_config_projection()`; source/server/device screens use entity/page-specific snapshots. The Core projection parity test is present; same-device runtime benchmarks remain outstanding.
+- PR #120 is closed unmerged as superseded by current #99's node-latency snapshot helper and tests.
+- Device projection r6 is an unqualified candidate only. PR #137 geo/synchronization extraction remains based on stale parent `30b46bf`; do not treat it as integrated.
