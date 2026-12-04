@@ -3008,3 +3008,12 @@ Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
 - Parent #99 follow-up commit `52309579f8c78833e1e26296cd632dc64ec63079` fixes test-only compatibility issues: locale belongs to `TgBotConfig.language`, and `LanDevice` does not implement `PartialEq`, so snapshot parity compares serialized values.
 - No production behavior changed in this commit. The Core config projection still copies all generator/tag-display inputs and excludes guest mode, device registry and migration markers.
 - Exact-head run `47425980201`: ShellCheck/Packager PASS; Frontend/Locale running; Rust and package gates pending.
+
+
+## 2026-12-04 21:12 UTC — Core projection test compatibility correction
+
+- Guest-view projection test now sets the Telegram locale through `data.telegram.language`, matching the current store schema.
+- Device snapshot parity test compares serialized LAN-device values because `LanDevice` does not implement `PartialEq`.
+- Current exact head `52309579f8c78833e1e26296cd632dc64ec63079`, run `47425900652`: ShellCheck/Packager passed; Frontend/Locale running; Rust pending.
+- Current menu clone inventory remains 23 (0 read-only, 21 checked mutation candidates, 2 device snapshots); full LiveTelemetry clones zero.
+- PR #119's current head `411f4d83271227398341a1663647505361e25280` is 39 ahead / 153 behind current #99 head; it includes an earlier #99 parent and #107. Do not treat it as qualification of current #99.
