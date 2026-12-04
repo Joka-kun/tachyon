@@ -1945,7 +1945,8 @@ pub(crate) fn collect_section_store_switch_notifications(
 ) -> (HashSet<String>, Vec<(&'static str, String)>) {
     let mut switched_sections = HashSet::new();
     let mut notices = Vec::new();
-    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(d);
+    let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(d);
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     for sec in &d.sections {
         if !sec.active_selected_tag.is_empty()
             && obs
@@ -1958,10 +1959,10 @@ pub(crate) fn collect_section_store_switch_notifications(
             } else {
                 sec.id.as_str()
             };
-            let node_label = crate::ubus_bridge::resolve_telemetry_tag_display_name(
+            let node_label = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
                 &sec.active_selected_tag,
                 &tag_map,
-                d,
+                &tag_snapshot,
             );
             let txt = if ru {
                 format!(
@@ -2036,7 +2037,8 @@ pub(crate) fn collect_clash_node_switch_notifications_at(
     now: i64,
 ) -> Vec<(&'static str, String)> {
     let mut notices = Vec::new();
-    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(d);
+    let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(d);
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     for sec in &d.sections {
         let sel_tag = format!("sel-{}", sec.id);
         let active_pair: Option<(String, String)> = if let Some(sel_now) = px_map
@@ -2113,15 +2115,15 @@ pub(crate) fn collect_clash_node_switch_notifications_at(
                 } else {
                     sec.id.as_str()
                 };
-                let group_label = crate::ubus_bridge::resolve_telemetry_tag_display_name(
+                let group_label = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
                     &active_group,
                     &tag_map,
-                    d,
+                    &tag_snapshot,
                 );
-                let node_label = crate::ubus_bridge::resolve_telemetry_tag_display_name(
+                let node_label = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
                     &resolved_node,
                     &tag_map,
-                    d,
+                    &tag_snapshot,
                 );
                 let group_suffix =
                     if group_label.is_empty() || group_label.eq_ignore_ascii_case(sec_label) {
