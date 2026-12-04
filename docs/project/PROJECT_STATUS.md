@@ -814,3 +814,9 @@ PR #43 remains Draft. After PR #47 is integrated, rerun the ARM64 qualification 
 - Regression fixture extends existing Rust test: corrupt same-length backup, rollback rejects without overwriting target, backup repairs it, subsequent rollback succeeds. Static review complete; Rust toolchain unavailable in local sandbox, no local Rust execution. CI [47353153447](https://github.com/Joka-kun/tachyon/actions/runs/47353153447) in progress at observation, PR open Draft/mergeable. Do not mark accepted before full CI and final exact diff.
 
 #44/#45 CI SUCCESS, #47/#48/#50/#51 pending at observation. See ROADMAP.md. No deployment.
+
+
+### 2026-12-04 14:23 UTC — build contract follow-up and UBUS boundary audit
+
+- PR #50: source e8721de0c65f6051b45e4908351e47e2b14e3b94; deduplicated --locked, regression checks exactly one flag. CI 47353108633 ShellCheck/Packager and Frontend PASS, Rust in progress at observation. Generated follow-up 30a1ac878dc55cda52db6aaa2be96ed605601a25 changes four PO/POT files only. PR Draft, mergeable=false; reconcile #47 after stabilization before full qualification.
+- PR #47 package provenance gate remains HOLD; old artifacts from #39/#43 and other affected workflows are not accepted. No merge or deploy. Beads 2is8 and mee updated. UBUS UI source boundary verified on #45: lines 448–1645 and two OnceLocks; depends on single JSON/UCI owner eh3 and prior qualification, no parallel extraction. See ROADMAP and ENGINEERING_NOTES for full evidence. No router/Core modifications.
