@@ -2619,9 +2619,11 @@ async fn dispatch_api(
             let file_arg = val.get("file").and_then(Value::as_str).unwrap_or("");
             match snapshots::snapshot_restore(state, file_arg).await {
                 Ok((prof, restored_secs)) => {
-                    ubus_bridge::set_json_sections_snapshot(restored_secs);
-                    let cur = state.data.read().await;
-                    ubus_bridge::sync_section_cache(&cur);
+                    {
+                        let cur = state.data.read().await;
+                        ubus_bridge::set_json_sections_snapshot(restored_secs);
+                        ubus_bridge::sync_section_cache(&cur);
+                    }
                     let _ = core.apply_or_reload().await;
                     send_json(
                         stream,
@@ -2676,9 +2678,11 @@ async fn dispatch_api(
                     response,
                     new_sections,
                 } => {
-                    ubus_bridge::set_json_sections_snapshot(new_sections);
-                    let cur = state.data.read().await;
-                    ubus_bridge::sync_section_cache(&cur);
+                    {
+                        let cur = state.data.read().await;
+                        ubus_bridge::set_json_sections_snapshot(new_sections);
+                        ubus_bridge::sync_section_cache(&cur);
+                    }
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &response).await
                 }
@@ -2702,9 +2706,11 @@ async fn dispatch_api(
                     response,
                     new_sections,
                 } => {
-                    ubus_bridge::set_json_sections_snapshot(new_sections);
-                    let cur = state.data.read().await;
-                    ubus_bridge::sync_section_cache(&cur);
+                    {
+                        let cur = state.data.read().await;
+                        ubus_bridge::set_json_sections_snapshot(new_sections);
+                        ubus_bridge::sync_section_cache(&cur);
+                    }
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &response).await
                 }
@@ -2760,9 +2766,11 @@ async fn dispatch_api(
             let cur_secs = ubus_bridge::get_json_sections_snapshot();
             match snapshots::reset_settings_to_defaults(state, &cur_secs).await {
                 Ok((resp, default_secs)) => {
-                    ubus_bridge::set_json_sections_snapshot(default_secs);
-                    let cur = state.data.read().await;
-                    ubus_bridge::sync_section_cache(&cur);
+                    {
+                        let cur = state.data.read().await;
+                        ubus_bridge::set_json_sections_snapshot(default_secs);
+                        ubus_bridge::sync_section_cache(&cur);
+                    }
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &resp).await
                 }
