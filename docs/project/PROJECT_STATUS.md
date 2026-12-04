@@ -725,3 +725,7 @@ Root cause: full+light builds share one target path; the light build overwrites 
 - PR #47 must pass and produce a new artifact with matching `source_commit`, artifact name, package binary SHA and ELF evidence.
 
 PR #43 remains Draft. After PR #47 is integrated, rerun the ARM64 qualification on PR #43's branch so the artifact includes its UI changes. No installation or router changes.
+
+## 2026-12-04 — immutable-source audit
+
+#45 run 47348663102 completed SUCCESS (all four jobs); #44 pending at observation. #47 now uses frontend exact SHA job output and pinned checkout, canonical head 4c5e377e3ad0997e3a6b0aa1baccc57d21a8831f at observation. #49 (19df79026ee1deea03cfc5a877be0ce8fa0db5ae) closed unmerged as overlapping; independent Git fixture 5/5 PASS. #48 separate MASQUE draft. Require #47 full CI and independent package payload binding before promotion; no deployment. See ROADMAP.md.
