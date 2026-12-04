@@ -37,23 +37,29 @@ All children below remain Draft and require their own exact-head qualification a
 
 | PR | Scope | Head SHA | Base SHA at last check | Required next action |
 |---|---|---|---|---|
-| [#167](https://github.com/Joka-kun/tachyon/pull/167) | Lazy component-CLI Store snapshot | `88d0a3d80311bc62927c4ecbf08b9e8ee0e91fac` | `377f8a4788bb55539ed3a11f8f6db636f67d828c` | Rebase onto the qualified parent; verify the four Store-dependent commands retain their snapshot. |
-| [#169](https://github.com/Joka-kun/tachyon/pull/169) | Source-only node-status snapshot | `fa4ed06bdee06988f59d1e025a6dcec3d7453be8` | `377f8a4788bb55539ed3a11f8f6db636f67d828c` | Rebase and rerun exact-head formatting/Full/Light CI; previous run reported a rustfmt diff. |
+| [#182](https://github.com/Joka-kun/tachyon/pull/182) | Lazy component-CLI Store snapshot | `b66889c29a85cf47e7beb366cf68937b22439542` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | Current-parent replay; qualify exact-head Full/Light CI and verify the four Store-dependent commands retain their snapshot. |
+| [#181](https://github.com/Joka-kun/tachyon/pull/181) | Source-only node-status snapshot | `316eb9accdeee6f235714b56033156f725f84949` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | Current-parent replay; fixes three missed UBUS call sites that caused E0308 in #169. Qualify exact-head Full/Light CI. |
 | [#177](https://github.com/Joka-kun/tachyon/pull/177) | Streaming snapshot metadata envelope (stacked on #160) | `00f88cf78e5e783e3bb3170f3609ff25e2c3068e` | `b110fb73cfd9fb96e6430c86aec8fb97e329470c` | Keep stacked on #160; verify large-payload skip and native/wrapped/legacy parity. |
 | [#178](https://github.com/Joka-kun/tachyon/pull/178) | Narrow config-validation settings projection | `0625b660d4fa576187951c33de1f5e5a84473104` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | Run exact-head Full/Light tests; verify projected/full compiler output and diagnostics parity. |
-| [#179](https://github.com/Joka-kun/tachyon/pull/179) | Config-validation projection documentation | `0c80fe74419f7b2d34518d209f869e6ebd857a0e` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | Docs-only duplicate; ported here and close without merge. |
 | [#168](https://github.com/Joka-kun/tachyon/pull/168) | Serialize mirror sync outside the Store read lock | `69a867474e7d6cf277387d345b30e9aff90ee23f` | `4b043a9beb87969512ebded619edbd80c2b1db4b` | Review ordering, stale-publication prevention and lock duration before accepting the change. |
 | [#170](https://github.com/Joka-kun/tachyon/pull/170) | Narrow StoreDataLock blocking accessors | `dc887107fd15858ca0d3038a1f5b85593301e682` | `377f8a4788bb55539ed3a11f8f6db636f67d828c` | Confirm test-only/config-history feature gates and rebase. |
-| [#174](https://github.com/Joka-kun/tachyon/pull/174) | Rebase imported UCI section maps on current Store | `8c219d6aab38e09a705cc58bf46234d4117e7252` | `4b043a9beb87969512ebded619edbd80c2b1db4b` | Rebase; integrate with #168's mirror lock and test stale imported-map interleavings. |
+| [#174](https://github.com/Joka-kun/tachyon/pull/174) | Rebase imported UCI section maps on current Store | `035a4c6c060bf771576dae3b50e2258e6781aed0` | `4b043a9beb87969512ebded619edbd80c2b1db4b` | Rebase; integrate with #168's mirror lock and ensure cache file I/O does not hold the Store read guard. |
 | [#148](https://github.com/Joka-kun/tachyon/pull/148) | fw4 flow-offload settings projection | `e2ffa0d5b740ea57551014c2b9047580a64ff04e` | `8f6c6e22f408745c3ffd23ccc5820f031f6d0590` | Rebase and run parity tests on the exact head. |
 | [#160](https://github.com/Joka-kun/tachyon/pull/160) | Snapshot-listing metadata fast path | `b110fb73cfd9fb96e6430c86aec8fb97e329470c` | `634fa3c7758cd669d48a0c907678a667df9d4013` | Rebase; verify metadata parsing and listing parity without loading profile payloads. |
 | [#156](https://github.com/Joka-kun/tachyon/pull/156) | Bounded Telegram observer deduplication | `6c93d6002e3576026cc7dcc883e294521fc0b773` | `f2cc79a266c8264c4ba554a6ea06a8c5fd9a143b` | Rebase; measure/inspect Live-lock hold time and preserve notification ordering. |
 | [#161](https://github.com/Joka-kun/tachyon/pull/161) | Scoped panel-auth compare-and-persist | `65f9f707e1f0b1b783f583b6271fc984bf049c0e` | `c967830b2b6be84a7757d49d02b0a58768f1abaf` | Rebase; preserve the revision guard and only the targeted auth-field snapshot. |
 | [#157](https://github.com/Joka-kun/tachyon/pull/157) | Subscription/panel-auth revision reuse | `d0525272d66c2a31a46cd56b1e652e4342499c17` | `862f7ce2f7f57ed7f1bad77e4a137a15d74854a1` | Rebase; keep unique retry bookkeeping and avoid another full-store JSON serialization. |
 
-Older overlapping candidates #153 and #154 are not integration targets as written; retain only unique behavior after comparing them with #157/#161. Closed duplicate branches are retained for audit, not merged.
+Older overlapping candidates #153 and #154 are not integration targets as written; retain only unique behavior after comparing them with #157/#161. PR #159, #167 and #169 are closed as superseded by current-parent replays #182 and #181; PR #172 is superseded by #174; PR #173 and #179 were closed as duplicates after equivalent changes/documentation were absorbed. Closed branches are retained for audit, not merged.
 
 #179 is a docs-only duplicate of this canonical documentation update and is to be closed without merge. Code PRs #174 and #177 still contain documentation edits; port any required notes here and remove duplicate roadmap/status edits before promotion.
+
+## Current review findings
+
+- #168 and #174 touch the same JSON/UCI publication boundary. #168 serializes publishers and moves section-cache filesystem work outside the Store lock, but its supplied-section path must merge managed fields against the captured current snapshot and avoid double persistence. #174 merges stale supplied maps correctly, but currently holds the Store read guard while `sync_section_cache` performs file I/O. Target design: mirror mutex, short owned snapshot capture, pure merge plus a narrow prepared cache plan, release Store guard, then publish the map and cache once while retaining the mirror mutex.
+- #173's helper-based stack fix is closed as redundant: the current parent has direct `Box::pin` at the production wrapper and all three test call sites. The exact-head parent run remains the verification gate.
+- #177's streaming envelope must reject duplicate `profile` keys even when the first value is null; preserve wrapped-profile precedence over unrelated outer fields.
+- #178's config-validation projection has manually maintained field-copy and test inventories. Keep the compiler transitive read-set explicit so new config_gen inputs cannot be omitted from both lists.
 
 ## Verified performance and cleanup evidence
 
@@ -61,7 +67,7 @@ Older overlapping candidates #153 and #154 are not integration targets as writte
 - UBUS `handle_config_validate` uses `core_config_projection()` and reuses the planner's compiled Core config.
 - #178 further narrows the transitive settings copied for config validation and includes a projected-versus-full compiler parity test; exact-head CI remains pending.
 - #177 adds a streaming metadata-envelope parser and large-payload parity fixtures; it remains stacked on #160 and is not yet qualified.
-- The full-store clone in `build_nodes_status_report` remains in the parent; PR #169 changes it to snapshot only `outbound_sources`. No numeric speedup is claimed until exact-head tests and matched-device measurements complete.
+- The full-store clone in `build_nodes_status_report` remains in the parent; PR #181 changes it to snapshot only `outbound_sources` and updates all UBUS call sites. No numeric speedup is claimed until exact-head tests and matched-device measurements complete.
 - Cleanup audit: 634 tracked blobs / 29,508,148 bytes; duplicate-content groups are active frontend/LuCI locale catalogs. No additional safe orphan is established.
 - No product files or dependencies were deleted in this continuation. The #169 optimization remains a Draft child PR; documentation was consolidated in this PR. See [CLEANUP_AUDIT.md](CLEANUP_AUDIT.md).
 
