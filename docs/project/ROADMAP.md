@@ -535,3 +535,7 @@ Tachyon Core, router runtime, DNS, WireGuard, firewall, маршрутизаци
 - PR #37 также закрыт как duplicate/superseded; обе реализации входят в единый PR #39.
 - PR #41 оставлен открытым Draft как отдельный exit-country follow-up. Его base branch `qualification/product-upstream-20261204-architecture-v1` теперь устарела; не объединять PR #41 до переноса только exit-country изменений на актуальную qualification base после интеграции #39.
 - Ветка PR #41 и её код не изменялись. Никаких merge, deployment, router/Core или network changes не выполнялось.
+
+## CI update — 2026-12-04
+
+Workflow run [47344422726](https://github.com/Joka-kun/tachyon/actions/runs/47344422726) advanced: ShellCheck/Packager, Frontend/Locale Sync and the full Rust Check/Test/Pure-Rust Audit are now **SUCCESS**. The Rust job also completed ARMv6/ARMv7 release package builds. The only remaining work is the separate **Qualified product ARM64 package** job: `Build package using existing packager` is running; exact package/ELF evidence binding and artifact upload are pending. PR #39 remains Draft until this ARM64 qualification completes and the exact diff is reviewed.
