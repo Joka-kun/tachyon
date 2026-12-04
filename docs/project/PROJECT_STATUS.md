@@ -276,3 +276,17 @@ PR #90's truncated UBUS test tail is restored; its current diff is small and the
 - No additional source files were deleted: the current reference audit did not establish another safe orphan.
 
 No merge, release, package promotion, install, router/Core/service change or deployment.
+
+## 2026-12-04 18:10 UTC — latest exact-head queue
+
+| PR | Head | Run | Latest state |
+|---|---|---|---|
+| #90 | 2232c180298492a1f652a7be4ea8a0c12a485354 | 47394676099 | ShellCheck PASS; frontend running; Rust pending |
+| #91 | cafabf175b8149fa95de490e403d4f4988c127a7 | 47392537075 | ShellCheck/frontend PASS; ARMv6/ARMv7 package build running |
+| #93 | 0850ccb47b55a546ef0a6a31dc5fdf675aaba589 | 47394710460 | ShellCheck and frontend running |
+| #96 | 9ff35dba93e486e789d1c0038784a4765a1f210e | 47392200837 | ShellCheck/frontend PASS; ARMv6/ARMv7 package build running |
+| #97 | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | ShellCheck/frontend PASS; musl cross-target checks running |
+| #98 | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | ShellCheck/frontend PASS; musl cross-target checks running |
+| #99 | 159f44534efe891b7d30147858d7a16eaf77f060 | 47394631891 | ShellCheck PASS; frontend running |
+
+No new source deletion. No merge, release, package promotion, installation, router/Core/service change or deployment. All performance gains remain unquantified pending matched-device A/B.
