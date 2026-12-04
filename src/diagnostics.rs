@@ -4713,6 +4713,9 @@ fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
 /// Read system ARP/lease inputs first, then copy only route-relevant fields under the
 /// store lock. Drop the guard before route analysis: rule-set matching performs filesystem I/O.
 #[cfg(feature = "mcp")]
+// The production MCP dispatcher calls this path; the unit-test binary does not
+// exercise the HTTP/MCP entrypoint, so this helper is intentionally test-unused.
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) async fn explain_route_from_state(
     state: &AppState,
     client_ip: &str,
