@@ -134,6 +134,19 @@ jobs:
           npm run ci
           npm run build:light
 
+      - name: Ignore timestamp-only locale churn
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff -I "POT-Creation-Date" -I "PO-Revision-Date" --quiet -- fe-app-tachyon/locales luci-app-tachyon/po; then
+            git restore -- \
+              fe-app-tachyon/locales/tachyon.pot \
+              fe-app-tachyon/locales/tachyon.ru.po \
+              luci-app-tachyon/po/ru/tachyon.po \
+              luci-app-tachyon/po/templates/tachyon.pot
+          fi
+
       - name: Capture generated product frontend candidate
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/product' || startsWith(github.ref, 'refs/heads/qualification/product-upstream-'))) || (github.event_name == 'pull_request' && github.base_ref == 'product')
         shell: bash
@@ -167,6 +180,11 @@ jobs:
             luci-app-tachyon/po/ru/tachyon.po \
             luci-app-tachyon/po/templates/tachyon.pot \
             luci-app-tachyon/htdocs/luci-static/resources/view/tachyon
+          if ! git diff --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
+            echo "Unexpected changes outside the generated frontend commit:" >&2
+            git status --short >&2
+            exit 1
+          fi
           if git diff --cached --quiet; then
             echo "Generated frontend assets already match source."
             exit 0
@@ -237,6 +255,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ needs.frontend.outputs.package_source_sha }}
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Verify source identity and native architecture
@@ -247,6 +266,10 @@ jobs:
           set -euo pipefail
           [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
+          if [ "$EXPECTED_SOURCE_SHA" != "$GITHUB_SHA" ]; then
+            test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+            test "$(git rev-list --count "$GITHUB_SHA..HEAD")" = 1
+          fi
           test "$(uname -m)" = aarch64
           git diff --exit-code
 
@@ -316,6 +339,7 @@ jobs:
           binary_sha256="$(sha256sum "$apk_bin" | cut -d' ' -f1)"
           printf 'status=QUALIFIED_FOR_OWNER_DEPLOYMENT\nversion=2.0.0-ci\nedition=full\napk_filename=tachyon-aarch64-v2.0.0-ci.apk\nipk_filename=tachyon-aarch64-v2.0.0-ci.ipk\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
           printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$binary_sha256" >> "$out/build-info.txt"
+          printf 'tested_source_commit=%s\n' "$GITHUB_SHA" >> "$out/build-info.txt"
           rustc -Vv > "$out/toolchain.txt"
           cd "$out"
           sha256sum tachyon-*.apk tachyon-*.ipk build-info.txt elf.txt program-headers.txt toolchain.txt > SHA256SUMS
