@@ -1,52 +1,62 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 16:47 UTC
+Last verified: 2026-12-04
 
 ## Repository and upstream
 
 - Fork: [Joka-kun/tachyon](https://github.com/Joka-kun/tachyon); upstream: [Dushnilin/tachyon](https://github.com/Dushnilin/tachyon).
-- Upstream mirror `2.0`: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
-- Rust integration/qualification base: `qualification/product-upstream-20261204`, previously measured at `3820165767c77011d4fcd39957b8ed8322f09f80` (90 commits ahead / 0 behind upstream; 12 changed paths, no Rust source paths in that fork delta).
-- `main` is the historical ucode line; `product` is diverged. Neither is the Rust 2.0 qualification base.
-- Canonical documentation branch: `docs/project-source-of-truth-20261204`; documentation PR #42 remains open and unmerged. This update changes documentation only.
+- Upstream mirror 2.0: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Rust integration base: `integration/product-upstream-20261204`, `3820165767c77011d4fcd39957b8ed8322f09f80`; 90 ahead / 0 behind upstream; 12 changed paths, no Rust source changes in that original fork delta.
+- Default `main` is the historical ucode line. The `product` branch is diverged. Do not use either as the Rust 2.0 integration base.
+- Engineering documentation is maintained only in PR #42 branch `docs/project-source-of-truth-20261204`; PR remains open and unmerged.
+
+## Router snapshot — read-only, unchanged
+
+- ARM64/aarch64; reported Tachyon `2.0.0-rc.5`; Core running.
+- RAM: 494,912 KiB total / 254,528 KiB available.
+- Core RSS: 38,043,648 bytes.
+- Overlay: 84% used / 30,132 KiB available.
+- Installed source commit/package hash is not matched to a repository artifact.
+- Router audit remains `SERVICE_RUNNING_HOLD`; general health probe failed. No service stopped; no router files/configuration changed.
 
 ## Current PR and CI state
 
-| PR | Current head | Verified state |
+All PRs below are open; code PRs remain Draft unless stated. None of the listed code changes has been merged, released, installed or deployed.
+
+| PR | Scope / HEAD | Current evidence |
 |---|---|---|
-| #90 JSON/MCP/route performance | `32f02512a21747563db645be098367ffec24384e` | Previous head `c6e62401d11bcd21141a6134f72454a55ad21b7b` failed Clippy on test-only dead code in `explain_route_from_state`. Added a test-only `dead_code` allowance without changing production cfg. No workflow run is yet visible for the new head; not qualified. |
-| #91 AdGuard/Smart Detect snapshots | `d8b39d2630b904fd040c40009e5ac28857b07588` | Run `47375390184` completed 4/4 SUCCESS, including ARM64 package. Draft; not merged. |
-| #96 Telegram/AI Doctor telemetry snapshots | `a64f2fcb034f0a68f93c8d4c642b97455a2a4609` | Run `47378947452`: Frontend/Locale and ShellCheck/Packager SUCCESS; Rust job in progress at last check. |
-| #88 manual rollback receipts | `be0806f76c434576d679410b9c79049443d9c3a1` | Run `47379344906` in progress; ShellCheck passed, Frontend and Rust active. |
-| #93 UBUS CLI module extraction | `9283f9a19860dbc0642f0d511814c88f07eb48b2` | Run `47378354695` in progress; Frontend and ShellCheck passed, Rust active. Structural refactor only. |
-| #94 duplicate geo extraction | `57e0c0a52968476b40d9986d0d59144378c87a49` | Run `47378623008` in progress at last check. Duplicate of geo boundary already carried by #39; do not merge separately. |
-| #87 WDTT/CSQTT parser | `b96cf3b3e44d007c86165b565decec04cefb0553` | Open Draft; no current-head workflow run found. |
-| #95 URI dispatcher extraction | `d2debc8c86b5c4fc8fb516b4cab2e22397989a03` | Open Draft; no current-head workflow run found. |
-| #92 incremental HTTP header scan | `dbb48c7f25dc290c02b697f5f6ba6328df010a99` | Open Draft; no current-head workflow run found. Reconcile with #90 because both touch `api.rs`. |
-| #80 LMO cleanup | `0779925a6abcdf5900e64699ad1b2927b3097468` | Run `47375805717` SUCCESS. |
-| #82 repository cleanup | `6fc20c3019956927bb369460edb88ce31cc999f1` | Earlier run `47365236027` SUCCESS; later reruns cancelled. Stack still needs reconciliation with #80. |
-| #84 DNS self-test dedup | `4bd6a88800eab6c7be5c60465a629decd08e1d06` | Run `47373433526` SUCCESS; later rerun cancelled. Draft and not merged. |
+| #80 | Legacy LMO cleanup; `0779925a6abcdf5900e64699ad1b2927b3097468` | Stacked on build consolidation; cleanup change remains isolated |
+| #82 | SVG + stale SFTP template cleanup; `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Based on current #80 head; ShellCheck PASS, Frontend in progress; full Rust/ARM64 gates not yet confirmed |
+| #87 | WDTT/CSQTT parser module; `b96cf3b3e44d007c86165b565decec04cefb0553` | Base is old #48 SHA `474badac6ce8da9f2d997a36170398a32a27931a`; current #48 head is `2f6194e9fb687caed05e97c09a578e4256c9219a`; GitHub reports not mergeable; no check runs on current head |
+| #90 | MCP/JSON/route snapshots; `8edf5508b9fdbc49364f9af132399bbf3d6b252b` | ShellCheck PASS; Frontend in progress; earlier Rust/ARM64 attempt cancelled after HEAD changed; exact-head Rust/package qualification pending |
+| #91 | AdGuard/Smart Detect snapshots; `d8b39d2630b904fd040c40009e5ac28857b07588` | 4/4 exact-head checks SUCCESS: Frontend, ShellCheck, Rust/Full/Light and qualified ARM64 package |
+| #92 | Incremental HTTP header scan; `dbb48c7f25dc290c02b697f5f6ba6328df010a99` | Based on old #48 SHA; GitHub reports not mergeable; no check runs on current head |
+| #93 | UBUS CLI submodules; `9283f9a19860dbc0642f0d511814c88f07eb48b2` | Frontend/ShellCheck PASS; Rust/Full/Light job in progress |
+| #94 | Geo helper extraction; `57e0c0a52968476b40d9986d0d59144378c87a49` | Duplicate of existing #39/#89 geo extraction; do not promote independently |
+| #95 | URI dispatcher extraction; `d2debc8c86b5c4fc8fb516b4cab2e22397989a03` | Stacked on #87; no check runs on current head; wait for parent reconciliation |
+| #96 | Telegram/AI Doctor snapshots; `a64f2fcb034f0a68f93c8d4c642b97455a2` | Frontend/ShellCheck PASS; Rust/Full/Light job in progress |
+| #42 | Documentation source-of-truth PR | Open, not merged; this branch is the only active docs location |
 
-Workflow runs are recorded against exact commit SHAs. Generated PO/POT-only commits may make branch HEAD differ from the code-bearing SHA; a parent/sibling PASS does not qualify a combined head.
+### Branch graph and qualification rules
 
-## Architecture and performance findings
+- Cleanup: #78 → #80 → #82. #82 has moved to `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d`; its current exact-head CI is not complete.
+- Performance: #90, #91 and #96 are based on the earlier cleanup head `6fc20c3019956927bb369460edb88ce31cc999f1`; rebase/reconcile against #82 before combined qualification.
+- CLI: #93 is based on #84; its UBUS changes must be reconciled with #90 before integration.
+- Parser: #48 → #87 → #95. #87/#92 use the old #48 base SHA and need reconciliation against current #48.
+- #94 duplicates the geo module already present in #39/#89.
+- #42 is a documentation-only branch based on the integration base. Its current head is dynamic while ROADMAP/status are updated.
 
-- Target shape remains one Rust control-plane daemon plus the separate official `tachyon-core` process, with native OpenWrt and Entware adapters. No new daemon/database/framework is justified.
-- #90 reduces owned JSON-tree copies, borrows MCP request params, shortens selected read-lock lifetimes and uses a route-only snapshot. Its new lint fix still requires fresh exact-head CI.
-- #91 narrows AdGuard inline-rule inputs and Smart Detect worker/status snapshots. Its exact-head CI passed all four jobs.
-- #96 narrows the live telemetry copied by AI Doctor and Telegram. Source review found one remaining whole-store clone in `tg_bot.rs::observe_and_notify_events`: `state.data.read().await.clone()`. This still duplicates unrelated store data, including outbound-source/cache and other large collections. The helper call graph (`build_telemetry_tag_display_map`, `resolve_telemetry_tag_display_name`, notification helpers and section/Clash observers) must be mapped before replacing it with a narrow snapshot.
-- These are structural allocation/lock reductions. No numerical CPU, RSS, throughput or latency improvement has been measured.
+Generated PO/POT or formatting commits can change branch HEAD and cancel previous workflow runs. Always record the code-bearing SHA separately from the branch HEAD and attach CI evidence to the exact commit.
 
-## Cleanup evidence
+## Architecture facts and working constraints
 
-- #80 removes the proven obsolete generated LuCI `.lmo` artifact and adds a generic `*.lmo` ignore rule.
-- #82 removes the unreferenced README divider SVG and stale SFTP `.env.example`.
-- Keep duplicate PO/POT mirrors: separate frontend/LuCI packaging consumers exist. Keep referenced screenshots/assets and `src/platform_keenetic.rs` (used by `src/sys_info.rs`).
-- Latest cleanup audit found no additional proven orphan files. No further deletion is currently justified.
-
-## Router and Core safety
-
-- Router snapshot remains read-only: ARM64/aarch64, reported Tachyon `2.0.0-rc.5`, Core running. Exact installed package/source SHA is not tied to a repository artifact.
-- Router audit previously returned `SERVICE_RUNNING_HOLD`; do not stop services to bypass the hold.
-- No router package install, service restart, reboot, configuration change, firmware operation, or Tachyon Core modification occurred in this work cycle.
-- No merge, promotion, release or production deployment occurred.
+- One Rust control-plane daemon and a separate external Tachyon Core data-plane process.
+- OpenWrt procd and Entware init/firmware hooks remain separate platform integrations.
+- OpenWrt nftables and Entware iptables/ipset remain distinct adapters.
+- Baseline Cargo.toml has 9 direct Rust dependencies; Cargo.lock has 56 packages; frontend package.json has no runtime dependencies.
+- Large upstream-shared source files are cohesion-review signals, not proof of runtime cost or fork-owned divergence.
+- Keep transaction changes coordinated: #57 → #60 → #66 → #73 and #79. UCI is a compatibility/staging adapter, not disposable duplication.
+- No new dependencies, daemons, databases, wholesale framework replacement or mass module rewrites without a measured benefit and compatibility proof.
+- No additional cleanup deletion is currently justified beyond #80/#82. Preserve PO/POT mirrors, screenshots, generated Full/Light assets, tests, fixtures, package scripts and platform files.
+- No numeric performance claim without same-device, same-workload before/after benchmark.
+- No merge, release, install, deployment, Core change, router write or service interruption without separate authorization.
