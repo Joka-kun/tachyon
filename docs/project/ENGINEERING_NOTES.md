@@ -1065,3 +1065,15 @@ This is a defensible reduction in avoidable CPU/randomness/path-probe work. It i
 - #99: head 74a88945669fd5434b55782158455ef6934d781a, run 47393320060; ShellCheck PASS, frontend/locale in progress.
 - #87/#89/#92/#95 each have one generated-only follow-up commit after the successful code-bearing SHA. GitHub compare confirms only four PO/POT timestamp metadata files changed; no Rust/runtime source changed. Do not repeat timestamp-only locale commits.
 - No new deletions, merges, releases, package promotions, installs or router/Core/service changes. Structural improvements are not measured runtime gains; same-device benchmarks are still required.
+
+## 25. Large-module inventory and next boundary decisions
+
+A recursive Git tree scan of qualification baseline branch identified src/config_gen.rs (1,473,417 B), src/ubus_bridge.rs (912,405 B), src/store.rs (651,825 B), src/diagnostics.rs (488,574 B), and src/core_mgr.rs (486,394 B) as the largest Rust source blobs. These are source blob sizes, not runtime memory or performance measurements.
+
+- config_gen: active private-module extractions cover WDTT/CSQTT parsing, geo helpers and proxy URI dispatch. Keep helpers private and preserve JSON/URI golden tests.
+- ubus_bridge: active CLI handler extraction is the current boundary; keep feature-gated imports narrow and verify the full test tail after edits.
+- store: projection-only defaults now avoid generated credentials, password hashing and platform discovery. Do not split by line count; first map schema/default/persistence ownership and keep serialization compatibility tests.
+- diagnostics: snapshot work for route explain, doctor, leak check and FakeIP is in progress. Wait for behavior parity and exact-head CI before extracting route/probe/report modules.
+- core_mgr: next candidate for a lifecycle/telemetry ownership audit, not an immediate broad refactor.
+
+Generated LuCI JS, translations, generated RPC contracts and UI assets are runtime/build inputs, not cleanup targets. Large-file connector reads have a response-size boundary: never round-trip a large source file through a full-content update when the retrieved content is incomplete. Use narrow patch commits and verify file length/blob changes and rustfmt after edits. A prior #90 source truncation was caught by rustfmt and the omitted test tail was restored; the current branch diff is back to a small 52-addition/24-deletion ubus change.
