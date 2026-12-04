@@ -68,3 +68,14 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - No production router writes, service restart, package install, release, deployment or Tachyon Core modification.
 - No merge, product promotion, force-push or destructive history rewrite without separate approval.
 - Never record credentials, API keys, tunnel secrets or sensitive router configuration in project documentation.
+
+
+## 2026-12-05 — live qualification checkpoint
+
+- PR #119: head `817adc6207a8570b4c622e4004393e37f53e04a5`; exact-head runs: `[{"id":47441379969,"status":"in_progress","conclusion":null}]`. The branch is changing; no qualification is inferred from older SHAs.
+- PR #143: head `d5b19de52fef702fb8af75871d423a52c85d6aa6`, base `8f8d1676f35208df5e81c161bcb5661d16710d99`; exact-head runs: `[{"id":47440947139,"status":"in_progress","conclusion":null}]`. Review #7426144432/#7426309357 still requires coherent minimal data→live capture and stable device callback identity.
+- PR #140 is closed as superseded by #119.
+- P0 transaction safety is not integrated into #119: six legacy boxed commit sites remain in transaction.rs and 31 legacy API commit_and_sync call sites remain. PR #60/#66 are partial checked-transaction branches; production promotion is blocked until coverage is complete or explicitly gated.
+- UBUS config validation now reuses core_config_projection() and the planner's compiled output; no further duplicate projection implementation is needed.
+- No additional safe cleanup candidate is established; no files were deleted. Local Home Lab source root remains under candidate-root review with an invalid/stale index receipt; no bulk cleanup or Git reset/clean.
+- Beads tracking: hl4252bdf-0fvm (transaction safety), hl4252bdf-hnpb (observer), hl4252bdf-35vg (device projections).
