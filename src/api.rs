@@ -759,8 +759,34 @@ async fn commit_and_sync(
     candidate: RouterStoreData,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
     let plan = transaction::commit_transaction(state, candidate).await?;
+    sync_committed_store(state).await;
+    Ok(plan)
+}
+
+async fn sync_committed_store(state: &Arc<AppState>) {
     let committed = state.data.read().await.clone();
     ubus_bridge::sync_from_store_to_json_and_cache(&committed);
+}
+
+async fn capture_partial_edit(
+    state: &Arc<AppState>,
+) -> anyhow::Result<(transaction::ExpectedStore, Box<RouterStoreData>)> {
+    let current = state.data.read().await;
+    Ok((
+        transaction::ExpectedStore::capture(state, &current)?,
+        Box::new(current.clone()),
+    ))
+}
+
+async fn commit_and_sync_checked(
+    state: &Arc<AppState>,
+    candidate: Box<RouterStoreData>,
+    expected: transaction::ExpectedStore,
+) -> anyhow::Result<transaction::ConfigPlanReport> {
+    let plan =
+        transaction::commit_transaction_checked(state, candidate, "save", None, Some(expected))
+            .await?;
+    sync_committed_store(state).await;
     Ok(plan)
 }
 
@@ -1035,7 +1061,13 @@ async fn dispatch_api(
             if domain.is_empty() {
                 return send_json(stream, 400, &json!({"error": "domain is required"})).await;
             }
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(sec) = candidate.sections.iter_mut().find(|s| s.id == section_id) {
                 if !sec
                     .domains
@@ -1057,7 +1089,7 @@ async fn dispatch_api(
                     cond.user_domains.push(domain.clone());
                 }
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(
@@ -1123,7 +1155,13 @@ async fn dispatch_api(
             let Ok(val) = serde_json::from_slice::<Value>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             match apply_settings_save_payload(&candidate.settings, &val) {
                 Ok(updated) => candidate.settings = updated,
                 Err(err) => {
@@ -1132,7 +1170,7 @@ async fn dispatch_api(
             }
             let new_port = candidate.settings.listen_port;
             let new_base = candidate.settings.web_base_path.clone();
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     if !crate::platform::is_entware() {
                         ubus_bridge::sync_router_luci_launcher(new_port, &new_base).await;
@@ -1146,7 +1184,13 @@ async fn dispatch_api(
             }
         }
         ("POST", "/api/sections/save") => {
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             let existing = serde_json::from_slice::<Value>(body)
                 .ok()
                 .and_then(|v| v.get("id").and_then(Value::as_str).map(String::from))
@@ -1162,7 +1206,7 @@ async fn dispatch_api(
             } else {
                 candidate.sections.push(sec);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1177,9 +1221,15 @@ async fn dispatch_api(
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
             let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             candidate.sections.retain(|s| s.id != id);
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1217,7 +1267,13 @@ async fn dispatch_api(
             let id = val.get("id").and_then(Value::as_str).unwrap_or("");
             let dir = val.get("dir").and_then(Value::as_i64).unwrap_or(0);
             let to_index = val.get("to_index").and_then(Value::as_u64);
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(idx) = candidate.sections.iter().position(|s| s.id == id) {
                 let max_idx = candidate.sections.len().saturating_sub(1);
                 let new_idx = if let Some(target) = to_index {
@@ -1230,7 +1286,7 @@ async fn dispatch_api(
                     candidate.sections.insert(new_idx, item);
                 }
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1245,14 +1301,20 @@ async fn dispatch_api(
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
             let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(sec) = candidate.sections.iter_mut().find(|s| s.id == id) {
                 sec.enabled = val
                     .get("enabled")
                     .and_then(Value::as_bool)
                     .unwrap_or(!sec.enabled);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1266,13 +1328,19 @@ async fn dispatch_api(
             let Ok(cond) = serde_json::from_slice::<TrafficCondition>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid condition"})).await;
             };
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(existing) = candidate.conditions.iter_mut().find(|c| c.id == cond.id) {
                 *existing = cond;
             } else {
                 candidate.conditions.push(cond);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1287,12 +1355,18 @@ async fn dispatch_api(
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
             let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             candidate.conditions.retain(|c| c.id != id);
             for sec in &mut candidate.sections {
                 sec.condition_refs.retain(|r| r != id);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1306,10 +1380,21 @@ async fn dispatch_api(
             let Ok(mut src) = serde_json::from_slice::<OutboundSource>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid source"})).await;
             };
-            if !src.proxy_links.is_empty() {
-                if let Err(err) = validate_source_proxy_links(&src.proxy_links) {
-                    return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
+            if !src.proxy_links.is_empty()
+                && let Err(err) = validate_source_proxy_links(&src.proxy_links)
+            {
+                return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
+            }
+            // Capture before the asynchronous parser so an intervening source edit
+            // or deletion cannot be overwritten by this request.
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
                 }
+            };
+            if !src.proxy_links.is_empty() {
                 src.cached_nodes.clear();
                 let mut taken_tags = std::collections::HashSet::new();
                 for link_or_b64 in &src.proxy_links {
@@ -1325,7 +1410,6 @@ async fn dispatch_api(
             src.last_updated_unix = unix_now_secs();
             let src_id = src.id.clone();
             let is_sub = src.source_type == "subscription" && src.cached_nodes.is_empty();
-            let mut candidate = state.data.read().await.clone();
             if let Some(existing) = candidate
                 .outbound_sources
                 .iter_mut()
@@ -1338,7 +1422,7 @@ async fn dispatch_api(
             } else {
                 candidate.outbound_sources.push(src);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     if is_sub {
                         let _ = core.refresh_subscription_source(&src_id).await;
@@ -1356,12 +1440,18 @@ async fn dispatch_api(
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
             let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             candidate.outbound_sources.retain(|s| s.id != id);
             for sec in &mut candidate.sections {
                 sec.outbound_source_refs.retain(|r| r != id);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1399,13 +1489,19 @@ async fn dispatch_api(
             let Ok(bal) = serde_json::from_slice::<BalancerConfig>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid balancer"})).await;
             };
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(existing) = candidate.balancers.iter_mut().find(|b| b.id == bal.id) {
                 *existing = bal;
             } else {
                 candidate.balancers.push(bal);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1420,7 +1516,13 @@ async fn dispatch_api(
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
             let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             candidate.balancers.retain(|b| b.id != id);
             for sec in &mut candidate.sections {
                 sec.balancer_refs.retain(|r| r != id);
@@ -1436,7 +1538,7 @@ async fn dispatch_api(
                     };
                 }
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1450,7 +1552,13 @@ async fn dispatch_api(
             let Ok(grp) = serde_json::from_slice::<OutboundGroup>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid outbound group"})).await;
             };
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(existing) = candidate
                 .outbound_groups
                 .iter_mut()
@@ -1460,7 +1568,7 @@ async fn dispatch_api(
             } else {
                 candidate.outbound_groups.push(grp);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1475,7 +1583,13 @@ async fn dispatch_api(
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
             let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             candidate.outbound_groups.retain(|g| g.id != id);
             for sec in &mut candidate.sections {
                 if sec.outbound_group_ref == id {
@@ -1483,7 +1597,7 @@ async fn dispatch_api(
                 }
                 sec.outbound_group_refs.retain(|r| r != id);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1505,13 +1619,13 @@ async fn dispatch_api(
                     return send_json(stream, 400, &json!({"error": "invalid inbound server"}))
                         .await;
                 };
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 if let Some(existing) = candidate.servers.iter_mut().find(|s| s.id == srv.id) {
                     *existing = srv;
                 } else {
                     candidate.servers.push(srv);
                 }
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1534,9 +1648,9 @@ async fn dispatch_api(
                     return send_json(stream, 400, &json!({"error": "invalid json"})).await;
                 };
                 let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 candidate.servers.retain(|s| s.id != id);
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1614,13 +1728,13 @@ async fn dispatch_api(
                 let Ok(prof) = serde_json::from_slice::<ParentalProfile>(body) else {
                     return send_json(stream, 400, &json!({"error": "invalid profile"})).await;
                 };
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 if let Some(existing) = candidate.profiles.iter_mut().find(|p| p.id == prof.id) {
                     *existing = prof;
                 } else {
                     candidate.profiles.push(prof);
                 }
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1643,9 +1757,9 @@ async fn dispatch_api(
                     return send_json(stream, 400, &json!({"error": "invalid json"})).await;
                 };
                 let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 candidate.profiles.retain(|p| p.id != id);
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1667,13 +1781,13 @@ async fn dispatch_api(
                 let Ok(sched) = serde_json::from_slice::<ScheduleRule>(body) else {
                     return send_json(stream, 400, &json!({"error": "invalid schedule"})).await;
                 };
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 if let Some(existing) = candidate.schedules.iter_mut().find(|s| s.id == sched.id) {
                     *existing = sched;
                 } else {
                     candidate.schedules.push(sched);
                 }
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1696,9 +1810,9 @@ async fn dispatch_api(
                     return send_json(stream, 400, &json!({"error": "invalid json"})).await;
                 };
                 let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 candidate.schedules.retain(|s| s.id != id);
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1717,14 +1831,14 @@ async fn dispatch_api(
             }
             #[cfg(feature = "parental")]
             {
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 match apply_guest_mode_save_payload(&candidate.guest_mode, body) {
                     Ok(gm) => candidate.guest_mode = gm,
                     Err(err) => {
                         return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
                     }
                 }
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         let _ = core.apply_or_reload().await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1785,12 +1899,12 @@ async fn dispatch_api(
                     return send_json(stream, 400, &json!({"error": "invalid telegram config"}))
                         .await;
                 };
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = capture_partial_edit(state).await?;
                 let proxy_changed =
                     candidate.telegram.bot_proxy_section.trim() != tg.bot_proxy_section.trim();
                 candidate.telegram = tg;
                 let saved_tg = candidate.telegram.clone();
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => {
                         ubus_bridge::sync_telegram_section_to_json(&saved_tg);
                         if proxy_changed {
@@ -2471,9 +2585,9 @@ async fn dispatch_api(
             send_json(stream, 200, &json!({"ok": true, "jobs": jobs})).await
         }
         ("POST", "/api/system/import-legacy") => {
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = capture_partial_edit(state).await?;
             let count = candidate.import_legacy_router_files();
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(
@@ -2780,7 +2894,13 @@ async fn dispatch_api(
             if ip.is_empty() {
                 return send_json(stream, 400, &json!({"error": "missing ip"})).await;
             }
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             let entry = candidate.device_registry.entry(ip.clone()).or_default();
             entry.ip = ip;
             if let Some(m) = val.get("mac").and_then(Value::as_str) {
@@ -2795,7 +2915,7 @@ async fn dispatch_api(
             if let Some(sl) = val.get("static_lease").and_then(Value::as_bool) {
                 entry.static_lease = sl;
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => send_json(stream, 200, &json!({"ok": true, "plan": plan})).await,
                 Err(e) => {
                     send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
@@ -2806,7 +2926,13 @@ async fn dispatch_api(
             let Ok(val) = serde_json::from_slice::<Value>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(mode) = val.get("ui_mode").and_then(Value::as_str) {
                 candidate.settings.ui_mode = crate::store::normalize_ui_mode(mode);
             }
@@ -2823,7 +2949,7 @@ async fn dispatch_api(
                 candidate.settings.accent_theme = acc.trim().to_string();
             }
             let ui_mode = candidate.settings.ui_mode.clone();
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(_) => send_json(stream, 200, &json!({"ok": true, "ui_mode": ui_mode})).await,
                 Err(e) => {
                     send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
@@ -2843,7 +2969,17 @@ async fn dispatch_api(
                 };
                 let id = val.get("id").and_then(Value::as_str).unwrap_or("");
                 let action = val.get("action").and_then(Value::as_str).unwrap_or("add30");
-                let mut candidate = state.data.read().await.clone();
+                let (expected, mut candidate) = match capture_partial_edit(state).await {
+                    Ok(edit) => edit,
+                    Err(e) => {
+                        return send_json(
+                            stream,
+                            400,
+                            &json!({"ok": false, "error": e.to_string()}),
+                        )
+                        .await;
+                    }
+                };
                 if let Some(p) = candidate.profiles.iter_mut().find(|x| x.id == id) {
                     match action {
                         "add30" => p.daily_quota_minutes = p.daily_quota_minutes.saturating_add(30),
@@ -2853,7 +2989,7 @@ async fn dispatch_api(
                         _ => {}
                     }
                 }
-                match commit_and_sync(state, candidate).await {
+                match commit_and_sync_checked(state, candidate, expected).await {
                     Ok(plan) => send_json(stream, 200, &json!({"ok": true, "plan": plan})).await,
                     Err(e) => {
                         send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
@@ -2876,7 +3012,13 @@ async fn dispatch_api(
                 .and_then(Value::as_str)
                 .unwrap_or("section");
             let target_id = val.get("target_id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             #[cfg(feature = "parental")]
             if target_type == "profile" {
                 for p in &mut candidate.profiles {
@@ -2902,7 +3044,7 @@ async fn dispatch_api(
                     }
                 }
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -3402,18 +3544,18 @@ async fn verify_luci_ubus_session(username: &str, password: &str) -> Result<bool
 }
 
 async fn verify_panel_credentials(state: &Arc<AppState>, username: &str, password: &str) -> bool {
+    let auth = {
+        let d = state.data.read().await;
+        PanelAuthFields::capture(&d.settings)
+    };
+    verify_panel_auth_fields(&auth, username, password).await
+}
+
+async fn verify_panel_auth_fields(auth: &PanelAuthFields, username: &str, password: &str) -> bool {
     if username.trim().is_empty() {
         return false;
     }
-    let (mode, expected_user, pass_hash, pass_salt) = {
-        let d = state.data.read().await;
-        (
-            crate::store::normalize_panel_auth_mode(&d.settings.panel_auth_mode),
-            d.settings.admin_user.clone(),
-            d.settings.admin_pass_hash.clone(),
-            d.settings.admin_pass_salt.clone(),
-        )
-    };
+    let mode = crate::store::normalize_panel_auth_mode(&auth.mode);
     if mode == "luci" && !crate::platform::is_entware() {
         match verify_luci_ubus_session(username.trim(), password).await {
             Ok(matched) => return matched,
@@ -3423,8 +3565,8 @@ async fn verify_panel_credentials(state: &Arc<AppState>, username: &str, passwor
             Err(_) => return false,
         }
     }
-    crypto_gen::constant_time_eq(username.trim(), &expected_user)
-        && crypto_gen::verify_password(password, &pass_salt, &pass_hash)
+    crypto_gen::constant_time_eq(username.trim(), &auth.user)
+        && crypto_gen::verify_password(password, &auth.salt, &auth.hash)
 }
 
 async fn handle_auth_status(
@@ -3494,6 +3636,62 @@ async fn handle_logout(
     Ok(())
 }
 
+// Authentication settings do not affect the generated Core configuration.
+// Check and persist only this small set of fields; never clone the whole store.
+#[derive(Clone, PartialEq, Eq)]
+struct PanelAuthFields {
+    enabled: bool,
+    mode: String,
+    user: String,
+    hash: String,
+    salt: String,
+}
+
+impl PanelAuthFields {
+    fn capture(settings: &crate::store::GlobalSettings) -> Self {
+        Self {
+            enabled: settings.panel_auth_enabled,
+            mode: settings.panel_auth_mode.clone(),
+            user: settings.admin_user.clone(),
+            hash: settings.admin_pass_hash.clone(),
+            salt: settings.admin_pass_salt.clone(),
+        }
+    }
+
+    fn apply(self, settings: &mut crate::store::GlobalSettings) {
+        settings.panel_auth_enabled = self.enabled;
+        settings.panel_auth_mode = self.mode;
+        settings.admin_user = self.user;
+        settings.admin_pass_hash = self.hash;
+        settings.admin_pass_salt = self.salt;
+    }
+}
+
+async fn persist_panel_auth_edit(
+    state: &AppState,
+    expected: PanelAuthFields,
+    updated: PanelAuthFields,
+) -> anyhow::Result<bool> {
+    let mut current = state.data.write().await;
+    if PanelAuthFields::capture(&current.settings) != expected {
+        return Ok(false);
+    }
+    let changed = updated != expected;
+    updated.apply(&mut current.settings);
+    match state.save_locked(&current) {
+        Ok(written) => {
+            if changed && !written {
+                state.bump_generation();
+            }
+            Ok(true)
+        }
+        Err(e) => {
+            expected.apply(&mut current.settings);
+            Err(e)
+        }
+    }
+}
+
 async fn handle_update_credentials(
     stream: &mut TcpStream,
     state: &Arc<AppState>,
@@ -3519,14 +3717,13 @@ async fn handle_update_credentials(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
 
-    let (cur_enabled, cur_mode, stored_user) = {
+    let expected_auth = {
         let d = state.data.read().await;
-        (
-            d.settings.panel_auth_enabled,
-            crate::store::normalize_panel_auth_mode(&d.settings.panel_auth_mode),
-            d.settings.admin_user.clone(),
-        )
+        PanelAuthFields::capture(&d.settings)
     };
+    let cur_enabled = expected_auth.enabled;
+    let cur_mode = crate::store::normalize_panel_auth_mode(&expected_auth.mode);
+    let stored_user = expected_auth.user.clone();
     let cur_login_user = if cur_mode == "custom" {
         stored_user.clone()
     } else {
@@ -3552,7 +3749,7 @@ async fn handle_update_credentials(
             )
             .await;
         };
-        if !verify_panel_credentials(state, &cur_login_user, cur_pw).await {
+        if !verify_panel_auth_fields(&expected_auth, &cur_login_user, cur_pw).await {
             return send_json(
                 stream,
                 403,
@@ -3594,34 +3791,46 @@ async fn handle_update_credentials(
         }
     }
 
-    let (eff_enabled, eff_mode, eff_user) = {
-        let mut d = state.data.write().await;
-        if target_mode == "custom" {
-            if let Some(u) = requested_user {
-                d.settings.admin_user = u;
-            }
-            if let Some(pw) = requested_new_pass {
-                let salt = crypto_gen::generate_hex(8);
-                let hash = crypto_gen::hash_password(pw, &salt);
-                d.settings.admin_pass_salt = salt;
-                d.settings.admin_pass_hash = hash;
-            }
+    let mut updated = expected_auth.clone();
+    if target_mode == "custom" {
+        if let Some(u) = requested_user {
+            updated.user = u;
         }
-        d.settings.panel_auth_mode = target_mode.clone();
-        if let Some(en) = requested_enabled {
-            d.settings.panel_auth_enabled = en;
+        if let Some(pw) = requested_new_pass {
+            updated.salt = crypto_gen::generate_hex(8);
+            updated.hash = crypto_gen::hash_password(pw, &updated.salt);
         }
-        (
-            d.settings.panel_auth_enabled,
-            d.settings.panel_auth_mode.clone(),
-            if d.settings.panel_auth_mode == "custom" {
-                d.settings.admin_user.clone()
-            } else {
-                cur_login_user.clone()
-            },
-        )
+    }
+    updated.mode = target_mode;
+    if let Some(en) = requested_enabled {
+        updated.enabled = en;
+    }
+    let eff_enabled = updated.enabled;
+    let eff_mode = updated.mode.clone();
+    let eff_user = if eff_mode == "custom" {
+        updated.user.clone()
+    } else {
+        cur_login_user
     };
-    state.save().await?;
+    match persist_panel_auth_edit(state, expected_auth, updated).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return send_json(
+                stream,
+                400,
+                &json!({"ok": false, "error": "Authentication settings changed; retry"}),
+            )
+            .await;
+        }
+        Err(_) => {
+            return send_json(
+                stream,
+                500,
+                &json!({"ok": false, "error": "Failed to save authentication settings"}),
+            )
+            .await;
+        }
+    }
 
     {
         let mut sessions = state.sessions.write().await;
@@ -5031,6 +5240,199 @@ mod p5_api_contract_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_source_edit_cannot_resurrect_deleted_source_after_parse() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-api-source-stale-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let id = "source-stale-fixture";
+        {
+            let mut current = state.data.write().await;
+            current.outbound_sources.push(OutboundSource {
+                id: id.into(),
+                ..Default::default()
+            });
+            state.bump_generation();
+        }
+        let (expected, mut candidate) = capture_partial_edit(&state).await.unwrap();
+        // Model a deletion while asynchronous parsing is in progress.
+        {
+            let mut current = state.data.write().await;
+            current.outbound_sources.retain(|source| source.id != id);
+            state.bump_generation();
+        }
+        let before = std::fs::read(&state.path).unwrap();
+        candidate
+            .outbound_sources
+            .iter_mut()
+            .find(|source| source.id == id)
+            .unwrap()
+            .last_updated_unix = 123;
+        let err = commit_and_sync_checked(&state, candidate, expected)
+            .await
+            .expect_err("stale source request must not resurrect a deleted source");
+        assert!(err.to_string().contains("Transaction conflict"));
+        assert!(
+            !state
+                .data
+                .read()
+                .await
+                .outbound_sources
+                .iter()
+                .any(|source| source.id == id)
+        );
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+        assert!(!state.lkg_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_partial_api_edit_rejects_stale_store_before_sync() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-api-stale-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let (expected, mut candidate) = capture_partial_edit(&state).await.unwrap();
+        candidate.settings.disable_quic_mode = "all".into();
+        {
+            let mut current = state.data.write().await;
+            current.sections[0].label = "independent edit".into();
+            state.bump_generation();
+        }
+        let before = std::fs::read(&state.path).expect("initial store must exist");
+        assert!(!state.lkg_path.exists(), "fresh store has no LKG");
+        let error = commit_and_sync_checked(&state, candidate, expected)
+            .await
+            .expect_err("stale REST candidate must be rejected");
+        assert!(error.to_string().contains("Transaction conflict"));
+        assert_eq!(
+            state.data.read().await.sections[0].label,
+            "independent edit"
+        );
+        assert_eq!(
+            std::fs::read(&state.path).expect("store must remain readable"),
+            before
+        );
+        assert!(
+            !state.lkg_path.exists(),
+            "rejected edit must not create LKG"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_ui_preferences_edit_preserves_concurrent_device_metadata() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-api-device-stale-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let (expected, mut candidate) = capture_partial_edit(&state).await.unwrap();
+        candidate.settings.sidebar_pos = "top".into();
+        let before = std::fs::read(&state.path).unwrap();
+        // Simulate an existing direct writer that did not bump generation.
+        {
+            let mut current = state.data.write().await;
+            current
+                .device_registry
+                .entry("192.0.2.1".into())
+                .or_default()
+                .custom_name = "concurrent device edit".into();
+        }
+        let error = commit_and_sync_checked(&state, candidate, expected)
+            .await
+            .expect_err("stale preferences must not replace device metadata");
+        assert!(error.to_string().contains("Transaction conflict"));
+        assert_eq!(
+            state.data.read().await.device_registry["192.0.2.1"].custom_name,
+            "concurrent device edit"
+        );
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+        assert!(!state.lkg_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_panel_auth_edit_conflict_and_save_failure() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-auth-edit-{}-{}",
+            std::process::id(),
+            crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let expected = {
+            let d = state.data.read().await;
+            PanelAuthFields::capture(&d.settings)
+        };
+        let mut updated = expected.clone();
+        updated.user = "updated-admin".into();
+        {
+            let mut d = state.data.write().await;
+            d.settings.admin_user = "concurrent-admin".into();
+            state.save_locked(&d).unwrap();
+        }
+        let before = std::fs::read(&state.path).unwrap();
+        assert!(
+            !persist_panel_auth_edit(&state, expected, updated)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            state.data.read().await.settings.admin_user,
+            "concurrent-admin"
+        );
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+
+        let expected = {
+            let d = state.data.read().await;
+            PanelAuthFields::capture(&d.settings)
+        };
+        let mut updated = expected.clone();
+        updated.user = "should-not-persist".into();
+        let generation = state.store_generation();
+        let saved = dir.join("original.json");
+        std::fs::rename(&state.path, &saved).unwrap();
+        std::fs::create_dir(&state.path).unwrap();
+        assert!(
+            persist_panel_auth_edit(&state, expected.clone(), updated)
+                .await
+                .is_err()
+        );
+        {
+            let d = state.data.read().await;
+            assert!(PanelAuthFields::capture(&d.settings) == expected);
+        }
+        assert_eq!(state.store_generation(), generation);
+        assert!(state.path.is_dir());
+        std::fs::remove_dir(&state.path).unwrap();
+        std::fs::rename(saved, &state.path).unwrap();
+
+        // Unrelated edits do not make a scoped authentication snapshot stale.
+        let mut updated = expected.clone();
+        updated.user = "accepted-admin".into();
+        {
+            let mut d = state.data.write().await;
+            d.sections[0].label = "independent edit".into();
+            state.save_locked(&d).unwrap();
+        }
+        assert!(
+            persist_panel_auth_edit(&state, expected, updated)
+                .await
+                .unwrap()
+        );
+        let persisted: RouterStoreData =
+            serde_json::from_slice(&std::fs::read(&state.path).unwrap()).unwrap();
+        assert_eq!(persisted.settings.admin_user, "accepted-admin");
+        assert_eq!(persisted.sections[0].label, "independent edit");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn set_telegram_router_name(store: &mut RouterStoreData, name: &str) {
         #[cfg(feature = "tg-bot")]
