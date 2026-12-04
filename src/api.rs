@@ -4907,7 +4907,7 @@ fn rollback_config_history_boxed<'a>(
         #[cfg_attr(not(feature = "config-history"), allow(unused_mut))]
         let mut target_was_working = is_lkg;
         let restore_base_revision = state.data.revision();
-        let mut restored: Box<RouterStoreData> = if is_lkg {
+        let restored: Box<RouterStoreData> = if is_lkg {
             match transaction::load_known_good_boxed(&state.lkg_path) {
                 Ok(mut d) => {
                     let cur_guard = state.data.read().await;
