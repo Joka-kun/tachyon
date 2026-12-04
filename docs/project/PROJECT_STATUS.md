@@ -1,85 +1,90 @@
 # Tachyon Fork — project status
 
-Last verified: 2026-12-04 17:45 UTC
+Last updated: 2026-12-04
 
-## Repository baseline
+> Snapshot of the GitHub project at the time of this update. Generated PO/POT timestamp commits can move branch heads without changing source behavior; use the exact current PR head before any action.
 
-- Fork: [Joka-kun/tachyon](https://github.com/Joka-kun/tachyon)
-- Upstream: [Dushnilin/tachyon](https://github.com/Dushnilin/tachyon)
-- Upstream 2.0 mirror: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`
-- Rust integration base: `integration/product-upstream-20261204`, `3820165767c77011d4fcd39957b8ed8322f09f80` — 90 commits ahead / 0 behind upstream; 12 changed paths, no Rust source changes in the original fork delta.
-- Historical `main` is the ucode line; `product` is diverged. Neither is the Rust 2.0 integration base.
-- Documentation source of truth is maintained in [PR #42](https://github.com/Joka-kun/tachyon/pull/42), branch `docs/project-source-of-truth-20261204`. PR #42 remains open and unmerged.
+## Repository and source of truth
 
-## Current PR and exact-head CI state
+- Fork: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
+- Rust integration baseline: `integration/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80` (90 ahead / 0 behind upstream at recorded baseline).
+- Upstream `2.0` mirror: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Default `main` is the historical ucode line; do not use it as the Rust 2.0 integration base. `product` is a separate diverged line.
+- Canonical docs are maintained in PR #42 on `docs/project-source-of-truth-20261204`; PR #42 remains open and unmerged.
 
-Statuses below refer to the current branch heads listed, not older successful runs. “Rust pending” means no completed exact-head Rust qualification is currently visible.
+## Architecture invariants
 
-| PR | Current HEAD | Base | Current exact-head evidence | Scope / next action |
+- One Tachyon control-plane daemon plus separate upstream Tachyon Core.
+- OpenWrt uses `procd`, UCI and ubus; Entware retains its init integration.
+- REST, UBUS, MCP and Telegram are adapters over shared domain operations.
+- One checked transaction owner for mutable state; one lifecycle owner for install/backup/rollback; explicit OpenWrt and Entware platform boundaries.
+- UCI files and mtime/pending-reload state are compatibility boundaries for LuCI batch edit/apply and external UCI edits.
+- No changes to Core, config JSON, routing, DNS, WireGuard or firewall behavior without dedicated compatibility tests.
+
+## Current PR and CI state
+
+| PR | Focus | Current head | Base head | Latest known evidence |
 |---|---|---|---|---|
-| #82 | `95a6b5fbc6e196219c42ac154ae4da4c84c9b9ae` | #80 `0779925a6abcdf5900e64699ad1b2927b3097468` | Frontend and ShellCheck in progress; Rust not yet reported | Cleanup plus canonical inert projection base; finish CI |
-| #90 | `18653599366bac0e5fc6547d91d778f034158f8d` | Old #82 `6fc20c3019956927bb369460edb88ce31cc999f1` | ShellCheck PASS; Frontend in progress; Rust pending | JSON/MCP/route/CLI snapshots; reconcile onto #82 |
-| #91 | `f472ecc85c74dfbb946b56d52eb2176fe5625a86` | Old #82 `6fc20c3019956927bb369460edb88ce31cc999f1` | ShellCheck PASS; Frontend in progress; Rust pending | AdGuard/Smart Detect snapshots; reconcile onto #82 |
-| #93 | `a7a9b47b6de8a3b859ba83ed3f2f4c5dc83921e9` | Old #84 `4bd6a88800eab6c7be5c60465a629decd08e1d06` | ShellCheck PASS; Frontend in progress; Rust pending | Four CLI modules now use explicit, feature-gated imports; rebase after #84 |
-| #95 | `4ced63b0b4260cf7ad05aad452e4a9076df88c9f` | Old #87 `b96cf3b3e44d007c86165b565decec04cefb0553` | No current-head checks observed | URI dispatcher with explicit imports; rebase after #87 |
-| #96 | `c5d85c860e8dfc572ebbd1097f43bbe4619f6a74` | Old #82 `6fc20c3019956927bb369460edb88ce31cc999f1` | ShellCheck PASS; Frontend in progress; Rust pending | Telegram observer / AI Doctor snapshots; prior credential assertion failure addressed by inert base; reconcile onto #82 |
-| #97 | `07b74ef513754ee4824a725fce030d920f60a825` | Old #90 `32f02512a21747563db645be098367ffec24384e` | ShellCheck PASS; Frontend in progress; Rust pending | Local Doctor, Leak Check and FakeIP projections; referenced condition projection present; rebase onto #90 |
-| #98 | `8a6f5d5a2adbd03213848248f37d89068a358bea` | Old #90 `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | ShellCheck PASS; Frontend in progress; Rust queued | UBUS leak-check settings snapshot, borrowed DNS address and route fixture fix; rebase onto #90 |
-| #99 | `7eabb0d1c4f6ca9a645872c25d1380ffa28a1cf2` | Old #91 `d38745b49600e9b88c718caaaae4d6425ba86c6a` | ShellCheck PASS; Frontend in progress; Rust pending | Pure-Rust telemetry snapshot; typed balancer member counts and failover-output parity tests; rebase onto #91 |
-| #100 | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | Old #90 `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | Frontend and ShellCheck PASS; Rust in progress | API bootstrap redaction includes YACD/GitHub credentials; review lock duration and sampling consistency; rebase onto #90 |
-| #101 | `d71a5275a5cc429fab60e9fbd324732a2df6abeb` | #82 `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Draft; not a promotion candidate | Superseded duplicate of #82's private projection base; do not merge |
+| #47 | Package provenance | `22a14801cf7836d035084f6a327c310b3546d3f8` | `3820165767c77011d4fcd39957b8ed8322f09f80` | Draft. Artifact payload/source binding remains a release gate. |
+| #48 | MASQUE module | `c0cdf9043e2e9a23fead40bf3171898608cdf684` | `0c3c692ccdfecd57941c09895a49e2955e0d82de` | Ready for review. Code-bearing run `47383046180` passed 4/4; latest head is PO/POT timestamp-only. ARM64 artifact provenance is not accepted. |
+| #80 | Remove stale `.lmo` | `0779925a6abcdf5900e64699ad1b2927b3097468` | `0d6221e95f59684df4cc1efeb8fafbc35589a487` | Draft. Run `47375805717` passed 4/4. |
+| #82 | Safe file cleanup | `06bcead0309cff5605cad537a040b2afa46423f8` | `0779925a6abcdf5900e64699ad1b2927b3097468` | Draft. Run `47389569899` queued after moving production-only projection helpers out of the cleanup parent; `empty_base` is test-only here. |
+| #84 | DNS CLI parser | `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80` | `1ef66bb38cd6847f5d98247240bb1d80b5b2b68d` | Draft. Run `47380146614` passed 4/4 on an older base; current #82 to #84 is diverged 7/6. Rebase required. |
+| #87 | WDTT/CSQTT parser | `78aad7cced35eed4a287b866cde4dc190d229ad4` | `2f6194e9fb687caed05e97c09a578e4256c9219a` | Draft. Current #48 is an ancestor (32/0); latest commit changes only PO/POT timestamps. Code-bearing run `47386666727` was still running at last check. |
+| #88 | Rollback receipts | `a5d8cda3aa373a8b1377f3f687f0c84d67998b74` | `ac373f98776ecded4a16c8befa4e73af9176455c` | Draft; exact current-head CI and full failure-path qualification required. |
+| #89 | Geo allocation | `642e206b746e32834ab3239e346b2038c5b45d7a` | `2f6194e9fb687caed05e97c09a578e4256c9219a` | Draft. Current #48 is an ancestor (17/0); latest commit changes only PO/POT timestamps. Code-bearing run `47386686685` was still running at last check. |
+| #90 | Lazy/narrow CLI snapshots | `18653599366bac0e5fc6547d91d778f034158f8d` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. Current #82 to #90 is diverged 47/4. Run `47389313509` in progress. Normal `Default` still generates runtime credentials and platform paths; `empty_base` is for projections only. |
+| #91 | AdGuard/Smart Detect snapshots | `f472ecc85c74dfbb946b56d52eb2176fe5625a86` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. Current #82 to #91 is diverged 17/3. Run `47389328815` in progress; previous head run `47380505668` passed 4/4. |
+| #92 | Incremental HTTP header scan | `27c67d53dfac9fe21003acc64e3298cebb12a1b9` | `2f6194e9fb687caed05e97c09a578e4256c9219a` | Draft. Current #48 is an ancestor (10/0); latest commit changes only PO/POT timestamps. Code-bearing run `47386836135` was in progress at last check. |
+| #93 | UBUS CLI extraction | `a7a9b47b6de8a3b859ba83ed3f2f4c5dc83921e9` | `4bd6a88800eab6c7be5c60465a629decd08e1d06` | Draft. Current #84 to #93 is diverged 37/3. Four extracted modules now use explicit imports; run `47389296884` in progress after import/format fixes. |
+| #94 | Duplicate geo extraction | `57e0c0a52968476b40d9986d0d59144378c87a49` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft duplicate of geo extraction already present in #39/#89; do not merge separately. |
+| #95 | URI dispatcher | `4ced63b0b4260cf7ad05aad452e4a9076df88c9f` | `b96cf3b3e44d007c86165b565decec04cefb0553` | Draft. Current #87 to #95 is diverged 15/4. Explicit imports replaced `use super::*`; code-bearing run `47386479775` was in progress before latest PO/POT-only commit. |
+| #96 | Telegram/AI Doctor snapshots | `c5d85c860e8dfc572ebbd1097f43bbe4619f6a74` | `6fc20c3019956927bb369460edb88ce31cc999f1` | Draft. Current #82 to #96 is diverged 32/8. Run `47389394877` in progress. Projection starts from inert state and tests seed sentinel auth/API/Telegram secrets to prove they are excluded. |
+| #97 | Doctor/Leak/FakeIP snapshots | `07b74ef513754ee4824a725fce030d920f60a825` | `32f02512a21747563db645be098367ffec24384e` | Draft. Current #90 to #97 is diverged 19/23. Run `47389356236` in progress. |
+| #98 | UBUS leak-check snapshot | `8a6f5d5a2adbd03213848248f37d89068a358bea` | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | Draft. Current #90 to #98 is diverged 16/22. Run `47389369492` in progress. |
+| #99 | Pure-Rust telemetry snapshot | `7eabb0d1c4f6ca9a645872c25d1380ffa28a1cf2` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | Draft. Current #91 to #99 is diverged 13/17. Run `47389384756` in progress. |
+| #100 | API bootstrap snapshot | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | Draft. Current #90 to #100 is diverged 2/23. Run `47387932191` in progress. |
 
-### Branch graph
+All PRs remain unmerged. A successful parent/sibling run is not evidence for a newer or combined HEAD.
 
-- Cleanup: #80 → #82 → #84 → #93. #82 is based on #80; #84 and #93 still require reconciliation with the current parent heads.
-- Performance/snapshot siblings: #90, #91 and #96 are based on an older #82 head. Reconcile them before combined qualification.
-- Snapshot children: #97, #98 and #100 are based on older #90 heads; #99 is based on an older #91 head.
-- Parser: #48 → #87 → #95, with #89 and #92 as related parser/geo branches. #95 still targets an old #87 head.
-- PR #101 is intentionally Draft and superseded by #82's narrower private constructor. Do not merge it.
-- PR #94's geo extraction duplicates the existing #39/#89 boundary; do not promote separately.
+## Branch graph and blockers
 
-## Architecture facts and decisions
+- Parser: #48 → #87 → #95; #89 and #92 are siblings of #87. #87/#89/#92 include current #48 in their ancestry; #95 is stale relative to current #87.
+- Cleanup: #80 → #82 → #84. #84 is stale relative to current #82.
+- Performance: #82 → #90/#91/#96. All three are stale relative to current #82.
+- CLI: #84 → #93, with overlap in `src/ubus_bridge.rs` against #90.
+- Children of performance branches: #90 → #97/#98/#100; #91 → #99. These branches must be reconciled after their parents stabilize.
+- Freeze new promotion branches. Rebase in dependency order, then run combined exact-head CI.
 
-- One Rust control-plane daemon; Tachyon Core remains a separate data-plane process.
-- OpenWrt procd and Entware init/firmware hooks remain separate platform integrations.
-- OpenWrt nftables and Entware iptables/ipset remain distinct adapters.
-- Baseline Cargo.toml has 9 direct Rust dependencies; Cargo.lock has 56 packages; frontend package.json has no runtime dependencies.
-- Snapshot constructors are not interchangeable with runtime defaults. `RouterStoreData::default()` can import legacy files, seed defaults and run migrations. The canonical #82 projection path uses private `GlobalSettings::projection_base()`, `RouterStoreData::base_with_settings()` and `RouterStoreData::empty_base()` to avoid credentials, password hashing, platform-path lookup, LAN-interface probing and duplicate settings initialization.
-- Real `GlobalSettings::default()`, `RouterStoreData::default()` and `factory_defaults()` preserve normal runtime defaults and generated bootstrap credentials.
-- #90/#91/#96 still contain branch-local constructor variants; remove those duplicates after rebasing onto #82.
-- #99's balancer projection now carries metadata plus a compact member-count map rather than cloning nested member vectors. The custom-JSON tag extraction round trip remains a measurement candidate.
-- #100 trades full Rust clones for serialization under a read guard; lock hold time, writer wait, peak RSS and mixed-time store/live sampling need review.
-- No numeric latency/CPU/RSS improvement has been measured. Snapshot work is currently a source-level allocation/lock reduction, not a benchmarked speedup.
+## Router snapshot — read-only
 
-## Cleanup status
+- ARM64/aarch64; reported Tachyon `2.0.0-rc.5`; Core running.
+- RAM total 494,912 KiB; available 254,528 KiB. Core RSS 38,043,648 bytes.
+- Overlay 84% used; 30,132 KiB available.
+- Installed source/package SHA is not matched to a GitHub artifact. Router audit returned `SERVICE_RUNNING_HOLD`; general health probe failed. Do not stop/restart services or deploy to bypass this hold.
 
-- Confirmed removals: #80 stale generated LMO; #82 unused divider SVG and obsolete SFTP `.env.example`.
-- No additional safe orphan has been proven in the current tree audit.
-- Preserve PO/POT mirrors, screenshots, generated Full/Light assets, tests, fixtures, Cargo.lock, package scripts, install/uninstall hooks and platform files.
-- Every future deletion requires reference, generator, build/package-input, test and runtime-consumer checks.
+## State ownership and transaction integrity
 
-## Safety / deployment boundary
+- Baseline lexical scan found 31 ignored `core.apply_or_reload()` results in `api.rs`, 13 ignored UCI-sync results in `ubus_bridge.rs`, and `persist_json_sections()` discarding JSON/UCI write errors. These are source call-site counts, not runtime counts.
+- PR #57 adds stale-candidate regression coverage; #60 adds `ExpectedStore` generation/snapshot checks; #66 applies checked commits to 27 partial REST mutation paths; #73 captures source state before async parsing; #79 adds compatibility persistence receipts. These are staged PR changes, not all merged baseline behavior.
+- Remaining work: define overwrite/revision semantics for full replacement/import/restore, propagate persistence/apply receipts, reconcile UCI staging with canonical `RouterStoreData`/`tachyon.json`, and test restart recovery.
+- Preserve intentional candidate clones used by checked transactions.
 
-- No router configuration or files changed in this pass.
-- No service was stopped or restarted.
-- No Tachyon Core change, merge, release, install or deployment was performed.
-- Keep all code PRs Draft until exact-head CI, branch reconciliation and output-parity review are complete.
+## Cleanup evidence
 
+- Audited PR #90 source snapshot: 632 tracked blobs / 29,345,251 bytes; no tracked temp, backup, log, `.DS_Store`, `.env` or compiled `.lmo` artifacts found.
+- The 36 EN/RU documentation screenshots and README illustrations are referenced.
+- PO/POT mirrors share identical Git blobs but are consumed from separate frontend/LuCI paths. Timestamp-only metadata commits create branch churn without source behavior changes.
+- `platform_keenetic.rs` is referenced by `sys_info.rs`. #80 removes the proven obsolete `.lmo`; #82 removes the proven orphan divider SVG and stale SFTP `.env.example`. No additional deletion is justified.
 
-## 2026-12-04 17:45 UTC — consolidated projection base and branch DAG
+## Local workspace hold
 
-| PR | Current head | Current base / comparison | Exact-head CI |
-|---|---|---|---|
-| #82 | `11d53638ee9bb85cf8369fcb3d617b81768d210f` | #80 | `47389660243` active; shared `projection_base()` and `base_with_settings()` implementation. |
-| #90 | `8ef92bf36d326710a1a5f83431d185dd890c2e13` | old #82; diverged 49/5 | `47390061834` active. |
-| #91 | `9cdef0ebcc40faebc7a6cd94226d84fb595cb1e1` | old #82; diverged 19/4 | `47390076285` active. |
-| #93 | `6dfc66fd3ede9e2386a1259b1516956622dcfc48` | old #84; diverged 38/3 | `47389937763` active. |
-| #96 | `2b1b5e4a503c247c5d8cf01ba9ee11a65ca87ff4` | old #82; diverged 33/9 | `47390090561` active. |
-| #97 | `2e0bf6766272fc1c3867da5644851eb06070b87c` | old #90; diverged 20/25 | `47390104463` queued; four inert projection bases verified in source. |
-| #98 | `b0f70d68b227243eb506e027779c4d2ef7a6bf1c` | old #90; diverged 17/24 | `47390121578` active. |
-| #99 | `cc4194e0908666c41478ab0c72617fadfce6f7d9` | old #91; diverged 14/19 | `47390134536` pending. |
-| #100 | `ed32099e94f5ccc510f579c9741e24cace7b95c4` | old #90; diverged 2/25 | `47387932191` active; adds YACD/GitHub credential redaction. |
-| #101 | `d71a5275a5cc429fab60e9fbd324732a2df6abeb` | closed, not merged | Superseded: identical `src/store.rs` blob already present in #82. |
+- Home Lab VPN working copy: branch `main`, HEAD `0f4e53e3d55ff95dcfc3c67b5c7f485ef00c244a`; tracked edits in `openwrt/ROADMAP.md` and `openwrt/STATUS.md`, 27 untracked entries, index `HOLD_INVALID_INDEX_RECEIPT`.
+- Preserve all of it. No `git clean`, bulk deletion, index repair or source write until ownership and manifest are reconciled.
 
-- The common projection base is owned by #82; do not merge or reopen #101.
-- No branch has been merged in this checkpoint.
+## Constraints
+
+- No Tachyon Core changes; no router configuration changes, service interruption, merge, release, package promotion, install or deployment without explicit authorization.
+- No broad cleanup; no deleting generated assets, package inputs, translations, documentation images or referenced modules without source/build/runtime proof.
+- No performance claim without reproducible same-device before/after measurement.
+- Do not bypass `SERVICE_RUNNING_HOLD` by stopping or restarting services.
