@@ -1347,13 +1347,21 @@ fn test_quiet_hours_suppresses_non_critical_keeps_critical() {
             night_secs,
         ),
         ("wan", "<b>WAN:</b> внешний канал восстановлен", night_secs),
-        ("crash", "<b>Сбой ядра:</b> stopped unexpectedly", night_secs),
+        (
+            "crash",
+            "<b>Сбой ядра:</b> stopped unexpectedly",
+            night_secs,
+        ),
         (
             "dns_leak",
             "<b>DNS:</b> local resolver unreachable — DNS leak risk",
             night_secs,
         ),
-        ("wan", "<b>WAN:</b> потеря связи на внешнем канале", night_secs),
+        (
+            "wan",
+            "<b>WAN:</b> потеря связи на внешнем канале",
+            night_secs,
+        ),
         (
             "server_switch",
             "<b>Переключение узла:</b> Main -> Node",
