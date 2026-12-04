@@ -39117,13 +39117,16 @@ mod core_config_projection_parity_tests {
             store.telegram.webhook_secret = "projection-webhook-secret".to_owned();
             store.telegram.notify_crash = false;
             store.telegram.bot_proxy_section = "projection-section".to_owned();
-            store.telegram.managed_routers.push(crate::store::ManagedRouter {
-                id: "managed-router".to_owned(),
-                name: "Managed router".to_owned(),
-                url: "https://router.example.test".to_owned(),
-                api_token: "managed-router-secret".to_owned(),
-                enabled: true,
-            });
+            store
+                .telegram
+                .managed_routers
+                .push(crate::store::ManagedRouter {
+                    id: "managed-router".to_owned(),
+                    name: "Managed router".to_owned(),
+                    url: "https://router.example.test".to_owned(),
+                    api_token: "managed-router-secret".to_owned(),
+                    enabled: true,
+                });
         }
         #[cfg(not(feature = "tg-bot"))]
         {
