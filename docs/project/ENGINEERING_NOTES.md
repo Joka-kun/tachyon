@@ -49,7 +49,9 @@ No merge, release, product promotion, install, deployment, router operation or T
 - Frontend is a TypeScript/LuCI SPA. `fe-app-tachyon/package.json` has no runtime dependencies, 12 direct development dependencies and 2 optional platform bindings; the lockfile resolves 319 packages.
 - Largest shared Rust files on the qualification ref: `config_gen.rs` 38,910 lines; `ubus_bridge.rs` 23,542; `store.rs` 16,531; `diagnostics.rs` 13,246; `core_mgr.rs` 12,133; `net_stack.rs` 10,770; `updater.rs` 7,416; `api.rs` 6,203. The 13 largest inspected Rust modules together account for 136,294 lines. This is not a reason to fork and reformat upstream code.
 - `api.rs` is the actual HTTP listener/handler: raw Tokio TCP, request/header/body parsing, authentication, CORS, REST routes and the MCP POST endpoint. It delegates LuCI/ubus/UCI/CGI compatibility operations to `ubus_bridge.rs`; that module is a handler/compatibility layer, not a second HTTP listener. The bridge also serves LuCI shell/assets/translations and CLI operations.
+- HTTP framing needs a focused protocol test pass: the current `api.rs` request path was observed reading headers and a `Content-Length` body, with no `Transfer-Encoding` handling found in the inspected path. Treat chunked requests, conflicting lengths, oversized bodies, connection reuse and timeout behavior as compatibility/fuzzing questions; this is not a demonstrated vulnerability.
 - `mcp.rs` is 617 lines with 2 tests; it implements custom JSON-RPC handling for tools/resources and stdio, while `api.rs` routes POST requests to `/mcp` and `/api/agent/v1/mcp`. The current HTTP path is not evidence of full Streamable HTTP conformance; verify against the exact MCP specification before claiming compatibility.
+- Packaging has two separate outputs: `build.sh` invokes `tools/build_openwrt_pkg.py` for IPK/APK and `tools/build_entware_pkg.py` for the Entware tarball. The latter is a separate 240-line deterministic tar.gz packager with its own 210-line verification script and firmware hooks; OpenWrt `ipkg-build`/`apk mkpkg` experiments do not replace this Entware path.
 - Platform service integration is already differentiated: `openwrt/tachyon.init` (60 lines) uses `procd` for respawn, logging and reload triggers; Entware uses `entware/S99tachyon` (367 lines) plus Keenetic NDM and Merlin hooks. Keep these native boundaries; do not add another service supervisor.
 
 ### Current architecture diagram
@@ -75,11 +77,15 @@ flowchart TD
 
     subgraph Build and distribution
       BUILD[build.sh] --> RUST[Cargo: Rust binary]
-      BUILD --> FRONT[ npm: TypeScript / LuCI assets]
-      BUILD --> PACK[Python package assembler]
-      RUST --> OUT[IPK / APK / Entware artifacts]
-      FRONT --> OUT
-      PACK --> OUT
+      BUILD --> FRONT[npm: TypeScript / LuCI assets]
+      BUILD --> OPKG[build_openwrt_pkg.py]
+      BUILD --> ENT[build_entware_pkg.py]
+      RUST --> OPKG
+      RUST --> ENT
+      FRONT --> OPKG
+      FRONT --> ENT
+      OPKG --> OPENWRT[IPK / APK]
+      ENT --> ENTWARE[Entware tar.gz]
     end
 ```
 
@@ -111,7 +117,8 @@ Primary external references: [official RMCP SDK](https://rust.sdk.modelcontextpr
 3. Run MCP protocol conformance tests against the current implementation and a minimal RMCP prototype; compare target build size and peak/idle memory.
 4. Benchmark current Tokio HTTP versus Hyper/Axum on the smallest supported router, while replaying auth, CORS, static assets, LuCI ubus, UCI, REST, MCP, streaming/download and graceful-shutdown tests.
 5. Validate installation, upgrade, rollback and service recovery on OpenWrt plus each supported Entware family. Measure real device RAM/flash and cold-start behavior; do not substitute desktop measurements.
-6. Reconcile active PR stacks on one qualification base before branch cleanup. Never delete an open-PR branch or a branch with unreviewed work.
+6. Fuzz/replay the HTTP request parser and verify Content-Length, Transfer-Encoding/chunked, malformed/conflicting headers, body limits, keep-alive and timeout behavior; retain all auth/CORS/LuCI/REST/MCP regressions.
+7. Reconcile active PR stacks on one qualification base before branch cleanup. Never delete an open-PR branch or a branch with unreviewed work.
 
 No source code, package artifact, release, router, firmware or Tachyon Core state was changed in this review.
 
