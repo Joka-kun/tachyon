@@ -5112,7 +5112,8 @@ mod tests {
             current.sections[0].label = "independent edit".into();
             state.bump_generation();
         }
-        let before = std::fs::read(&state.path).ok();
+        let before = std::fs::read(&state.path).expect("initial store must exist");
+        assert!(!state.lkg_path.exists(), "fresh store has no LKG");
         let error = commit_and_sync_checked(&state, candidate, expected)
             .await
             .expect_err("stale REST candidate must be rejected");
@@ -5121,7 +5122,11 @@ mod tests {
             state.data.read().await.sections[0].label,
             "independent edit"
         );
-        assert_eq!(std::fs::read(&state.path).ok(), before);
+        assert_eq!(
+            std::fs::read(&state.path).expect("store must remain readable"),
+            before
+        );
+        assert!(!state.lkg_path.exists(), "rejected edit must not create LKG");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
