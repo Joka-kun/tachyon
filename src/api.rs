@@ -4936,11 +4936,13 @@ fn rollback_config_history_boxed<'a>(
                 }
             }
         };
-        restored.base_revision = restore_base_revision;
-
         let prev_active_id = { state.live.read().await.active_revision_id.clone() };
-        if let Err(e) = transaction::commit_transaction_boxed_in_history_dir(
-            state, restored, "rollback", hist_dir,
+        if let Err(e) = transaction::commit_transaction_boxed_replacement_in_history_dir(
+            state,
+            restored,
+            restore_base_revision,
+            "rollback",
+            hist_dir,
         )
         .await
         {
