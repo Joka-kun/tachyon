@@ -1,0 +1,35 @@
+TACHYON ROUTER LOCAL SOURCE BUNDLE
+CREATED_UTC=2026-12-04T13:38:11Z
+DEVICE=netcraze,nc-1012
+TARGET=mediatek/filogic
+PRESENT etc/tachyon-local-ui/torrserver.js 50428
+4adae01bc789e2b759adb8a886562ad1dac228779d784005095a368ced80126c
+PRESENT etc/tachyon-local-ui/openwrt-build-history.json 6988
+9aa72e6ffc892cff2740378932870ca8c302639b005a4cd10c7fbc4b499fd4b6
+PRESENT etc/tachyon-local-ui/luci-launcher.js 722
+bcd23b7c608027b48a8859f1eaec92c8cd3615f0686b7ffb88fe5ef13ba6f78e
+PRESENT etc/tachyon-local-ui/luci-system-overview.js 2570
+f4a047f2720ad2fad0c0ff38dcbb5710a71e3e3a81663e55feaf54cafa2aa560
+PRESENT etc/tachyon-local-ui/luci-menu-link.js 1233
+be4f2badcd2fe7e4f1f8a23512ca64d2af53db768589a91d6b5b0566be6ef745
+PRESENT etc/apk/commit_hooks.d/95-tachyon-local-ui 13192
+e4ed208dee93532b65f5a5b8cd4a12b348c937650d8da5babb9fb7e5a37f9760
+PRESENT www/luci-static/resources/view/tachyon/settings.js 228589
+0bceaad7f0984d0d21f65c0bcc1e582ab3c1b4470585233d84a4f8a6b51f9091
+PRESENT www/luci-static/resources/menu-footstrap.js 4661
+35769a984c303a68ad60f63796ce294ff3bc399f81ebe7f2a703bc4ad6da3f3e
+PRESENT www/luci-static/resources/menu-bootstrap.js 3397
+2f54b1ef0bbb4d3e9de38b4aff6533f2acdfbb747eeb67bc9c4f8572177dc01e
+PRESENT usr/libexec/tachyon-torrserver-manager 17962
+9f260852058fc49586c2f1231e61fb1c3a5e51db86055c701c100ee7a1322082
+PRESENT www/cgi-bin/tachyon-torrserver-manager 55
+8ba288f01ec818b526fca4eb3558b2807b92991384f5fca16b375f9f17702d6c
+PRESENT etc/init.d/torrserver 1535
+57f5a5cd5affd782d410db737a7cf3255c75a83a968dd4dd873c448042d1a7ce
+REFERENCE_ONLY /etc/tachyon-local-ui/main.stock.js 5df1355d4f678ae8259d298b468f7b19c6535464b8adb48a094a2adde83c1ea1
+REFERENCE_ONLY /www/luci-static/resources/view/tachyon/main.js cfc9deaf40176af0d2ae44c9569d7e5e78f0f8c48cb26abe62bf3d7f76cbf7fe
+EXCLUDED /etc/tachyon-local-release/upgrade.sh 4467c0ea105b6c4d46fe2058cdeebfc07294b8f35e210063e9336c3c26e28aa0
+EXCLUDED /etc/tachyon-local-release/restore.sh 42c284078bfefa0804489c89be428e5c9b7f9b54aa160b046ad43966633ae9fd
+EXCLUDED /etc/tachyon-local-ui/maintenance.sh a45783a7ff0651eaa823307dd91bab21d92a8af48ab180ea7bafed9884f401a7
+EXCLUDED /etc/sysupgrade.conf c1e1813693e2b046b1fa5be0eb6700658a5565b9bb65bd1951799f2c62a355ad
+EXCLUDED /etc/tachyon-local-release/required-files 25508bbb8bd80016ff05ddaf07149293697451f59dc11e55b11bd33b7f1e9e67
