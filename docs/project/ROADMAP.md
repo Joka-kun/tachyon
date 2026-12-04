@@ -17,10 +17,10 @@ Last updated: 2026-12-04 17:40 UTC
 ### 1. Cleanup and the common snapshot base
 
 - **#80** — obsolete LMO cleanup. HEAD `0779925a6abcdf5900e64699ad1b2927b3097468`; run `47375805717` passed 4/4, including ARM64 package qualification.
-- **#82** — cleanup plus the shared inert projection base. Current HEAD `a9abe5e510200944340c00d003abc335465c8149`; 7 ahead / 0 behind #80. Run `47388504695` is in progress. The branch now has private `GlobalSettings::projection_base()`, `RouterStoreData::base_with_settings()` and `RouterStoreData::empty_base()`: no password/token generation, no platform-path lookup, no LAN-interface probe, and no duplicate settings initialization. Tests cover these guarantees. An earlier run failed rustfmt only; the current head has the formatting correction.
-- **#84** — DNS self-test dedup. HEAD `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`; its run `47380146614` passed 4/4 on that head, but the branch is now 7 ahead / 4 behind current #82 HEAD `a9abe5e`. Rebase onto #82 and rerun before promotion.
-- **#101** — credential-free empty settings proposal. HEAD `1b45a487602b1d4c4aed7a4039f886cc3220f7b8`; 4 ahead / 4 behind current #82; run `47388602358` cancelled. Its purpose is already implemented more narrowly and efficiently in #82's private `projection_base()`. It also exposes a duplicate public constructor. Treat #101 as superseded; do not merge it.
-- **#93** — UBUS CLI extraction. HEAD `b9732b3fd8d0d67956bda3bf17da706144538fb9`; 30 ahead / 3 behind current #84. Run `47388530340` is in progress. All four extracted modules now use explicit imports; the earlier missing-import and rustfmt issues were corrected. Rebase only after #84 is synchronized with #82, then run combined CI.
+- **#82** — cleanup plus the shared inert projection base. PR HEAD last fetched `06bcead0309cff5605cad537a040b2afa46423f8`; the live branch comparison is now 10 ahead / 0 behind #80. Run `47389569899` is in progress. `RouterStoreData::empty_base()` calls private `GlobalSettings::build_default(false, false)` through `base_with_settings()`: no credentials, platform paths or LAN probe, and no double settings initialization. Tests cover these guarantees.
+- **#84** — DNS self-test dedup. HEAD `e7dfbaa34432bd96cf524f79ed5ffc2ad1cffe80`; 7 ahead / 7 behind current #82. Run `47380146614` passed 4/4 on this old head only; rebase and rerun.
+- **#101** — credential-free empty settings proposal. HEAD `d71a5275a5cc429fab60e9fbd324732a2df6abeb`; 6 ahead / 7 behind current #82; run `47389213420` is in progress. Superseded by #82's private `GlobalSettings::build_default(false, false)` path; do not merge a second constructor.
+- **#93** — UBUS CLI extraction. HEAD `a7a9b47b6de8a3b859ba83ed3f2f4c5dc83921e9`; 37 ahead / 3 behind current #84. Run `47389296884` is in progress. All four extracted modules now use explicit imports; earlier Clippy/import and rustfmt failures were addressed. Rebase after #84 is synchronized.
 
 ### 2. MASQUE / URI / HTTP stack
 
@@ -35,14 +35,14 @@ Last updated: 2026-12-04 17:40 UTC
 
 The current common base is moving. Compare commit DAGs, not just PR metadata or GitHub's `mergeable` flag.
 
-- **#90** — JSON copies, MCP borrowed params, route/CLI snapshots. HEAD `cd7a817a45c5f2cfa37863be69f195b7219b8474`; 42 ahead / 2 behind current #82. Run `47388689280` is in progress. Previous head `96d2a1b` passed 4/4, but does not qualify the current head. Current work gates expensive snapshots by CLI command class.
-- **#91** — AdGuard / Smart Detect snapshots. HEAD `bbea55e3c3f4e3c5cbe4a418c6ec4802352b3f3a`; 13 ahead / 1 behind current #82. Run `47388685414` was cancelled. Previous head `d38745b` passed 4/4 including ARM64, but does not qualify this head.
-- **#96** — Telegram observer / AI Doctor snapshots. HEAD `94ff86a29607841047f9e948baf2807e1c6857de`; 28 ahead / 6 behind current #82. Run `47388640329` was cancelled. The snapshot now clears generated credential material and copies only observer inputs. After rebasing onto #82, remove redundant per-field clears if the new inert base makes them unnecessary.
-- **#97** — Doctor / Leak Check / FakeIP snapshots. HEAD `9a009847cee28ca0df7964350963b47cfbacc28e`; 16 ahead / 18 behind current #90. Run `47388393386` failed at rustfmt; ShellCheck and Frontend passed. Do not add more local parent-format work; reconcile the branch with #90 first.
-- **#98** — UBUS leak-check snapshot. HEAD `a790daa3a7d937fdf0b9407293969824c28cbc8e`; 13 ahead / 17 behind current #90. Run `47388491973` is in progress. It uses a typed settings projection and borrows the first DNS address; review resolver lock duration after rebase.
-- **#99** — Pure-Rust Core telemetry snapshot. HEAD `d5a5c22fbeb84a3b19411d25238dc311759a241f`; 9 ahead / 13 behind current #91. Run `47388509144` was cancelled. It replaces nested balancer-vector clones with compact member counts and has failover-output parity tests. The custom-JSON Value/serialize/parse round trip remains a measurement target.
-- **#100** — API bootstrap snapshot. HEAD `ed32099e94f5ccc510f579c9741e24cace7b95c4`; 2 ahead / 18 behind current #90. Run `47387932191` is in progress. It adds redaction for YACD/GitHub credentials. Review the cost of serializing the full store to a JSON Value while holding the read guard, and the fact that store/live snapshots are sampled sequentially rather than atomically.
-- **#101** is superseded by #82; do not create another empty-settings implementation.
+- **#90** — JSON copies, MCP borrowed params, route/CLI snapshots. HEAD `18653599366bac0e5fc6547d91d778f034158f8d`; 47 ahead / 5 behind current #82. Run `47389313509` is in progress. Older exact heads passed, but do not qualify this branch.
+- **#91** — AdGuard / Smart Detect snapshots. HEAD `f472ecc85c74dfbb946b56d52eb2176fe5625a86`; 17 ahead / 4 behind current #82. Run `47389328815` is in progress. Earlier head `d38745b` passed 4/4; current head is not yet qualified.
+- **#96** — Telegram observer / AI Doctor snapshots. HEAD `c5d85c860e8dfc572ebbd1097f43bbe4619f6a74`; 32 ahead / 9 behind current #82. Run `47389394877` is in progress. The snapshot clears generated credentials and copies only observer inputs; after rebase onto #82, remove redundant field clears if tests prove the inert base is sufficient.
+- **#97** — Doctor / Leak Check / FakeIP snapshots. HEAD `07b74ef513754ee4824a725fce030d920f60a825`; 19 ahead / 23 behind current #90. Run `47389356236` is in progress. Previous head failed rustfmt; rebase this highly diverged child before further review.
+- **#98** — UBUS leak-check snapshot. HEAD `8a6f5d5a2adbd03213848248f37d89068a358bea`; 16 ahead / 22 behind current #90. Run `47389369492` is in progress. It borrows the first DNS address; recheck resolver lock duration after rebase.
+- **#99** — Pure-Rust Core telemetry snapshot. HEAD `7eabb0d1c4f6ca9a645872c25d1380ffa28a1cf2`; 13 ahead / 17 behind current #91. Run `47389384756` is in progress. Compact balancer counts and parity tests are present; custom-JSON conversion remains a measurement target.
+- **#100** — API bootstrap snapshot. HEAD `ed32099e94f5ccc510f579c9741e24cace7b95c4`; 2 ahead / 23 behind current #90. Run `47387932191` is in progress. Review full-store JSON serialization under the read guard and sequential store/live sampling.
+- **#101** is superseded by #82's `RouterStoreData::empty_base()` implementation; do not add another empty-settings API.
 
 ### 4. Required integration order
 
