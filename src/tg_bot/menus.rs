@@ -5018,7 +5018,8 @@ impl DeviceCollectionSnapshot {
         // Borrow existing IP strings: the membership index must not clone every live IP.
         let mut known_ips: HashSet<&str> =
             devices.iter().map(|device| device.ip.as_str()).collect();
-        let mut registry_only = Vec::new();
+        let mut registry_only =
+            Vec::with_capacity(self.registry.len().saturating_sub(devices.len()));
 
         for (ip, meta) in &self.registry {
             if known_ips.insert(ip.as_str()) {
@@ -5092,32 +5093,21 @@ async fn collect_device_snapshot(
     Option<DeviceDetailSnapshot>,
     Vec<DeviceViewEntry>,
 ) {
-    let (snapshot, detail_snapshot, live_entries) = {
+    let (snapshot, detail_snapshot) = {
         let data = state.data.read().await;
-        let live = state.live.read().await;
-        let snapshot = DeviceCollectionSnapshot::from_store(&data);
-        let detail_snapshot = include_details.then(|| DeviceDetailSnapshot::from_store(&data));
-        let live_entries = if live.lan_devices.is_empty() {
-            None
-        } else {
-            Some(snapshot.project_live_devices(&live.lan_devices))
-        };
-        (snapshot, detail_snapshot, live_entries)
+        (
+            DeviceCollectionSnapshot::from_store(&data),
+            include_details.then(|| DeviceDetailSnapshot::from_store(&data)),
+        )
     };
 
-    let projected = match live_entries {
-        Some(entries) => entries,
-        None => {
-            let discovered = discover_lan_devices();
-            snapshot.project_live_devices(&discovered)
-        }
-    };
-    let devices = snapshot.finish_devices(projected);
+    let devices = collect_device_entries(state, &snapshot).await;
     (snapshot, detail_snapshot, devices)
 }
 
-/// Project the live vector while its guard is held, but do discovery, registry merging and
-/// sorting after releasing it. Empty telemetry never causes filesystem/process probes under lock.
+/// Snapshot store data first, then release its guard before reading live telemetry.
+/// Discovery, registry merging and sorting run after releasing the live guard. Store and live
+/// snapshots are intentionally independent; never hold both locks across slow work.
 async fn collect_device_entries(
     state: &AppState,
     snapshot: &DeviceCollectionSnapshot,
