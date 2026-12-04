@@ -1442,3 +1442,23 @@ PR #99 exact-head run 47395310835 failed only at cargo fmt --all --check. The re
 - Commit 50ce05d5b73394408a80fe3027acb0199d556cd4 removes both unused adapters, renames the active snapshot-taking entrypoint to ingest_core_telemetry_payloads_in, and updates the UBUS caller. The tracked_with_inputs implementation remains the single processing path.
 - This removes unreachable code and a redundant store-to-snapshot adapter layer; it does not change parsing, deduplication or event ingestion semantics. Exact-head run 47397367708 is in progress: ShellCheck/Packager PASS, Frontend/Locale running, Rust pending.
 - No benchmark or runtime gain is claimed until exact-head qualification and matched-device A/B measurements.
+## 2026-12-04 18:26 UTC — AdGuard dead-code cleanup and qualification
+
+### PR #99 ingestion API simplification
+
+Run `47396673342` on head `68e5e55` failed Clippy with `-D warnings`: the previous store-shaped `ingest_core_telemetry_payloads_in` and `ingest_core_telemetry_payloads_tracked_in` adapters were no longer called by production after the Pure-Rust telemetry path switched to detached inline-rule inputs.
+
+Commit `50ce05d5b73394408a80fe3027acb0199d556cd4` removes those obsolete store-shaped adapters and retains one production entry point accepting `&InlineRulesInputSnapshot`. Tests use the same detached-input API, so there is no need to suppress dead-code warnings or keep parallel full-store wrappers. The new exact-head run is `47397367708`: ShellCheck and Frontend pass; Rust Clippy is running. Wait for unit tests, cross-target and package jobs before marking green.
+
+### Current exact-head qualification
+
+- #84 `7badeca9` / `47394511412`: 4/4 SUCCESS including ARM64 package.
+- #97 `156517fd` / `47393619910`: 4/4 SUCCESS including ARM64 package; still 24/43 ahead/behind current #90.
+- #98 `8e71835d` / `47393635533`: 4/4 SUCCESS including ARM64 package; still 20/42 ahead/behind current #90.
+- #90 `5f053de4` / `47395217062`, #91 `05f3590f` / `47395344882`, #93 `39250a24` / `47395048572`, and #96 `0ab91d78` / `47395592676`: Frontend/ShellCheck PASS; ARMv6/ARMv7 package qualification running.
+- #99 `50ce05d5` / `47397367708`: Frontend/ShellCheck PASS; Rust Clippy running.
+- #100 `ab107d3f` / `47392969543`: 4/4 SUCCESS. Artifact `15873880853` source/tested SHA matches the exact head; all package checksums verify; APK/IPK executable payloads are byte-identical and match the declared binary hash. No install or deployment.
+
+### Branch graph
+
+#90/#91/#96 are aligned with current #82. #93 remains 13 commits behind current #84. #97/#98/#100 remain based on older #90 ancestry, and #99 remains based on older #91 ancestry. Parent-first reconciliation and combined-head CI remain mandatory; no PR has been merged.
