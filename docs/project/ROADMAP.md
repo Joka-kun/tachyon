@@ -757,3 +757,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - The latest commit on this head is formatting-only in `src/tg_bot.rs`; the previous exact-head run was cancelled after the new commit. Current run `47420168252` has ShellCheck/Packager and Frontend/Locale in progress; Rust/package gates are pending.
 - #99 is 63 ahead / 0 behind its base, and 63 ahead / 144 behind PR #105 head.
 - Next menu candidates after exact-head CI: `handle_src_exit` can project locale + flattened source tags; `handle_srv_uri` / `handle_srv_wg` can project only selected server and host override settings. Device views remain a separate higher-coupling path.
+
+ 
+## 2026-12-04 20:38 UTC — PR #128 rebased node-latency snapshot
+
+- PR #127's first branch was based before parent commit `15d1d6b`, which restored the domain parser and removed an extra brace in the prompt module. Its exact-head run failed parsing at that stale brace; no Clippy/tests/package steps ran.
+- Rebased the unique node-latency projection onto latest parent `b7b65a9327821e90a019732b2d9955bf7b192576` as PR #128: `https://github.com/Joka-kun/tachyon/pull/128`, head `5037707ef9f39cbb838f09736ead5be919b5f92a`.
+- PR #128 run `47420440058`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/test/package gates pending.
+- PR #99 run `47420168252` on parent head `b7b65a9`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/package gates pending.
+- PR #127 closed without merge; PR #128 is the only active node-latency snapshot branch.
