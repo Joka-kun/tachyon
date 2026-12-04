@@ -303,3 +303,12 @@ One trade-off remains: list/WOL paths build detail-only exclusion/label/button i
 ### Exact-head cleanup requalification — 2026-12-05
 
 The documentation-only branch cleanup leaves the #138 feature diff limited to the three Rust source files above. The source behavior is unchanged from the fully qualified b87645a head, but the new commit SHA must still pass the repository's exact-head CI policy. The store/live snapshot split remains eventually consistent, and list/WOL still pay for some detail-only indexes; both are explicit trade-offs to benchmark rather than silently "optimize" with more complexity.
+
+
+### Transaction publication and stale-candidate risk — 2026-12-05
+
+The global transaction mutex serializes commit attempts but is not optimistic concurrency control. Callers create and mutate whole-store candidates before calling the transaction API; the API takes `commit_lock`, validates the candidate, then takes the store write lock and swaps it into place. It does not carry the candidate's source generation or compare it before publication. A second candidate cloned from an older revision can therefore overwrite a newer committed revision.
+
+`store_generation` already exists and is advanced by persisted writes and disk reloads, but the transaction API currently does not use it as a compare-and-swap guard. Treat this as a pre-existing correctness risk. Preserve the current checked candidates until a versioned candidate contract covers every writer and explicitly separates normal conditional mutations from intentional import/restore/reset overwrites. Required regression: two candidates cloned from the same generation; first commit succeeds, second conflicts and leaves the first change intact.
+
+The Core-config input projection is narrower for top-level Telegram/UI state, but `GlobalSettings` is still cloned wholesale. It contains 229 fields; the main compiler body directly references 58 plus helper-mediated settings. Do not describe this as a minimal settings projection or claim a measurable performance gain until transitive dependencies and parity are established.
