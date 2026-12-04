@@ -3053,3 +3053,12 @@ Parent PR #99 exact head: `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`.
 - Current menu direct clone inventory: 23 = 21 ordinary checked mutation candidates + 2 device routing transaction snapshots; no read-only full-store clones. No full LiveTelemetry clones remain in menus.
 - Exact-head run `47426558104`: ShellCheck, Frontend and rustfmt passed; Clippy is running.
 - Next high-value read-only snapshot candidates outside the current PR: `run_ai_doctor_with_core` (provider/model/proxy mode + enabled section labels/types + live status/traffic scalars), then `run_fakeip_probe` (FakeIP ranges, DNS probe address, Core config path, IPv6 state and selective-tproxy flag). Keep async Core/filesystem awaits outside store guards.
+
+
+## 2026-12-04 21:18 UTC — feature-specific helper visibility
+
+- Clippy on parent #99 exact head `a86f696` reported `core_config_projection` as dead code in the Light/non-Telegram production feature set. The method is called by Telegram menu renderers and by the parity test, but those callers are absent in that build.
+- Added `#[cfg(any(feature = "tg-bot", test))]` to the method. This keeps it available in Telegram builds and all test builds without suppressing dead-code diagnostics in Light production builds.
+- Follow-up exact-head run `47427285511` on `4c5cb822391f2ab53b2caef223ab16d98bc49372` is in progress.
+- PR #137 compile failures are from its stale base, not from the current parent projection: it still expects helper APIs and test shapes added/fixed on later #99 commits. Rebase only after #99 passes.
+
