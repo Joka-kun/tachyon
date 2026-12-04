@@ -285,7 +285,7 @@ Required regression tests: concurrent partial edits from one revision must merge
 - Read-only API handlers move network `send_json(...).await` outside the store read guard.
 - Route explanation uses a route-only `RouterStoreData` snapshot, not the full store. Snapshot inputs are copied under a short read guard after asynchronous ARP/DHCP reads; rule-set matching executes after the guard is dropped.
 - Audit of the route matcher found the snapshot includes the settings, section, condition, balancer-ID and parental-profile fields currently read by `explain_route_with_mac_table` and its matching helpers. Existing test verifies included/omitted fields; require an end-to-end output-equivalence test against the full-store path for representative condition, default-section, global-exclusion and parental cases before approval.
-- Current exact head `e8c5d9dc71e53e2c202072c988030522acf5d7f8`; CI run `47378280559` active. Earlier formatting and Clippy test-fixture issues are fixed. Route-output parity tests now cover global exclusion, LAN bypass, domain bypass, condition matching, parental blocking, default section and full-tunnel fallback. No runtime benchmark yet.
+- Current exact head `c6e62401d11bcd21141a6134f72454a55ad21b7b`; CI run `47379120063` started. Previous test compile error was a move-after-use in the parental parity assertion; fixed by borrowing expected. Route-output parity covers exclusions, LAN/domain bypass, condition matching, parental blocking, default and full-tunnel fallback. No runtime benchmark yet.
 
 ### #91 — background store snapshots
 
