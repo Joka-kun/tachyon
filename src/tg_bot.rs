@@ -1974,8 +1974,8 @@ const SEEN_HONEYPOT_KEY_CAP: usize = 512;
 #[derive(Default)]
 pub(crate) struct BotEventObserver {
     initialized: bool,
-    seen_event_keys: VecDeque<String>,
-    seen_honeypot_keys: VecDeque<String>,
+    seen_event_keys: BoundedKeySet,
+    seen_honeypot_keys: BoundedKeySet,
     last_seen_event_seq: u64,
     last_core_pid: Option<u32>,
     last_core_running: bool,
@@ -2273,15 +2273,27 @@ fn collect_clash_node_switch_notifications_at_with_policy(
     notices
 }
 
-fn push_bounded_key(q: &mut VecDeque<String>, key: String, max: usize) -> bool {
-    if q.iter().any(|k| k == &key) {
-        return false;
+#[derive(Default)]
+struct BoundedKeySet {
+    order: VecDeque<Arc<str>>,
+    lookup: HashSet<Arc<str>>,
+}
+
+impl BoundedKeySet {
+    fn insert(&mut self, key: String, max: usize) -> bool {
+        if self.lookup.contains(key.as_str()) {
+            return false;
+        }
+        if self.order.len() >= max
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.lookup.remove(oldest.as_ref());
+        }
+        let key: Arc<str> = Arc::from(key);
+        self.lookup.insert(Arc::clone(&key));
+        self.order.push_back(key);
+        true
     }
-    if q.len() >= max {
-        q.pop_front();
-    }
-    q.push_back(key);
-    true
 }
 
 async fn check_cert_expiring_soon(path: &str) -> bool {
@@ -2394,7 +2406,7 @@ pub(crate) fn collect_observed_event_notifications(
             obs.last_seen_event_seq = ev.seq;
         } else {
             let key = format!("{}|{}|{}", ev.timestamp, ev.subsystem, ev.message);
-            if !push_bounded_key(&mut obs.seen_event_keys, key, SEEN_EVENT_KEY_CAP) {
+            if !obs.seen_event_keys.insert(key, SEEN_EVENT_KEY_CAP) {
                 continue;
             }
         }
@@ -2562,142 +2574,134 @@ async fn observe_and_notify_events(
     let cur_parental = snapshot.parental_blocked;
     let cur_smart_count = snapshot.smart_detect_domain_count;
 
-    // Copy only the live fields consumed by this observer after releasing the store guard.
-    let (core_pid, core_running, wan_healthy, dns_healthy, events, honeypot_hits) = {
-        let live = state.live.read().await;
-        (
-            live.core_pid,
-            live.core_running,
-            live.wan_healthy,
-            live.dns_healthy,
-            live.events.clone(),
-            live.honeypot_hits.clone(),
-        )
-    };
     let ru = is_ru(&d);
-
-    if !obs.initialized {
-        obs.last_seen_event_seq = events.iter().map(|ev| ev.seq).max().unwrap_or(0);
-        for ev in &events {
-            if ev.seq == 0 {
-                push_bounded_key(
-                    &mut obs.seen_event_keys,
-                    format!("{}|{}|{}", ev.timestamp, ev.subsystem, ev.message),
-                    SEEN_EVENT_KEY_CAP,
+    // Borrow the bounded live rings directly. The store guard is already released,
+    // and this scope performs no network, filesystem or other asynchronous work.
+    let (core_running, mut pending_notifications) = {
+        let live = state.live.read().await;
+        if !obs.initialized {
+            obs.last_seen_event_seq = live.events.iter().map(|ev| ev.seq).max().unwrap_or(0);
+            for ev in &live.events {
+                if ev.seq == 0 {
+                    obs.seen_event_keys.insert(
+                        format!("{}|{}|{}", ev.timestamp, ev.subsystem, ev.message),
+                        SEEN_EVENT_KEY_CAP,
+                    );
+                }
+            }
+            for hit in &live.honeypot_hits {
+                obs.seen_honeypot_keys.insert(
+                    format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path),
+                    SEEN_HONEYPOT_KEY_CAP,
                 );
             }
-        }
-        for hit in &honeypot_hits {
-            push_bounded_key(
-                &mut obs.seen_honeypot_keys,
-                format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path),
-                SEEN_HONEYPOT_KEY_CAP,
-            );
-        }
-        obs.last_core_pid = core_pid;
-        obs.last_core_running = core_running;
-        obs.last_wan_healthy = wan_healthy;
-        obs.last_dns_healthy = dns_healthy;
-        for sec in &d.sections {
-            if !sec.active_selected_tag.is_empty() {
-                obs.section_active_nodes
-                    .insert(sec.id.clone(), sec.active_selected_tag.clone());
+            obs.last_core_pid = live.core_pid;
+            obs.last_core_running = live.core_running;
+            obs.last_wan_healthy = live.wan_healthy;
+            obs.last_dns_healthy = live.dns_healthy;
+            for sec in &d.sections {
+                if !sec.active_selected_tag.is_empty() {
+                    obs.section_active_nodes
+                        .insert(sec.id.clone(), sec.active_selected_tag.clone());
+                }
             }
+            obs.sub_state = cur_sub_state;
+            obs.parental_blocked = cur_parental;
+            obs.smart_detect_domain_count = cur_smart_count;
+            obs.last_clash_poll_unix = now;
+            obs.initialized = true;
+            return;
         }
-        obs.sub_state = cur_sub_state;
-        obs.parental_blocked = cur_parental;
-        obs.smart_detect_domain_count = cur_smart_count;
-        obs.last_clash_poll_unix = now;
-        obs.initialized = true;
-        return;
-    }
 
-    let mut pending_notifications: Vec<(&'static str, String)> = Vec::new();
-    let (event_notices, emitted_restart) =
-        collect_observed_event_notifications(obs, &events, now, ru);
-    pending_notifications.extend(event_notices);
+        let mut pending = Vec::new();
+        let (event_notices, emitted_restart) =
+            collect_observed_event_notifications(obs, &live.events, now, ru);
+        pending.extend(event_notices);
 
-    if !emitted_restart
-        && core_running
-        && core_pid.is_some()
-        && obs.last_core_pid.is_some()
-        && core_pid != obs.last_core_pid
-    {
-        let txt = if ru {
-            format!(
-                "<b>Перезапуск ядра:</b> новый PID <code>{}</code>",
-                core_pid.unwrap_or(0)
-            )
-        } else {
-            format!(
-                "<b>Core Restarted:</b> new PID <code>{}</code>",
-                core_pid.unwrap_or(0)
-            )
-        };
-        pending_notifications.push(("restart", txt));
-    }
-    if obs.last_core_running && !core_running {
-        let txt = if ru {
-            "<b>Внимание:</b> процесс <code>tachyon-core</code> остановлен"
-        } else {
-            "<b>Warning:</b> <code>tachyon-core</code> process stopped"
-        };
-        pending_notifications.push(("crash", txt.to_string()));
-    }
-    obs.last_core_pid = core_pid;
-    obs.last_core_running = core_running;
-
-    for hit in &honeypot_hits {
-        let key = format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path);
-        if push_bounded_key(&mut obs.seen_honeypot_keys, key, SEEN_HONEYPOT_KEY_CAP) {
+        if !emitted_restart
+            && live.core_running
+            && live.core_pid.is_some()
+            && obs.last_core_pid.is_some()
+            && live.core_pid != obs.last_core_pid
+        {
             let txt = if ru {
                 format!(
-                    "<b>Honeypot:</b> заблокирована попытка с <code>{}</code> (<code>{}</code> — {})",
-                    escape_html(&hit.ip),
-                    escape_html(&hit.path),
-                    escape_html(&hit.reason)
+                    "<b>Перезапуск ядра:</b> новый PID <code>{}</code>",
+                    live.core_pid.unwrap_or(0)
                 )
             } else {
                 format!(
-                    "<b>Honeypot:</b> probe from <code>{}</code> (<code>{}</code> — {})",
-                    escape_html(&hit.ip),
-                    escape_html(&hit.path),
-                    escape_html(&hit.reason)
+                    "<b>Core Restarted:</b> new PID <code>{}</code>",
+                    live.core_pid.unwrap_or(0)
                 )
             };
-            pending_notifications.push(("honeypot", txt));
+            pending.push(("restart", txt));
         }
-    }
-
-    if wan_healthy != obs.last_wan_healthy {
-        let txt = if wan_healthy {
-            if ru {
-                "<b>WAN:</b> внешний канал восстановлен"
+        if obs.last_core_running && !live.core_running {
+            let txt = if ru {
+                "<b>Внимание:</b> процесс <code>tachyon-core</code> остановлен"
             } else {
-                "<b>WAN:</b> uplink restored"
-            }
-        } else if ru {
-            "<b>WAN:</b> потеря связи на внешнем канале"
-        } else {
-            "<b>WAN:</b> uplink unreachable"
-        };
-        if notification_policy.notify_wan {
-            pending_notifications.push(("wan", txt.to_string()));
-        } else if d.settings.wan_failover_enabled {
-            pending_notifications.push(("failover", txt.to_string()));
+                "<b>Warning:</b> <code>tachyon-core</code> process stopped"
+            };
+            pending.push(("crash", txt.to_string()));
         }
-        obs.last_wan_healthy = wan_healthy;
-    }
+        obs.last_core_pid = live.core_pid;
+        obs.last_core_running = live.core_running;
 
-    if obs.last_dns_healthy && !dns_healthy {
-        let txt = if ru {
-            "<b>DNS:</b> локальный резолвер <code>127.0.0.42:53</code> недоступен — риск утечки DNS"
-        } else {
-            "<b>DNS:</b> local resolver <code>127.0.0.42:53</code> unavailable — DNS leak risk"
-        };
-        pending_notifications.push(("dns_leak", txt.to_string()));
-    }
-    obs.last_dns_healthy = dns_healthy;
+        for hit in &live.honeypot_hits {
+            let key = format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path);
+            if obs.seen_honeypot_keys.insert(key, SEEN_HONEYPOT_KEY_CAP) {
+                let txt = if ru {
+                    format!(
+                        "<b>Honeypot:</b> заблокирована попытка с <code>{}</code> (<code>{}</code> — {})",
+                        escape_html(&hit.ip),
+                        escape_html(&hit.path),
+                        escape_html(&hit.reason)
+                    )
+                } else {
+                    format!(
+                        "<b>Honeypot:</b> probe from <code>{}</code> (<code>{}</code> — {})",
+                        escape_html(&hit.ip),
+                        escape_html(&hit.path),
+                        escape_html(&hit.reason)
+                    )
+                };
+                pending.push(("honeypot", txt));
+            }
+        }
+
+        if live.wan_healthy != obs.last_wan_healthy {
+            let txt = if live.wan_healthy {
+                if ru {
+                    "<b>WAN:</b> внешний канал восстановлен"
+                } else {
+                    "<b>WAN:</b> uplink restored"
+                }
+            } else if ru {
+                "<b>WAN:</b> потеря связи на внешнем канале"
+            } else {
+                "<b>WAN:</b> uplink unreachable"
+            };
+            if notification_policy.notify_wan {
+                pending.push(("wan", txt.to_string()));
+            } else if d.settings.wan_failover_enabled {
+                pending.push(("failover", txt.to_string()));
+            }
+            obs.last_wan_healthy = live.wan_healthy;
+        }
+
+        if obs.last_dns_healthy && !live.dns_healthy {
+            let txt = if ru {
+                "<b>DNS:</b> локальный резолвер <code>127.0.0.42:53</code> недоступен — риск утечки DNS"
+            } else {
+                "<b>DNS:</b> local resolver <code>127.0.0.42:53</code> unavailable — DNS leak risk"
+            };
+            pending.push(("dns_leak", txt.to_string()));
+        }
+        obs.last_dns_healthy = live.dns_healthy;
+
+        (live.core_running, pending)
+    };
 
     let (store_switched_sections, store_notices) =
         collect_section_store_switch_notifications(obs, &d, ru);
