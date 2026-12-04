@@ -1,6 +1,16 @@
 //! execute cli part early command handler extracted from the ubus bridge.
 
-use super::*;
+use super::{
+    AppState, CliExecOutput, CoreManager, NftTableSummary, build_check_inbounds_result,
+    build_core_health_check_payload, check_proc_port_listening, dns_probe_succeeded,
+    handle_service_action_async, is_safe_sub_job_id, normalize_entware_dns_mode,
+    parse_nft_table_summary, resolve_dns_bench_target, tachyon_core_binary_installed,
+};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::process::Command;
 
 pub(super) async fn execute_cli_part_early(
     method: &str,
