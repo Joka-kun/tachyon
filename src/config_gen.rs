@@ -38212,9 +38212,8 @@ proxies:
             .iter()
             .position(|r| {
                 r["outbound"] == "FixtureNode"
-                    && r.as_object().is_some_and(|obj| {
-                        obj.keys().all(|k| k == "outbound" || k == "action")
-                    })
+                    && r.as_object()
+                        .is_some_and(|obj| obj.keys().all(|k| k == "outbound" || k == "action"))
             })
             .expect("unconditional catchall rule");
         assert!(
