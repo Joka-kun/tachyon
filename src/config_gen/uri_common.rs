@@ -48,12 +48,12 @@ fn decode_component(value: &str, plus_as_space: bool) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Percent-decode a URI component without treating  as a space.
+/// Percent-decode a URI component without applying form-style plus conversion.
 pub(crate) fn url_decode_percent(value: &str) -> String {
     decode_component(value, false)
 }
 
-/// Decode a form-style URI component, where  represents a space.
+/// Decode a form-style URI component, converting plus signs to spaces.
 pub(super) fn url_decode(value: &str) -> String {
     decode_component(value, true)
 }
