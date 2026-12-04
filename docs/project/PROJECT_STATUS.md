@@ -11,7 +11,7 @@ Last checked: 2026-12-05
 - Rust integration baseline: `integration/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`; exact comparison is 90 commits ahead / 0 behind upstream `2.0`.
 - `main` is the historical ucode line, not the Rust 2.0 integration base.
 - `product` is a separate diverged line; do not use it as an integration base without a fresh comparison.
-- Engineering documentation is being migrated in PR #42, branch `docs/project-source-of-truth-20261204`, current head `76c621b1c7af390155b1f53001c3e03d23f70474`. PR #42 is open, not merged and currently mergeable. It changes documentation/README assets only; no runtime source is changed by the documentation migration.
+- Engineering documentation is being migrated in PR #42, branch `docs/project-source-of-truth-20261204`, current head `982861adde7a2c75fc98400b29604456a99f17e0`. PR #42 is open, not merged and currently mergeable. It changes documentation/README assets only; no runtime source is changed by the documentation migration.
 
 ## Architecture invariants
 
@@ -27,12 +27,12 @@ Last checked: 2026-12-05
 
 | PR | Current head | Base / relationship | Latest exact-head evidence |
 |---|---|---|---|
-| #99 — telemetry and Telegram read projections | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | Base branch was recorded at `d38745b`; current base branch is `a948783` | Run `47427285511`: Frontend, ShellCheck, rustfmt, Clippy, unit tests, service-probe, Pure-Rust musl, MIPS32, musl cross-targets and ARMv6/ARMv7 packaging PASS. Separate ARM64 package job is IN PROGRESS. Draft; GitHub reports not mergeable against stale base. |
-| #138 — Telegram device projection | `b87645a3fa73eec425446de133386d70f4d93a3f` | Child of current #99 head `4c5cb82` | Run `47429563614`: ShellCheck and Frontend PASS; Rust/Clippy is IN PROGRESS. The prior Clippy failure was corrected in the current head. Draft. |
+| #99 — telemetry and Telegram read projections | `4c5cb822391f2ab53b2caef223ab16d98bc49372` | Base branch was recorded at `d38745b`; current base branch is `a948783` | Run `47427285511`: all four jobs PASS, including Frontend/Locale, ShellCheck/Packager, Full/Light Rust, tests, service-probe, Pure-Rust musl, MIPS32, musl cross-targets, ARMv6/ARMv7 and separate ARM64 package. Draft; GitHub reports not mergeable against stale base. |
+| #138 — Telegram device projection | `b87645a3fa73eec425446de133386d70f4d93a3f` | Child of current #99 head `4c5cb82` | Run `47429563614`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl and MIPS32 PASS; musl cross-compilation IN PROGRESS; ARMv6/ARMv7 and package gates pending. Draft. |
 | #137 — geo and portable synchronization | `7914893e994a650a86d9fbc041d4fcf270469a5a` | Stale parent #99 head `30b46bf` | Run `47426566459` failed Clippy with compile/test API mismatches against the newer parent. Do not rebase until the parent stack is reconciled. Draft; not mergeable. |
 | #105 — combined snapshot parent | `253032fbdacc70ab12dbe6ed0c033445e6a90250` | Based on #90 head `b0d79e0` | Run `47411287623`: all four jobs PASS, including qualified ARM64 package. Draft; not merged. |
 | #125 — telemetry integration candidate | `15877bf2b6f4e42f69e6080e60665ee2d5b862d0` | Based on #105 head `253032f`; includes an earlier #99 parent | Open Draft. It is not qualification of the current #99 head. |
-| #42 — engineering documentation | `76c621b1c7af390155b1f53001c3e03d23f70474` | Based on Rust integration baseline `3820165` | Open, unmerged, mergeable. Latest commit adds the cleanup audit; no runtime source changes. |
+| #42 — engineering documentation | `982861adde7a2c75fc98400b29604456a99f17e0` | Based on Rust integration baseline `3820165` | Open, unmerged, mergeable. Documentation migration only; no runtime source changes. |
 
 ## Branch graph blockers
 
@@ -51,8 +51,8 @@ Last checked: 2026-12-05
 
 ## Next actions
 
-1. Let #99 ARM64 package provenance finish; retain its exact source/tested SHA and artifact checksums.
-2. Let #138 run all exact-head Rust and package gates; keep it Draft and remove the documentation scope overlap before promotion.
+1. Preserve #99 run `47427285511` as 4/4 PASS on exact head `4c5cb82`; reconcile the stale base before integration.
+2. Continue #138 run `47429563614` from musl cross-compilation through ARMv6/ARMv7 and package provenance; keep it Draft and resolve the documentation scope overlap.
 3. Reconcile #99's 41 unique commits with #105/#125 and the advanced base branch; do not perform a blind rebase.
 4. Rebase #137 once onto the stable combined parent, then rerun all exact-head checks.
 5. Run combined-stack compatibility tests and same-device before/after benchmarks.
@@ -81,7 +81,7 @@ Last checked: 2026-12-05
 
 - #138 predecessor run `47428938178` failed at Clippy because the parity fixture reassigned `TgBotConfig.bot_proxy_section` after `Default::default()`.
 - Commit `b87645a3fa73eec425446de133386d70f4d93a3f` changed the fixture to struct-update initialization.
-- Current run `47429563614` has passed formatting and Clippy; unit tests are in progress. Do not transfer a PASS from the predecessor or infer success for the pending gates.
+- Current run `47429563614` has passed formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit and MIPS32. Musl cross-compilation is in progress; ARMv6/ARMv7 and package gates remain pending. Do not infer success for pending gates.
 
 ### Current implementation facts
 
@@ -117,3 +117,11 @@ No merge, release, package promotion, install, router change, Tachyon Core chang
 - The #138 source narrows `core_config_projection` to the Telegram routing-section reference only and unifies read-only device views in `DeviceCollectionSnapshot`. Menu inventory remains 23 full-store clone sites, all transaction candidates; zero read-only full-store and zero full LiveTelemetry clones.
 - Next source audit: replace broad clones in `run_ai_doctor_with_core`, `run_fakeip_probe` and `run_leak_check` with field-specific snapshots; keep `build_doctor_report` as a separate, more complex boundary.
 - No new safe file deletion, merge, package promotion, install, router change, service restart or deployment occurred.
+
+
+## 2026-12-04 21:38 UTC — exact-head qualification refresh
+
+- PR #99 exact head `4c5cb822391f2ab53b2caef223ab16d98bc49372`, run `47427285511`: all four jobs completed SUCCESS, including ARM64 package provenance. PR remains Draft and not mergeable because of the stale/diverged base.
+- PR #138 exact head `b87645a3fa73eec425446de133386d70f4d93a3f`, run `47429563614`: core Rust gates through MIPS32 passed; musl cross-compilation is in progress, ARMv6/ARMv7 and package gates pending.
+- PR #42 documentation branch is `982861adde7a2c75fc98400b29604456a99f17e0`; open, unmerged and mergeable. It remains the canonical documentation migration.
+- No merge, rebase, deletion, installation, service restart, router write, release or deployment was performed.
