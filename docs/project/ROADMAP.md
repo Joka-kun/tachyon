@@ -26,6 +26,7 @@ Last updated: 2026-12-05
 ## P1 — architecture and performance
 
 - Telegram menu read paths at #99 head have zero full-store clones and zero full-`LiveTelemetry` clones. Twenty-three full-store clones remain only in checked mutation/transaction paths; preserve them until a delta-transaction design proves equivalent concurrency, persistence and rollback.
+- Before changing those mutation candidates, close the stale-candidate race: menu candidates are cloned before `commit_lock`; `commit_transaction_boxed` serializes publication but does not compare an expected store generation/snapshot under the write lock. Add versioned candidates, audit all writers and test concurrent same-revision edits; validation/rollback alone does not prevent lost updates.
 - PR #138 consolidates device snapshots, clones only `lan_devices` from live telemetry, and builds route/exclusion/label/button indexes in one pass. Preserve discovery fallback, registry overlays, live-MAC precedence, first-match routing, sorting and six-button truncation.
 - Review whether list/WOL paths should pay to build detail-only exclusion/label/button indexes. Keep the simpler shared projection unless profiling shows material cost; no speedup is claimed from source reduction alone.
 - Next bounded read-model candidates: AI Doctor and FakeIP probe. Audit every consumed field, use populated parity fixtures and keep Core/filesystem awaits outside store guards.
