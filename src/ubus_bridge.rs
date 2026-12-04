@@ -20086,7 +20086,11 @@ mod tests {
         {
             assert_eq!(snapshot.servers[0].id, "inbound-vless");
             assert_eq!(
-                resolve_telemetry_tag_display_name_from_snapshot("srv-inbound-vless", &map, &snapshot),
+                resolve_telemetry_tag_display_name_from_snapshot(
+                    "srv-inbound-vless",
+                    &map,
+                    &snapshot
+                ),
                 "VLESS inbound"
             );
         }
@@ -20095,11 +20099,19 @@ mod tests {
             "VPN"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name_from_snapshot("bal-vpn-bal_vpn_Fast", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot(
+                "bal-vpn-bal_vpn_Fast",
+                &map,
+                &snapshot
+            ),
             "Fast"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name_from_snapshot("iface-src_iface_awg_de", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot(
+                "iface-src_iface_awg_de",
+                &map,
+                &snapshot
+            ),
             "AWG Germany"
         );
         assert_eq!(
@@ -20111,17 +20123,29 @@ mod tests {
             "Remote Router"
         );
         assert_eq!(
-            resolve_telemetry_tag_display_name_from_snapshot("🇫🇮 RU | FL | Helsinki", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot(
+                "🇫🇮 RU | FL | Helsinki",
+                &map,
+                &snapshot
+            ),
             "🇫🇮 RU | FL | Helsinki"
         );
         // Dynamic fallback even when the balancer entry is absent from store.
         assert_eq!(
-            resolve_telemetry_tag_display_name_from_snapshot("bal-vpn-bal_vpn_Reserve", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot(
+                "bal-vpn-bal_vpn_Reserve",
+                &map,
+                &snapshot
+            ),
             "Reserve"
         );
         // Indexed AWG config and fallback technical tag cleanup.
         assert_eq!(
-            resolve_telemetry_tag_display_name_from_snapshot("awgconf-src_rtest-1", &map, &snapshot),
+            resolve_telemetry_tag_display_name_from_snapshot(
+                "awgconf-src_rtest-1",
+                &map,
+                &snapshot
+            ),
             "rtest #2"
         );
         assert_eq!(
@@ -23266,7 +23290,9 @@ tls=TLSv1.3
             let batch = resolve_telemetry_tags_batch(&batch_tags, &display_map, &snapshot);
             let direct: Vec<String> = batch_tags
                 .iter()
-                .map(|t| resolve_telemetry_tag_display_name_from_snapshot(t, &display_map, &snapshot))
+                .map(|t| {
+                    resolve_telemetry_tag_display_name_from_snapshot(t, &display_map, &snapshot)
+                })
                 .collect();
             assert_eq!(batch, direct);
         }
