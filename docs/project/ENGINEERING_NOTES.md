@@ -1,5 +1,14 @@
 # Engineering Notes --- Tachyon optimization
 
+## Confirmed stale-store overwrite / historical checked transaction reuse — 2026-12-04
+
+Evidence: #57 run 47354593425 raw job 145115643418 fails exactly at line 1159 (780 passed, 1 failed, actual baseline label). Follow-up a2e9131a6e6863451b2bc1729ec40a59591e73ec run 47357465368 raw job 145125708921 emitted `STALE_CANDIDATE_EVIDENCE accepted=true live_label="baseline label" live_quic="all" persisted_label="baseline label" persisted_quic="all" core_unchanged=false`. No incident on production router claimed. Diagnostic branch remains RED and separate.
+
+Reused exact historical transaction.rs ExpectedStore implementation from fork 5f8069f9b1e617e18cbf4624d8c58b5abb0ec8ac; task asj documents earlier implementation. Port preserves newer analyze_config_plan_with_compiled optimization; no duplicate compilation introduced. ExpectedStore captures compact serde_json bytes and generation under caller read lock; compares before spawn_blocking and under publication write lock. Existing commit_transaction_boxed_in_history_dir delegates to checked internal implementation with None for legacy full replacement behavior; only Smart Detect batch/add and removal/exclude are migrated now. Do not equate opt-in protection with all-writer correctness. Direct-writer generation gaps caught by exact serialization of visible serializable store; map order may cause conservative conflict. Memory cost and latency unmeasured; later optimize only from fixtures. No new database, dependency, lock or daemon. No automatic retry added; explicit rejection may need caller handling.
+
+PR #61 head b48d60536fd3ed0ac9f1f4b1b92389288e7e4aee, parent source commit 29117dececed43214004a51774774ee528fee21e, base 0c3c692ccdfecd57941c09895a49e2955e0d82de. Two source paths only, +279/-4. Transaction tests ported: #57 two-candidate fixture now expects explicit conflict preserving memory/disk/Core; earlier nested map and unversioned direct writer/ABA tests. CI 47358048035 running; not yet compiled/tested locally. Need deterministic post-compile conflict fixture, Full/Light, integration with #44/#45 and eh3. Compatibility mirror remains non-atomic and postcommit race remains; separate failure injection and design. Beads 0fvm updated, coordinate asj/eh3. No router/Core/runtime changes or merge.
+
+
 ## Checkpoint: persisted lost update и проверка ExpectedStore — 2026-12-04
 
 - #57 diagnostic a2e9131a6e6863451b2bc1729ec40a59591e73ec, run 47357465368, Rust job 145125708921: actual log STALE_CANDIDATE_EVIDENCE accepted=true live_label="baseline label" live_quic="all" persisted_label="baseline label" persisted_quic="all" core_unchanged=false; 780 PASS / 1 expected FAIL. Confirms lost first edit both live and persisted and changed Core config in isolated fixture, not router. Keep diagnostic branch unmerged.
