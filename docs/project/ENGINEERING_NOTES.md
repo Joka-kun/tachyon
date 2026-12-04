@@ -141,7 +141,7 @@ References: [Hyper](https://docs.rs/hyper/latest/hyper/), [Axum](https://docs.rs
 
 ### 6.5 Request-path allocation and lock-duration optimization (#90)
 
-Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyon/pull/90), branch `qualification/product-upstream-mcp-borrowed-params-20261204`, exact head `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a`. Exact-head run `47380386891` is active (Frontend/ShellCheck SUCCESS; Rust Clippy in progress). Earlier Clippy failures on a needless test borrow and MCP-only helper gating have been corrected. A separate review blocker remains: `route_explain_snapshot` ends with `..Default::default()`, which is not a pure empty constructor for `RouterStoreData`; replace it with `RouterStoreData::empty_base()` and add a no-seed regression before merge.
+Current implementation under review: [PR #90](https://github.com/Joka-kun/tachyon/pull/90), branch `qualification/product-upstream-mcp-borrowed-params-20261204`, current exact head `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4`. Run `47381539881` is active (Frontend/ShellCheck SUCCESS; Rust/Full/Light in progress). The route snapshot side-effect blocker was fixed after inline review ID `6193085691`: `route_explain_snapshot` now ends with `..RouterStoreData::empty_base()`, and the test fixture uses the same inert base. Exact-head CI is still required.
 
 - `crypto_gen::redact_json_value_in_place` walks and mutates an owned JSON value rather than constructing a second object/array tree. `redact_string` now delegates to the same in-place string redactor. An equivalence test compares the in-place JSON result with the established clone-based redactor. This reduces tree-copy allocations; it does not mean every string allocation is eliminated.
 - `api.rs` config-plan and agent-config handlers now release the state read guard before redaction and HTTP response serialization/send. `diagnostics.rs`, `mcp.rs` and `ubus_bridge.rs` use the in-place redactor for owned response values.
@@ -384,8 +384,8 @@ Source inspected at branch head `d2debc8c86b5c4fc8fb516b4cab2e22397989a03`:
 
 - `src/config_gen/proxy_uri.rs` is 41,644 bytes / 1,036 lines and contains the URI dispatcher.
 - `src/config_gen.rs` remains 1,375,200 bytes / 36,139 lines. The parent registers `proxy_uri` and preserves the public `parse_proxy_uri` path through `pub use`.
-- The latest code head replaces `use super::*` with an explicit import list from the parent module; protocol-specific decoders intentionally remain in the parent. This is a safe staged extraction, but not yet a fully independent parser boundary.
-- A non-blocking architecture comment was posted to PR #95 (comment ID `7418022956`): use explicit imports now; move one protocol family at a time later with golden tests. Do not expand this PR into a wholesale config compiler rewrite.
+- The latest code head replaces `use super::*` with an explicit import list from the parent module after review comment `7418022956`; protocol-specific decoders intentionally remain in the parent. This is a safe staged extraction, but not yet a fully independent parser boundary.
+- The explicit-import change is present in code SHA `50452c48c26e2d2c3639e6d8e97269e3693c66be`; run `47380474142` has Frontend/ShellCheck PASS and Rust in progress. Move one protocol family at a time later with golden tests; do not expand this PR into a wholesale config compiler rewrite.
 - PR #95 is stacked on #87 and has no current-head checks; qualify the parent stack first.
 
 ### WDTT/CSQTT parser and branch drift
@@ -400,10 +400,10 @@ Source inspected at branch head `d2debc8c86b5c4fc8fb516b4cab2e22397989a03`:
 - PR #90 head moved to `8edf5508b9fdbc49364f9af132399bbf3d6b252b`; the previous Rust/ARM64 attempt was cancelled after the branch advanced. Current ShellCheck passes, Frontend is in progress; exact-head Rust/package gates remain outstanding.
 - These changes reduce source-level copies/lock scope. No numeric CPU, latency, throughput or RSS improvement is claimed without a same-device benchmark.
 
-### Remaining AI Doctor telemetry copies
+### Remaining AI Doctor and Telegram snapshot copies
 
-- In the #96 source branch, `execute_readonly_tool` still clones the entire `LiveTelemetry` in the `get_core_health` error fallback (around line 387) and `get_config_diff` (around line 457). The former reads only `core_running`, `wan_healthy`, `dns_healthy` and `outbound_health`; the latter reads only `config_drift`, `desired_config_digest` and `applied_config_digest`.
-- These are outside the newly added `AiDoctorTelemetrySnapshot` path. A non-blocking PR #96 discussion comment (ID `7418113287`) records the opportunity: use a short read guard or a tiny detached value snapshot, preserving the existing JSON contract. Decide whether this belongs in #96 or a follow-up after exact-head CI; do not broaden the current patch without scope review.
+- The two read-only AI Doctor `LiveTelemetry` clones in `execute_readonly_tool` (the `get_core_health` error fallback and `get_config_diff`) were replaced in current PR #96 head `86c532508fc7eefaace3cc9289c55b8fada20e86` with borrowed read guards and borrowed JSON fields, preserving the response shape. This addresses discussion comment `7418113287`; exact-head CI run `47381610217` is active (ShellCheck PASS; Frontend in progress; Rust not yet reported).
+- A separate full `RouterStoreData` clone remains in Telegram `observe_and_notify_events` (around line 2308). This observer reads several independent configuration groups, so map exact reads first, then build a typed projection with output-parity tests; do not keep the read lock during Core requests/notifications. This remains a follow-up, not part of the current telemetry-only patch.
 
 ### Cleanup result
 
