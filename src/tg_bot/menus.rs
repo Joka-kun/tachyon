@@ -3474,13 +3474,16 @@ async fn render_source_view(
         let data = state.data.read().await;
         (
             is_ru(&data),
-            data.outbound_sources.iter().find(|source| source.id == src_id).map(|source| {
-                (
-                    source.clone(),
-                    data.settings.core_bin_path.clone(),
-                    snapshot_source_node_tags(&data),
-                )
-            }),
+            data.outbound_sources
+                .iter()
+                .find(|source| source.id == src_id)
+                .map(|source| {
+                    (
+                        source.clone(),
+                        data.settings.core_bin_path.clone(),
+                        snapshot_source_node_tags(&data),
+                    )
+                }),
         )
     };
     let Some((src, core_bin_path, source_tag_snapshot)) = source else {
@@ -3550,10 +3553,9 @@ async fn render_source_view(
     if src.source_type == "fptn" {
         let token_state = if src.fptn_access_token.trim().is_empty() {
             tr(ru, "[не задан]", "[not set]").to_string()
-        } else if let Some(dec) = decode_fptn_token_json_with_core_bin(
-            &src.fptn_access_token,
-            Some(&core_bin_path),
-        ) {
+        } else if let Some(dec) =
+            decode_fptn_token_json_with_core_bin(&src.fptn_access_token, Some(&core_bin_path))
+        {
             let srv_cnt = count_fptn_token_servers(&dec);
             format!("[OK] ({srv_cnt} {})", tr(ru, "серв.", "servers"))
         } else {
@@ -4475,7 +4477,10 @@ async fn handle_srv_sub(state: &Arc<AppState>) -> BotReply {
     }
 
     let (_lan, wan_ip) = detect_router_ips();
-    let configured_host = subscription_store.settings.server_subscription_host.as_str();
+    let configured_host = subscription_store
+        .settings
+        .server_subscription_host
+        .as_str();
     let host_ov = (!configured_host.trim().is_empty())
         .then_some(configured_host.trim())
         .or((!wan_ip.trim().is_empty()).then_some(wan_ip.as_str()));
@@ -6010,7 +6015,6 @@ mod node_page_latency_snapshot_tests {
         );
     }
 }
-
 
 #[cfg(test)]
 mod telegram_source_server_projection_tests {
