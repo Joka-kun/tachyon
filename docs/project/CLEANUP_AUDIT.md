@@ -39,3 +39,10 @@ A file is removable only after checking tracked references, generators, tests, b
 - The Home Lab cleanup inspection returned CURRENT_MANIFEST_HOLD; backup relocation inspection returned VPN_BACKUP_RELOCATION_HOLD SOURCE_PATH. The source worktree still has 27 untracked entries, two modified journal files and HOLD_INVALID_INDEX_RECEIPT.
 - Therefore no local files were deleted, moved, archived, or cleaned. Do not run git clean, reset, index repair, or backup relocation until a valid manifest and exact source path are admitted.
 - PR #94's duplicate geo extraction was closed; it is not a cleanup candidate. The canonical #39 → #48 → #89 architecture line remains separate from the cleanup #82 line.
+
+
+## 2026-12-04 17:28 UTC — follow-up deletion audit
+
+- Rechecked cleanup scope while the performance and module-extraction branches continued. No additional unreferenced file was established.
+- Keep removals limited to the already verified compiled `.lmo`, orphan README divider SVG and stale SFTP `.env.example`. Do not delete generated PO/POT locales, Full/Light frontend assets, fixtures, platform adapters, or packaging scripts.
+- PR #94 is closed as a duplicate of the canonical geo extraction. No other branch/file cleanup was performed.
