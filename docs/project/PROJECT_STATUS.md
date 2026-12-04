@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 19:25 UTC
+Last updated: 2026-12-04 19:27 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -34,7 +34,7 @@ Last updated: 2026-12-04 19:25 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry snapshot | 5ed0ab88fccfab8834033b8f42725e22b6c0b204 | 47407906612 | In progress at last inspection; do not mark qualified |
+| #99 | Pure-Rust telemetry snapshot | `5ed0ab88fccfab8834033b8f42725e22b6c0b204` | `47407906612` | ShellCheck/Packager PASS; Frontend/Locale PASS; Rust Clippy running; unit tests/cross-target/package pending. Keep Draft. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
 | #103 | Latency failure reasons | 78dd19baf37f24f6ba7e03fc9c9817c25d0dda90 | 47398290924 | 4/4 on recorded exact head |
 
@@ -42,7 +42,7 @@ A passing parent or sibling run does not qualify a rebased or combined head. All
 
 ## PR #99 — current implementation and blockers
 
-Current head is 5ed0ab88fccfab8834033b8f42725e22b6c0b204. The exact-head workflow run 47407906612 is in progress at the last inspection.
+Current head is `5ed0ab88fccfab8834033b8f42725e22b6c0b204`. Exact-head run `47407906612` is active: ShellCheck/Packager and Frontend/Locale passed; Rust Check/Test/Pure-Rust Audit is running `cargo clippy`. Unit tests, cross-target checks and package qualification have not yet reported.
 
 - src/ubus_bridge.rs defines the typed TelemetryStoreSnapshot and snapshot-based tag display map/resolver.
 - Tag-display-only paths avoid copying AdGuard inline-rule inputs. Full telemetry attaches the detached InlineRulesInputSnapshot only where ingestion needs it.
@@ -68,9 +68,9 @@ Current comparisons are ahead / behind:
 - #84 → #90: 61/0.
 - #90 → #91: 28/0.
 - #90 → #96: 40/0.
-- #91 → #99: 36/103.
-- #96 → #99: 41/120.
-- #90 → #99: 41/80.
+- #91 → #99: 38/103.
+- #96 → #99: 43/120.
+- #90 → #99: 43/80.
 - #84 → #93: 52/13.
 - #90 → #97: 24/52; #90 → #98: 20/51; #90 → #100: 3/52.
 
@@ -122,4 +122,3 @@ Commit `5ed0ab88fccfab8834033b8f42725e22b6c0b204` also removes the full-store cl
 Current branch comparisons (ahead/behind): #91→#99 = 38/103; #96→#99 = 43/120; #90→#99 = 43/80. Parent-first reconciliation and combined-head CI remain mandatory. #90/#91/#96 remain 4/4 SUCCESS on their exact heads (runs `47400565214`, `47400725982`, `47400831544` respectively). #103 remains 4/4 SUCCESS on run `47398290924`; #93 remains 4/4 on `47395048572`, with parent synchronization outstanding.
 
 No PR merged, no package promoted, no release/install, and no router/Tachyon Core/service changes or deployment.
-
