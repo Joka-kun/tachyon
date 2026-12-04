@@ -301,6 +301,77 @@ struct GuestModeViewSnapshot {
     daily_time_limit: u32,
 }
 
+
+struct SectionConditionListEntry {
+    id: String,
+    enabled: bool,
+    display_name: String,
+    condition_type: String,
+    list_count: usize,
+    domain_count: usize,
+    subnet_count: usize,
+}
+
+impl From<&crate::store::TrafficCondition> for SectionConditionListEntry {
+    fn from(condition: &crate::store::TrafficCondition) -> Self {
+        let name = condition.name.trim();
+        Self {
+            id: condition.id.clone(),
+            enabled: condition.enabled,
+            display_name: if name.is_empty() {
+                condition.id.clone()
+            } else {
+                name.to_owned()
+            },
+            condition_type: condition.condition_type.clone(),
+            list_count: condition.community_lists.len(),
+            domain_count: condition.domains.len() + condition.user_domains.len(),
+            subnet_count: condition.user_subnets.len(),
+        }
+    }
+}
+
+struct SectionConditionsPage {
+    total_count: usize,
+    safe_page: usize,
+    total_pages: usize,
+    entries: Vec<SectionConditionListEntry>,
+}
+
+impl SectionConditionsPage {
+    fn from_section(data: &RouterStoreData, section: &RoutingSection, page: usize) -> Self {
+        let total_count = section
+            .condition_refs
+            .iter()
+            .filter(|condition_id| {
+                data.conditions
+                    .iter()
+                    .any(|condition| &condition.id == *condition_id)
+            })
+            .count();
+        let (safe_page, total_pages, start, end) = paginate(total_count, page, PER_PAGE);
+        let entries = section
+            .condition_refs
+            .iter()
+            .filter_map(|condition_id| {
+                data.conditions
+                    .iter()
+                    .find(|condition| &condition.id == condition_id)
+            })
+            .skip(start)
+            .take(end - start)
+            .map(SectionConditionListEntry::from)
+            .collect();
+
+        Self {
+            total_count,
+            safe_page,
+            total_pages,
+            entries,
+        }
+    }
+}
+
 const COMMUNITY_LIST_CATALOG: &[&str] = &[
     "youtube",
     "discord",
@@ -2438,43 +2509,18 @@ async fn render_section_conditions(
             .iter()
             .find(|section| section.id == sec_id)
             .map(|section| {
-                let linked = section
-                    .condition_refs
-                    .iter()
-                    .filter_map(|condition_id| {
-                        data.conditions
-                            .iter()
-                            .find(|condition| &condition.id == condition_id)
-                    })
-                    .map(|condition| {
-                        (
-                            condition.id.clone(),
-                            condition.enabled,
-                            if condition.name.trim().is_empty() {
-                                condition.id.clone()
-                            } else {
-                                condition.name.trim().to_string()
-                            },
-                            condition.condition_type.clone(),
-                            condition.community_lists.len(),
-                            condition.domains.len() + condition.user_domains.len(),
-                            condition.user_subnets.len(),
-                        )
-                    })
-                    .collect::<Vec<_>>();
                 (
                     is_ru(&data),
                     section.id.clone(),
                     section_display_name(section).to_string(),
-                    linked,
+                    SectionConditionsPage::from_section(&data, section, page),
                 )
             })
     };
-    let Some((ru, section_id, section_label, linked)) = snapshot else {
+    let Some((ru, section_id, section_label, page_snapshot)) = snapshot else {
         return render_sections_list(state, 0, None).await;
     };
 
-    let (safe_page, total_pages, start, end) = paginate(linked.len(), page, PER_PAGE);
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -2487,7 +2533,7 @@ async fn render_section_conditions(
     ));
 
     let mut rows = Vec::new();
-    if linked.is_empty() {
+    if page_snapshot.total_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -2497,21 +2543,23 @@ async fn render_section_conditions(
             .to_string(),
         );
     } else {
-        for (condition_id, enabled, name, condition_type, list_count, domain_count, subnet_count) in
-            &linked[start..end]
-        {
+        for condition in &page_snapshot.entries {
             lines.push(format!(
                 "{} <b>{}</b> (<code>{}</code>) | L:{} D:{} IP:{}",
-                status_badge(*enabled),
-                escape_html(name),
-                escape_html(condition_type),
-                list_count,
-                domain_count,
-                subnet_count
+                status_badge(condition.enabled),
+                escape_html(&condition.display_name),
+                escape_html(&condition.condition_type),
+                condition.list_count,
+                condition.domain_count,
+                condition.subnet_count
             ));
             rows.push(vec![cb_btn(
-                &format!("{} {}", status_badge(*enabled), truncate_label(name, 24)),
-                &format!("sec_cond_tog {} {}", section_id, condition_id),
+                &format!(
+                    "{} {}",
+                    status_badge(condition.enabled),
+                    truncate_label(&condition.display_name, 24)
+                ),
+                &format!("sec_cond_tog {} {}", section_id, condition.id),
             )]);
         }
     }
@@ -2519,8 +2567,8 @@ async fn render_section_conditions(
     add_pagination_row(
         &mut rows,
         &format!("sec_conds {}", section_id),
-        safe_page,
-        total_pages,
+        page_snapshot.safe_page,
+        page_snapshot.total_pages,
     );
     rows.push(vec![
         cb_btn(
@@ -5690,6 +5738,71 @@ mod list_projection_tests {
         assert_eq!(snapshot.trusted_device_count, 1);
         assert_eq!(snapshot.bandwidth_limit_mbps, 25);
         assert_eq!(snapshot.daily_time_limit, 90);
+    }
+}
+
+
+#[cfg(test)]
+mod section_condition_page_projection_tests {
+    use super::*;
+
+    #[test]
+    fn section_condition_page_preserves_order_duplicates_and_missing_reference_filtering() {
+        let mut data = RouterStoreData::empty_base();
+        data.conditions.push(crate::store::TrafficCondition {
+            id: "cond-a".to_owned(),
+            enabled: true,
+            name: "  ".to_owned(),
+            condition_type: "atomic".to_owned(),
+            community_lists: vec!["one".to_owned(), "two".to_owned()],
+            domains: vec!["a.example".to_owned()],
+            user_domains: vec!["b.example".to_owned(), "c.example".to_owned()],
+            user_subnets: vec!["192.0.2.0/24".to_owned()],
+            ..Default::default()
+        });
+        data.conditions.push(crate::store::TrafficCondition {
+            id: "cond-b".to_owned(),
+            enabled: false,
+            name: " Beta ".to_owned(),
+            condition_type: "all".to_owned(),
+            community_lists: vec!["three".to_owned()],
+            domains: vec!["d.example".to_owned()],
+            ..Default::default()
+        });
+        let section = RoutingSection {
+            id: "main".to_owned(),
+            condition_refs: vec![
+                "missing".to_owned(),
+                "cond-a".to_owned(),
+                "cond-b".to_owned(),
+                "cond-a".to_owned(),
+                "cond-b".to_owned(),
+                "cond-a".to_owned(),
+                "cond-b".to_owned(),
+                "cond-a".to_owned(),
+                "cond-b".to_owned(),
+            ],
+            ..Default::default()
+        };
+
+        let page = SectionConditionsPage::from_section(&data, &section, usize::MAX);
+
+        assert_eq!(page.total_count, 8);
+        assert_eq!(page.safe_page, 1);
+        assert_eq!(page.total_pages, 2);
+        assert_eq!(page.entries.len(), 2);
+        assert_eq!(page.entries[0].id, "cond-a");
+        assert_eq!(page.entries[0].display_name, "cond-a");
+        assert!(page.entries[0].enabled);
+        assert_eq!(page.entries[0].list_count, 2);
+        assert_eq!(page.entries[0].domain_count, 3);
+        assert_eq!(page.entries[0].subnet_count, 1);
+        assert_eq!(page.entries[1].id, "cond-b");
+        assert_eq!(page.entries[1].display_name, "Beta");
+        assert!(!page.entries[1].enabled);
+        assert_eq!(page.entries[1].list_count, 1);
+        assert_eq!(page.entries[1].domain_count, 1);
+        assert_eq!(page.entries[1].subnet_count, 0);
     }
 }
 
