@@ -354,41 +354,16 @@ These are source-level clone-site counts, not runtime performance measurements. 
 The next narrow candidate is the UBUS check_fakeip CLI path: it is dispatched only after a generic full-store clone and before a generic full-live clone, although it consumes only the FakeIP projection and two live scalars. Route it through the already-tested FakeIP projection before the generic snapshot path; preserve output parity and command dispatch tests. The #100 API bootstrap borrow path remains deferred because JSON redaction under a read guard may increase writer wait time.
 
 
-## Unified read-projection integration — 2026-12-05
-
-PR #140 current head is `2cd25afbc4609966cc51cdee31129232015ffd7d`. Its source diff remains exactly `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`.
-
-The parent-first integration commit is `73a8aed35e94cebd842266664a12d20ec483de66`: first parent #119 head `e851fc7d34c5d866aa8f9e1a67e93733d047e31d`, second parent initial candidate `285e97c02de042c6ab62147918ae4ef5a21d77f5`. The branch then advanced by the ordinary fix commit `2cd25af`; no force-push was used.
-
-Three-way merge was performed against common ancestor `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. The initial candidate's line-hunk merge included identical server-client and guest-mode declarations/tests twice because equivalent changes were grouped into different hunks. The first combined CI (`47435819407`) caught the duplicate type and test definitions. The duplicated blocks were compared byte-for-byte with retained blocks and removed (140 lines) in `2cd25af`; no unique implementation or file was deleted. The corrected exact-head run is `47436386416`.
-
-The resulting code retains the geo module boundary and MIPS32 portable synchronization primitive; adds detached router-subscription and core-config projections; narrows Telegram copying to the routing-section reference; and combines server-client, guest-mode, source-tag, section-latency and LAN-device projections. Device read paths clone only the LAN-device vector, while mutation paths retain full candidate snapshots for transactional safety.
-
-The #99 observer rewrite in `src/tg_bot.rs` and its policy parity test in `src/tg_bot/tests.rs` were deliberately omitted. The qualified #119 parent already has `BotEventObserverStoreSnapshot`, detached live-event/honeypot inputs and a projection that excludes credentials and unrelated store state. The #99 `BotNotificationPolicy` is redundant with the projected Telegram notification flags and existing quiet-hours decision path. This avoids keeping two competing observer implementations.
-
-At the latest checkpoint, #140 ShellCheck/Packager and Frontend/Locale pass; Rust qualification is running. #119 exact-head Rust/package qualification is also running. No runtime speedup is claimed without device benchmarks.
 
 
-## 2026-12-05 — consolidated snapshot state and parent blockers
+## Current parent-first projection stack — 2026-12-05
 
-PR #139 was closed unmerged after exact function-body and test-name comparison against #140. Its Local Doctor, AI Doctor, Leak Check, FakeIP and UBUS Leak Check snapshots are already present in the #119 parent/#140 stack; no unique source change was lost. The #140 source diff remains limited to `src/config_gen.rs`, `src/store.rs` and `src/tg_bot/menus.rs`; diagnostic snapshots are inherited from its parent.
+The current parent is PR #119 head `3746405c03dca31fa2ecee9f19cc3f69df32467e`, based on #125. Its observer integration includes both `BotEventObserverStoreSnapshot` and `BotNotificationPolicy`; an earlier intermediate head `7e68a8a` had a malformed observer merge (undeclared notification queue and duplicate return), which was corrected by `538053a` and formatted in `3746405`. The current exact-head run `47438613573` has passed ShellCheck/Packager and Frontend/Locale; Rust unit tests are running. Do not treat the parent as qualified until all target/package gates finish.
 
-Current refs:
-- #119: `7e68a8abbb34e144eee6403a5c0f33b453fc2f4f`, run `47437289690` (ShellCheck passed; Frontend running; Rust pending).
-- #140: `54cf7a4a5a18a848af7710c146361193569b48af`, run `47437403115` (ShellCheck passed; Frontend running; Rust pending). It is 5 commits ahead / 1 behind current #119 and currently non-mergeable until the parent advances are reconciled.
-- #138: `368c620db08f5265a211559b9f72da1bdfad1f3e`, run `47437228740` (ShellCheck passed; Frontend running).
-- #139: closed unmerged as superseded; branch retained for audit.
+The current device-detail child is PR #143, head `61f36115a18d7c07f04ad032126ec4e4e26e8147`, based on #119 `3746405`. It changes only `src/tg_bot/menus.rs`, porting the latest PR #138 menu source `55b1918339911d51154879290ffa10213402faa5`. The latest source separates list and detail data: `DeviceCollectionSnapshot` owns registry/routing metadata, `DeviceViewEntry` holds only list fields, and `DeviceDetailSnapshot` holds detail-only exclusions/section indexes. Store-derived data is captured under the store read lock; the lock is released before a separate live LAN-device read. Discovery fallback, registry reconciliation, sorting and rendering occur outside the locks. The latest source also preallocates registry-only entries based on remaining capacity.
 
-The latest #119 observer integration is not yet qualified. Static source review found an undeclared `pending_notifications` variable and a duplicate `return` in `observe_and_notify_events`; PR comment `7425909154` records the issue. The observer projection also appears to duplicate notification-policy flags and quiet-hours strings already held by `BotNotificationPolicy`. Fix these issues and pass exact-head Full/Light CI before treating the observer path as stable.
+PR #138 remains the source branch, not the integration base. It has newer lock-scope and preallocation improvements than the earlier #142 attempt. PR #143 is the clean parent-first port; its exact-head run `47439127978` is pending (ShellCheck and Frontend running, Rust not yet started). PR #138 run `47438524513` has passed ShellCheck/Packager and Frontend/Locale; Rust tests are running.
 
+PR #99's telemetry/config/store/observer work is already represented in #119. PR #140 and #142 were closed without merge because they were earlier or redundant parent-first ports; PR #141 was also closed as superseded. PR #137 and #139 remain closed without merge. Their branches are retained for audit. No files or branches were deleted.
 
-## Observer policy snapshot refinement — current source audit, 2026-12-05
-
-The previous #119 head `7e68a8a` contained an undeclared notification queue and duplicate `return`; current head `538053a` fixes both. Its exact-head Rust job has started but is not yet qualified.
-
-The observer currently copies notification booleans and quiet-hours fields into its `RouterStoreData` projection and also builds a `BotNotificationPolicy` from the same configuration. A field-use audit found that the projected `notify_server_switch` is consumed by `collect_clash_node_switch_notifications_at`; the other notification flags and quiet-hours values are consumed through the policy snapshot. A clean boundary is to pass the single switch-notification boolean explicitly to that helper and retain only the language field in the observer projection. This is a proposed simplification, not yet implemented.
-
-
-## Device view lock scope — PR #138 head 55b1918
-
-Device rendering now captures the store projection under the store read guard, releases it, then captures/projects only `live.lan_devices` under the live guard. Discovery, registry reconciliation and sorting occur after the live guard is released. The previous nested store-then-live guard scope has been removed. The two snapshots are intentionally independent and may be slightly out of sync; this is a UI read-model trade-off only. Checked mutation handlers continue to use their own transaction snapshots.
+The next bounded optimization after #119/#143 qualification is UBUS `handle_config_validate`: reuse `core_config_projection()` after widening the feature gate, with Full/Light validation-report and compiled-JSON parity tests. Keep the observer-policy simplification separate until notification parity covers every category and quiet-hours boundary. No runtime speedup is claimed without same-device benchmarks.
