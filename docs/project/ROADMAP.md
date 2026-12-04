@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 18:21 UTC
+Last updated: 2026-12-04 18:26 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -258,3 +258,14 @@ No new source deletion, merge, release, package promotion, install, router/Core/
 - Commit 50ce05d5b73394408a80fe3027acb0199d556cd4 removes those adapters, renames the live snapshot-taking entrypoint to ingest_core_telemetry_payloads_in, and updates the UBUS call site. The processing path remains ingest_core_telemetry_payloads_tracked_with_inputs_in.
 - Exact-head run 47397367708: ShellCheck/Packager PASS; Frontend/Locale running; Rust pending. Do not mark qualified until Clippy, tests, cross-target checks and ARM packaging finish.
 - No files deleted; this cleanup removes dead functions only. No merge, release, install or deployment.
+## 2026-12-04 18:26 UTC — exact-head qualification refresh
+
+- #84 head `7badeca9f72532febdb6f10fec7b0721d190be5b`, run `47394511412`: 4/4 SUCCESS, including ARM64 package.
+- #97 head `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0`, run `47393619910`: 4/4 SUCCESS, including ARM64 package. It remains 24/43 ahead/behind current #90, so the green run does not qualify a rebased child.
+- #98 head `8e71835dc22eb2db7c793b5a215704ef00f2db05`, run `47393635533`: 4/4 SUCCESS, including ARM64 package. It remains 20/42 ahead/behind current #90.
+- #99 current head `50ce05d5b73394408a80fe3027acb0199d556cd4`, run `47397367708`: ShellCheck and Frontend PASS; Rust Clippy is running. The preceding run `47396673342` failed Clippy because obsolete store-shaped AdGuard ingestion adapters were dead code. Commit `50ce05d` removes those adapters and makes the detached-input ingestion path the single production API.
+- #82, #84, #90, #91, #96 and #100 have current #82 ancestry. #93 remains 13 commits behind #84. #97/#98/#100 still descend from older #90; #99 still descends from older #91.
+- #90 (`47395217062`), #91 (`47395344882`), #93 (`47395048572`) and #96 (`47395592676`) have Frontend/ShellCheck PASS and are at Rust ARMv6/ARMv7 package qualification. #98 is already green; #99 is at Clippy.
+- #100's 4/4 success and artifact `15873880853` remain verified for exact source SHA `ab107d3`; package checksums and APK/IPK binary equality pass. It is not promoted because it remains stale against current #90.
+
+Next: finish #90/#91/#93/#96/#99 exact-head CI; only then reconcile #93 to #84, #97/#98/#100 to #90, and #99 to #91, running combined-head CI after each parent-first update. No PR merge, release, install, package promotion, router/Core/service change or deployment occurred.
