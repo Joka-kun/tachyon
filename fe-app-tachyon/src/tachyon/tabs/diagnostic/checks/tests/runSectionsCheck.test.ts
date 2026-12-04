@@ -688,7 +688,6 @@ describe('runSectionsCheck', () => {
           displayName: 'Main',
           outbounds: [
             {
-              code: 'main-1-out',
               displayName: 'Selected',
               latency: 0,
               type: 'VLESS',
@@ -736,7 +735,6 @@ describe('runSectionsCheck', () => {
           displayName: 'Main',
           outbounds: [
             {
-              code: 'main-1-out',
               displayName: 'Selected',
               latency: 0,
               type: 'VLESS',
