@@ -8709,6 +8709,7 @@ fn collect_failover_and_balancer_groups(
     fo_val: Option<&Value>,
     proxies_val: Option<&Value>,
     store_snap: &crate::store::RouterStoreData,
+    balancer_member_counts: &std::collections::HashMap<String, usize>,
     tag_display_map: &std::collections::HashMap<String, String>,
     tag_cache: &mut std::collections::HashMap<String, String>,
 ) -> (bool, Vec<Value>) {
@@ -8846,11 +8847,10 @@ fn collect_failover_and_balancer_groups(
             } else {
                 bal_id.to_string()
             };
-            let est_members = bal
-                .balancer_pool
-                .len()
-                .max(bal.outbound_group_levels.len())
-                .max(bal.priority_levels.len());
+            let est_members = balancer_member_counts
+                .get(bal_id)
+                .copied()
+                .unwrap_or_default();
             let bal_type = if bal.balancer_type.trim().is_empty() {
                 "urltest"
             } else {
@@ -8916,7 +8916,10 @@ fn enrich_leak_telemetry(
 
 fn telemetry_store_snapshot(
     store: &crate::store::RouterStoreData,
-) -> crate::store::RouterStoreData {
+) -> (
+    crate::store::RouterStoreData,
+    std::collections::HashMap<String, usize>,
+) {
     let mut snapshot = crate::store::RouterStoreData::empty_base();
     snapshot.settings.static_hosts = store.settings.static_hosts.clone();
     snapshot.sections = store
@@ -8961,7 +8964,28 @@ fn telemetry_store_snapshot(
             }
         })
         .collect();
-    snapshot.balancers = store.balancers.clone();
+    let mut balancer_member_counts =
+        std::collections::HashMap::with_capacity(store.balancers.len());
+    snapshot.balancers = store
+        .balancers
+        .iter()
+        .map(|balancer| {
+            let member_count = balancer
+                .balancer_pool
+                .len()
+                .max(balancer.outbound_group_levels.len())
+                .max(balancer.priority_levels.len());
+            balancer_member_counts.insert(balancer.id.clone(), member_count);
+            crate::store::BalancerConfig {
+                id: balancer.id.clone(),
+                enabled: balancer.enabled,
+                name: balancer.name.clone(),
+                balancer_type: balancer.balancer_type.clone(),
+                mode: balancer.mode.clone(),
+                ..Default::default()
+            }
+        })
+        .collect();
     #[cfg(feature = "server-inbounds")]
     {
         snapshot.servers = store
@@ -8975,10 +8999,10 @@ fn telemetry_store_snapshot(
             })
             .collect();
     }
-    snapshot
+    (snapshot, balancer_member_counts)
 }
 async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
-    let store_snap = {
+    let (store_snap, balancer_member_counts) = {
         let store = state.data.read().await;
         telemetry_store_snapshot(&store)
     };
@@ -9055,6 +9079,7 @@ async fn build_pure_rust_core_telemetry(state: &Arc<AppState>, core: &Arc<CoreMa
         failover_res.as_ref().ok(),
         proxies_res.as_ref().ok(),
         &store_snap,
+        &balancer_member_counts,
         &tag_display_map,
         &mut tag_cache,
     );
@@ -19926,7 +19951,12 @@ mod tests {
             ],
             balancers: vec![crate::store::BalancerConfig {
                 id: "bal_vpn_Fast".to_string(),
+                enabled: true,
                 name: "Fast".to_string(),
+                balancer_type: "priority".to_string(),
+                mode: "sticky".to_string(),
+                balancer_pool: vec!["primary".to_string(), "backup".to_string()],
+                outbound_group_levels: vec!["level-1".to_string()],
                 ..Default::default()
             }],
             outbound_sources: vec![
@@ -19970,7 +20000,7 @@ mod tests {
             ..Default::default()
         });
         let map = build_telemetry_tag_display_map(&d);
-        let snapshot = telemetry_store_snapshot(&d);
+        let (snapshot, balancer_member_counts) = telemetry_store_snapshot(&d);
         let snapshot_map = build_telemetry_tag_display_map(&snapshot);
         assert_eq!(
             snapshot_map, map,
@@ -19988,6 +20018,50 @@ mod tests {
         assert!(snapshot.sections[1].description.is_empty());
         assert!(snapshot.conditions.is_empty());
         assert!(snapshot.outbound_groups.is_empty());
+        assert_eq!(snapshot.balancers.len(), 1);
+        assert!(snapshot.balancers[0].balancer_pool.is_empty());
+        assert!(snapshot.balancers[0].outbound_group_levels.is_empty());
+        assert!(snapshot.balancers[0].priority_levels.is_empty());
+        assert_eq!(snapshot.balancers[0].balancer_type, "priority");
+        assert_eq!(snapshot.balancers[0].mode, "sticky");
+        assert_eq!(balancer_member_counts.get("bal_vpn_Fast"), Some(&2));
+
+        let full_member_counts: std::collections::HashMap<String, usize> = d
+            .balancers
+            .iter()
+            .map(|balancer| {
+                (
+                    balancer.id.clone(),
+                    balancer
+                        .balancer_pool
+                        .len()
+                        .max(balancer.outbound_group_levels.len())
+                        .max(balancer.priority_levels.len()),
+                )
+            })
+            .collect();
+        let mut full_tag_cache = std::collections::HashMap::new();
+        let mut snapshot_tag_cache = std::collections::HashMap::new();
+        let full_failover = collect_failover_and_balancer_groups(
+            None,
+            None,
+            &d,
+            &full_member_counts,
+            &map,
+            &mut full_tag_cache,
+        );
+        let snapshot_failover = collect_failover_and_balancer_groups(
+            None,
+            None,
+            &snapshot,
+            &balancer_member_counts,
+            &snapshot_map,
+            &mut snapshot_tag_cache,
+        );
+        assert_eq!(
+            snapshot_failover, full_failover,
+            "narrow balancer projection must preserve failover telemetry"
+        );
         #[cfg(feature = "adguard-hosts")]
         assert_eq!(
             serde_json::to_value(crate::adguard_hosts::collect_inline_rules(&snapshot)).unwrap(),
