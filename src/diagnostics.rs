@@ -9125,7 +9125,8 @@ pub(crate) const FAKEIP_PROBE_DOMAIN: &str = "probe.example.com";
 
 async fn send_dns_probe(addr: std::net::SocketAddr, qtype_low: u8) -> Option<Vec<u8>> {
     let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.ok()?;
-    let query = crate::dns_packet::build_dns_query_packet(FAKEIP_PROBE_DOMAIN, u16::from(qtype_low))?;
+    let query =
+        crate::dns_packet::build_dns_query_packet(FAKEIP_PROBE_DOMAIN, u16::from(qtype_low))?;
     tokio::time::timeout(Duration::from_millis(800), sock.send_to(&query, addr))
         .await
         .ok()?
@@ -11252,7 +11253,11 @@ config zone
             0x00, 0x1c, 0x00, 0x01, //
         ];
         assert_eq!(
-            crate::dns_packet::parse_dns_fakeip_response(aaaa_noerror, "198.18.0.0/15", "fc00::/18"),
+            crate::dns_packet::parse_dns_fakeip_response(
+                aaaa_noerror,
+                "198.18.0.0/15",
+                "fc00::/18"
+            ),
             (false, String::new(), 0)
         );
     }
