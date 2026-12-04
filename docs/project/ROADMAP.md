@@ -446,9 +446,8 @@ PR #39 HEAD `650c7f4e9b94f61b5f7dec4a8b11b606ddb30a62`, 5 files (+99/-85), Draft
 ## Documentation migration PR #42 — 2026-12-04
 
 - PR: https://github.com/Joka-kun/tachyon/pull/42
-- Branch: `docs/project-source-of-truth-20261204`
-- Head at checkpoint: `54bb9fcb5bbc23832b2681cab6b700c88e7bbf73`
+- Branch: `docs/project-source-of-truth-20261204`.
 - Base: `qualification/product-upstream-20261204` at `3820165767c77011d4fcd39957b8ed8322f09f80`.
-- Diff: 5 files, +1,388 / 0 deletions: 4 new files under `docs/project/` and root `README.md` links.
-- GitHub reports PR open, not merged, not Draft, mergeable=true. No runtime or router files changed.
-- Do not merge automatically; merge remains a separate approval gate.
+- Scope: four new files under `docs/project/` and engineering-documentation links in root `README.md`.
+- GitHub reports PR open, not merged, not Draft, and mergeable. Use the PR metadata for the live head SHA and current diff; those values change as these self-updating documents are revised.
+- No runtime or router files changed. Do not merge automatically; merge remains a separate approval gate.
