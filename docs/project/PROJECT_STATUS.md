@@ -109,3 +109,14 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - UCI rollback's expected synchronization is accounted for by rebasing the pre-UCI snapshot to the post-sync revision. A later independent write invalidates that rollback candidate; stale rollback is surfaced rather than silently treated as success.
 - No new dependencies or tracked files. Runtime benchmarks are still required before claiming a measurable speedup.
 - PR #143 is still based on an older parent commit and must be refreshed against the qualified #119 head before integration.
+
+
+## 2026-12-05 — latest integration checkpoint
+
+- PR #119 head `a510d77fba5be274433b974b8501e58dc6206dcc`; exact-head workflow runs `[{"id":47444529269,"status":"in_progress","conclusion":null},{"id":47444516334,"status":"in_progress","conclusion":null}]`; job summary `[{"name":"Frontend CI & Locale Sync","status":"completed","conclusion":"cancelled"},{"name":"ShellCheck & Packager Check","status":"completed","conclusion":"success"},{"name":"Qualified product ARM64 package","status":"completed","conclusion":"cancelled"},{"name":"Rust Check, Test & Pure-Rust Audit","status":"completed","conclusion":"cancelled"}]`. No qualification is inferred from cancelled or superseded SHAs.
+- The transaction boundary now rejects unstamped revision-0 candidates by default and exposes an explicit replacement path with a captured expected revision. API store/wizard and restore use that path; JSON/UCI mirror publication occurs after commit.
+- Mirror ordering is currently serialized by holding the store read guard through sync. This is correctness-safe but may block writers; benchmark lock hold before optimizing further.
+- Device projection maps/sets and display entries are built after guard release; the live input still clones Vec<LanDevice>. IP callbacks and reorder test are present; short section tokens and duplicate-IP fail-closed behavior remain.
+- Observer still reads store and live in separate scopes. Keep the notification policy separate and avoid full-store clones.
+- PR #143 is superseded by #119 and remains based on `8f8d1676f35208df5e81c161bcb5661d16710d99`; close after #119 qualification.
+- No additional safe cleanup candidate or deletion. Local source-root/index hold remains in force.
