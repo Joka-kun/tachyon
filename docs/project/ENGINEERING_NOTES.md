@@ -45,6 +45,16 @@ Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_js
 - Native snapshot list metadata trusts the persisted `counts` summary. The save path computes it before writing; a parity regression test compares header metadata with the full parser for a canonical profile.
 - This still reads and validates the JSON stream; it reduces payload deserialization/allocation, not disk I/O. Do not claim CPU/RSS gains without same-device measurements.
 
+## Snapshot header deserialization must stay streaming
+
+The metadata-only listing path must not use `#[serde(untagged)]` for its direct/wrapped envelope. In the locked `serde_derive` 1.0.229 implementation, untagged deserialization first builds a `Content` tree through `ContentVisitor`; that buffers large nested payloads before `IgnoredAny` can skip them. See https://github.com/serde-rs/serde/blob/v1.0.229/serde_derive/src/de/enum_untagged.rs.
+
+- Use a custom streaming `MapAccess` visitor to detect a wrapped `profile` field without buffering the enclosing object.
+- Parse a wrapped inner header with the ordinary `SnapshotProfileHeader` struct deserializer; its `IgnoredAny` fields skip payload values.
+- For a direct profile, retain only the small metadata fields and consume `store_data` / `config_sections` as `Option<IgnoredAny>`.
+- Keep the full parser as the compatibility path for non-native/incomplete formats. Wrapped profile support must preserve its precedence over unrelated outer fields.
+- Treat this as a source-level allocation design improvement only; verify with exact-head tests and same-device allocation/RSS measurements before claiming a runtime gain.
+
 ## Cleanup policy
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
