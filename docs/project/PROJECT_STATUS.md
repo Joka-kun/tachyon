@@ -250,3 +250,25 @@ All listed CI states are point-in-time observations and apply only to the exact 
 - No new safe file deletion has been identified.
 
 All states apply only to the exact SHAs above. No merge, release, package promotion, install, router/Core/service write or deployment was performed.
+
+
+## 2026-12-04 18:17 UTC — current exact-head qualification
+
+| PR | Head | Run | Latest state |
+|---|---|---|---|
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | `47395217062` | ShellCheck/Frontend PASS; musl cross-compilation running |
+| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `47395344882` | ShellCheck/Frontend PASS; musl cross-compilation running |
+| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package running |
+| #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `47395592676` | ShellCheck/Frontend PASS; musl cross-compilation running |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package running |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package running |
+| #99 | `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8` | `47396036028` | ShellCheck PASS; Frontend/Locale running; Rust pending |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | 4/4 SUCCESS; qualified ARM64 artifact `15873880853` exists |
+
+- #100 is fully CI-qualified on its current head, including the ARM64 package job. The artifact is available and not expired; no deployment or release was performed.
+- #96 merged the current #82 parent and changes .gitignore to ignore generated `*.lmo` files; source PO/POT dictionaries remain tracked.
+- #99's current head adds a tag-only telemetry snapshot that skips AdGuard inline-rule copies for display-map-only callers. Full telemetry retains its required AdGuard snapshot.
+- #90/#91/#96 are synchronized with current #82 ancestry (ahead/behind 60/0, 27/0, 39/0). #97/#98/#100 remain based on older #90; #99 remains based on older #91; #93 remains 52/13 diverged from current #84.
+- #90/#91/#93/#96/#97/#98/#99 still have exact-head jobs in progress; no child PR should be promoted solely from its component-level checks.
+
+No new file deletion, merge, release, package promotion, install, router/Core/service change or deployment.
