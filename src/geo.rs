@@ -210,6 +210,7 @@ mod tests {
         assert_eq!(detect_country_code("Canada CA"), "CA");
         assert_eq!(detect_country_code("Unknown region"), "");
         assert_eq!(detect_country_code("nL Edge"), "NL");
+        assert_eq!(detect_country_code("uK"), "GB");
         assert_eq!(detect_country_code("uK London"), "GB");
     }
 
