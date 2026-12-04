@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 18:19 UTC
+Last updated: 2026-12-04 18:20 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -200,93 +200,37 @@ A recursive Git tree audit of the qualification baseline branch (tracked source 
 | src/core_mgr.rs | 486,394 B | Candidate for a focused lifecycle/telemetry boundary audit after current branches qualify. |
 
 Generated LuCI bundles, locale mirrors, contract files and UI assets are large by design and remain build/runtime inputs; size alone is not deletion evidence. Do not create another decomposition branch while the current stacked snapshot/parser branches are still being qualified. Prefer finishing/reconciling current work, then take the smallest cohesive extraction with regression tests.
-## 2026-12-04 18:17 UTC — parent sync and exact-head qualification
+## 2026-12-04 18:20 UTC — base retarget and exact-head CI
 
 ### Current exact-head CI
 
-| PR | Head | Run | Latest verified state |
-|---|---|---|---|
-| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | `47395217062` | ShellCheck/Frontend PASS; Rust qualification queued |
-| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `47395344882` | ShellCheck/Frontend PASS; Rust qualification running |
-| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | ShellCheck/Frontend PASS; Rust qualification running |
-| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | ShellCheck/Frontend PASS; Rust qualification running |
-| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | ShellCheck/Frontend PASS; Rust qualification running |
-| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | ShellCheck/Frontend PASS; Rust qualification running |
-| #99 | `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8` | `47396036028` | ShellCheck PASS; Frontend/Locale running; Rust pending |
-| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | ShellCheck/Frontend PASS; Rust qualification running |
+| PR | Head | Base | Run | Latest verified state |
+|---|---|---|---|---|
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | `08bd4145664e8329786c709434af3ec4a9731b42` | `47395217062` | ShellCheck/Frontend PASS; Rust qualification running |
+| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `08bd4145664e8329786c709434af3ec4a9731b42` | `47395344882` | ShellCheck/Frontend PASS; Rust qualification running |
+| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `4bd6a88800eab6c7be5c60465a629decd08e1d06` | `47395048572` | ShellCheck/Frontend PASS; Rust qualification running |
+| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `6fc20c3019956927bb369460edb88ce31cc999f1` | `47392200837` | Rust Check/Test/Pure-Rust PASS; ARM64 package job cancelled |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `32f02512a21747563db645be098367ffec24384e` | `47393619910` | ShellCheck/Frontend PASS; Rust qualification running |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `2e8e91fb11b7ed91929ca5c924dd4f3a7c834b6a` | `47393635533` | ShellCheck/Frontend PASS; Rust qualification running |
+| #99 | `68e5e55cedbcf64ab06436b79174a245dcca2408` | `d38745b49600e9b88c718caaaae4d6425ba86c6a` | `47396673342` | ShellCheck PASS; Frontend/Locale running; Rust pending |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `96d2a1b8278ccd7d6e1b9954e1d0cad0d3c8f6a4` | `47392969543` | All four CI jobs PASS, including ARM64 package qualification |
 
 ### Parent synchronization and branch graph
 
-- #90 and #91 now include the current #82 head as a merge parent. Comparisons are #82→#90 60/0 and #82→#91 27/0 (ahead/behind); their latest exact-head CI is running.
-- #96 remains diverged from current #82 by 38/11. #93 remains diverged from current #84 by 52/3.
-- Child comparisons: #90→#97 24/43; #90→#98 20/42; #91→#99 24/33; #90→#100 3/43. These children still need parent-first reconciliation after the parents qualify.
-- #97/#98 retain the older `src/store.rs` blob (`f05288a4aaaf60c31eeefa027b85e5a2231732b0`); #90/#91/#96/#99 share the newer blob (`26a612f03e3fb13d74c7854a53083a9706af947a`).
-- #90's full `src/ubus_bridge.rs` was restored in commit `255dd444fd2c55d2616b7b3515fa439f14f487d2`; current merged head still has the full 913,019-byte file. The recovery commit remains in its ancestry.
-- #93 keeps explicit feature-gated imports; its CLI module extraction is structural, not a measured runtime speedup.
-- #99's typed telemetry projection retains only identity/display/association fields and a scalar balancer member count; custom-source JSON is parsed into a tag-only structure. Tag-display-only paths do not copy AdGuard inline rules; regression tests cover balancer and inline-rule parity.
-- #99's previous rustfmt failure was on an older head; current head `842bcc4` has a new exact-head run `47396036028`.
+- PR #90 and #91 are now retargeted directly to current #82 head `08bd4145664e8329786c709434af3ec4a9731b42`; comparisons are 60/0 and 27/0 ahead/behind. Their exact-head Rust qualification remains active.
+- #96 is still based on older cleanup head `6fc20c3`, diverged 38/11 from current #82. Its Rust tests pass, but its ARM64 package job was cancelled; requalify after parent sync.
+- #93 remains 52/3 diverged from current #84. #97/#98/#100 remain children of an older #90 head; #99 remains a child of an older #91 head.
+- Child comparisons: #90→#97 24/43; #90→#98 20/42; #91→#99 24/33; #90→#100 3/43. #100 has 4/4 CI on its current head but is still based on an older parent; do not merge on component CI alone.
+- #90's complete `src/ubus_bridge.rs` remains restored; current merged file size is 913,019 bytes. Recovery commit `255dd444fd2c55d2616b7b3515fa439f14f487d2` remains in its ancestry.
+- #99's rustfmt failure on head `842bcc4` was fixed in current head `68e5e55`; new exact-head run `47396673342` is active. The current snapshot keeps output-parity coverage.
+- No new source deletion is justified. Freeze new qualification branches until parent-first reconciliation is complete.
 
 ### Next gates
 
-1. Finish exact-head CI for #90/#91/#93/#96/#97/#98/#99/#100; fix only failures on the exact current head.
-2. Reconcile #96 and #93 with their current parents after their own qualification; then reconcile children #97/#98/#100 and #99.
-3. Benchmark snapshot and telemetry changes on the same target device/config/workload before claiming quantitative speedups.
-4. Continue deletion only when tracked references, generators, tests, packaging and runtime consumers prove a file is orphaned.
+1. Finish exact-head CI for #90/#91/#93/#96/#97/#98/#99; verify #100's passing artifacts against the intended source/base before promotion.
+2. Reconcile #96 and #93 with current parents after their own CI; then rebase children #97/#98/#100 and #99 in dependency order.
+3. Run combined-head CI after each parent/child reconciliation.
+4. Benchmark snapshot and telemetry changes on the same target device/config/workload before claiming quantitative speedups.
+5. Continue deletion only when tracked references, generators, tests, packaging and runtime consumers prove a file is orphaned.
 
 No new source deletion, merge, release, package promotion, install, router/Core/service change or deployment was performed.
-
-
-## 2026-12-04 18:17 UTC — package qualification and telemetry refinement
-
-### Exact-head state
-
-| PR | Current head | Run | State |
-|---|---|---|---|
-| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | `47395217062` | ShellCheck/Frontend PASS; Rust musl cross-compilation in progress |
-| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `47395344882` | ShellCheck/Frontend PASS; Rust musl cross-compilation in progress |
-| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
-| #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | `47395592676` | ShellCheck/Frontend PASS; Rust musl cross-compilation in progress |
-| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
-| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package qualification in progress |
-| #99 | `842bcc4bef589844ae17d9ae5b4ad89fdd28a4e8` | `47396036028` | ShellCheck PASS; Frontend/Locale in progress; Rust pending |
-| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | **4/4 SUCCESS**, including qualified ARM64 package; artifact `15873880853` |
-
-### New source and qualification details
-
-- #96 now includes current #82 as a tree-neutral parent merge plus the generated LuCI ignore rule `*.lmo`. PO/POT sources remain tracked. Exact-head cross-target qualification is still running.
-- #99 splits the telemetry projection into a full telemetry snapshot and a tag-display-only snapshot. Tag-only callers no longer copy AdGuard inline-rule inputs; the full telemetry path retains the required inline-rule projection. The latest commit also applies rustfmt to the new tests.
-- #100's current head `ab107d3` passed all four jobs. The ARM64 artifact `15873880853` is present and not expired. This is package CI qualification only, not owner deployment or release.
-- #90/#91 have passed ShellCheck and Frontend after parent synchronization; Rust musl cross-compilation remains in progress. #93 has passed ShellCheck/Frontend and is at ARMv6/ARMv7 package qualification. #97/#98 are at the same package stage.
-
-### Integration order
-
-- #82→#90 60/0; #82→#91 27/0; #82→#96 39/0; #90→#97 24/43; #90→#98 20/42; #91→#99 24/33; #90→#100 3/43; #84→#93 52/13 (ahead/behind).
-- #100 is component-qualified but remains stacked on an older #90 commit; do not merge until parent-first rebase and combined-head CI.
-- #96 has the current #82 ancestry; #90 and #91 also have current #82 ancestry. #93, #97, #98, #99 and #100 still require parent reconciliation after their respective parent CI completes.
-
-No new qualification branch, source deletion, merge, release, install, router/Core/service change or deployment.
-
-## 2026-12-04 18:20 UTC — current snapshot qualification refresh
-
-| PR | Head | Base | Run | Current evidence |
-|---|---|---|---|---|
-| #82 | `08bd4145664e8329786c709434af3ec4a9731b42` | `0779925a6abcdf5900e64699ad1b2927b3097468` | `47390790507` | 4/4 SUCCESS including ARM64 package |
-| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | #82 head | `47395217062` | Frontend/ShellCheck PASS; Rust tests, service prerequisites, musl and MIPS PASS; ARMv6/ARMv7 package running |
-| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | #82 head | `47395344882` | Frontend/ShellCheck PASS; formatting, Clippy, unit tests, service prerequisites, musl and MIPS PASS; ARM package running |
-| #96 | `0ab91d78578ffc4b1df38445f972a9e508140c76` | #82 head | `47395592676` | Frontend/ShellCheck PASS; formatting, Clippy, unit tests, service prerequisites, musl and MIPS PASS; ARM package running |
-| #99 | `68e5e55cedbcf64ab06436b79174a245dcca2408` | old #91 head | `47396673342` | ShellCheck PASS; frontend running; Rust pending after rustfmt-only correction |
-
-### Branch graph and next sequence
-
-- #90/#91/#96 are now direct children of #82: ahead/behind #82→#90 60/0, #82→#91 27/0, #82→#96 39/0.
-- #99 is still based on old #91 commit d38745b; against current #91 head it is diverged 27/33. After #91 package qualification passes, rebuild/rebase #99 on current #91 and run combined CI.
-- #97/#98/#100 still target older #90 ancestry. Reconcile only after #90 qualifies.
-- #101 is closed and superseded; no duplicate inert constructor should be reopened.
-
-### Integrity, scope and performance gates
-
-- #90 src/ubus_bridge.rs is complete at 23,569 lines. The earlier truncated tail and final rustfmt issue are repaired; exact-head CI remains the gate.
-- #99 src/ubus_bridge.rs is complete at 23,770 lines. The two rustfmt corrections are in commit 68e5e55; run 47396673342 is the new exact-head check.
-- Keep REST route-trace and AI Doctor full-store snapshots unchanged until the matcher projection includes all Core reconciliation inputs and passes full parity tests.
-- No additional safe file deletion is justified. Preserve generated assets, package inputs, translations and referenced modules.
-- No merge, release, package promotion, install, router/Core/service change or deployment. No numeric speedup claim without same-device A/B measurements.
