@@ -19756,8 +19756,6 @@ tls=TLSv1.3
         );
         let html_nested = serve_luci_shell(Some("settings/dns"), "en");
         assert!(html_nested.contains("pathinfo: \"/admin/services/tachyon/settings/dns\""));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
