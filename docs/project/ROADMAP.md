@@ -4,6 +4,17 @@
 **Правило:** обновлять этот файл при каждом запросе по проекту;
 сохранять историю, exact SHA, CI, блокеры и следующий шаг.
 
+## Архитектурный checkpoint — 2026-12-04, reassessment
+
+- Проверены GitHub fork и Home Lab VPN: доступ есть; локальный index остается `HOLD_INVALID_INDEX_RECEIPT` (216afde37c427e147130c2f595be52d876be6fdb). Не обходить gate.
+- Direct compare `2.0...integration/product-upstream-20261204`: 90 ahead / 0 behind, merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`, 12 changed files; это проверка именно integration, не promotion qualification/product. `main` README описывает ucode; не использовать как базу Rust 2.0.
+- PR #45 уже заменяет устаревший exit-country PR #41; #41 остается открытым и не подлежит merge. #44/#45 параллельны на #39, оба касаются ubus_bridge.rs. Проверить точные CI receipts, затем интегрировать в согласованном порядке #39 → #44 → #45 → UI boundary. Не создавать еще одну реализацию.
+- Source review: Cargo.toml имеет 8 direct dependencies, full/light feature set; main.rs использует feature gates и существующие platform/net_stack adapters. sync_primitives.rs реализует только new/load/store/fetch_add (std atomic или Mutex fallback). Не добавлять portable-atomic без подтвержденной экономии и MIPS qualification.
+- Target hypothesis: один upstream Rust orchestrator + неизменный официальный Core + native platform lifecycle + опциональные upstream features + минимальный набор проверяемых fork patches. Проверить reusable upstream installer, procd/ubus/rpcd, native package lifecycle прежде чем писать собственные скрипты. Не переносить router-specific snapshots в runtime.
+- Следующий gate: сравнить upstream exact HEAD и qualification; проверить CI #44/#45/#46, инвентаризировать все fork-only изменения и необходимость каждого, определить release provenance и независимые update/rollback тесты. Baseline RSS/PSS, CPU, binary size, boot/reload and functional fixtures до заявлений об ускорении.
+- Нет merge, release, deployment, router writes или изменений Core. Текущий checkpoint документационный, не утверждает завершение архитектурной миграции.
+
+
 ## Живой checkpoint — 2026-12-04
 
 Это актуальная очередь работ. Исторические записи ниже сохранены для трассируемости; их старые статусы не считать текущими.
