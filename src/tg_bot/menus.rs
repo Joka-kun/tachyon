@@ -1688,7 +1688,7 @@ async fn render_section_view(
 
 fn render_section_view_inner(
     d: &RouterStoreData,
-    node_latencies_ms: &HashMap<String, u64>,
+    node_latencies_ms: &HashMap<String, u32>,
     clash_proxies: Option<&Value>,
     sec_id: &str,
     notice: Option<String>,
@@ -2208,7 +2208,7 @@ fn resolve_section_outbounds(
 
 fn snapshot_node_page_latencies(
     tags: &[String],
-    node_latencies_ms: &HashMap<String, u64>,
+    node_latencies_ms: &HashMap<String, u32>,
 ) -> Vec<Option<u64>> {
     tags.iter()
         .map(|tag| node_latencies_ms.get(tag).copied())
