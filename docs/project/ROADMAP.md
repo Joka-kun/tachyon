@@ -278,3 +278,13 @@ Run `47410531338` on exact head `3c3077310a57fc2d571273f340f3863244c788b1`: Shel
 - Commit `52e8594` moved four missing-section fallbacks outside read-guard scopes. The lock-scope blocker is addressed; `render_section_conditions` still copies all linked condition DTOs before pagination and should be bounded to the current page.
 - Previous exact-head run `47412547664` failed only at rustfmt before Clippy/tests; `47413079113` was cancelled after the lock-scope correction. The current head requires its own completed run.
 - Next: complete current-head CI, then continue with page-bounded server-client and selected-server projections; preserve all checked mutation candidates and device snapshots.
+
+ 
+## 2026-12-04 19:58 UTC — repository cleanup audit and concurrent section projection review
+
+- Recursive Git tree audit at PR #99 head `3c3077310a57fc2d571273f340f3863244c788b1`: 632 tracked files; tree response complete (not truncated). No obvious tracked `tmp`, backup, `.bak`, `.orig`, swap or generated build-output files were found by filename scan. No new file was deleted.
+- Two apparently duplicated translation pairs are byte-identical by blob SHA, but they are intentional generated mirrors: `fe-app-tachyon/distribute-locales.js` copies `fe-app-tachyon/locales/tachyon.pot` and language `.po` files into `luci-app-tachyon/po`; `.github/workflows/ci.yml` runs `locales:actualize` and explicitly stages all four source/target paths. Do not remove these duplicates without changing the generation/package contract.
+- `fe-app-tachyon/src/helpers/copyToClipboard.ts` is not exported from the helpers barrel, but the available code-search index did not establish absence of direct imports. It is not safe to delete based on that evidence; leave it pending a complete import-graph scan.
+- PR #99 head has advanced to `a3bc7f1a04c1a285ad9d4ce7c7a0d648fffdbd01`. It includes a broader section-page projection and borrowed unique-value counters. Static review found a stale reference to removed variable `d` plus duplicate tag-snapshot/map construction in `render_sections_list`; this is a likely compile blocker and must be removed after the active frontend job reaches a stable point.
+- The parental list projection and projection regression tests were independently added to PR #99 by commit `14544270e49d58af00ac27882eb585cbca025860`; the duplicate follow-up PRs #106/#108/#109 were closed without merge to avoid duplicated code. PR #107 remains a separate store-boundary refactor; do not assume it is integrated.
+- Current exact-head CI run `47413538330` on `a3bc7f1`: ShellCheck/Packager PASS; Frontend/Locale in progress; Rust job has not yet started. No merge, release, install or deployment.
