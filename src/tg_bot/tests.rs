@@ -2732,8 +2732,17 @@ fn bot_event_observer_snapshot_copies_only_notification_inputs() {
     let snapshot = BotEventObserverStoreSnapshot::from_store(&store, 1_000);
 
     assert!(snapshot.data.settings.admin_pass_hash.is_empty());
+    assert!(snapshot.data.settings.admin_pass_salt.is_empty());
+    assert!(snapshot.data.settings.session_secret.is_empty());
+    assert!(snapshot.data.settings.clash_api_secret.is_empty());
+    assert!(snapshot.data.settings.agent_api_token.is_empty());
+    assert!(snapshot.data.settings.yacd_secret_key.is_empty());
+    assert!(snapshot.data.settings.github_token.is_empty());
+    assert!(snapshot.data.settings.server_subscription_token.is_empty());
+    assert!(snapshot.data.settings.ai_doctor_api_key.is_empty());
     assert!(snapshot.data.telegram.bot_token.is_empty());
     assert!(snapshot.data.telegram.admin_ids.is_empty());
+    assert!(snapshot.data.telegram.webhook_secret.is_empty());
     assert!(snapshot.data.profiles.is_empty());
     assert!(snapshot.data.conditions.is_empty());
     assert!(snapshot.data.outbound_sources[0].cached_nodes.is_empty());
