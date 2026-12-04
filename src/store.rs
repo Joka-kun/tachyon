@@ -12313,6 +12313,11 @@ mod tests {
     #[test]
     fn global_settings_default_still_generates_runtime_credentials() {
         let settings = GlobalSettings::default();
+        assert_eq!(settings.admin_user, "admin");
+        assert!(!settings.source_network_interfaces.is_empty());
+        assert!(!settings.core_bin_path.is_empty());
+        assert!(!settings.core_config_path.is_empty());
+        assert!(!settings.rulesets_dir.is_empty());
         assert!(!settings.admin_pass_hash.is_empty());
         assert!(!settings.admin_pass_salt.is_empty());
         assert!(!settings.session_secret.is_empty());
