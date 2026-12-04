@@ -329,6 +329,14 @@ fn parse_dns_selftest_options(args: &[String], options_start: usize) -> (u64, St
     (seconds, domain)
 }
 
+fn dns_selftest_options_start(args: &[String]) -> Option<usize> {
+    match args.first().map(String::as_str) {
+        Some("dns-selftest" | "dns_selftest") => Some(1),
+        Some("dns") if args.get(1).map(String::as_str) == Some("selftest") => Some(2),
+        _ => None,
+    }
+}
+
 async fn run_dns_selftest_cli(
     state: &Arc<AppState>,
     args: &[String],
@@ -544,11 +552,8 @@ fn main() -> anyhow::Result<()> {
                 println!("{}", serde_json::to_string_pretty(&bundle)?);
                 Ok(())
             }
-            "dns-selftest" | "dns_selftest" => {
-                run_dns_selftest_cli(&state, &args, 1).await
-            }
-            "dns" if args.get(1).map(String::as_str) == Some("selftest") => {
-                run_dns_selftest_cli(&state, &args, 2).await
+            _ if let Some(options_start) = dns_selftest_options_start(&args) => {
+                run_dns_selftest_cli(&state, &args, options_start).await
             }
             "diag" => {
                 let redacted = !args.iter().any(|a| a == "--raw");
@@ -772,6 +777,12 @@ mod tests {
             "example.net".to_string(),
         ];
 
+        assert_eq!(dns_selftest_options_start(&direct), Some(1));
+        assert_eq!(dns_selftest_options_start(&nested), Some(2));
+        assert_eq!(
+            dns_selftest_options_start(&["dns".to_string(), "speed-test".to_string()]),
+            None
+        );
         assert_eq!(
             parse_dns_selftest_options(&direct, 1),
             parse_dns_selftest_options(&nested, 2)
