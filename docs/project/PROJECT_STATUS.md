@@ -52,6 +52,7 @@ Current head is `3c3077310a57fc2d571273f340f3863244c788b1`. Push run `4741053133
 - src/adguard_hosts.rs accepts the detached inline-rule inputs in the production ingestion path; store-shaped compatibility adapters are test-only.
 - src/tg_bot.rs notification consumers use the snapshot-based API.
 - src/tg_bot/menus.rs node selection builds the tag snapshot under a short read lock rather than cloning the full RouterStoreData.
+- The new page-only `render_sources_list` / `render_servers_list` projections have no direct output-parity tests yet: `src/tg_bot/tests.rs` has no references to either renderer or their callbacks, and `src/tg_bot/menus.rs` has no local test module. Add callback-level tests before promoting this optimization.
 - src/store.rs provides an inert projection base without runtime credential generation or platform probing; normal Default behavior remains runtime-oriented.
 - The current PR changes five source files. Its older PR description still claims a one-file scope and must be corrected before review.
 
