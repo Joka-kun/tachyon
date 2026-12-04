@@ -319,3 +319,35 @@ Required regression tests: concurrent partial edits from one revision must merge
 ### Base-branch drift requiring reconciliation
 
 The #48 base branch advanced from `474badac6ce8da9f2d997a36170398a32a27931a` to `2f6194e9fb687caed05e97c09a578e4256c9219a`. The intervening change hardens CI: it adds Prettier checks, fails on unexpected generated/untracked frontend changes, exports the exact frontend-qualified source SHA, and binds the APK/IPK payload binaries to the source build. #87 and #89 remain based on the previous #48 head; current comparisons are diverged (26 ahead / 2 behind for #87; 11 ahead / 2 behind for #89), and GitHub reports both PRs unmergeable. Their current CI results are useful component evidence but not final combined-base qualification. Reconcile onto the current #48 head and rerun before promotion. No force-push or PR merge was performed.
+
+
+## 13. Review checkpoint — 2026-12-04 16:47 UTC
+
+### PR #90 — exact-head Clippy failure and narrow correction
+
+- The Rust job for run `47379120063` failed after `cargo fmt --all --check` passed. Full/Light Clippy reported `src/diagnostics.rs:4716`: `explain_route_from_state` was dead code in the unit-test binary (`-D dead-code` via `-D warnings`). Frontend/Locale and ShellCheck/Packager jobs passed; ARM64 package job was skipped after Rust failure.
+- The previous failed code head was `c6e62401d11bcd21141a6134f72454a55ad21b7b`.
+- On the existing PR branch `qualification/product-upstream-mcp-borrowed-params-20261204`, commit `32f02512a21747563db645be098367ffec24384e` adds `#[cfg_attr(test, allow(dead_code))]` to the MCP route helper. The production `#[cfg(feature = "mcp")]` condition and runtime implementation are unchanged.
+- No Actions run was visible for the new commit at this checkpoint. This is a source correction, not a CI pass; fresh exact-head qualification is still required.
+
+### PR #91 — background snapshot review
+
+- Exact head `d8b39d2630b904fd040c40009e5ac28857b07588`; run `47375390184` completed all four jobs successfully, including the qualified ARM64 package job.
+- `adguard_hosts.rs` now captures only global static-host lines and enabled-section DNS-host inputs for parsing/telemetry; DNS block stats copy the device registry and LAN-device fields rather than the full store.
+- `smart_detect.rs` builds the status configuration from borrowed store state and narrows the worker snapshot. Regression tests compare snapshot behavior with the original full-store behavior and preserve the public status fields.
+- The PR remains Draft and unmerged. No same-device benchmark was run.
+
+### PR #96 — remaining Telegram full-store clone
+
+- Exact head `a64f2fcb034f0a68f93c8d4c642b97455a2a4609`; run `47378947452` had Frontend/Locale and ShellCheck/Packager SUCCESS while Rust remained in progress.
+- `AiDoctorTelemetrySnapshot` copies the telemetry fields consumed by AI Doctor and excludes unrelated live history such as throughput history.
+- Telegram event observation now copies selected live fields (`core_pid`, `core_running`, WAN/DNS health, events and honeypot hits) rather than cloning all `LiveTelemetry`.
+- A separate `let d = state.data.read().await.clone()` remains in `observe_and_notify_events`. It clones all `RouterStoreData`, including outbound-source/cache data and collections not necessarily consumed by this observer. This is a valid next optimization candidate, but not a safe blind replacement.
+- Before narrowing this store snapshot, map the exact reads performed by `is_ru`, `notify_if_enabled`, `build_telemetry_tag_display_map`, `resolve_telemetry_tag_display_name`, section/Clash switch helpers, subscription updates, parental checks, Smart Detect counts and TLS certificate checks. Introduce a dedicated projection and output-parity tests only after the field/side-effect map is complete.
+
+### Branch hygiene and cleanup
+
+- Current work already has many open Draft PRs. #90, #91 and #96 are siblings on the cleanup base; #92 and #90 both touch `api.rs`; #93 touches `ubus_bridge.rs`, also changed by #90. Reconcile the branch DAG and run exact combined-head CI before promotion.
+- #94 duplicates the geo boundary already carried by #39; do not merge it separately. #80/#82/#84 cleanup stack still needs base reconciliation even though earlier exact-head CI passed.
+- The cleanup audit found no further deletions justified. Keep locale mirrors, generated assets and referenced documentation images.
+- No runtime benchmark, merge, package promotion, install, router mutation or Core modification occurred.
