@@ -36,7 +36,7 @@ Last updated: 2026-12-04 20:16 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry + Telegram read projections | `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` | `47414967746` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, tests, service-probe, Pure-Rust/musl, MIPS32, musl cross-compilation and frontend artifact PASS; ARMv6/ARMv7 package build running. Draft. |
+| #99 | Pure-Rust telemetry + Telegram page projections + observer borrow | `651d99343cb7e4f0ab8aaa89c4ef870a20d01087` | `47418764722` | ShellCheck/Packager PASS; Frontend/Locale running; Rust formatting/Clippy/tests and target/package gates pending. Guest view newline regression fixed in this head. |
 | #105 | Combined #91 + #96 qualification stack | `253032fbdacc70ab12dbe6ed0c033445e6a90250` | `47411287623` | 4/4 PASS including ARM64 package. Artifact `15883471864` verified: source/tested SHA exact, APK/IPK binary SHA identical and checksums pass. Draft/unmerged. |
 | #107 | Store/platform boundary extraction | `21e569c4ff789d5a5fef00e28df14fb91b6c169a` | `47415696712` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, tests, service-probe, Pure-Rust/musl and MIPS32 PASS; musl cross-compilation running. Draft. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
@@ -625,3 +625,12 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - ShellCheck/Packager PASS; Frontend/Locale in progress; Rust/package gates pending.
 - Previous run `47417682321` was cancelled after this source commit.
 - PR #99 remains Draft; 54 ahead / 0 behind its base, and 54 ahead / 144 behind PR #105.
+
+
+## 2026-12-04 20:28 UTC — guest view output correction
+
+- Current PR #99 head `651d99343cb7e4f0ab8aaa89c4ef870a20d01087` (Draft). Commit `651d993` restores actual newline escapes in `render_guest_view`; the previous `2fc11eed` string would have emitted literal `\\n` text.
+- Exact-head run `47418764722`: ShellCheck/Packager PASS; Frontend/Locale is running; Rust and target/package gates have not started. Run `47418526213` on `2fc11eed` was cancelled after the correction.
+- The guest/server-client projection remains 39 full-store clone sites in `menus.rs` (16 read-only, 21 checked mutation candidates, 2 device-view snapshots) and 10 full live clones. These are static counts, not measured gains.
+- Review comment `7423320794` is addressed by `651d993`. Observer review comment `7423206552` remains open: deduplicate shared TLS certificate paths before probes, measure read-lock hold/wait, and confirm same-generation semantics after Clash await.
+- No file deletion, merge, package promotion, install, router/Core/service change or deployment.
