@@ -276,3 +276,25 @@ All CI states are point-in-time and apply only to the exact SHAs above. No merge
 | #100 | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | In progress; ShellCheck/Frontend passed, ARMv6/ARMv7 packaging running. |
 
 All rows remain open/Draft and are not merge approvals. Do not reconcile child branches before parent-first CI and combined-head checks. No new source deletions, merges, releases, installs or router/Core/service changes.
+
+
+## 2026-12-04 18:13 UTC — latest exact-head status
+
+| PR | Head | Run | Latest state |
+|---|---|---|---|
+| #90 | `5f053de447b6190d7de0873aa7346baa51234f2a` | `47395217062` | ShellCheck PASS; Frontend/Locale running; Rust pending |
+| #91 | `05f3590fb8f88445e0eea8f3a4bb176268eaf92e` | `47395344882` | ShellCheck PASS; Frontend/Locale running; Rust pending |
+| #93 | `39250a24a3bead909c7d07fa14b829a194213504` | `47395048572` | ShellCheck/Frontend PASS; Rust Clippy running |
+| #96 | `9ff35dba93e486e789d1c0038784a4765a1f210e` | `47392200837` | ShellCheck/Frontend/Rust PASS; ARM64 package running |
+| #97 | `156517fdfdb93fea1d32f5c13c0bab04aaf09ea0` | `47393619910` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package running |
+| #98 | `8e71835dc22eb2db7c793b5a215704ef00f2db05` | `47393635533` | ShellCheck/Frontend PASS; ARMv6/ARMv7 package running |
+| #99 | `54359f4e66438e71a36711d69d2e925678feaf9c` | `47395310835` | ShellCheck PASS; Frontend/Locale running; Rust pending |
+| #100 | `ab107d3fbc969070fc43e66385296146f1a6720d` | `47392969543` | ShellCheck/Frontend/Rust PASS; ARM64 package running |
+
+- #90 and #91 have merged the current cleanup parent #82 (`08bd414`) into their branch history; the merge commits are tree-neutral. Current #82 comparisons: #90 60/0, #91 27/0.
+- Current branch comparisons: #82→#96 39/0; #90→#97 24/43; #90→#98 20/42; #91→#99 24/33; #90→#100 3/43; #84→#93 52/13.
+- #93 is not yet reconciled with current #84. #97/#98/#100 are based on older #90 commits; #99 is based on an older #91 commit. Rebase children only after parent exact-head CI passes.
+- #96 and #100 have passed Rust checks on their current heads; package qualification is still running. This is not a completed release/package promotion.
+- #99 latest commit is formatting-only for the telemetry snapshot test. #93's feature fallback imports are now gated by the call-site feature predicates.
+
+No additional file deletion, merge, release, package promotion, install, router/Core/service change or deployment.
