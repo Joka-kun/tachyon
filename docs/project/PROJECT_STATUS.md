@@ -991,3 +991,15 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - A Core-config parity test compares `compile_core_config(full_store)` with `compile_core_config(projection)` while non-default UI-only state is populated.
 - Exact-head run `47425049361`: ShellCheck/Packager PASS; Frontend/Locale IN PROGRESS; Rust and ARM package gates pending.
 - No merge, installation, service restart, router modification or deployment.
+
+
+## 2026-12-04 21:05 UTC — current parent qualification receipt
+
+- Canonical parent: [PR #99](https://github.com/Joka-kun/tachyon/pull/99), branch `qualification/product-upstream-pure-rust-telemetry-snapshot-20261204`, exact head `63c9c2b2f1d5ec244c9a66d94abacbbe99156dbf`, base `d38745b49600e9b88c718caaaae4d6425ba86c6a`.
+- Exact-head run `47425049361`: ShellCheck/Packager PASS; Frontend/Locale was IN PROGRESS at last inspection; Rust and cross-target/package gates are not yet confirmed.
+- Three section read-only renderers now use `RouterStoreData::core_config_projection()`, excluding UI/runtime-only guest mode, LAN registry and migration markers while preserving every field consumed by `compile_core_config` and the telemetry tag-display snapshot.
+- Added full-store vs projected-store Core config equality test with non-empty UI-only state.
+- Telegram menu full-store clone inventory: 23 remaining, all in mutation/transaction paths; 3 previous read-only section view clones removed. Full `LiveTelemetry` clones: zero.
+- Current tree: 632 tracked blobs / 29,419,341 bytes; two known locale PO/POT mirror duplicate groups only. No new deletion candidates.
+- No merge, release, install, service restart, router change or deployment. Exact-head CI is the qualification gate.
+
