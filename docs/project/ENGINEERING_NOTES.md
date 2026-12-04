@@ -1,6 +1,6 @@
 # Engineering Notes --- Tachyon optimization
 
-**Обновлено:** 2026-12-04 — перенос в GitHub и актуализация checkpoint
+**Обновлено:** 2026-12-04 — добавлен аудит PR #44
 
 ## 1. Общий подход
 
@@ -627,3 +627,43 @@ Keep PR #43 as an audit/source-import PR. After its full CI passes, create a sep
 
 ### Home Lab and release gates
 The separate Home Lab AI-Dev project `VPN` still reports `HOLD_INVALID_INDEX_RECEIPT`; the local worktree is dirty. No local source mutation was made. No router, Tachyon Core, network configuration or production service was changed.
+
+
+## 15. Dependency cleanup — diagnostics boundary / PR #44
+
+### Источник аудита и точные файлы
+
+- Base candidate: `qualification/product-upstream-portable-atomic-20261204`, HEAD `0c3c692ccdfecd57941c09895a49e2955e0d82de`.
+- Working branch: `qualification/product-upstream-diagnostics-boundary-20261204`, latest observed HEAD `a7dd56fd2fcec7706262a60d407f662321284043`.
+- PR: https://github.com/Joka-kun/tachyon/pull/44, Draft, stacked on #39.
+- Current source blobs: `core_mgr.rs` `84c63ad71673304decdf2ceb688b9a2ef7ebdee2`; `updater.rs` `89e6517b0fb37090a514bd11775a6c4f5a0cb96f`; `ubus_bridge.rs` `74f702e4204acfe8c0b9b2ba6708746bc5925395`; `diagnostics.rs` `1a9e19b50645a16f25320d679baf3b754a680fe2`; `dns_packet.rs` `7340e4f831faf18e556c5c8b762d7e53ad3e7280`; `main.rs` `733725dcdc886630169a4835d24e1388059f13c0`.
+
+### Подтверждённый call graph до переноса
+
+- `core_mgr.rs` обращался к diagnostics за DNS query encoder, DNS FakeIP response parser, `effective_rulesets_dir` и thin wrapper `tick_list_updates_if_due`; два DNS вызова также использовались в core_mgr tests.
+- `updater.rs` использовал `diagnostics::effective_rulesets_dir` в двух list-update paths.
+- Дополнительный аудит PR #44 выявил два caller-а в `ubus_bridge.rs`: ruleset extraction и single UDP DNS query. Они также переключены на владельцев helper-функций.
+- `diagnostics.rs` остаётся потребителем `CoreManager`, но теперь это односторонняя зависимость; реальный diagnostics API в `ubus_bridge.rs` сохраняется.
+
+### Реализация на PR #44
+
+- Добавлен `src/dns_packet.rs`: `skip_dns_name`, IPv4/IPv6 CIDR checks, DNS A/AAAA parser, FakeIP response parser и query encoder перемещены без переписывания алгоритмов. IPv6 CIDR parsing использует существующий `store::parse_ipv6_cidr`; новая dependency не добавлена.
+- `effective_rulesets_dir` перемещён в `updater.rs`, поскольку path policy принадлежит list-update workflow. Отдельный `ruleset_paths.rs` не создаётся — это более минимальная граница.
+- `core_mgr` вызывает `updater::run_list_updates_if_due` напрямую; diagnostics wrapper удалён.
+- `core_mgr`, `diagnostics` и `ubus_bridge` используют `dns_packet`; ruleset callers используют `updater::effective_rulesets_dir`.
+- Static scan на HEAD `a7dd56f`: `core_mgr.rs` — 0 diagnostics refs; `updater.rs` — 0 diagnostics refs; `ubus_bridge.rs` сохраняет другие legitimate diagnostics API refs, но старые helper paths удалены.
+- Существующие A/AAAA, malformed/truncated packet, RCODE/noerror, FakeIP CIDR и ruleset path tests перенаправлены на новые owners. Изменения не меняют DNS policy или runtime.
+
+### CI и текущий статус
+
+- Run `47347961706` на раннем HEAD завершился failure в formatting gate.
+- Run `47348428419` на HEAD `c5846507f409c789ed3c5f4ccbdc36b66ecab8ce` завершился failure в Rust job: `cargo fmt --all --check` внутри Clippy-stage показал форматирование в `core_mgr.rs` и `diagnostics.rs`.
+- Latest observed HEAD `a7dd56fd2fcec7706262a60d407f662321284043` включает ещё два caller updates в `ubus_bridge.rs`.
+- Run `47348826446` выполняется на этом HEAD: ShellCheck/Packager PASS; Rust job на Clippy; Frontend/Locale ещё выполняется; ARMv6/ARMv7/ARM64 jobs не завершены. Не считать CI PASS до полного завершения.
+- PR #44 остаётся Draft; review threads отсутствуют. Не сливать до интеграции #39 и полного CI PASS на точном code HEAD.
+
+### Инварианты
+
+- No new crates, no unsafe, no new runtime process.
+- DNS wire bytes, parser bounds, FakeIP CIDR checks, RCODE handling, list-update cadence and ruleset path semantics unchanged.
+- No JSON/API/Core protocol, DNS policy, WireGuard, firewall, routing or router config changes.
