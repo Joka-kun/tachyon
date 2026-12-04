@@ -80,7 +80,7 @@ Generated PO/POT timestamp-only commits can make the branch HEAD differ from the
 | PR | Scope | Exact-head CI |
 |---|---|---|
 | #90 | Borrow MCP JSON params; route-only state snapshot; in-place JSON redaction in MCP/diagnostics/REST/UBUS; shorten read-lock lifetime | Head `e8c5d9dc71e53e2c202072c988030522acf5d7f8`; run `47378280559` active. ShellCheck/Packager PASS; Frontend running; Rust queued |
-| #91 | Narrow AdGuard/DNS telemetry and Smart Detect worker/status snapshots | Head `d8b39d2630b904fd040c40009e5ac28857b07588`; run `47375390184` active. Frontend/ShellCheck, Rust formatting, Clippy, tests and cross-target checks PASS; ARMv6/ARMv7 package build in progress |
+| #91 | Narrow AdGuard/DNS telemetry and Smart Detect worker/status snapshots | Head `d8b39d2630b904fd040c40009e5ac28857b07588`; run `47375390184` active. Frontend/ShellCheck, Rust formatting, Clippy, Full/Light tests, service-probe, Pure-Rust, MIPS atomics, musl targets and ARMv6/ARMv7 packages PASS; qualified ARM64 package build in progress |
 | #92 | Incremental HTTP header scan; initial buffer 16 KiB → 8 KiB | Code SHA `bfa5038b6ea8a29cf37fe69e84d954e99a8f59f7`; run `47376015091` active. ShellCheck/Frontend PASS; ARMv6/ARMv7 package build in progress |
 
 Both PRs are Draft and stacked as siblings on cleanup #82. Structural copy/lock reductions are reviewed; numeric performance gains remain unmeasured. #90 requires route-result parity coverage and final Full/Light/ARM64 gates. Neither PR is merged, released or deployed.
