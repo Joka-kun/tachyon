@@ -1,39 +1,27 @@
 # Tachyon --- текущее состояние проекта
 
-**Обновлено:** 2026-12-04 — перенос в GitHub и актуализация checkpoint
+**Обновлено:** 2026-12-04 — актуальное состояние PR #39/#44/#41/#43
 
-## Текущий checkpoint — 2026-12-04 12:51 UTC
+## Текущий checkpoint — 2026-12-04 (latest GitHub observation)
 
 ### Fork и upstream
+- Upstream `Dushnilin/tachyon:main`: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
+- Fork mirror `Joka-kun/tachyon:2.0`: exact match на том же SHA.
+- Qualification base: `qualification/product-upstream-20261204`, HEAD `3820165767c77011d4fcd39957b8ed8322f09f80`; 90 ahead / 0 behind от `2.0`.
+- Fork `main` имеет отдельную историю; `product` остаётся divergent/stale. Promotion не выполнялся.
 
-- `Dushnilin/tachyon` latest observed HEAD: `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`.
-- `Joka-kun/tachyon:2.0` — exact match с upstream.
-- Qualification base: `qualification/product-upstream-20261204`; актуальна относительно `2.0` (ahead 90 / behind 0).
-- `product` — устаревшая divergent ветка (ahead 79 / behind 143); promotion не выполнялся.
-- `main` не имеет общего предка с `2.0`; не использовать как target для этой линии.
-- PR #36 merged; upstream PR #681 остаётся open/not merged.
+### Открытые PR
+- #39 — Ready for review, не слит; полный CI run `47344422726` SUCCESS. Текущий HEAD `0c3c692ccdfecd57941c09895a49e2955e0d82de`, функциональный код проверен на `a2ef3eadc942437035d60bbf3b34c5da9d38cfb9`; отличие — только generated PO/POT timestamps.
+- #44 — Draft, stacked на #39; HEAD `a7dd56fd2fcec7706262a60d407f662321284043`. CI `47348826446` выполняется; полный PASS не подтверждён. Предыдущие runs `47347961706` и `47348428419` завершились formatting failure.
+- #41 — Draft; CI `47342819973` SUCCESS на его текущем HEAD, но PR основан на закрытой ветке #38 и требует переноса diff после интеграции #39.
+- #42 — документационный PR, open/not merged; рабочая ветка `docs/project-source-of-truth-20261204`. Этот checkpoint добавлен в него.
+- #43 — Draft; импорт локальных UI-расширений с конкретного роутера, только reference/audit, не включать в пакет.
 
-### Текущая архитектурная работа
+### Архитектурный приоритет
+Следующий активный шаг — PR #44: убрать обратную зависимость `core_mgr -> diagnostics` и ненужную `updater -> diagnostics`, а также обновить два соответствующих caller-а в `ubus_bridge.rs`. Техническая карта и точные SHA зафиксированы в ENGINEERING_NOTES.md.
 
-- Fork PR #37: https://github.com/Joka-kun/tachyon/pull/37
-- Title: `Архитектура: устранить цикл зависимостей store/config_gen`.
-- Base: `qualification/product-upstream-20261204`.
-- Head branch: `qualification/product-upstream-architecture-20261204`.
-- HEAD: `62ffbc231ff40f88094e6c120c502767884e44e7`.
-- Diff: 4 files, +197/-155; только `src/config_gen.rs`, `src/geo.rs`, `src/main.rs`, `src/store.rs`.
-- PR open, Draft, mergeable=true на последней проверке.
-- CI run `47338054728`: ShellCheck/Packager PASS; Rust Clippy and Frontend CI were still running at last check.
-- No merge, package promotion or deployment. Router and Tachyon Core untouched.
-
-### Следующие архитектурные задачи
-
-- `hl4252bdf-6eu`: geo extraction — in progress, fork PR #37.
-- `hl4252bdf-yfv`: PortableAtomicU64 → `sync_primitives.rs`; old staged branch is 7 commits behind current `2.0`, do not reuse; reapply after #37 integration.
-- `hl4252bdf-eh3`: Smart Detect / UCI compatibility extraction; blocked by #6eu and #yfv.
-
-### Safety
-
-No router/Core runtime, DNS, WireGuard, firewall, routing or service changes were made. No package promotion or deployment occurred. No numerical performance claim is made.
+### Source / runtime safety
+Home Lab local source root остаётся `CANDIDATE_ROOT_REVIEW_REQUIRED`; source index freshness — `HOLD_INVALID_INDEX_RECEIPT`. Локальные source writes и index refresh не выполнялись. Все текущие изменения находятся в GitHub qualification/docs branches. Tachyon Core, router runtime/configuration, DNS policy, WireGuard, firewall, routing и services не менялись. Merge, promotion, release и deployment не выполнялись.
 
 ## 1. Цель и постоянные ограничения
 
