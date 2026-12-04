@@ -134,6 +134,8 @@ jobs:
           npm run locales:actualize
           npm run ci
           npm run build:light
+          # npm run ci runs Prettier write-mode; assert its source normalization is complete.
+          npm exec -- prettier --check src
 
       - name: Ignore timestamp-only locale churn
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
@@ -154,7 +156,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/product-frontend"
-          git diff --binary -- fe-app-tachyon/locales luci-app-tachyon/po luci-app-tachyon/htdocs/luci-static/resources/view/tachyon fe-app-tachyon/src/contracts/generated > "$RUNNER_TEMP/product-frontend/generated.patch"
+          git diff --binary -- fe-app-tachyon/locales luci-app-tachyon/po luci-app-tachyon/htdocs/luci-static/resources/view/tachyon fe-app-tachyon/src/contracts/generated fe-app-tachyon/src/tachyon/tabs/dashboard/render.ts > "$RUNNER_TEMP/product-frontend/generated.patch"
           printf '%s\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/product-frontend/source-commit.txt"
           cd "$RUNNER_TEMP/product-frontend"
           sha256sum generated.patch source-commit.txt > SHA256SUMS
@@ -180,7 +182,8 @@ jobs:
             fe-app-tachyon/locales/tachyon.ru.po \
             luci-app-tachyon/po/ru/tachyon.po \
             luci-app-tachyon/po/templates/tachyon.pot \
-            luci-app-tachyon/htdocs/luci-static/resources/view/tachyon
+            luci-app-tachyon/htdocs/luci-static/resources/view/tachyon \
+            fe-app-tachyon/src/tachyon/tabs/dashboard/render.ts
           if [ -n "$(git ls-files --others --exclude-standard)" ]; then
             echo "Unexpected untracked files outside the generated frontend commit:" >&2
             git status --short >&2
