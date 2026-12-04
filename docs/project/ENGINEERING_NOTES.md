@@ -702,3 +702,14 @@ On the current PR #39 code base, `core_mgr.rs` called diagnostics for `build_dns
 ### Follow-up architecture boundary
 
 The next existing extraction is `ubus_bridge/exit_country.rs` from PR #41. Reapply it to the current consolidated branch after #44 is qualified; keep the HTTP API entry point through narrow re-exports. The later UI/static assets extraction (`hl4252bdf-mee`) depends on both `hl4252bdf-yfv` and `hl4252bdf-gxe`, and remains blocked until PR #41 is requalified.
+
+---
+
+## CI correction and exact-head checkpoint — 2026-12-04 14:02 UTC
+
+- PR #44 branch HEAD is `53a645bb5ef660abc680cc0b9676683fb37580c9`; this commit changes only four generated PO/POT timestamp headers. Functional code parent is `a7dd56fd2fcec7706262a60d407f662321284043`.
+- Correction to the earlier log summary: run `47347961706` failed at `cargo fmt --all --check`. Run `47348428419` passed formatting and failed during Clippy compilation because `ubus_bridge.rs` still referenced the moved `diagnostics::effective_rulesets_dir` and `diagnostics::build_dns_query_packet`. Both references were fixed in `a7dd56f`.
+- Run `47348826446` is still in progress on code commit `a7dd56f`: ShellCheck/Packager and Frontend/Locale are SUCCESS. Rust has passed Clippy, unit tests, service prerequisites, Pure-Rust dependency audit, MIPS32 guard and musl checks; ARMv6/ARMv7 package build remains in progress. Qualified ARM64 package job is gated on completion of the Rust job.
+- PR #44 stays Draft until all jobs, exact artifact/ELF evidence and final diff review pass.
+- Source scan covered all 35 Rust files and identified only the two stale bridge callers above. Commit `a7dd56f` updates both. Other legitimate diagnostics API calls in `ubus_bridge.rs` remain untouched.
+- Layering note: `dns_packet.rs` currently reuses `store::parse_ipv6_cidr`. This is not a dependency cycle and avoids code duplication; extracting the generic IPv6 parser to a neutral IP utility is a separate optional follow-up, not part of PR #44.
