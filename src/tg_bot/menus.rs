@@ -64,6 +64,101 @@ impl InboundServerListEntry {
     }
 }
 
+struct InboundServerViewEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    protocol: String,
+    listen_port: u16,
+    security: String,
+    public_host: String,
+    routing_mode: String,
+    client_count: usize,
+}
+
+impl From<&InboundServer> for InboundServerViewEntry {
+    fn from(server: &InboundServer) -> Self {
+        let label = server.label.trim();
+        Self {
+            id: server.id.clone(),
+            enabled: server.enabled,
+            label: if label.is_empty() {
+                server.id.clone()
+            } else {
+                label.to_owned()
+            },
+            protocol: server.protocol.clone(),
+            listen_port: server.listen_port,
+            security: if server.security.is_empty() {
+                "none".to_owned()
+            } else {
+                server.security.clone()
+            },
+            public_host: server.public_host.clone(),
+            routing_mode: if server.routing_mode.is_empty() {
+                "rules".to_owned()
+            } else {
+                server.routing_mode.clone()
+            },
+            client_count: server.clients.len(),
+        }
+    }
+}
+
+struct InboundServerClientListEntry {
+    enabled: bool,
+    label: String,
+    up: u64,
+    down: u64,
+}
+
+impl From<&crate::store::InboundClient> for InboundServerClientListEntry {
+    fn from(client: &crate::store::InboundClient) -> Self {
+        let name = client.name.trim();
+        let id = client.id.trim();
+        Self {
+            enabled: client.enabled,
+            label: if !name.is_empty() {
+                name.to_owned()
+            } else if !id.is_empty() {
+                id.to_owned()
+            } else {
+                "client".to_owned()
+            },
+            up: client.up,
+            down: client.down,
+        }
+    }
+}
+
+#[cfg(feature = "parental")]
+struct GuestModeViewEntry {
+    enabled: bool,
+    mode: String,
+    isolate_lan: bool,
+    block_router_admin: bool,
+    guest_device_count: usize,
+    trusted_device_count: usize,
+    bandwidth_limit_mbps: u32,
+    daily_time_limit: u32,
+}
+
+#[cfg(feature = "parental")]
+impl From<&crate::store::GuestModeConfig> for GuestModeViewEntry {
+    fn from(guest: &crate::store::GuestModeConfig) -> Self {
+        Self {
+            enabled: guest.enabled,
+            mode: guest.mode.clone(),
+            isolate_lan: guest.isolate_lan,
+            block_router_admin: guest.block_router_admin,
+            guest_device_count: guest.guest_devices.len(),
+            trusted_device_count: guest.trusted_devices.len(),
+            bandwidth_limit_mbps: guest.bandwidth_limit_mbps,
+            daily_time_limit: guest.daily_time_limit,
+        }
+    }
+}
+
 struct OutboundSourceListEntry {
     id: String,
     enabled: bool,
@@ -4051,10 +4146,17 @@ async fn render_server_view(
     srv_id: &str,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let (ru, server) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.servers
+                .iter()
+                .find(|server| server.id == srv_id)
+                .map(InboundServerViewEntry::from),
+        )
+    };
+    let Some(srv) = server else {
         return render_servers_list(
             state,
             0,
@@ -4062,18 +4164,12 @@ async fn render_server_view(
         )
         .await;
     };
-
-    let label = if srv.label.trim().is_empty() {
-        srv.id.as_str()
-    } else {
-        srv.label.trim()
-    };
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
         lines.push(String::new());
     }
-    lines.push(format!("<b>{}</b>", escape_html(label)));
+    lines.push(format!("<b>{}</b>", escape_html(&srv.label)));
     lines.push(format!(
         "ID: <code>{}</code> | {}",
         escape_html(&srv.id),
@@ -4086,11 +4182,7 @@ async fn render_server_view(
         tr(ru, "Порт", "Port"),
         srv.listen_port,
         tr(ru, "Защита", "Security"),
-        escape_html(if srv.security.is_empty() {
-            "none"
-        } else {
-            &srv.security
-        })
+        escape_html(if &srv.security)
     ));
     if !srv.public_host.is_empty() {
         lines.push(format!(
@@ -4101,13 +4193,9 @@ async fn render_server_view(
     lines.push(format!(
         "{}: <code>{}</code> | {}: {}",
         tr(ru, "Маршрутизация", "Routing"),
-        escape_html(if srv.routing_mode.is_empty() {
-            "rules"
-        } else {
-            &srv.routing_mode
-        }),
+        escape_html(if &srv.routing_mode),
         tr(ru, "Клиенты", "Clients"),
-        srv.clients.len()
+        srv.client_count
     ));
 
     let mut rows = vec![vec![
@@ -4132,7 +4220,7 @@ async fn render_server_view(
     }
     rows.push(vec![
         cb_btn(
-            &format!("{} ({})", tr(ru, "Клиенты", "Clients"), srv.clients.len()),
+            &format!("{} ({})", tr(ru, "Клиенты", "Clients"), srv.client_count),
             &format!("srv_clients {} 0", srv.id),
         ),
         cb_btn(tr(ru, "<- Серверы", "<- Servers"), "srv_list 0"),
@@ -4494,13 +4582,32 @@ async fn render_server_clients(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let server = {
+        let data = state.data.read().await;
+        data.servers.iter().find(|server| server.id == srv_id).map(|server| {
+            let (safe_page, total_pages, start, end) =
+                paginate(server.clients.len(), page, PER_PAGE);
+            let clients = server.clients[start..end]
+                .iter()
+                .map(InboundServerClientListEntry::from)
+                .collect::<Vec<_>>();
+            (
+                is_ru(&data),
+                server.id.clone(),
+                server.label.clone(),
+                server.clients.len(),
+                safe_page,
+                total_pages,
+                start,
+                clients,
+            )
+        })
+    };
+    let Some((ru, server_id, server_label, client_count, safe_page, total_pages, start, clients)) =
+        server
+    else {
         return render_servers_list(state, 0, None).await;
     };
-
-    let (safe_page, total_pages, start, end) = paginate(srv.clients.len(), page, PER_PAGE);
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -4509,12 +4616,12 @@ async fn render_server_clients(
     lines.push(format!(
         "<b>{}</b> — {} ({})",
         tr(ru, "Клиенты сервера", "Server Clients"),
-        escape_html(&srv.label),
-        srv.clients.len()
+        escape_html(&server_label),
+        client_count
     ));
 
     let mut rows = Vec::new();
-    if srv.clients.is_empty() {
+    if client_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -4524,45 +4631,36 @@ async fn render_server_clients(
             .to_string(),
         );
     } else {
-        for (offset, cli) in srv.clients[start..end].iter().enumerate() {
+        for (offset, client) in clients.into_iter().enumerate() {
             let idx = start + offset;
-            let cname = if cli.name.trim().is_empty() {
-                if cli.id.trim().is_empty() {
-                    "client"
-                } else {
-                    cli.id.trim()
-                }
-            } else {
-                cli.name.trim()
-            };
             lines.push(format!(
                 "#{} {} <b>{}</b> | TX {} / RX {}",
                 idx + 1,
-                status_badge(cli.enabled),
-                escape_html(cname),
-                fmt_bytes(cli.up),
-                fmt_bytes(cli.down)
+                status_badge(client.enabled),
+                escape_html(&client.label),
+                fmt_bytes(client.up),
+                fmt_bytes(client.down)
             ));
             rows.push(vec![cb_btn(
                 &format!(
                     "{} {}",
-                    status_badge(cli.enabled),
-                    truncate_label(cname, 24)
+                    status_badge(client.enabled),
+                    truncate_label(&client.label, 24)
                 ),
-                &format!("srv_client_tog {} {idx}", srv.id),
+                &format!("srv_client_tog {} {idx}", server_id),
             )]);
         }
     }
 
     add_pagination_row(
         &mut rows,
-        &format!("srv_clients {}", srv.id),
+        &format!("srv_clients {}", server_id),
         safe_page,
         total_pages,
     );
     rows.push(vec![cb_btn(
         tr(ru, "<- Сервер", "<- Server"),
-        &format!("srv_view {}", srv.id),
+        &format!("srv_view {}", server_id),
     )]);
 
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
@@ -5198,9 +5296,10 @@ async fn handle_parental_toggle(
 }
 
 async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let g = &d.guest_mode;
+    let (ru, guest) = {
+        let data = state.data.read().await;
+        (is_ru(&data), GuestModeViewEntry::from(&data.guest_mode))
+    };
 
     let mut lines = Vec::new();
     if let Some(n) = notice {
@@ -5217,24 +5316,24 @@ async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> Bot
          {}: {} | {}: {}\n\
          {}: {} Mbps | {}: {} min",
         tr(ru, "Статус", "Enabled"),
-        status_badge(g.enabled),
+        status_badge(guest.enabled),
         tr(ru, "Режим", "Mode"),
-        escape_html(if g.mode.is_empty() {
+        escape_html(if guest.mode.is_empty() {
             "selected"
         } else {
-            &g.mode
+            &guest.mode
         }),
         tr(ru, "Изоляция LAN", "Isolate LAN"),
-        status_badge(g.isolate_lan),
-        status_badge(g.block_router_admin),
+        status_badge(guest.isolate_lan),
+        status_badge(guest.block_router_admin),
         tr(ru, "Гостевых устр.", "Guest devices"),
-        g.guest_devices.len(),
+        guest.guest_device_count,
         tr(ru, "Доверенных", "Trusted"),
-        g.trusted_devices.len(),
+        guest.trusted_device_count,
         tr(ru, "Лимит скорости", "Speed limit"),
-        g.bandwidth_limit_mbps,
+        guest.bandwidth_limit_mbps,
         tr(ru, "Лимит времени", "Time limit"),
-        g.daily_time_limit
+        guest.daily_time_limit
     ));
 
     let kb = inline_kb(vec![
@@ -5243,7 +5342,7 @@ async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> Bot
                 &format!(
                     "{} {}",
                     tr(ru, "Гостевой режим", "Guest Mode"),
-                    status_badge(g.enabled)
+                    status_badge(guest.enabled)
                 ),
                 "guest_tog",
             ),
@@ -5251,7 +5350,7 @@ async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> Bot
                 &format!(
                     "{} {}",
                     tr(ru, "Изоляция LAN", "Isolate LAN"),
-                    status_badge(g.isolate_lan)
+                    status_badge(guest.isolate_lan)
                 ),
                 "guest_iso",
             ),
@@ -5607,5 +5706,103 @@ mod section_count_projection_tests {
             count_section_lists(&data, &section),
             collect_section_lists(&data, &section).len()
         );
+    }
+}
+
+
+#[cfg(test)]
+mod telegram_detail_projection_tests {
+    use super::*;
+
+    #[test]
+    fn inbound_server_view_projection_preserves_display_defaults_without_secrets() {
+        let server = InboundServer {
+            id: "server-1".to_owned(),
+            enabled: false,
+            label: "  ".to_owned(),
+            protocol: "wireguard".to_owned(),
+            listen_port: 51820,
+            security: String::new(),
+            public_host: "vpn.example.test".to_owned(),
+            routing_mode: String::new(),
+            password: "must-not-be-copied".to_owned(),
+            reality_private_key: "must-not-be-copied".to_owned(),
+            clients: vec![crate::store::InboundClient {
+                uuid: "must-not-be-copied".to_owned(),
+                password: "must-not-be-copied".to_owned(),
+                wg_private_key: "must-not-be-copied".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let entry = InboundServerViewEntry::from(&server);
+        assert_eq!(entry.id, "server-1");
+        assert!(!entry.enabled);
+        assert_eq!(entry.label, "server-1");
+        assert_eq!(entry.protocol, "wireguard");
+        assert_eq!(entry.listen_port, 51820);
+        assert_eq!(entry.security, "none");
+        assert_eq!(entry.public_host, "vpn.example.test");
+        assert_eq!(entry.routing_mode, "rules");
+        assert_eq!(entry.client_count, 1);
+    }
+
+    #[test]
+    fn inbound_client_page_projection_keeps_only_display_and_usage_fields() {
+        let named = crate::store::InboundClient {
+            id: "client-id".to_owned(),
+            name: "  Alice  ".to_owned(),
+            enabled: false,
+            up: 123,
+            down: 456,
+            uuid: "must-not-be-copied".to_owned(),
+            password: "must-not-be-copied".to_owned(),
+            wg_private_key: "must-not-be-copied".to_owned(),
+            ..Default::default()
+        };
+        let by_id = crate::store::InboundClient {
+            id: "  fallback-id  ".to_owned(),
+            name: "  ".to_owned(),
+            ..Default::default()
+        };
+        let generic = crate::store::InboundClient::default();
+
+        let named_entry = InboundServerClientListEntry::from(&named);
+        assert_eq!(named_entry.label, "Alice");
+        assert!(!named_entry.enabled);
+        assert_eq!(named_entry.up, 123);
+        assert_eq!(named_entry.down, 456);
+        assert_eq!(
+            InboundServerClientListEntry::from(&by_id).label,
+            "fallback-id"
+        );
+        assert_eq!(InboundServerClientListEntry::from(&generic).label, "client");
+    }
+
+    #[cfg(feature = "parental")]
+    #[test]
+    fn guest_mode_projection_preserves_counts_and_settings_without_device_lists() {
+        let guest = crate::store::GuestModeConfig {
+            enabled: true,
+            mode: "selected".to_owned(),
+            guest_devices: vec!["aa:bb:cc:dd:ee:01".to_owned(); 3],
+            trusted_devices: vec!["aa:bb:cc:dd:ee:02".to_owned(); 2],
+            isolate_lan: false,
+            block_router_admin: true,
+            bandwidth_limit_mbps: 25,
+            daily_time_limit: 90,
+            ..Default::default()
+        };
+
+        let entry = GuestModeViewEntry::from(&guest);
+        assert!(entry.enabled);
+        assert_eq!(entry.mode, "selected");
+        assert!(!entry.isolate_lan);
+        assert!(entry.block_router_admin);
+        assert_eq!(entry.guest_device_count, 3);
+        assert_eq!(entry.trusted_device_count, 2);
+        assert_eq!(entry.bandwidth_limit_mbps, 25);
+        assert_eq!(entry.daily_time_limit, 90);
     }
 }
