@@ -1253,7 +1253,7 @@ fn snapshot_smart_detect_tick_store(data: &RouterStoreData) -> RouterStoreData {
         smart_detect_sections: data.settings.smart_detect_sections.clone(),
         smart_detect_exclude: data.settings.smart_detect_exclude.clone(),
         smart_detect_exclude_lists: data.settings.smart_detect_exclude_lists.clone(),
-        ..Default::default()
+        ..crate::store::GlobalSettings::projection_base()
     };
     let sections = data
         .sections
@@ -1301,8 +1301,8 @@ fn snapshot_smart_detect_tick_store(data: &RouterStoreData) -> RouterStoreData {
         })
         .collect();
 
-    // Default::default() imports legacy files and runs migrations; a worker projection
-    // must be a side-effect-free empty base.
+    // GlobalSettings::default() generates credentials and probes the LAN; this worker
+    // projection must contain only the selected Smart Detect inputs.
     RouterStoreData {
         settings,
         sections,
@@ -1614,6 +1614,13 @@ mod tests {
         };
 
         let snapshot = snapshot_smart_detect_tick_store(&data);
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.admin_pass_salt.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
         assert_eq!(
             resolve_target_sections(&snapshot),
             resolve_target_sections(&data)
@@ -1638,6 +1645,12 @@ mod tests {
             collect_exclusion_trs_tokens(&data)
         );
         assert_eq!(snapshot.settings.rulesets_dir, data.settings.rulesets_dir);
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.admin_pass_salt.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
         assert_eq!(snapshot.outbound_sources.len(), 1);
         assert!(snapshot.outbound_sources[0].cached_nodes.is_empty());
     }

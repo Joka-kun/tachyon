@@ -2359,13 +2359,13 @@ pub(crate) fn classify_event_notification(
 
 pub(crate) fn collect_observed_event_notifications(
     obs: &mut BotEventObserver,
-    live: &crate::store::LiveTelemetry,
+    events: &[crate::store::EventRecord],
     now: i64,
     ru: bool,
 ) -> (Vec<(&'static str, String)>, bool) {
     let mut emitted_restart = false;
     let mut out = Vec::new();
-    for ev in &live.events {
+    for ev in events {
         if ev.seq > 0 {
             if ev.seq <= obs.last_seen_event_seq {
                 continue;
@@ -2389,320 +2389,329 @@ pub(crate) fn collect_observed_event_notifications(
     (out, emitted_restart)
 }
 
+/// Detached projection for the periodic event observer. It intentionally excludes
+/// credentials, cached proxy nodes, conditions and parental profile details that are
+/// consumed only to derive small counters/maps below.
+struct BotEventObserverStoreSnapshot {
+    data: RouterStoreData,
+    subscription_state: HashMap<String, (i64, String)>,
+    subscription_node_counts: HashMap<String, usize>,
+    parental_blocked: HashMap<String, bool>,
+    smart_detect_domain_count: usize,
+}
+
+impl BotEventObserverStoreSnapshot {
+    fn from_store(store: &RouterStoreData, now: i64) -> Self {
+        // The projection-safe base avoids legacy imports and does not generate credentials.
+        let mut data = RouterStoreData::empty_base();
+        data.settings.wan_failover_enabled = store.settings.wan_failover_enabled;
+        data.telegram.enabled = store.telegram.enabled;
+        data.telegram.notify_crash = store.telegram.notify_crash;
+        data.telegram.notify_restart = store.telegram.notify_restart;
+        data.telegram.notify_server_switch = store.telegram.notify_server_switch;
+        data.telegram.notify_failover = store.telegram.notify_failover;
+        data.telegram.notify_wan = store.telegram.notify_wan;
+        data.telegram.notify_dns_leak = store.telegram.notify_dns_leak;
+        data.telegram.notify_subscription = store.telegram.notify_subscription;
+        data.telegram.notify_parental = store.telegram.notify_parental;
+        data.telegram.notify_cert = store.telegram.notify_cert;
+        data.telegram.notify_honeypot = store.telegram.notify_honeypot;
+        data.telegram.notify_smart_detect = store.telegram.notify_smart_detect;
+        data.telegram.language = store.telegram.language.clone();
+        data.telegram.quiet_hours_enabled = store.telegram.quiet_hours_enabled;
+        data.telegram.quiet_hours_start = store.telegram.quiet_hours_start.clone();
+        data.telegram.quiet_hours_end = store.telegram.quiet_hours_end.clone();
+        let sections = store
+            .sections
+            .iter()
+            .map(|section| crate::store::RoutingSection {
+                id: section.id.clone(),
+                enabled: section.enabled,
+                label: section.label.clone(),
+                active_selected_tag: section.active_selected_tag.clone(),
+                outbound_source_refs: section.outbound_source_refs.clone(),
+                balancer_refs: section.balancer_refs.clone(),
+                ..Default::default()
+            })
+            .collect();
+        let balancers = store
+            .balancers
+            .iter()
+            .map(|balancer| crate::store::BalancerConfig {
+                id: balancer.id.clone(),
+                name: balancer.name.clone(),
+                mode: balancer.mode.clone(),
+                ..Default::default()
+            })
+            .collect();
+        let outbound_sources = store
+            .outbound_sources
+            .iter()
+            .map(|source| {
+                // The display-name index needs only a custom source's tag, not its
+                // potentially credential-bearing full JSON configuration.
+                let custom_json = if source.source_type == "custom_json" {
+                    serde_json::from_str::<Value>(&source.custom_json)
+                        .ok()
+                        .and_then(|value| {
+                            value
+                                .get("tag")
+                                .and_then(Value::as_str)
+                                .map(|tag| json!({ "tag": tag }).to_string())
+                        })
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                crate::store::OutboundSource {
+                    id: source.id.clone(),
+                    name: source.name.clone(),
+                    source_type: source.source_type.clone(),
+                    custom_json,
+                    ..Default::default()
+                }
+            })
+            .collect();
+
+        #[cfg(feature = "server-inbounds")]
+        let servers = store
+            .servers
+            .iter()
+            .map(|server| crate::store::InboundServer {
+                id: server.id.clone(),
+                enabled: server.enabled,
+                label: server.label.clone(),
+                security: server.security.clone(),
+                tls_certificate_path: server.tls_certificate_path.clone(),
+                ..Default::default()
+            })
+            .collect();
+        #[cfg(not(feature = "server-inbounds"))]
+        let servers = Vec::new();
+
+        let mut subscription_state = HashMap::new();
+        let mut subscription_node_counts = HashMap::new();
+        for source in &store.outbound_sources {
+            if source.source_type == "subscription" {
+                subscription_state.insert(
+                    source.id.clone(),
+                    (source.last_updated_unix, source.sub_last_error.clone()),
+                );
+                subscription_node_counts.insert(source.id.clone(), source.cached_nodes.len());
+            }
+        }
+
+        let mut parental_blocked = HashMap::new();
+        for profile in &store.profiles {
+            let blocked = profile.enabled
+                && (profile.paused_until_unix > now
+                    || (profile.daily_quota_minutes > 0
+                        && profile.used_minutes_today >= profile.daily_quota_minutes));
+            parental_blocked.insert(profile.id.clone(), blocked);
+        }
+
+        let smart_detect_domain_count = store
+            .conditions
+            .iter()
+            .filter(|condition| {
+                condition.id.contains("smart")
+                    || condition.name.to_ascii_lowercase().contains("smart")
+            })
+            .map(|condition| condition.user_domains.len())
+            .sum();
+
+        data.sections = sections;
+        data.balancers = balancers;
+        data.outbound_sources = outbound_sources;
+        data.servers = servers;
+
+        Self {
+            data,
+            subscription_state,
+            subscription_node_counts,
+            parental_blocked,
+            smart_detect_domain_count,
+        }
+    }
+}
+
 async fn observe_and_notify_events(
     obs: &mut BotEventObserver,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) {
     let now = unix_now_secs();
-    let (notification_policy, ru, pending_notifications, clash_poll, cert_paths) = {
-        // Borrow the live store instead of cloning RouterStoreData and LiveTelemetry.
-        // Keep the work synchronous while the guards are held; release both before I/O.
-        let d = state.data.read().await;
-        let live = state.live.read().await;
-        let ru = is_ru(&d);
-        let notification_policy = BotNotificationPolicy::from_config(&d.telegram);
-
-        let mut cur_sub_state = HashMap::new();
-        for src in &d.outbound_sources {
-            if src.source_type == "subscription" {
-                cur_sub_state.insert(
-                    src.id.clone(),
-                    (src.last_updated_unix, src.sub_last_error.clone()),
-                );
-            }
-        }
-
-        let mut cur_parental = HashMap::new();
-        for prof in &d.profiles {
-            let blocked = prof.enabled
-                && (prof.paused_until_unix > now
-                    || (prof.daily_quota_minutes > 0
-                        && prof.used_minutes_today >= prof.daily_quota_minutes));
-            cur_parental.insert(prof.id.clone(), blocked);
-        }
-
-        let cur_smart_count: usize = d
-            .conditions
-            .iter()
-            .filter(|c| c.id.contains("smart") || c.name.to_ascii_lowercase().contains("smart"))
-            .map(|c| c.user_domains.len())
-            .sum();
-
-        if !obs.initialized {
-            obs.last_seen_event_seq = live.events.iter().map(|ev| ev.seq).max().unwrap_or(0);
-            for ev in &live.events {
-                if ev.seq == 0 {
-                    push_bounded_key(
-                        &mut obs.seen_event_keys,
-                        format!("{}|{}|{}", ev.timestamp, ev.subsystem, ev.message),
-                        SEEN_EVENT_KEY_CAP,
-                    );
-                }
-            }
-            for hit in &live.honeypot_hits {
-                push_bounded_key(
-                    &mut obs.seen_honeypot_keys,
-                    format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path),
-                    SEEN_HONEYPOT_KEY_CAP,
-                );
-            }
-            obs.last_core_pid = live.core_pid;
-            obs.last_core_running = live.core_running;
-            obs.last_wan_healthy = live.wan_healthy;
-            obs.last_dns_healthy = live.dns_healthy;
-            for sec in &d.sections {
-                if !sec.active_selected_tag.is_empty() {
-                    obs.section_active_nodes
-                        .insert(sec.id.clone(), sec.active_selected_tag.clone());
-                }
-            }
-            obs.sub_state = cur_sub_state;
-            obs.parental_blocked = cur_parental;
-            obs.smart_detect_domain_count = cur_smart_count;
-            obs.last_clash_poll_unix = now;
-            obs.initialized = true;
-            (notification_policy, ru, Vec::new(), None, Vec::new())
-        } else {
-            let mut pending_notifications: Vec<(&'static str, String)> = Vec::new();
-            let (event_notices, emitted_restart) =
-                collect_observed_event_notifications(obs, &live, now, ru);
-            pending_notifications.extend(event_notices);
-
-            if !emitted_restart
-                && live.core_running
-                && live.core_pid.is_some()
-                && obs.last_core_pid.is_some()
-                && live.core_pid != obs.last_core_pid
-            {
-                let txt = if ru {
-                    format!(
-                        "<b>Перезапуск ядра:</b> новый PID <code>{}</code>",
-                        live.core_pid.unwrap_or(0)
-                    )
-                } else {
-                    format!(
-                        "<b>Core Restarted:</b> new PID <code>{}</code>",
-                        live.core_pid.unwrap_or(0)
-                    )
-                };
-                pending_notifications.push(("restart", txt));
-            }
-            if obs.last_core_running && !live.core_running {
-                let txt = if ru {
-                    "<b>Внимание:</b> процесс <code>tachyon-core</code> остановлен"
-                } else {
-                    "<b>Warning:</b> <code>tachyon-core</code> process stopped"
-                };
-                pending_notifications.push(("crash", txt.to_string()));
-            }
-            obs.last_core_pid = live.core_pid;
-            obs.last_core_running = live.core_running;
-
-            for hit in &live.honeypot_hits {
-                let key = format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path);
-                if push_bounded_key(&mut obs.seen_honeypot_keys, key, SEEN_HONEYPOT_KEY_CAP) {
-                    let txt = if ru {
-                        format!(
-                            "<b>Honeypot:</b> заблокирована попытка с <code>{}</code> (<code>{}</code> — {})",
-                            escape_html(&hit.ip),
-                            escape_html(&hit.path),
-                            escape_html(&hit.reason)
-                        )
-                    } else {
-                        format!(
-                            "<b>Honeypot:</b> probe from <code>{}</code> (<code>{}</code> — {})",
-                            escape_html(&hit.ip),
-                            escape_html(&hit.path),
-                            escape_html(&hit.reason)
-                        )
-                    };
-                    pending_notifications.push(("honeypot", txt));
-                }
-            }
-
-            if live.wan_healthy != obs.last_wan_healthy {
-                let txt = if live.wan_healthy {
-                    if ru {
-                        "<b>WAN:</b> внешний канал восстановлен"
-                    } else {
-                        "<b>WAN:</b> uplink restored"
-                    }
-                } else if ru {
-                    "<b>WAN:</b> потеря связи на внешнем канале"
-                } else {
-                    "<b>WAN:</b> uplink unreachable"
-                };
-                if notification_policy.notify_wan {
-                    pending_notifications.push(("wan", txt.to_string()));
-                } else if d.settings.wan_failover_enabled {
-                    pending_notifications.push(("failover", txt.to_string()));
-                }
-                obs.last_wan_healthy = live.wan_healthy;
-            }
-
-            if obs.last_dns_healthy && !live.dns_healthy {
-                let txt = if ru {
-                    "<b>DNS:</b> локальный резолвер <code>127.0.0.42:53</code> недоступен — риск утечки DNS"
-                } else {
-                    "<b>DNS:</b> local resolver <code>127.0.0.42:53</code> unavailable — DNS leak risk"
-                };
-                pending_notifications.push(("dns_leak", txt.to_string()));
-            }
-            obs.last_dns_healthy = live.dns_healthy;
-
-            let (store_switched_sections, store_notices) =
-                collect_section_store_switch_notifications(obs, &d, ru);
-            pending_notifications.extend(store_notices);
-
-            for (sid, (ts, err)) in &cur_sub_state {
-                if let Some((prev_ts, prev_err)) = obs.sub_state.get(sid) {
-                    if err != prev_err && !err.is_empty() {
-                        let txt = if ru {
-                            format!(
-                                "<b>Подписка <code>{}</code>:</b> ошибка обновления — {}",
-                                escape_html(sid),
-                                escape_html(err)
-                            )
-                        } else {
-                            format!(
-                                "<b>Subscription <code>{}</code>:</b> update error — {}",
-                                escape_html(sid),
-                                escape_html(err)
-                            )
-                        };
-                        pending_notifications.push(("subscription", txt));
-                    } else if ts > prev_ts && err.is_empty() {
-                        let nodes_cnt = d
-                            .outbound_sources
-                            .iter()
-                            .find(|s| &s.id == sid)
-                            .map(|s| s.cached_nodes.len())
-                            .unwrap_or(0);
-                        let txt = if ru {
-                            format!(
-                                "<b>Подписка <code>{}</code>:</b> обновлена (узлов: {nodes_cnt})",
-                                escape_html(sid)
-                            )
-                        } else {
-                            format!(
-                                "<b>Subscription <code>{}</code>:</b> updated ({nodes_cnt} nodes)",
-                                escape_html(sid)
-                            )
-                        };
-                        pending_notifications.push(("subscription", txt));
-                    }
-                }
-            }
-            obs.sub_state = cur_sub_state;
-
-            for (pid, &blocked) in &cur_parental {
-                if obs.parental_blocked.get(pid).copied() == Some(false) && blocked {
-                    let txt = if ru {
-                        format!(
-                            "<b>Семейный режим:</b> профиль <code>{}</code> ограничен (пауза или квота)",
-                            escape_html(pid)
-                        )
-                    } else {
-                        format!(
-                            "<b>Parental Control:</b> profile <code>{}</code> paused or quota reached",
-                            escape_html(pid)
-                        )
-                    };
-                    pending_notifications.push(("parental", txt));
-                }
-            }
-            obs.parental_blocked = cur_parental;
-
-            if cur_smart_count > obs.smart_detect_domain_count {
-                let added = cur_smart_count - obs.smart_detect_domain_count;
-                let txt = if ru {
-                    format!(
-                        "<b>Smart Detect:</b> добавлено доменов: {added} (всего {cur_smart_count})"
-                    )
-                } else {
-                    format!(
-                        "<b>Smart Detect:</b> added {added} domain(s) (total {cur_smart_count})"
-                    )
-                };
-                pending_notifications.push(("smart_detect", txt));
-            }
-            obs.smart_detect_domain_count = cur_smart_count;
-
-            let should_poll_clash = live.core_running
-                && notification_policy.notify_server_switch
-                && now.saturating_sub(obs.last_clash_poll_unix) >= 30;
-            if should_poll_clash {
-                obs.last_clash_poll_unix = now;
-            }
-
-            let cert_paths = if notification_policy.notify_cert
-                && now.saturating_sub(obs.last_cert_check_unix) >= 6 * 3600
-            {
-                obs.last_cert_check_unix = now;
-                d.servers
-                    .iter()
-                    .filter(|srv| srv.enabled && srv.security == "tls")
-                    .filter_map(|srv| {
-                        let path = srv.tls_certificate_path.trim();
-                        (!path.is_empty() && !obs.warned_cert_paths.contains(path))
-                            .then(|| path.to_owned())
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-
-            (
-                notification_policy,
-                ru,
-                pending_notifications,
-                should_poll_clash.then_some(store_switched_sections),
-                cert_paths,
-            )
-        }
+    let snapshot = {
+        let store = state.data.read().await;
+        BotEventObserverStoreSnapshot::from_store(&store, now)
     };
+    let d = snapshot.data;
+    let cur_sub_state = snapshot.subscription_state;
+    let cur_sub_node_counts = snapshot.subscription_node_counts;
+    let cur_parental = snapshot.parental_blocked;
+    let cur_smart_count = snapshot.smart_detect_domain_count;
+    let (core_pid, core_running, wan_healthy, dns_healthy, events, honeypot_hits) = {
+        let live = state.live.read().await;
+        (live.core_pid, live.core_running, live.wan_healthy, live.dns_healthy, live.events.clone(), live.honeypot_hits.clone())
+    };
+    let ru = is_ru(&d);
+    let notification_policy = BotNotificationPolicy::from_config(&d.telegram);
 
-    // Outbox writes happen only after the store read guards have been released.
+    if !obs.initialized {
+        obs.last_seen_event_seq = events.iter().map(|ev| ev.seq).max().unwrap_or(0);
+        for ev in &events {
+            if ev.seq == 0 {
+                push_bounded_key(&mut obs.seen_event_keys, format!("{}|{}|{}", ev.timestamp, ev.subsystem, ev.message), SEEN_EVENT_KEY_CAP);
+            }
+        }
+        for hit in &honeypot_hits {
+            push_bounded_key(&mut obs.seen_honeypot_keys, format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path), SEEN_HONEYPOT_KEY_CAP);
+        }
+        obs.last_core_pid = core_pid;
+        obs.last_core_running = core_running;
+        obs.last_wan_healthy = wan_healthy;
+        obs.last_dns_healthy = dns_healthy;
+        for sec in &d.sections {
+            if !sec.active_selected_tag.is_empty() {
+                obs.section_active_nodes.insert(sec.id.clone(), sec.active_selected_tag.clone());
+            }
+        }
+        obs.sub_state = cur_sub_state;
+        obs.parental_blocked = cur_parental;
+        obs.smart_detect_domain_count = cur_smart_count;
+        obs.last_clash_poll_unix = now;
+        obs.initialized = true;
+        return;
+    }
+
+    let mut pending_notifications: Vec<(&'static str, String)> = Vec::new();
+    let (event_notices, emitted_restart) = collect_observed_event_notifications(obs, &events, now, ru);
+    pending_notifications.extend(event_notices);
+    if !emitted_restart && core_running && core_pid.is_some() && obs.last_core_pid.is_some() && core_pid != obs.last_core_pid {
+        let txt = if ru {
+            format!("<b>Перезапуск ядра:</b> новый PID <code>{}</code>", core_pid.unwrap_or(0))
+        } else {
+            format!("<b>Core Restarted:</b> new PID <code>{}</code>", core_pid.unwrap_or(0))
+        };
+        pending_notifications.push(("restart", txt));
+    }
+    if obs.last_core_running && !core_running {
+        let txt = if ru { "<b>Внимание:</b> процесс <code>tachyon-core</code> остановлен" } else { "<b>Warning:</b> <code>tachyon-core</code> process stopped" };
+        pending_notifications.push(("crash", txt.to_string()));
+    }
+    obs.last_core_pid = core_pid;
+    obs.last_core_running = core_running;
+
+    for hit in &honeypot_hits {
+        let key = format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path);
+        if push_bounded_key(&mut obs.seen_honeypot_keys, key, SEEN_HONEYPOT_KEY_CAP) {
+            let txt = if ru {
+                format!("<b>Honeypot:</b> заблокирована попытка с <code>{}</code> (<code>{}</code> — {})", escape_html(&hit.ip), escape_html(&hit.path), escape_html(&hit.reason))
+            } else {
+                format!("<b>Honeypot:</b> probe from <code>{}</code> (<code>{}</code> — {})", escape_html(&hit.ip), escape_html(&hit.path), escape_html(&hit.reason))
+            };
+            pending_notifications.push(("honeypot", txt));
+        }
+    }
+
+    if wan_healthy != obs.last_wan_healthy {
+        let txt = if wan_healthy {
+            if ru { "<b>WAN:</b> внешний канал восстановлен" } else { "<b>WAN:</b> uplink restored" }
+        } else if ru { "<b>WAN:</b> потеря связи на внешнем канале" } else { "<b>WAN:</b> uplink unreachable" };
+        if notification_policy.notify_wan {
+            pending_notifications.push(("wan", txt.to_string()));
+        } else if d.settings.wan_failover_enabled {
+            pending_notifications.push(("failover", txt.to_string()));
+        }
+        obs.last_wan_healthy = wan_healthy;
+    }
+    if obs.last_dns_healthy && !dns_healthy {
+        let txt = if ru {
+            "<b>DNS:</b> локальный резолвер <code>127.0.0.42:53</code> недоступен — риск утечки DNS"
+        } else {
+            "<b>DNS:</b> local resolver <code>127.0.0.42:53</code> unavailable — DNS leak risk"
+        };
+        pending_notifications.push(("dns_leak", txt.to_string()));
+    }
+    obs.last_dns_healthy = dns_healthy;
+
+    let (store_switched_sections, store_notices) = collect_section_store_switch_notifications(obs, &d, ru);
+    pending_notifications.extend(store_notices);
+    for (sid, (ts, err)) in &cur_sub_state {
+        if let Some((prev_ts, prev_err)) = obs.sub_state.get(sid) {
+            if err != prev_err && !err.is_empty() {
+                let txt = if ru {
+                    format!("<b>Подписка <code>{}</code>:</b> ошибка обновления — {}", escape_html(sid), escape_html(err))
+                } else {
+                    format!("<b>Subscription <code>{}</code>:</b> update error — {}", escape_html(sid), escape_html(err))
+                };
+                pending_notifications.push(("subscription", txt));
+            } else if ts > prev_ts && err.is_empty() {
+                let nodes_cnt = cur_sub_node_counts.get(sid).copied().unwrap_or(0);
+                let txt = if ru {
+                    format!("<b>Подписка <code>{}</code>:</b> обновлена (узлов: {nodes_cnt})", escape_html(sid))
+                } else {
+                    format!("<b>Subscription <code>{}</code>:</b> updated ({nodes_cnt} nodes)", escape_html(sid))
+                };
+                pending_notifications.push(("subscription", txt));
+            }
+        }
+    }
+    obs.sub_state = cur_sub_state;
+
+    for (pid, &blocked) in &cur_parental {
+        if obs.parental_blocked.get(pid).copied() == Some(false) && blocked {
+            let txt = if ru {
+                format!("<b>Семейный режим:</b> профиль <code>{}</code> ограничен (пауза или квота)", escape_html(pid))
+            } else {
+                format!("<b>Parental Control:</b> profile <code>{}</code> paused or quota reached", escape_html(pid))
+            };
+            pending_notifications.push(("parental", txt));
+        }
+    }
+    obs.parental_blocked = cur_parental;
+    if cur_smart_count > obs.smart_detect_domain_count {
+        let added = cur_smart_count - obs.smart_detect_domain_count;
+        let txt = if ru {
+            format!("<b>Smart Detect:</b> добавлено доменов: {added} (всего {cur_smart_count})")
+        } else {
+            format!("<b>Smart Detect:</b> added {added} domain(s) (total {cur_smart_count})")
+        };
+        pending_notifications.push(("smart_detect", txt));
+    }
+    obs.smart_detect_domain_count = cur_smart_count;
+
+    let should_poll_clash = core_running && notification_policy.notify_server_switch && now.saturating_sub(obs.last_clash_poll_unix) >= 30;
+    let clash_poll = if should_poll_clash {
+        obs.last_clash_poll_unix = now;
+        Some(store_switched_sections)
+    } else { None };
+    let cert_paths: Vec<String> = if notification_policy.notify_cert && now.saturating_sub(obs.last_cert_check_unix) >= 6 * 3600 {
+        obs.last_cert_check_unix = now;
+        d.servers.iter().filter(|srv| srv.enabled && srv.security == "tls").filter_map(|srv| {
+            let path = srv.tls_certificate_path.trim();
+            (!path.is_empty() && !obs.warned_cert_paths.contains(path)).then(|| path.to_owned())
+        }).collect()
+    } else { Vec::new() };
+
     for (kind, text) in pending_notifications {
         notify_if_enabled_with_policy(&notification_policy, kind, &text);
     }
-
-    // Network and filesystem probes run after releasing both store read guards.
     if let Some(store_switched_sections) = clash_poll
         && let Ok(px) = core.clash_request("GET", "/proxies", None).await
         && let Some(px_map) = px.get("proxies").and_then(Value::as_object)
     {
-        let clash_notices = {
-            let d = state.data.read().await;
-            collect_clash_node_switch_notifications_at(
-                obs,
-                &d,
-                px_map,
-                &store_switched_sections,
-                ru,
-                now,
-            )
-        };
+        let clash_notices = collect_clash_node_switch_notifications_at(obs, &d, px_map, &store_switched_sections, ru, now);
         for (kind, text) in clash_notices {
             notify_if_enabled_with_policy(&notification_policy, kind, &text);
         }
     }
-
     for cert_path in cert_paths {
-        if check_cert_expiring_soon(&cert_path).await
-            && obs.warned_cert_paths.insert(cert_path.clone())
-        {
+        if check_cert_expiring_soon(&cert_path).await && obs.warned_cert_paths.insert(cert_path.clone()) {
             let txt = if ru {
-                format!(
-                    "<b>Сертификаты:</b> срок TLS-сертификата <code>{}</code> истекает менее чем через 14 дней",
-                    escape_html(&cert_path)
-                )
+                format!("<b>Сертификаты:</b> срок TLS-сертификата <code>{}</code> истекает менее чем через 14 дней", escape_html(&cert_path))
             } else {
-                format!(
-                    "<b>Certificates:</b> TLS certificate <code>{}</code> expires within 14 days",
-                    escape_html(&cert_path)
-                )
+                format!("<b>Certificates:</b> TLS certificate <code>{}</code> expires within 14 days", escape_html(&cert_path))
             };
             notify_if_enabled_with_policy(&notification_policy, "cert", &txt);
         }
