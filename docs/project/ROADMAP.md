@@ -919,3 +919,15 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - Static scan of the current parent source: 26 full-store clone sites, 0 full-`LiveTelemetry` clone sites. Of the 26, 23 are transaction/mutation candidates and 3 belong to complex section views that still call `compile_core_config`.
 - Cleanup review found no new safe orphan. Mirrored PO/POT files and language-specific docs/screenshots have distinct build or localization consumers; do not delete them based on matching basenames or file sizes.
 - Next: prove a minimal, behavior-equivalent config projection for the three section views; retain mutation candidate snapshots until a separate transaction/concurrency design exists; qualify exact-head tests and target packages before promotion. No merge, installation or deployment.
+
+
+## 2026-12-04 20:57 UTC — router subscription export projection
+
+- Current #99 head: `4a9458ae960d1735992cd2c3fc52afe0c831986b`; exact-head push run `47423523291`.
+- `build_router_subscription_payload_from_snapshot` now accepts server slice + configured subscription host; the original `build_router_subscription_payload(&RouterStoreData, ...)` remains as a compatibility wrapper.
+- `handle_srv_sub` snapshots only enabled servers, locale, subscription host and export format, then builds the payload after releasing the store read guard. It no longer clones all `RouterStoreData`.
+- Added parity coverage for plain/base64/Clash/JSON/WireGuard exports with enabled and disabled servers.
+- Direct full-store clone inventory: 26 = 3 read-only section screens, 21 checked mutation candidates, 2 device-view snapshots. Full `LiveTelemetry` clone count in menus remains zero.
+- Exact-head run `47423523291`: Frontend/Locale IN PROGRESS; ShellCheck/Packager PASS; Rust and target/package gates pending.
+- #99 is 78 ahead / 0 behind its base, and 78 ahead / 144 behind PR #105.
+- Only remaining read-only full-store clone sites in menus: `render_section_view_no_core`, `render_section_view`, `render_section_nodes`. These feed `compile_core_config` and telemetry tag resolution; audit dependencies before designing a smaller config projection. Keep the 21 checked mutation and 2 device snapshots.
