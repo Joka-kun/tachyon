@@ -108,3 +108,32 @@ A source scan confirms the five old store-based telemetry helper references are 
 Current comparisons (ahead/behind): #91→#99 = 38/103; #96→#99 = 43/120; #90→#99 = 43/80. #99 remains substantially diverged from current #91/#96. After exact-head CI, reconcile parent-first and review overlap in `src/store.rs`, `src/adguard_hosts.rs`, `src/tg_bot.rs` and `src/tg_bot/menus.rs`; then run combined exact-head CI. Keep #99 Draft.
 
 No merge, release, package promotion, install, router/Tachyon Core/service change or deployment. Same-device A/B benchmarks remain outstanding; no numeric speedup is claimed.
+
+## 2026-12-04 19:28 UTC — Telegram feature gate and menu clone inventory
+
+### Latest #99 head and qualification
+
+- Current exact head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`.
+- Run `47408638981`: ShellCheck/Packager SUCCESS; Frontend/Locale in progress; Rust/Clippy, unit tests, cross-target checks and ARM64 package gate not yet reported.
+- Previous run `47407906612` passed Frontend/Locale and ShellCheck/Packager, passed rustfmt, then failed Clippy because `telemetry_tag_display_snapshot` was compiled in Light even though all callers are behind `feature = "tg-bot"`.
+- Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` adds `#[cfg(feature = "tg-bot")]` to the helper. This matches `src/main.rs`'s module gate, avoids a broad dead-code suppression and leaves the core telemetry snapshot path available to Light. Re-run all checks; do not infer success from the previous run.
+
+### Read-only clone inventory
+
+A source scan of `src/tg_bot/menus.rs` found 54 explicit `state.data.read().await.clone()` sites:
+
+- 31 read-only snapshot bindings (`let d = ...`).
+- 21 mutable transaction candidates (`let mut candidate = ...`).
+- 2 device-view snapshot bindings (`let d_snap = ...`).
+
+This is a classification inventory, not a deletion target. The 21 mutable candidates must retain checked-transaction and conflict semantics unless a proven field-level transaction replaces them. The 31 read-only sites should be assessed by fields actually consumed, whether the handler crosses an `await`, and whether a narrow immutable projection would be simpler than a full-store clone. The 2 device paths should be reviewed against `collect_devices` before designing a projection. Do not introduce one generic abstraction for all handlers or mass-replace clones.
+
+### Current branch divergence
+
+- #91→#99: 39/103.
+- #96→#99: 44/120.
+- #90→#99: 44/80.
+These are ahead/behind counts. #99 remains diverged; reconcile parent-first with #91/#96 and run combined exact-head CI before promotion.
+
+Next: finish run `47408638981`; then integrate #91/#96/#99 in dependency order. Only after the stack is coherent, choose one low-risk read-only menu path for a measured narrow-projection experiment. No same-device benchmark has been run and no numeric performance gain is claimed. No merge, release, package promotion, install or deployment.
+
