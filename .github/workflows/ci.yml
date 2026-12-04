@@ -8,6 +8,8 @@ on:
       - '2.0'
       - product
       - 'qualification/product-upstream-*'
+      # Diagnostic regression branch; do not enable product packaging for it.
+      - 'qualification/product-stale-candidate-regression-20261204'
   pull_request:
     branches:
       - main
