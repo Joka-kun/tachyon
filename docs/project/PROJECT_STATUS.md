@@ -55,7 +55,7 @@ Last checked: 2026-12-05
 
 - At #99 head, Telegram menus have zero read-only full-store clones and zero full-LiveTelemetry clones. Twenty-three full-store clones remain only in checked mutation/transaction paths (21 regular + 2 device).
 - #138 shortens lock overlap: store snapshot guard is released before live LAN-device copy; merge/discovery/sort/render occur after the guards. It does not reduce LAN-vector copy count.
-- Store and live snapshots are not one atomic cross-store view. Treat as eventually consistent or add revision validation; never hold locks through discovery/rendering.
+- The read model must capture store inputs and `live.lan_devices` under both read guards in the established `data` → `live` order, then release both guards before building indexes, merging, sorting or rendering. Detail-only indexes belong only to `render_device_view`.
 - The shared device snapshot also builds detail-only indexes for list/WOL paths. Benchmark before splitting or adding a second projection.
 - The #138 store/live projection is not an atomic cross-store snapshot; UI/WoL eventual consistency and mutation-candidate behavior must be explicitly accepted or protected by a revision check.
 - Transaction correctness risk: a candidate is cloned before the global commit mutex is acquired; publication does not validate its base `store_generation`. Two concurrent mutations from the same revision can serialize and the later stale whole-store candidate can overwrite the first. This is pre-existing, not introduced by #138; keep full candidates and do not implement delta writes until optimistic version checking and explicit restore/import overwrite semantics are tested.
