@@ -1156,6 +1156,17 @@ mod tests {
         let core_after_b = std::fs::read(&core_path).expect("read final core config");
         let _ = std::fs::remove_dir_all(&tmp_dir);
 
+        // Record all observations before the intentional RED assertion so that
+        // a lost in-memory edit cannot hide the persisted-store evidence.
+        eprintln!(
+            "STALE_CANDIDATE_EVIDENCE accepted={} live_label={:?} live_quic={:?} persisted_label={:?} persisted_quic={:?} core_unchanged={}",
+            result_b.is_ok(),
+            live_label,
+            live_quic,
+            persisted.sections[0].label,
+            persisted.settings.disable_quic_mode,
+            core_after_a == core_after_b
+        );
         assert_eq!(
             live_label, "first committed edit",
             "stale candidate silently erased the first committed edit"
