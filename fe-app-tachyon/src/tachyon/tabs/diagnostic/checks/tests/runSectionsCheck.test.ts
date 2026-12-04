@@ -75,7 +75,7 @@ describe('runSectionsCheck', () => {
           {
             state: 'warning',
             key: 'AWG',
-            value: '[awg1] Connectivity probe failed',
+            value: '[awg1] Connectivity probe failed: context deadline exceeded',
           },
         ],
       }),
