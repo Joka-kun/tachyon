@@ -212,7 +212,7 @@ A source scan now finds 52 explicit `state.data.read().await.clone()` sites in `
 | Device-view snapshots | 2 |
 | Total | 52 |
 
-This is a structural inventory, not a speedup measurement. Continue by auditing simple read-only menus such as parental-profile and section lists. Do not remove or weaken the 21 mutable candidate/checked-transaction paths without preserving concurrency semantics. The two device paths require field-use analysis of `collect_devices`.
+This is a structural inventory, not a speedup measurement. Continue by auditing simple read-only menus such as parental-profile and section lists. Do not remove or weaken the 21 mutable candidate/checked-transaction paths without preserving concurrency semantics. The two device paths require field-use analysis of `collect_devices`. Before adding another projection, add targeted behavior tests for the two changed list renderers: `/sources` and `/servers` can be exercised through the existing `dispatch_text_message` route. Cover empty state, pagination, whitespace-label fallback, source node-count fallback/quota arithmetic, and server protocol/port/client count; the current test file has no direct coverage of these renderers.
 
 ### Cleanup status
 
