@@ -590,3 +590,16 @@ The file-list intersection is not the same as a content conflict. Rebase only af
 - PR #111 is the same #99 head stacked on #105 for eventual integration. PR #110 is a child of #99 but its recorded base is still `33e61a5d`; relative to current #99 head it is 2 ahead / 1 behind and must be rebased after parent qualification. PRs #113/#114/#115 are sibling alternatives on #110; #114 has a rustfmt failure, #115 has Frontend/ShellCheck PASS with Rust queued, and #113 is pending. Do not merge sibling variants together; select one exact-head-qualified branch.
 - Cleanup PR #80 (legacy LMO) and #82 (orphan README divider and obsolete SFTP `.env.example`) each have 4/4 CI PASS. PR #83 removes only `tmp_msg.txt`; hold it until the related diagnostics PR #103 and its tests are verified. No cleanup branch is merged or deployed.
 - The #99 source-tree audit remains 632 tracked blobs with no tracked build/cache/temp/backup/log artifacts. Locale catalog duplicates are intentional frontend-to-LuCI mirrors. No file was deleted from #99.
+
+
+## 2026-12-04 20:24 UTC — PR #117: LAN device telemetry snapshot
+
+- PR #117 head `21cff7a801dc557d0522425a5b85d03094098f6a` is stacked on PR #114 head `57d21da5f11592583ebcda968d0bb4c0bcb07b08`.
+- `collect_devices` now takes ownership of a detached `Vec<LanDevice>`; six device list/detail/route/block/WoL flows clone only `live.lan_devices`, then move that vector into the collector. This avoids cloning the rest of `LiveTelemetry` and avoids a second LAN-vector clone.
+- The collector's registry overlay, routing lookup, sorting and empty-snapshot discovery fallback are unchanged. Discovery remains outside the live read lock.
+- Added a test for sorted device ordering, registry metadata overlay and routed-section assignment.
+- Static scan at #117 head: 35 full `RouterStoreData` clone sites (6 read-only/view, 29 mutation/transaction) and 3 full `LiveTelemetry` clone sites. Six prior full-live copies are now narrow device-vector copies.
+- PR #117 run `47418085020`: ShellCheck/Packager PASS; Frontend/Locale is running; Rust job has not yet reported.
+- PR #114 run `47417716239`: ShellCheck/Packager and Frontend/Locale PASS; unit tests are running after rustfmt and Clippy passed. The earlier exact-head run `47417097960` failed only rustfmt; formatting was corrected in commit `57d21da` and a fresh run was started.
+- Remaining full-live clone sites are the two section-view wrappers and source detail view. Next: narrow them to node-latency values and visible-page latency entries respectively, without changing the existing store snapshot boundaries.
+- No new cleanup deletion was justified. The changes above are in-memory read projections; no files were removed.
