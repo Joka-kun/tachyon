@@ -462,3 +462,7 @@ The current #119 integration head `34c6637` uses a coherent paired snapshot in `
 The remaining observer copy is explicit: up to `MAX_EVENTS_RING = 200` events and `MAX_HONEYPOT_HITS = 100` hits are cloned. The bounded-key-set candidate #156 replaces linear duplicate scans with a hash index, but its direct-borrow approach performs event classification and notification formatting under the Live read guard. The preferred next experiment is to clone only unseen events/hits under the paired lock and process them after unlock; do not trade a bounded copy for an unmeasured increase in writer blocking.
 
 The device collection path uses compact Store inputs and view rows; the Live LAN-device vector is still cloned. Keep sorting, fallback discovery and display projection outside the locks. Full-store snapshots remain appropriate for checked mutation candidates, rollback and full configuration export; the source-level clone counts in the roadmap are an audit index, not a deletion list.
+
+## 2026-12-05 — test-only lock accessors
+
+The synchronous `StoreDataLock::blocking_read` and `blocking_write` wrappers are retained under `#[cfg(test)]` for synchronous test fixtures. They are intentionally absent from production builds. This avoids a dead-code warning without breaking snapshot/reset tests. Do not describe these wrappers as unused or delete them.

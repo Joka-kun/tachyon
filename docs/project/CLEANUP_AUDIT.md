@@ -279,3 +279,9 @@ The latest source changes modify existing Rust files only; no new dependencies o
 - PRs #162 and #164 contained only the same Clippy fixes now committed directly to #119; both were closed as superseded. Their branches were not deleted.
 - The only source cleanup in this step was removal of unused `StoreDataLock::blocking_read` and `blocking_write` wrappers after confirming no repository call sites. No tracked files, dependencies, generated assets, locale catalogs, fixtures or package inputs were deleted.
 - Keep other cleanup candidates separate and evidence-based; no bulk deletion or broad ignore rule was added.
+
+## 2026-12-05 — correction: synchronous Store lock accessors
+
+- Correction to the previous checkpoint: `blocking_read` and `blocking_write` are used by test fixtures. They were briefly removed, causing E0599 in the Rust test build, then restored under `#[cfg(test)]` in #119 commit `377f8a4`. No production call site remains; no functionality is removed from test builds.
+- PR #166 was closed as superseded after its exact test-only gating was applied to #119. PRs #162 and #164 remain closed as duplicate Clippy fixes. PR #150 remains closed as duplicate documentation.
+- No tracked files, dependencies, generated assets, locale catalogs, fixtures or package inputs were deleted in this step.

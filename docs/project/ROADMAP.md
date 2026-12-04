@@ -136,3 +136,11 @@ This is structural allocation/CPU-work reduction and transaction correctness wor
 - Commits `741985f` and `9a6c2cd` fix those reported blockers directly on #119. The unused `blocking_read`/`blocking_write` wrappers were removed because the repository has no call sites; test fixtures now initialize `base_revision` in struct literals.
 - Duplicate Clippy-only PRs #162 and #164 were closed as superseded; their fixes are already present in #119. No merge or force-push was performed.
 - Keep #119 frozen until run `47446435514` is terminal. Do not start another branch or transfer results from an earlier SHA.
+
+## 2026-12-05 — test-only lock accessor correction and qualification freeze
+
+- Current #119 head: `377f8a4788bb55539ed3a11f8f6db636f67d828c`; exact-head run [47447294930](https://github.com/Joka-kun/tachyon/actions/runs/47447294930) is queued/pending. Do not claim qualification until Rust Full/Light, Clippy, tests, portability and ARM64 package gates pass on this exact SHA.
+- Run `47446435514` failed because removing `StoreDataLock::blocking_read/write` broke synchronous test fixtures in `snapshots.rs` and `store.rs`. They were restored under `#[cfg(test)]` in `377f8a4`, so they are absent from production builds while remaining available to tests. This is the correct resolution; do not delete the accessors.
+- The other reported Clippy findings were fixed: unused `mut`, single-element loop, `field_reassign_with_default` fixtures, and unnecessary `vec!`.
+- Duplicate PRs #162, #164 and #166 were closed as superseded; their changes are now on #119. Duplicate docs PR #150 was also closed in favor of this canonical five-document set in #42.
+- A freeze comment was added to #119. Do not push another change until run `47447294930` reaches a terminal result; previous rapid pushes repeatedly cancelled the matrix.

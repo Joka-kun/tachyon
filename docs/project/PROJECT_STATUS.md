@@ -146,3 +146,11 @@ Closed without merge: #137, #139, #140, #141 and #142. Branches retained for aud
 - Clippy blockers from run `47445467565` were fixed in commits `741985f` and `9a6c2cd`. The two unused synchronous StoreDataLock methods were removed after confirming there are no repository call sites; test fixtures were simplified without changing behavior.
 - PRs #162 and #164 were closed as duplicate Clippy-fix branches; the changes are already on #119. No PR was merged.
 - No product files or dependencies were deleted/added; no router/Core/service/package/deployment operation was performed.
+
+## 2026-12-05 — current parent qualification freeze
+
+- Current #119 head: `377f8a4788bb55539ed3a11f8f6db636f67d828c`; exact-head run [47447294930](https://github.com/Joka-kun/tachyon/actions/runs/47447294930) is queued/pending. Do not claim qualification until Rust Full/Light, Clippy, tests, portability and ARM64 package gates pass on this exact SHA.
+- Run `47446435514` failed because removing `StoreDataLock::blocking_read/write` broke synchronous test fixtures in `snapshots.rs` and `store.rs`. They were restored under `#[cfg(test)]` in `377f8a4`, so they are absent from production builds while remaining available to tests. This is the correct resolution; do not delete the accessors.
+- The other reported Clippy findings were fixed: unused `mut`, single-element loop, `field_reassign_with_default` fixtures, and unnecessary `vec!`.
+- Duplicate PRs #162, #164 and #166 were closed as superseded; their changes are now on #119. Duplicate docs PR #150 was also closed in favor of this canonical five-document set in #42.
+- A freeze comment was added to #119. Do not push another change until run `47447294930` reaches a terminal result; previous rapid pushes repeatedly cancelled the matrix.

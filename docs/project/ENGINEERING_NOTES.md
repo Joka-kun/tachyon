@@ -3853,3 +3853,10 @@ Static direct-call counts at #119 head `34c6637`:
 - Commits `741985f347b44b8ed5176d1eb8bf489b9c1d343d` and `9a6c2cdb2c98d74cfbd48e561ad90d4c75b9c2d9` remove those blockers. The synchronous wrappers had no call sites and were removed; all three test candidates now set `base_revision` in their struct initializers.
 - Duplicate PRs #162 and #164 were closed after confirming their diffs contained only the same fixes. The active source of truth is #119.
 - Current exact-head run `47446435514` is pending/in progress; no qualification is claimed until Full/Light, Clippy, tests, cross-target and ARM64 package provenance all pass.
+
+## 2026-12-05 — StoreDataLock test-only accessors
+
+- Run `47446435514` failed after an attempted removal of `blocking_read`/`blocking_write`: the methods are used by synchronous test fixtures in `src/snapshots.rs` and `src/store.rs`. They are not unused; they are test-only.
+- Corrected in #119 commit `377f8a4788bb55539ed3a11f8f6db636f67d828c`: both methods are retained under `#[cfg(test)]`, so production builds do not compile them and the test fixtures retain their API. This supersedes the earlier note that they were removed.
+- The other Clippy fixes remain: remove unnecessary `mut`, replace a one-item loop with direct assignments, initialize `base_revision` in struct literals, and use an array instead of a two-item Vec.
+- Exact-head run `47447294930` is the current qualification attempt. Freeze #119 until it completes.
