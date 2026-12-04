@@ -4584,6 +4584,24 @@ pub fn explain_route(
     explain_route_with_mac_table(store, client_ip, target, port, protocol, &mac_table)
 }
 
+/// Explain a route from live state without cloning the full store.
+///
+/// Read the small system ARP/lease inputs before acquiring the store lock so
+/// filesystem I/O never extends the critical section. The remaining analysis
+/// is synchronous and only borrows the guarded store.
+#[cfg(any(feature = "mcp", test))]
+pub(crate) async fn explain_route_from_state(
+    state: &AppState,
+    client_ip: &str,
+    target: &str,
+    port: u16,
+    protocol: &str,
+) -> RouteExplainResult {
+    let mac_table = load_system_mac_ip_table_async().await;
+    let store = state.data.read().await;
+    explain_route_with_mac_table(&store, client_ip, target, port, protocol, &mac_table)
+}
+
 fn domain_matches_excluded_token(target_lower: &str, raw_rule: &str) -> bool {
     let clean = raw_rule.split('#').next().unwrap_or("").trim();
     if clean.is_empty() || clean.starts_with("//") {
