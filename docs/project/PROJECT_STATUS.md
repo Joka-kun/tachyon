@@ -1022,3 +1022,13 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - PR #131 and #135 remain closed without merge; their changes are present in parent #99.
 - No deployment or router/service changes.
 
+
+
+## 2026-12-04 21:08 UTC — formatting correction and rerun
+
+- PR #99 exact head: `85c2ff7e8d31b77e5e4c90fa651405c0fb6b70f0`.
+- Run `47425049361` failed only at `cargo fmt --all --check`; diagnostics were three formatting diffs in `src/config_gen.rs` and `src/store.rs`. ShellCheck/Packager and Frontend/Locale passed.
+- Applied formatting-only fixes. New exact-head run `47425662762`: ShellCheck/Packager PASS; Frontend/Locale running; Rust and ARM package jobs not yet complete.
+- The Core config projection and its equality test remain unchanged semantically. Full-store clones in menus: 23; full LiveTelemetry clones: zero.
+- No merge, release, install, service restart or router change.
+
