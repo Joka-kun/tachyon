@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 21:05 UTC
+Last updated: 2026-12-04 21:14 UTC
 
 > This is the current execution plan, not a work diary. Detailed evidence and historical decisions belong in ENGINEERING_NOTES.md; exact current SHAs and CI states belong in PROJECT_STATUS.md. Recheck live refs before rebasing, merging or promoting anything.
 
@@ -1154,3 +1154,12 @@ The proposed deletion of `fe-app-tachyon/src/helpers/copyToClipboard.ts` was rej
 - PR #137 remains based on old parent `30b46bf3e0b35090dbb4f2711d1906a320bfc8ef`; rebase only after parent #99 exact-head qualification.
 - Parent #99 Core-config projection remains in place: three read-only section full-store clones removed; 23 mutation/transaction candidate clones retained; full LiveTelemetry clones remain zero.
 - No merge, deletion, package promotion or deployment.
+
+## 2026-12-04 21:14 UTC — current branch qualification
+
+- #99 current head `a86f69655346962db89dc138522ffbd9a99038c0`; run `47426558104`: ShellCheck/Packager PASS, Frontend/Locale running, Rust and package gates pending. Static menu inventory remains 23 checked full-store mutation snapshots, zero read-only full-store clones and zero full LiveTelemetry clones.
+- #120 was closed unmerged as superseded by #99. Its page-scoped node-latency helper and tests are already in the canonical parent; no unique changes were discarded.
+- #137 geo/synchronization candidate head `7914893e994a650a86d9fbc041d4fcf270469a5a`; run `47426566459`: ShellCheck/Packager PASS, Frontend/Locale running, Rust/package gates pending. It is still based on old #99 head `30b46bf` and is not mergeable against current #99.
+- Device projection r6 run `47426368614` was cancelled; do not treat it as qualification. Keep its one-commit refactor as a review candidate only, and do not create another device branch.
+- #105 and #125 remain qualified on their exact recorded heads; #125 includes the earlier #99 parent `33e61a5`, not the current #99 head.
+- #110, #123, #130, #134 and #135 are closed unmerged as superseded. No new source-file deletion, merge, package promotion or deployment.
