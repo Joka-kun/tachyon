@@ -1,6 +1,6 @@
 # ROADMAP — Tachyon Fork
 
-Last updated: 2026-12-04 19:23 UTC
+Last updated: 2026-12-04 19:25 UTC
 
 > This is the single current plan, not an activity log. GitHub branches are being updated concurrently; the SHAs and CI run IDs in `PROJECT_STATUS.md` are a point-in-time snapshot. Recheck a PR head before rebasing or merging.
 
@@ -66,7 +66,7 @@ The Rust 2.0 integration line remains the intended workstream; the local `VPN` s
 - #91 narrows AdGuard/Smart Detect projections. Its recurring Smart Detect worker uses `GlobalSettings::projection_base()` rather than `Default`, avoiding the 10,000-round SHA-256 password-hash loop and random credential generation on each worker snapshot. Current head `a94878361b84fc7bdbdaf034598db48d64acafb6`; run `47400725982` passed 4/4. Its current head is the intended parent for #99 reconciliation.
 - #96 narrows Telegram observer and AI Doctor snapshots. It excludes admin hashes/salts, session secrets, API tokens, Telegram bot tokens, admin IDs and webhook secrets. Current head `152bf7fe77f32b03e183742ec966da9914937da5`; run `47400831544` passed 4/4. It overlaps #99 in `src/tg_bot.rs`; combine and test both changes before promotion.
 - #97, #98 and #100 remain based on older #90 ancestry. Against current #90 head `b0d79e0`, comparisons are #97 24 ahead / 52 behind, #98 20/51, and #100 3/52. Their earlier exact-head CI is green but does not qualify a rebased or combined head.
-- #99 is based on an older #91 head. Current head `c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6`; run `47407602484` is in progress (ShellCheck passed, Frontend/Locale running, Rust not yet reported). Against current #91 head `a948783`, it is 37 ahead / 103 behind. The previous compile regression was fixed in `6c86535`; a subsequent rustfmt-only failure was corrected in `c3cc11f`. It now uses the typed telemetry snapshot API in Telegram notifications and overlaps #96 in `src/tg_bot.rs`; parent reconciliation remains mandatory.
+- #99 is based on an older #91 head. Current head `5ed0ab88fccfab8834033b8f42725e22b6c0b204`; run `47407906612` is in progress (ShellCheck passed, Frontend/Locale running, Rust not yet reported). Against current #91 head `a948783`, it is 38 ahead / 103 behind. The compile regression was fixed in `6c86535`; the rustfmt-only failure was fixed in `c3cc11f`; commit `5ed0ab8` additionally removes the full `RouterStoreData` clone from Telegram node selection by constructing a typed tag snapshot under a short read lock. #99 overlaps #96 in `src/tg_bot.rs`; parent reconciliation and combined-head CI remain mandatory.
 - #99's typed telemetry projection retains only identity/display/association fields and a scalar balancer member count; custom-source JSON is parsed into a tag-only structure. Tag-display-only paths do not copy AdGuard inline rules. The production ingest API now accepts only the detached `InlineRulesInputSnapshot`; store-shaped adapters are test-only.
 
 ### 4. Integration order
@@ -391,3 +391,9 @@ No PR merge, release, package promotion, install, router/Tachyon Core/service mo
 - Exact-head run `47407046163` on `6c86535` then failed only `cargo fmt --all --check` in the two snapshot resolver assignments in `src/tg_bot.rs`. Commit `c3cc11f2e943ca8cf4e8699e836ca225a7bc8ba6` applies the rustfmt line wrapping.
 - New exact-head run `47407602484` on `c3cc11f` is in progress: ShellCheck/Packager passed; Frontend/Locale is running; Rust and package results are pending.
 - Current comparisons (ahead/behind): #91→#99 = 37/103, #96→#99 = 42/120, #90→#99 = 42/80. The #99 branch remains substantially diverged from all three parents and overlaps #91/#96 in `src/store.rs`, `src/adguard_hosts.rs` and `src/tg_bot.rs`. Do not rebase or merge while the current exact-head run is active; after it passes, reconcile #90→#91/#96 first, then #99, and rerun combined-head CI.
+## 2026-12-04 19:25 UTC — PR #99 node-selection clone removal
+
+- Commit `5ed0ab88fccfab8834033b8f42725e22b6c0b204` updates `src/tg_bot/menus.rs` `handle_sec_pick`: it removes `state.data.read().await.clone()` and constructs `telemetry_tag_display_snapshot(&store)` while holding the read guard, then releases the guard before building the display map and resolving the label.
+- This keeps the operation on the narrow typed projection and avoids cloning unrelated store collections, credentials and caches. It adds no dependency and does not change the displayed label contract; performance benefit remains unquantified.
+- Exact-head run `47407906612` on `5ed0ab8` is active: ShellCheck/Packager SUCCESS; Frontend/Locale running; Rust and package checks pending.
+- Current #91→#99 comparison is 38 ahead / 103 behind; #96→#99 is 43 ahead / 120 behind. Reconcile #91/#96 before #99 and run combined-head CI.
