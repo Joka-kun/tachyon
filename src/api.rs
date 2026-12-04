@@ -1061,7 +1061,13 @@ async fn dispatch_api(
             if domain.is_empty() {
                 return send_json(stream, 400, &json!({"error": "domain is required"})).await;
             }
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(sec) = candidate.sections.iter_mut().find(|s| s.id == section_id) {
                 if !sec
                     .domains
@@ -1083,7 +1089,7 @@ async fn dispatch_api(
                     cond.user_domains.push(domain.clone());
                 }
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(
@@ -1393,7 +1399,13 @@ async fn dispatch_api(
             src.last_updated_unix = unix_now_secs();
             let src_id = src.id.clone();
             let is_sub = src.source_type == "subscription" && src.cached_nodes.is_empty();
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(existing) = candidate
                 .outbound_sources
                 .iter_mut()
@@ -1406,7 +1418,7 @@ async fn dispatch_api(
             } else {
                 candidate.outbound_sources.push(src);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     if is_sub {
                         let _ = core.refresh_subscription_source(&src_id).await;
@@ -1424,12 +1436,18 @@ async fn dispatch_api(
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
             let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             candidate.outbound_sources.retain(|s| s.id != id);
             for sec in &mut candidate.sections {
                 sec.outbound_source_refs.retain(|r| r != id);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1467,13 +1485,19 @@ async fn dispatch_api(
             let Ok(bal) = serde_json::from_slice::<BalancerConfig>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid balancer"})).await;
             };
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(existing) = candidate.balancers.iter_mut().find(|b| b.id == bal.id) {
                 *existing = bal;
             } else {
                 candidate.balancers.push(bal);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1488,7 +1512,13 @@ async fn dispatch_api(
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
             let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             candidate.balancers.retain(|b| b.id != id);
             for sec in &mut candidate.sections {
                 sec.balancer_refs.retain(|r| r != id);
@@ -1504,7 +1534,7 @@ async fn dispatch_api(
                     };
                 }
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1518,7 +1548,13 @@ async fn dispatch_api(
             let Ok(grp) = serde_json::from_slice::<OutboundGroup>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid outbound group"})).await;
             };
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(existing) = candidate
                 .outbound_groups
                 .iter_mut()
@@ -1528,7 +1564,7 @@ async fn dispatch_api(
             } else {
                 candidate.outbound_groups.push(grp);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
@@ -1543,7 +1579,13 @@ async fn dispatch_api(
                 return send_json(stream, 400, &json!({"error": "invalid json"})).await;
             };
             let id = val.get("id").and_then(Value::as_str).unwrap_or("");
-            let mut candidate = state.data.read().await.clone();
+            let (expected, mut candidate) = match capture_partial_edit(state).await {
+                Ok(edit) => edit,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             candidate.outbound_groups.retain(|g| g.id != id);
             for sec in &mut candidate.sections {
                 if sec.outbound_group_ref == id {
@@ -1551,7 +1593,7 @@ async fn dispatch_api(
                 }
                 sec.outbound_group_refs.retain(|r| r != id);
             }
-            match commit_and_sync(state, candidate).await {
+            match commit_and_sync_checked(state, candidate, expected).await {
                 Ok(plan) => {
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
