@@ -1039,3 +1039,11 @@ All four inspected artifacts have APK/IPK payload binaries equal to each other w
 3. Reconcile PR #50 and #55 only after #47 stabilizes; do not repeatedly sync while parent CI is moving.
 4. Rebuild #39/#43/#44/#45 candidates on the corrected workflow and verify extracted APK/IPK binary SHA, source commit, tested source commit, ELF and artifact name.
 5. Keep all old artifacts quarantined. No package installation, release, promotion or deployment.
+
+
+## 2026-12-04 — native Google service filter and Yandex Ads integration
+
+Design only; source baseline 3820165767c77011d4fcd39957b8ed8322f09f80. Read-only router inventory confirmed LastDep Google subscription, auto-refresh 12h, full_tunnel, native DNS pass, running Tachyon; LEGACY_ADS_ACTION=block, LEGACY_ADS_CONDITION=cond_ads_light, option names enabled/name/rule_set/community_subnets. Exact ads entries not yet exported; local openwrt text search did not locate them. No claim of exact migration or coverage.
+
+
+Google admission and routing separated; Yandex Ads task hl4252bdf-tkmf. See ROADMAP.md. Design only, no deployment.
