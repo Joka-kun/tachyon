@@ -24,6 +24,7 @@ mod net_stack;
 mod net_stack_iptables;
 mod platform;
 mod platform_keenetic;
+mod service_probe;
 mod simple_regex;
 #[cfg(feature = "smart-detect")]
 mod smart_detect;
