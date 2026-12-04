@@ -1,6 +1,6 @@
 # Tachyon Fork — project status
 
-Last updated: 2026-12-04 20:10 UTC
+Last updated: 2026-12-04 20:14 UTC
 
 > Point-in-time GitHub and project snapshot. Verify the live PR head and its exact checks before every rebase, merge, package promotion or deployment. Historical implementation details are in ENGINEERING_NOTES.md.
 
@@ -36,17 +36,18 @@ Last updated: 2026-12-04 20:10 UTC
 | #93 | UBUS CLI extraction | 39250a24a3bead909c7d07fa14b829a194213504 | 47395048572 | 4/4 on exact head; 52 ahead / 13 behind current #84 |
 | #97 | Doctor/Leak/FakeIP snapshots | 156517fdfdb93fea1d32f5c13c0bab04aaf09ea0 | 47393619910 | 4/4 on an older-parent head; rebase required |
 | #98 | UBUS leak-check snapshot | 8e71835dc22eb2db7c793b5a215704ef00f2db05 | 47393635533 | 4/4 on an older-parent head; rebase required |
-| #99 | Pure-Rust telemetry + Telegram list projections | `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` | `47414967746` | ShellCheck/Packager PASS; Frontend/Locale in progress; Rust, cross-target and package gates pending. Previous exact head failed rustfmt; latest two commits apply formatter output. Keep Draft. |
-| #105 | Combined #91 + #96 qualification stack | `253032fbdacc70ab12dbe6ed0c033445e6a90250` | `47411287623` | ShellCheck/Packager, Frontend/Locale and Rust Check/Test/Pure-Rust Audit PASS; ARM64 package build in progress. Draft, mergeable; no promotion. |
-| #107 | Store/platform boundary extraction | `8ba3e828738c57c55a919a41366c243086016fa3` | `47414301496` | ShellCheck/Packager PASS; Frontend/Locale running; Rust/package pending. Base is current #99 head; 2 ahead / 0 behind. Keep Draft. |
+| #99 | Pure-Rust telemetry + Telegram read projections | `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` | `47414967746` | ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, tests, service-probe, Pure-Rust/musl audit and MIPS32 PASS; musl cross-compilation running; package steps pending. Draft. |
+| #105 | Combined #91 + #96 qualification stack | `253032fbdacc70ab12dbe6ed0c033445e6a90250` | `47411287623` | 4/4 PASS including native ARM64 package. Artifact `15883471864` inspected; APK/IPK binary SHA verified against build-info. Draft/unmerged. |
+| #107 | Store/platform boundary extraction | `21e569c4ff789d5a5fef00e28df14fb91b6c169a` | `47415696712` | Based on current #99 head; ShellCheck/Packager and Frontend/Locale PASS; Rust setup/cache in progress. Draft. |
 | #100 | API bootstrap snapshot | ab107d3fbc969070fc43e66385296146f1a6720d | 47392969543 | 4/4 on an older-parent head; rebase required |
 | #103 | Latency failure reasons | 78dd19baf37f24f6ba7e03fc9c9817c25d0dda90 | 47398290924 | 4/4 on recorded exact head |
+| #110 | Telegram read-only snapshots | `0235f4d80acebfbbc0da23b1fba63b70fc44c35b` | `47415741780` | ShellCheck/Packager and Frontend/Locale PASS; Rust Clippy running; tests/package pending. Draft. |
 
 A passing parent or sibling run does not qualify a rebased or combined head. All implementation PRs remain open; keep Draft status until ancestry, review and combined CI are complete.
 
 ## PR #99 — current implementation and blockers
 
-Current head is `3c3077310a57fc2d571273f340f3863244c788b1`. Push run `47410531338`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy and unit tests passed; musl cross-compilation is running; ARMv6/ARMv7 and ARM64 package gates are pending.
+Current #99 head is `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`. Run `47414967746`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit and MIPS32 atomics passed; musl cross-compilation is running; frontend artifact and ARMv6/ARMv7 package remain pending.
 
 
 - src/ubus_bridge.rs defines the typed TelemetryStoreSnapshot and snapshot-based tag display map/resolver.
@@ -54,7 +55,7 @@ Current head is `3c3077310a57fc2d571273f340f3863244c788b1`. Push run `4741053133
 - src/adguard_hosts.rs accepts the detached inline-rule inputs in the production ingestion path; store-shaped compatibility adapters are test-only.
 - src/tg_bot.rs notification consumers use the snapshot-based API.
 - src/tg_bot/menus.rs node selection builds the tag snapshot under a short read lock rather than cloning the full RouterStoreData.
-- The new page-only `render_sources_list` / `render_servers_list` projections have no direct output-parity tests yet: `src/tg_bot/tests.rs` has no references to either renderer or their callbacks, and `src/tg_bot/menus.rs` has no local test module. Add callback-level tests before promoting this optimization.
+- DTO tests now cover source/server/parental/schedule display fields, fallback labels, quota saturation, page boundaries and section count parity. Full callback-level output parity remains a review gate.
 - src/store.rs provides an inert projection base without runtime credential generation or platform probing; normal Default behavior remains runtime-oriented.
 - The current PR changes five source files. Its older PR description still claims a one-file scope and must be corrected before review.
 
@@ -137,7 +138,7 @@ PR #99 current head: `32f1d759fb2146004c9e9447049aac54cb45f1a4`. Push run `47408
 
 Run `47407906612` passed formatting but failed Clippy because `telemetry_tag_display_snapshot` was unused in Light, where `tg_bot` is excluded. Commit `32f1d759fb2146004c9e9447049aac54cb45f1a4` correctly gates that helper with `#[cfg(feature = "tg-bot")]`, matching the module declaration in `src/main.rs`; no dead-code suppression was added. The new exact-head run must pass all required jobs.
 
-The menu source inventory at head `3c30773` finds 52 remaining explicit full-store clone sites in `src/tg_bot/menus.rs`: 29 general read-only snapshots, 21 mutable transaction candidates and 2 device-view snapshots, plus 12 live telemetry clones. Commit `3c30773` removed two full-store clones by projecting only visible source/server list fields. These counts classify call sites, not a bulk-deletion target.
+At #99 head `33e61a5`, static inventory finds 41 full-store clone sites (20 read-only, 21 checked transaction/mutation paths) and 10 full LiveTelemetry clones. PR #110's stacked head `0235f4d` reduces this to 38 store clones and 9 live clones. Preserve the 21 checked transaction paths.
 
 Current comparisons (ahead/behind): #91→#99 = 39/103; #96→#99 = 44/120; #90→#99 = 44/80. Parent-first reconciliation and combined-head CI remain mandatory. No PR merged, package promoted, release/install or router/Tachyon Core/service deployment.
 
@@ -513,3 +514,12 @@ Run `47414967746` on exact head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55` has n
 
 - #99 / run `47414967746`: ShellCheck, Frontend, rustfmt, Clippy, Unit Tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 check PASS. Musl cross-compilation running; package qualification pending.
 - #110 / run `47415741780`: ShellCheck, Frontend and rustfmt PASS; Clippy running; tests and package gates pending.
+
+## 2026-12-04 20:14 UTC — verified package and current read-projection stack
+
+- PR #105 combined #91+#96 on top of #90: run `47411287623` completed 4/4 SUCCESS including native ARM64 package qualification. Artifact `15883471864` has build-info source/tested SHA `253032fbdacc70ab12dbe6ed0c033445e6a90250`, `aarch64-musl`, full edition. All archive checksums passed; APK and IPK contain identical 5,201,800-byte `usr/bin/tachyon` binaries with SHA-256 `ccddfde6667d04356c3a9662a947905f085ec8674dc2542212a8ed7db4148bf7`. No install or promotion.
+- PR #99 head `33e61a5d2216928c8a23617a5a1142f6dcdb5e55`, run `47414967746`: ShellCheck/Packager, Frontend/Locale, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust/musl dependency audit and MIPS32 atomics PASS; musl cross-compilation in progress; frontend artifact and ARMv6/ARMv7 package pending.
+- PR #110 head `0235f4d80acebfbbc0da23b1fba63b70fc44c35b`, based on #99 current head (2 ahead / 0 behind), run `47415741780`: ShellCheck/Packager and Frontend/Locale PASS; Rust Clippy running. It removes three additional full-store copies in FPTN shortcut/prompt paths and one full LiveTelemetry clone in section-node rendering; resulting static inventory is 38 store clones / 9 live clones. Add targeted FPTN fallback and page-latency alignment tests before promotion.
+- PR #107 head `21e569c4ff789d5a5fef00e28df14fb91b6c169a`, based on #99 current head (2/0), run `47415696712`: ShellCheck/Packager and Frontend/Locale PASS; Rust setup/cache in progress. `src/geo.rs` reuses exact blob `2839bd11be225ce3c354ee17babe9c3da2abeba2` from PR #89; `sync_primitives.rs` moves PortableAtomicU64 to a neutral module and preserves the `store::PortableAtomicU64` compatibility path.
+- PR #99 remains 51 ahead / 144 behind combined PR #105 from common base `d38745b`; reconcile parent-first. #107 and #110 are sibling children of #99 and must be rebased onto the final #105+#99 head before combined qualification.
+- No new source deletion. Cleanup stack #80/#82/#84 is already inherited by #90 and #105. PRs #104/#106/#108 are closed as superseded; no code was lost. No merge, release, package promotion, install or deployment.
