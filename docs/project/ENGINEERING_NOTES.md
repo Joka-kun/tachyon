@@ -3364,3 +3364,13 @@ Current #138 head at the last observation: `1a2ba68751059175ce50a1cd9dbb81349d33
 The unified `DeviceCollectionSnapshot::from_store()` builds registry and route maps plus `excluded_ips`, `section_labels` and `visible_sections`. However, `render_devices_list`, `handle_dev_wol` and `handle_wol_command` consume only locale and device collection; the three detail-only collections are used by `render_device_view`. This is a concrete avoidable allocation cost on list/WoL paths. Keep the shared collection projection small and construct a detail context only for `render_device_view`, unless a matched-device benchmark shows the unified snapshot is cheaper.
 
 The sequential store/live reads also permit a configuration update between the two snapshots. State whether the UI is intentionally eventually consistent or add a revision/coherence check. Do not hold locks across discovery, formatting or Core calls.
+
+
+## Build-system correctness — SOURCE_DATE_EPOCH reproducibility audit
+
+- `tools/build_openwrt_pkg.py` and `tools/build_entware_pkg.py` fall back to `int(time.time())` when `SOURCE_DATE_EPOCH` is absent. `build.sh` invokes both packagers without setting it, and the release workflow has no corresponding setting. Same-source release builds can therefore produce different archive bytes and SHA-256 values.
+- `tools/test_openwrt_pkg.py` sets a fixed epoch for one package-build test but does not compare two builds. `tools/test_entware_pkg.py` already performs a two-build byte-identity check under a fixed epoch.
+- Minimal fix: derive/export `SOURCE_DATE_EPOCH` from the exact checked-out Git commit timestamp in the release build path; use a fixed documented fallback for source archives and direct packager invocation. Never silently fall back to wall-clock time.
+- Add a repeat-build byte-identity test for both IPK and APK, preserving the existing Entware determinism test. Verify `Installed-Size` semantics against upstream `ipkg-build` before changing the current payload-size calculation.
+- Build-vs-adopt: OpenWrt upstream uses `scripts/ipkg-build` and host `apk mkpkg`. The current Python packager also stages product-specific payloads/hooks and validates ELF ABI; replacing it wholesale would add SDK/host-tool requirements while removing only the archive-writing portion. First add pinned official-tool compatibility validation, then measure host-tool cost on the ARM64 runner.
+- No packaging code was changed in this audit. This is a verified follow-up, not a claimed fix.
