@@ -365,3 +365,12 @@ The resulting code retains the geo module boundary and MIPS32 portable synchroni
 The #99 observer rewrite in `src/tg_bot.rs` and its policy parity test in `src/tg_bot/tests.rs` were deliberately omitted. The qualified #119 parent already has `BotEventObserverStoreSnapshot`, detached live-event/honeypot inputs and a projection that excludes credentials and unrelated store state. The #99 `BotNotificationPolicy` is redundant with the projected Telegram notification flags and existing quiet-hours decision path. This avoids keeping two competing observer implementations.
 
 Qualification is not complete at this checkpoint: #119 exact-head Rust tests are running; #140 has passed ShellCheck/Packager while Frontend/Locale is running and Rust gates are pending. No runtime speedup is claimed without device benchmarks.
+
+
+## Next bounded validation read model — source audit, 2026-12-05
+
+UBUS `handle_config_validate` currently clones the entire `RouterStoreData` before moving validation onto a blocking worker. The transitive validation plan reads settings and configuration collections (sections, conditions, sources, balancers, outbound groups, servers, profiles and schedules); the compiler uses the same configuration inputs. It does not need the device registry, guest-mode state or applied-migration markers.
+
+The existing `core_config_projection()` already captures this configuration boundary and is covered by Full/Light config JSON parity tests. It is currently feature-gated to `tg-bot` and tests, so a follow-up should make the helper available to the UBUS validation path in Light builds and add validation-report parity tests before replacing the full clone. Preserve the current short-read-guard / `spawn_blocking` boundary.
+
+This is an audited candidate only; no code change has been made. PR #139 remains under exact-head CI.
