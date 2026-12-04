@@ -945,3 +945,11 @@ See ROADMAP.md for sequencing and limits. No merge or deployment.
 
 
 - Follow-up #55 CI run 47354136039: ShellCheck & Packager Check SUCCESS, including service hooks, ShellCheck and packaging tests. Rust at Clippy and frontend at locale/CI remained IN_PROGRESS at last check; ARM64 not yet confirmed. Keep Draft.
+
+
+## 2026-12-04 — upstream/fork performance baseline (Beads hl4252bdf-deyn)
+
+- Exact upstream Dushnilin/tachyon main `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`, fork qualification `3820165767c77011d4fcd39957b8ed8322f09f80`: 90 ahead/0 behind; net diff 12 files, no Rust source changes. Verified Git tree identity: src `ce3c22fadb44d3a7cf80bd4ea463c2a931e26c08`, Cargo.toml `a05f8b0b9da882dc652159ed5a9cee0a329af37f`, Cargo.lock `ff3f8fc6e8b180a8c91dca94054a41285debf305`, build.sh `93c9236625878aa5926f0c1755ef346b548a00e2`, identical openwrt tree and install.sh. Differences are CI/UI/package/test assets. No measured throughput/RAM improvement can be attributed to current integration branch. Draft PRs not merged; product old divergent branch is not comparison baseline.
+- Read-only router snapshot via Home Lab: version 2.0.0-rc.5, Core running, MemTotal 494912 kB, MemAvailable 258716 kB, overlay available 30248 kB; per-process listing without explicit column headers. Native health probe failed. No exact live Git SHA established, no matched upstream sample, no A/B result.
+
+A/B pending; see ROADMAP.md. No deployment.
