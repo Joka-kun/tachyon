@@ -26,7 +26,7 @@
 
 - #39 extracts geo helpers and portable synchronization primitives.
 - #48 extracts MASQUE parsing from `config_gen.rs`.
-- #87 extracts WDTT/CSQTT parsing; current CI run was cancelled, so do not mark complete.
+- #87 extracts WDTT/CSQTT parsing; latest run `47371924064` is active on code-bearing commit `cc2ebada8baac39aebafeb60269920bb4d3c6b9b`. Formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency and MIPS32 checks have passed; musl cross-compilation and ARMv6/ARMv7 packaging are still in progress. Current PR HEAD is only a generated PO/POT timestamp child.
 - #89 reduces temporary allocations in ASCII country-name and ISO-token detection in `src/geo.rs`. This is a source-level allocation reduction only; no runtime benchmark has yet established CPU or latency improvement.
 - No new dependencies were introduced by #89.
 
