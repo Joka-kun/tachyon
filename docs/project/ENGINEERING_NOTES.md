@@ -3513,3 +3513,26 @@ A deeper check found that the existing `store_generation` cannot simply be adopt
 - Therefore the required transaction fix is not merely to read the existing atomic before/after clone. It needs a dedicated monotonic in-memory revision (or a fully redefined generation) that advances on every `RouterStoreData` publication while the write lock is held. Candidate clone and revision capture must be one read-locked operation; compare-and-publish must be one write-locked operation.
 - Audit direct write-guard mutations and any dirty/save split. If a writer can release the data write guard before revision advancement, the compare-and-swap remains racy. The revision must be advanced in the same critical section as the mutation.
 - No code change was made; this narrows the design requirement and avoids relying on an incomplete version counter.
+
+
+## 2026-12-04 — upstream build-vs-adopt review
+
+### MCP: official `rmcp` is credible, but not a drop-in
+
+- Tachyon's `src/mcp.rs` is a 643-line custom JSON-RPC server for `/mcp` HTTP and `tachyon mcp` stdio. It advertises `protocolVersion: 2024-11-05` and implements a deliberately small surface (initialize, tools/list, tools/call, resources/list/read and notifications/initialized). The project currently has no `rmcp` dependency.
+- Official `modelcontextprotocol/rust-sdk` release `rmcp-v3.12.1` was published 2026-12-02. Its README says it implements stable MCP `2026-07-28` and remains compatible with `2025-11-25` and earlier. Its 3.x transport documentation explicitly says the legacy two-endpoint HTTP+SSE transport from `2024-11-05` is intentionally not provided; Streamable HTTP is the supported replacement.
+- The SDK manifest declares Rust 1.88 MSRV. Its `server` feature brings `schemars`, `pastey` and `uuid`; Streamable HTTP adds `http`, `http-body`, `http-body-util`, `bytes`, `sse-stream`, `tokio-stream`, `rand` and Tower integration. The crate also has non-optional `futures`, `indexmap`, `tracing`, `tokio-util`, `thiserror`, `jiff`, Unicode helpers and `sha2 0.11`. Tachyon already uses `sha2 0.10`, `base64 0.22` and `rand 0.8`, so version duplication is likely. Exact transitive cost still requires a feature-minimal `cargo tree` prototype.
+- The SDK would replace protocol/transport plumbing, not the domain tool implementations; expected line-count reduction is therefore much smaller than the 643-line file suggests. Adoption would also require testing ChatGPT connector compatibility, protocol negotiation, stateless Streamable HTTP, stdio, auth/error parity and legacy clients.
+- Decision: retain the existing adapter for now. If a prototype is justified, use `default-features = false` and only the server/transport features actually required; compare exact Full/Light dependency trees, MIPS32 and ARMv6/ARMv7 musl builds, binary size, peak RSS and compile time before replacing anything.
+
+### UBUS and package builders
+
+- OpenWrt's `uhttpd-mod-ubus` is explicitly an HTTP/JSON-RPC proxy for ubus and depends on `uhttpd`, `libubus` and `libblobmsg-json`. It can be considered for an OpenWrt-only HTTP edge, but it does not replace Tachyon's Rust domain UBUS adapter and does not preserve the Entware deployment path.
+- Upstream OpenWrt `scripts/ipkg-build` honors `SOURCE_DATE_EPOCH`, but uses `date` when the variable is absent. Alpine `apk` generation commands also recognize `SOURCE_DATE_EPOCH`. Keep the current staging/packaging flow until a native-tool prototype proves smaller and compatible; make the source epoch explicit in the release build instead of assuming the native tools are reproducible by default.
+
+Upstream references reviewed:
+- `https://github.com/modelcontextprotocol/rust-sdk/releases/tag/rmcp-v3.12.1`
+- `https://github.com/modelcontextprotocol/rust-sdk`
+- `https://github.com/openwrt/openwrt/blob/main/package/network/services/uhttpd/Makefile`
+- `https://github.com/openwrt/openwrt/blob/main/scripts/ipkg-build`
+- `https://github.com/alpinelinux/apk-tools/blob/master/doc/apk.8.scd`
