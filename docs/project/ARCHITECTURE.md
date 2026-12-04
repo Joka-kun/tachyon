@@ -199,3 +199,15 @@ Telegram device flows should consume an owned `Vec<LanDevice>`, not a clone of `
 ### Node latency projection boundary
 
 The remaining read-only Telegram views now avoid cloning the full `LiveTelemetry` struct. Section views copy only the node-latency map and, where needed, the `core_running` scalar. Source detail copies latency values only for the current page. The shared page helper preserves tag order and represents absent latency as `None`. This yields zero full `state.live.read().await.clone()` call sites in `menus.rs` at PR #120 head; it does not yet imply zero full-store snapshots, and no runtime benchmark is claimed.
+
+
+### Source and server export read models
+
+Telegram export handlers no longer need a full `RouterStoreData` clone:
+
+- Server URI/WireGuard actions take one selected inbound server and the public-host override setting.
+- Subscription export uses enabled inbound servers plus the configured subscription host. The config generator currently reads only those fields from the store.
+- Source detail takes one source, Core binary path and source-tag inputs (cached tags, proxy links and FPTN expansion parameters). The global tag index is built after the read lock is released.
+- Exit-IP callbacks snapshot those tag inputs only for numeric global indices; direct tag callbacks skip the index build.
+
+The current menu source has 30 full store clone sites and zero full live telemetry clones. The remaining two read-only full-store snapshots are section-view wrappers: their outbound resolution calls `compile_core_config`, which consumes wider store configuration. Keep those snapshots until a minimal configuration projection is proven equivalent with tests. Other full-store clones are retained transaction candidates.
