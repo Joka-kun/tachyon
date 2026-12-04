@@ -13383,6 +13383,82 @@ IP address       HW type     Flags       HW address            Mask     Device
     }
 
     #[test]
+    fn route_explain_snapshot_preserves_route_results() {
+        let mut store = RouterStoreData::default();
+        store.settings.excluded_ips = vec!["192.168.1.250".to_string()];
+        store.settings.routing_strategy = "full_tunnel".to_string();
+        store.settings.default_tunnel_section = "sec_proxy".to_string();
+        store.sections = vec![
+            RoutingSection {
+                id: "sec_bypass".to_string(),
+                enabled: true,
+                label: "Bypass RU".to_string(),
+                action: "bypass".to_string(),
+                connection_type: "bypass".to_string(),
+                user_domains: vec!["example.ru".to_string()],
+                outbound_source_refs: vec!["stale-proxy".to_string()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "sec_proxy".to_string(),
+                enabled: true,
+                label: "Main Proxy".to_string(),
+                action: "connection".to_string(),
+                connection_type: "proxy".to_string(),
+                user_domains: vec!["proxy-only.example".to_string()],
+                outbound_source_refs: vec!["vless-nl".to_string()],
+                match_all: true,
+                ..Default::default()
+            },
+        ];
+
+        let table = MacIpTable::default();
+        let snapshot = route_explain_snapshot(&store);
+        for (client_ip, target, port, protocol) in [
+            ("192.168.1.250", "youtube.com", 443, "tcp"),
+            ("192.168.1.50", "192.168.1.1", 80, "tcp"),
+            ("192.168.1.50", "https://sub.example.ru/test", 443, "tcp"),
+            ("192.168.1.50", "example.com", 443, "tcp"),
+        ] {
+            let expected = explain_route_with_mac_table(
+                &store, client_ip, target, port, protocol, &table,
+            );
+            let actual = explain_route_with_mac_table(
+                &snapshot, client_ip, target, port, protocol, &table,
+            );
+            assert_eq!(
+                serde_json::to_value(actual).unwrap(),
+                serde_json::to_value(expected).unwrap(),
+                "route result changed for target {target}"
+            );
+        }
+
+        store.sections[1].match_all = false;
+        let snapshot = route_explain_snapshot(&store);
+        let expected = explain_route_with_mac_table(
+            &store,
+            "192.168.1.50",
+            "unknown.example.org",
+            443,
+            "tcp",
+            &table,
+        );
+        let actual = explain_route_with_mac_table(
+            &snapshot,
+            "192.168.1.50",
+            "unknown.example.org",
+            443,
+            "tcp",
+            &table,
+        );
+        assert_eq!(
+            serde_json::to_value(actual).unwrap(),
+            serde_json::to_value(expected).unwrap(),
+            "full-tunnel fallback changed"
+        );
+    }
+
+    #[test]
     fn route_explain_snapshot_copies_only_routing_inputs() {
         let mut store = RouterStoreData::default();
         store.settings.lang = "en".to_string();
