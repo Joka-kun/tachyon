@@ -38,6 +38,12 @@ function readLatencyReason(data: unknown): string {
   if (typeof payload.reason === 'string' && payload.reason.trim()) {
     return payload.reason.trim();
   }
+  if (typeof payload.message === 'string' && payload.message.trim()) {
+    const message = payload.message.trim();
+    if (message.toLowerCase() !== 'an error occurred in the delay test') {
+      return message;
+    }
+  }
   return '';
 }
 
@@ -100,6 +106,7 @@ export async function runSectionsCheck() {
             );
           const proxySuccess =
             latencyProxy.success && !latencyProxy.data?.message;
+          const reason = readLatencyReason(latencyProxy.data);
 
           if (proxySuccess) {
             const delay = latencyProxy.data?.delay;
@@ -131,7 +138,7 @@ export async function runSectionsCheck() {
 
           return {
             state: 'error',
-            latency: `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}`,
+            latency: `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}${reason ? `: ${reason}` : ''}`,
           };
         }
 
@@ -139,6 +146,7 @@ export async function runSectionsCheck() {
           section.code,
         );
         const success = latencyGroup.success && !latencyGroup.data?.message;
+        const reason = readLatencyReason(latencyGroup.data);
 
         if (success) {
           const latencyValues = Object.values(latencyGroup.data);
@@ -159,18 +167,15 @@ export async function runSectionsCheck() {
           // The core answers a failed latency test with the reason beside the
           // message. "Not responding" on its own leaves the user with nothing
           // to act on; a core without a reason simply shows the message.
-          const reason = readLatencyReason(latencyGroup.data);
           return {
             state: 'error',
-            latency: reason
-              ? `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}: ${reason}`
-              : `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}`,
+            latency: `[${selectedOutbound?.displayName ?? ''}] ${_('Not responding')}${reason ? `: ${reason}` : ''}`,
           };
         }
 
         return {
           state: 'error',
-          latency: _('Not responding'),
+          latency: `${_('Not responding')}${reason ? `: ${reason}` : ''}`,
         };
       }
 
@@ -250,6 +255,7 @@ export async function runSectionsCheck() {
       );
 
       const success = latencyProxy.success && !latencyProxy.data?.message;
+      const reason = readLatencyReason(latencyProxy.data);
 
       if (success) {
         const delay = latencyProxy.data?.delay;
@@ -274,7 +280,7 @@ export async function runSectionsCheck() {
       if (section.action === 'vpn' && selectedOutbound?.runtimeAvailable) {
         return {
           state: 'warning',
-          latency: `[${selectedOutbound.displayName || section.code}] ${_('Connectivity probe failed')}`,
+          latency: `[${selectedOutbound.displayName || section.code}] ${_('Connectivity probe failed')}${reason ? `: ${reason}` : ''}`,
         };
       }
 
@@ -287,7 +293,7 @@ export async function runSectionsCheck() {
 
       return {
         state: 'error',
-        latency: _('Not responding'),
+        latency: `${_('Not responding')}${reason ? `: ${reason}` : ''}`,
       };
     }
 
