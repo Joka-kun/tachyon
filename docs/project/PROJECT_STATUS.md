@@ -500,3 +500,9 @@ The separate Home Lab AI-Dev project named `VPN` reports `HOLD_INVALID_INDEX_REC
 | #42 | Open, documentation PR | Каноническая документация; ROADMAP обновлён commit `63d70d95f3aab9d47571d764d1131b406a54e9e3`. |
 
 Текущий HEAD #39 отличается от проверенного code commit только timestamp headers четырёх сгенерированных PO/POT-файлов. PR #39 остаётся Draft до полного CI PASS и проверки точного diff. Никакого merge, product promotion, release, router/Core или deployment не выполнялось.
+
+### CI update — run 47344422726
+
+- **SUCCESS:** ShellCheck/Packager, Frontend/Locale Sync, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic guard, musl cross-checks, ARMv6/ARMv7 package builds.
+- **IN PROGRESS:** separate `Qualified product ARM64 package` job; packager build running, package/ELF evidence binding and artifact upload pending.
+- PR #39 remains Open/Draft/mergeable; no merge or deployment. Final HEAD `0c3c692` differs from tested code commit `a2ef3ead` only in timestamp metadata of four generated PO/POT files.
