@@ -31,7 +31,7 @@ Last updated: 2026-12-05
 ## Iterative redaction follow-up
 
 - Dedicated branch: `qualification/product-upstream-ai-redaction-iterative-20261205`, stacked on PR #119.
-- `redact_json_value_in_place` now traverses JSON iteratively; `redact_json_value` delegates to the in-place implementation after cloning.
+- `redact_json_value_in_place` now traverses JSON iteratively; the borrowed `redact_json_value` API is unchanged. AI Doctor uses the in-place helper for its already-owned context.
 - AI Doctor now builds its owned context and redacts it in place, avoiding a second complete context-tree copy.
 - Added a deep-nesting regression test. The suspected relationship to PR #170's AI Doctor stack-overflow failure remains unconfirmed until exact-head CI passes.
 
