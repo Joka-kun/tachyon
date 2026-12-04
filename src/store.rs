@@ -4040,8 +4040,12 @@ pub struct RouterStoreData {
 
 impl RouterStoreData {
     pub fn empty_base() -> Self {
+        Self::with_settings(GlobalSettings::empty_base())
+    }
+
+    fn with_settings(settings: GlobalSettings) -> Self {
         Self {
-            settings: GlobalSettings::empty_base(),
+            settings,
             sections: Vec::new(),
             conditions: Vec::new(),
             outbound_sources: Vec::new(),
@@ -4163,8 +4167,7 @@ impl RouterStoreData {
     }
 
     pub fn factory_defaults() -> Self {
-        let mut s = Self::empty_base();
-        s.settings = GlobalSettings::default();
+        let mut s = Self::with_settings(GlobalSettings::default());
         s.seed_defaults();
         s.apply_relax_probe_intervals_v1();
         s.apply_fail_closed_auto_defaults();
@@ -4178,8 +4181,7 @@ impl RouterStoreData {
 
 impl Default for RouterStoreData {
     fn default() -> Self {
-        let mut s = Self::empty_base();
-        s.settings = GlobalSettings::default();
+        let mut s = Self::with_settings(GlobalSettings::default());
         if s.import_legacy_router_files() == 0 {
             s.seed_defaults();
         }
