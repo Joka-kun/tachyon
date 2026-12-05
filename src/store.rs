@@ -11958,21 +11958,33 @@ impl StoreDataLock {
 #[derive(Clone, Debug)]
 pub struct MirrorSectionsSeed {
     pub generation: u64,
+    base_sections: Arc<Map<String, Value>>,
     sections: Arc<Map<String, Value>>,
 }
 
 impl MirrorSectionsSeed {
     pub fn new(generation: u64, sections: Map<String, Value>) -> Self {
+        let sections = Arc::new(sections);
         Self {
             generation,
-            sections: Arc::new(sections),
+            base_sections: Arc::clone(&sections),
+            sections,
         }
     }
 
     pub fn with_sections(self, sections: Map<String, Value>) -> Self {
         Self {
             generation: self.generation,
+            base_sections: self.base_sections,
             sections: Arc::new(sections),
+        }
+    }
+
+    pub fn with_shared_sections(self, sections: Arc<Map<String, Value>>) -> Self {
+        Self {
+            generation: self.generation,
+            base_sections: self.base_sections,
+            sections,
         }
     }
 
@@ -11980,8 +11992,12 @@ impl MirrorSectionsSeed {
         Arc::clone(&self.sections)
     }
 
-    pub fn into_sections(self) -> Map<String, Value> {
-        Arc::try_unwrap(self.sections).unwrap_or_else(|sections| (*sections).clone())
+    pub fn shared_base_sections(&self) -> Arc<Map<String, Value>> {
+        Arc::clone(&self.base_sections)
+    }
+
+    pub fn base_sections(&self) -> &Map<String, Value> {
+        &self.base_sections
     }
 }
 
@@ -12039,7 +12055,19 @@ impl AppState {
     ) -> MirrorSectionsSeed {
         MirrorSectionsSeed {
             generation: self.next_mirror_sections_generation(),
+            base_sections: Arc::clone(&sections),
             sections,
+        }
+    }
+
+    pub(crate) fn reseed_mirror_sections_seed(
+        &self,
+        seed: &MirrorSectionsSeed,
+    ) -> MirrorSectionsSeed {
+        MirrorSectionsSeed {
+            generation: self.next_mirror_sections_generation(),
+            base_sections: seed.shared_base_sections(),
+            sections: seed.shared_sections(),
         }
     }
 
@@ -12078,22 +12106,6 @@ impl AppState {
             .as_ref()
             .filter(|seed| seed.generation > published)
             .cloned()
-    }
-
-    pub(crate) fn take_pending_mirror_sections_seed(&self) -> Option<MirrorSectionsSeed> {
-        let mut pending = self.pending_mirror_sections_seed.lock().ok()?;
-        let published = self
-            .mirror_published_sections_generation
-            .load(Ordering::Acquire);
-        if pending
-            .as_ref()
-            .is_some_and(|seed| seed.generation > published)
-        {
-            pending.take()
-        } else {
-            *pending = None;
-            None
-        }
     }
 
     pub(crate) fn mark_mirror_sections_published(&self, generation: u64) {
