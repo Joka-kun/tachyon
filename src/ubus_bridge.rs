@@ -15640,6 +15640,96 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
 mod uci_rollback_revision_tests {
     use super::*;
 
+    #[tokio::test]
+    async fn uci_rollback_restores_pre_apply_json_extension_fields() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-rollback-mirror-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load store");
+        let original_sections = get_json_sections_snapshot();
+        let core_path = dir.join("tachyon-core-config.json");
+
+        {
+            let mut store = state.data.write().await;
+            store.settings.core_config_path = core_path.to_string_lossy().into_owned();
+            store.settings.tun_inet4 = "172.19.0.1/30".into();
+            store.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+            store.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+            store.settings.fakeip_inet6_range = "fc00::/18".into();
+        }
+        state.save().await.expect("persist baseline Store");
+
+        let mut baseline_map = match crate::store::sync_store_to_json_sections(
+            &state.data.read().await,
+            None,
+        ) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        baseline_map
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("before-uci"));
+        set_json_sections_snapshot(baseline_map.clone());
+        let (baseline_store, baseline_seed) =
+            capture_store_and_json_sections_seed(&state).await;
+        let original_port = baseline_store.settings.listen_port;
+
+        let mut applied_store = baseline_store.clone();
+        applied_store.settings.listen_port = original_port.saturating_add(1);
+        let mut applied_map = baseline_map;
+        applied_map
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("after-uci"));
+        let applied_seed = baseline_seed.with_sections(applied_map);
+        transaction::commit_transaction_with_source_and_mirror_seed(
+            &state,
+            applied_store,
+            "uci_apply",
+            applied_seed,
+        )
+        .await
+        .expect("UCI apply transaction");
+        sync_app_state_to_json_and_cache(&state).await;
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["ui_prefs_json"],
+            json!("after-uci")
+        );
+
+        // Rebase the historical JSON baseline on the current post-apply mirror.
+        let current_seed = capture_json_sections_seed(&state).await;
+        let rollback_seed =
+            current_seed.with_shared_sections(baseline_seed.shared_sections());
+        let mut rollback_store = baseline_store;
+        rollback_store.base_revision = state.data.revision();
+        transaction::commit_transaction_with_source_and_mirror_seed(
+            &state,
+            rollback_store,
+            "uci_rollback",
+            rollback_seed,
+        )
+        .await
+        .expect("UCI rollback transaction");
+        sync_app_state_to_json_and_cache(&state).await;
+
+        assert_eq!(state.data.read().await.settings.listen_port, original_port);
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["ui_prefs_json"],
+            json!("before-uci"),
+            "rollback must restore pre-apply frontend-only JSON fields"
+        );
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn expected_uci_sync_rebases_only_the_exact_post_commit_revision() {
         assert_eq!(expected_uci_post_commit_revision(7, 8), Some(8));
