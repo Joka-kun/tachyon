@@ -163,3 +163,15 @@ The canonical publisher candidate is PR #180's per-`AppState` `mirror_sync_lock`
 - Do not combine PR #217's independent `JSON_SYNC_ORDER_LOCK` with PR #180 unchanged. Rebase and reuse one gate, or redesign the publication protocol explicitly.
 - Required regression: pause a publisher after it captures revision N; commit N+1 and run every relevant direct cache/partial-map writer; resume the delayed publisher; assert the final JSON/UCI map and every derived cache match N+1 and retain unrelated extension fields.
 - Keep the Store read lock short. The operation-order gate may span serialization and file/cache publication; data-lock and operation-lock scopes have different purposes and must not be conflated.
+
+
+## Canonical JSON/UCI/cache publication boundary — PRs #217 and #218
+
+- Production code must publish JSON/UCI sections and derived section caches through `sync_from_state_to_json_and_cache` (or its replacement-sections variant). This path acquires the per-process JSON sync ordering mutex, captures a detached projection under a short Store read lock, releases the Store lock, then performs CPU-heavy JSON/cache generation and filesystem work on `spawn_blocking`.
+- The operation-order mutex intentionally spans snapshot processing and publication. It is not a shared-state data lock: it prevents a later state-based publication from overtaking an earlier publication and replacing newer derived state with an older snapshot.
+- PR #218 routes CLI reload/restart, daemon startup, CoreManager auto-rollback and persisted subscription refresh through that state-based boundary. Its memory-only subscription metadata path releases the Store write guard before publication, preserves the existing generation bump, then snapshots the current Store.
+- Keep `sync_from_store_to_json_and_cache(&RouterStoreData)` behind `#[cfg(test)]`. It is a fixture/test helper only; do not restore it as a production API or pass detached caller-owned Store references into the publisher.
+- If a new call site mutates Store state, complete the write scope first so the versioned Store write guard can advance the in-memory revision; then invoke the state-based publisher. Never await publication while holding a Store data guard.
+- Keep the existing JSON write mutex and ordering mutex responsibilities distinct. The write mutex protects the synchronous JSON/cache mutation section; the async ordering mutex serializes state snapshot acquisition and publication. Do not remove either lock without a lock-order and stale-publication proof.
+- PR #217 current head is `2ea842445b7dba247b37719cef7685ad6f119095`; child PR #218 head is `d6b6476aa6b539369ff5b8ad348c25e55b7186fc`. Both remain Draft pending exact-head qualification. PR #218 has ShellCheck/Packager PASS; Frontend/Locale is running and Rust/package qualification is pending.
+- These changes reduce stale-publication paths and shared Store lock duration structurally. They do not establish a numeric CPU, RSS or latency improvement. Use matched same-device measurements before making performance claims.
