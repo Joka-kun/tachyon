@@ -24350,7 +24350,6 @@ mod cli_status_file_io_tests {
     }
 }
 
-
 #[cfg(all(test, target_os = "linux"))]
 mod subprocess_timeout_tests {
     use std::time::Duration;
