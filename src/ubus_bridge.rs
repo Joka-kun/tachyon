@@ -1572,8 +1572,7 @@ pub async fn handle_ubus_post(
                         if !is_explicit_uci_apply_or_revert {
                             let _guard = uci_mutex().lock().await;
                             let _ =
-                                sync_uci_to_rust_store_inner_uci_locked(state, core, false, false)
-                                    .await;
+                        sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                         }
                         pending_tachyon_uci_sync = false;
                     }
@@ -1587,8 +1586,7 @@ pub async fn handle_ubus_post(
                 if pending_tachyon_uci_sync {
                     let _guard = uci_mutex().lock().await;
                     let _ =
-                                sync_uci_to_rust_store_inner_uci_locked(state, core, false, false)
-                                    .await;
+                        sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                 }
                 return Value::Array(out);
             }
@@ -2575,7 +2573,7 @@ async fn execute_pure_rust_uci_cli(
                 persist_json_sections(&store);
             }
             if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
-{
+            {
                 return (1, String::new(), format!("{err}\n"));
             }
             (0, String::new(), String::new())
@@ -13852,7 +13850,7 @@ async fn execute_cli_part_dns_fuzzer(
                 persist_json_sections(&store);
             }
             if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
-{
+            {
                 json!({
                     "success": false,
                     "error": err
@@ -15727,7 +15725,7 @@ pub async fn handle_uci_http_action(
                 .and_then(|g| g.as_ref().map(|(t, _, _)| t.clone()))
                 .unwrap_or_else(|| crypto_gen::generate_hex(16));
             if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
-{
+            {
                 clear_uci_rollback_baseline();
                 return (400, Some(json!({ "error": err })));
             }
@@ -16912,7 +16910,7 @@ async fn handle_pure_rust_uci_with_sync(
         "apply" | "commit" | "confirm" => {
             clear_uci_rollback_baseline();
             if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
-{
+            {
                 return json!([5, { "error": err }]);
             }
             json!([0])
