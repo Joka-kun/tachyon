@@ -15683,9 +15683,9 @@ mod uci_rollback_revision_tests {
         let initial_store = state.data.read().await.clone();
         let mut initial_sections =
             match crate::store::sync_store_to_json_sections(&initial_store, None) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
         initial_sections
             .get_mut("settings")
             .and_then(Value::as_object_mut)
