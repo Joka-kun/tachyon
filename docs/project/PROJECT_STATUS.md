@@ -250,3 +250,13 @@ A green workflow qualifies only the exact SHA listed above. No target-device spe
 - #257 — cancellation-safe, revision-pinned blocking publisher; head `c5ade943`, run 47502918576. Integrate #253's lock-order invariant before promotion.
 
 PRs #236 and #254 were closed unmerged; #261 and #263 are their active replacement stack. Do not merge either replacement until its exact-head Full/Light tests and package qualification pass.
+
+
+## CLI server-fleet projection checkpoint — 2026-12-05 09:16 UTC
+
+- **#261:** head `471c6d55`; ShellCheck and Frontend/Locale passed. Rust/target qualification is running (47502645945 and 47502638382).
+- **#263:** head `e439f7ce`; ShellCheck and Frontend/Locale passed; ARMv6/ARMv7 package stage is running (47502505237). Its base has advanced to #261 head `471c6d55`; the PR currently needs a clean rebase/merge of that parent update before it can be integrated.
+- **#271:** new Draft child of #263, head `9e235f7a`, run 47503417424. ShellCheck passed; Frontend/Locale is running; Rust Full/Light and package checks are pending. It removes the full Store clone from emergency/escalation, server stats/query/best, single/all-server probes and stability status/report by using scalar reads or a narrow four-collection projection. The configured latency-test URL is preserved; projection/generated outbound data is released before network waits.
+- **#260:** exact-head run 47500711029 passed all four jobs. Do not merge it independently of its #233 base.
+
+No numerical speedup is claimed. No merge, package promotion, install, service restart, router change or deployment was performed.
