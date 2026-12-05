@@ -18976,6 +18976,7 @@ async fn capture_store_and_json_sections_seed_uci_locked(
 }
 
 /// Capture a detached Store-consistent JSON baseline for UCI rollback only.
+#[cfg(test)]
 pub(crate) async fn capture_store_and_rebased_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
@@ -19039,17 +19040,11 @@ where
 
 const MAX_MIRROR_SYNC_REVISION_RETRIES: usize = 2;
 
-type MirrorSnapshotPublisher = for<'store, 'seed, 'base> fn(
-    &'store crate::store::RouterStoreData,
-    Option<&'seed MirrorSectionsSeed>,
-    &'base Map<String, Value>,
-) -> bool;
-
-struct MirrorSnapshotPublishPlan {
+struct MirrorSnapshotPublishPlan<F> {
     projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData,
     pending: Option<MirrorSectionsSeed>,
     base_sections: Arc<Map<String, Value>>,
-    publish: MirrorSnapshotPublisher,
+    publish: F,
 }
 
 fn publish_section_cache_snapshot(
@@ -19065,29 +19060,39 @@ fn publish_section_cache_snapshot(
     }
 }
 
-async fn publish_mirror_snapshot_revision_pinned(
+async fn publish_mirror_snapshot_revision_pinned<F>(
     state: &AppState,
     mut mirror_guard: tokio::sync::OwnedMutexGuard<()>,
     mut revision: u64,
     mut snapshot: crate::store::RouterStoreData,
-    mut plan: MirrorSnapshotPublishPlan,
-) -> Option<(bool, bool, tokio::sync::OwnedMutexGuard<()>)> {
+    mut plan: MirrorSnapshotPublishPlan<F>,
+) -> Option<(bool, bool, tokio::sync::OwnedMutexGuard<()>)>
+where
+    F: for<'store, 'seed, 'base> FnMut(
+            &'store crate::store::RouterStoreData,
+            Option<&'seed MirrorSectionsSeed>,
+            &'base Map<String, Value>,
+        ) -> bool
+        + Send
+        + 'static,
+{
     let mut retries = 0usize;
     loop {
         let pending_for_worker = plan.pending.clone();
         let base_for_worker = Arc::clone(&plan.base_sections);
-        let publish = plan.publish;
+        let mut publish = plan.publish;
         let result = run_mirror_sync_blocking(move || {
             let published = publish(
                 &snapshot,
                 pending_for_worker.as_ref(),
                 base_for_worker.as_ref(),
             );
-            (published, mirror_guard)
+            (published, mirror_guard, publish)
         })
         .await?;
-        let (published, returned_guard) = result;
+        let (published, returned_guard, returned_publish) = result;
         mirror_guard = returned_guard;
+        plan.publish = returned_publish;
 
         if state.data.revision() == revision {
             return Some((published, true, mirror_guard));
