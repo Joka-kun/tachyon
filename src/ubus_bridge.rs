@@ -12757,7 +12757,7 @@ async fn execute_cli_part_components(
             let eff_target = resolve_subscription_cli_target(d, target, selector);
             match Box::pin(core.refresh_subscription_source(&eff_target)).await {
                 Ok(cnt) => {
-                    sync_app_state_section_cache(state, None).await;
+                    sync_app_state_section_cache(state).await;
                     json!({
                         "success": true,
                         "job_id": "rust-sub-1",
@@ -12821,7 +12821,7 @@ async fn execute_cli_part_components(
             let work = Box::pin(async move {
                 let done_payload = match core_clone.refresh_subscription_source(&eff_bg).await {
                     Ok(cnt) => {
-                        sync_app_state_section_cache(&state_clone, None).await;
+                        sync_app_state_section_cache(&state_clone).await;
                         json!({
                             "success": true,
                             "job_id": job_id_bg,
@@ -12872,7 +12872,7 @@ async fn execute_cli_part_components(
             match Box::pin(core.refresh_due_subscriptions(eff_target.as_deref())).await {
                 Ok(cnt) => {
                     if cnt > 0 {
-                        sync_app_state_section_cache(state, None).await;
+                        sync_app_state_section_cache(state).await;
                     }
                     json!({
                         "success": true,
@@ -15689,7 +15689,7 @@ pub async fn handle_uci_http_action(
                 .await
                 {
                     Ok(Ok(())) => {
-                        sync_app_state_section_cache(state, None).await;
+                        sync_app_state_section_cache(state).await;
                         if has_empty_sub {
                             let core_clone = Arc::clone(core);
                             tokio::spawn(async move {
@@ -15754,7 +15754,7 @@ async fn handle_service_action_async(
     };
     let payload = match action_res {
         Ok(()) => {
-            sync_app_state_section_cache(state, None).await;
+            sync_app_state_section_cache(state).await;
             json!({
                 "success": true,
                 "job_id": job_id,
@@ -16163,7 +16163,7 @@ async fn sync_uci_to_rust_store_inner(
                     persist_json_sections(&store);
                 }
             }
-            sync_app_state_section_cache(state, None).await;
+            sync_app_state_section_cache(state).await;
             #[cfg(feature = "tg-bot")]
             if tg_changed {
                 crate::tg_bot::set_runtime_override(None);
