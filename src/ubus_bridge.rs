@@ -15528,7 +15528,7 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let (store_snap, sections) = capture_store_and_json_sections_seed(state).await;
+    let (store_snap, sections) = capture_store_and_rebased_json_sections_seed(state).await;
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
         && guard.is_none()
@@ -15614,7 +15614,8 @@ mod uci_rollback_revision_tests {
             .expect("settings section")
             .insert("ui_prefs_json".to_string(), json!("before-uci"));
         set_json_sections_snapshot(baseline_map.clone());
-        let (baseline_store, baseline_seed) = capture_store_and_json_sections_seed(&state).await;
+        let (baseline_store, baseline_seed) =
+            capture_store_and_rebased_json_sections_seed(&state).await;
         let original_port = baseline_store.settings.listen_port;
 
         let mut applied_store = baseline_store.clone();
@@ -18828,23 +18829,22 @@ fn rebase_json_sections_map_from_store(
     merge_json_object_three_way(base_sections, &desired, current_sections)
 }
 
+/// Build a detached Store-consistent rollback baseline without mutating the live
+/// JSON/UCI mirror. That mirror may contain unapplied UCI edits which the normal
+/// import path still needs to read.
 fn rebase_json_sections_from_store(
     store: &crate::store::RouterStoreData,
     base_sections: &Map<String, Value>,
 ) -> Map<String, Value> {
-    let Ok(mut current) = json_sections_store().write() else {
-        return base_sections.clone();
-    };
-    let rebased = rebase_json_sections_map_from_store(store, base_sections, &current);
-    *current = rebased.clone();
-    let _ = persist_json_sections(&current);
-    rebased
+    let current = get_json_sections_snapshot();
+    rebase_json_sections_map_from_store(store, base_sections, &current)
 }
 
 async fn capture_json_sections_seed_locked(
     state: &AppState,
     mirror_guard: tokio::sync::OwnedMutexGuard<()>,
     store: Option<&crate::store::RouterStoreData>,
+    rebase_store_managed_fields: bool,
 ) -> MirrorSectionsSeed {
     if let Some(seed) = state.pending_mirror_sections_seed() {
         let snapshot = match store {
@@ -18876,8 +18876,16 @@ async fn capture_json_sections_seed_locked(
         // Never fall back to the stale seed when the current map can be read.
         return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
     }
-    // Store is canonical for managed fields. Rebase it into the JSON/UCI
-    // mirror even when no replacement seed is pending. Keep disk work off Tokio.
+    // Ordinary UCI import must read the mirror exactly as it stands: it may
+    // contain external edits that have not yet been committed to Store.
+    if !rebase_store_managed_fields {
+        let sections = Arc::new(get_json_sections_snapshot());
+        drop(mirror_guard);
+        return MirrorSectionsSeed::payload_shared(sections);
+    }
+
+    // Rollback capture needs a detached baseline whose Store-managed fields match
+    // the captured Store revision. Keep the live UCI mirror untouched.
     let snapshot = match store {
         Some(store) => store.mirror_sync_projection(),
         None => state.data.read().await.mirror_sync_projection(),
@@ -18896,7 +18904,7 @@ async fn capture_json_sections_seed_locked(
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
-    capture_json_sections_seed_locked(state, mirror_guard, None).await
+    capture_json_sections_seed_locked(state, mirror_guard, None, false).await
 }
 
 /// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
@@ -18907,7 +18915,20 @@ pub(crate) async fn capture_store_and_json_sections_seed(
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let store = state.data.read().await.clone();
-    let sections = capture_json_sections_seed_locked(state, mirror_guard, Some(&store)).await;
+    let sections =
+        capture_json_sections_seed_locked(state, mirror_guard, Some(&store), false).await;
+    (store, sections)
+}
+
+/// Capture a detached Store-consistent JSON baseline for UCI rollback only.
+/// Unlike normal UCI import, this must not overwrite the live mirror's unapplied edits.
+pub(crate) async fn capture_store_and_rebased_json_sections_seed(
+    state: &AppState,
+) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    let store = state.data.read().await.clone();
+    let sections =
+        capture_json_sections_seed_locked(state, mirror_guard, Some(&store), true).await;
     (store, sections)
 }
 
@@ -24586,6 +24607,60 @@ mod mirror_sync_snapshot_tests {
         assert_eq!(second_lang, "en");
         assert_ne!(first_snapshot.settings.lang, second_lang);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ordinary_uci_import_keeps_unapplied_edits_and_rollback_baseline_is_detached() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-seed-detached-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        let store = state.data.read().await.clone();
+        let store_interval = store.settings.update_interval.clone();
+        let mut sections = match crate::store::sync_store_to_json_sections(&store, None) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("update_interval".to_string(), json!("12h"));
+        set_json_sections_snapshot(sections);
+
+        let (captured_store, import_seed) = capture_store_and_json_sections_seed(&state).await;
+        assert_eq!(captured_store.settings.update_interval, store_interval);
+        assert_eq!(
+            import_seed["settings"]["update_interval"],
+            json!("12h"),
+            "ordinary UCI import must see the unapplied JSON value"
+        );
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["update_interval"],
+            json!("12h"),
+            "capturing an import seed must not mutate the live UCI mirror"
+        );
+
+        let (rollback_store, rollback_seed) =
+            capture_store_and_rebased_json_sections_seed(&state).await;
+        assert_eq!(rollback_store.settings.update_interval, store_interval);
+        assert_eq!(
+            rollback_seed["settings"]["update_interval"],
+            json!(store_interval),
+            "rollback baseline must match the captured Store revision"
+        );
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["update_interval"],
+            json!("12h"),
+            "capturing a rollback baseline must leave unapplied UCI edits available for import"
+        );
+
+        set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
