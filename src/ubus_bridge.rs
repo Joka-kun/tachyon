@@ -18828,14 +18828,29 @@ fn capture_json_sections_seed_locked(state: &AppState) -> crate::store::MirrorSe
 pub(crate) async fn capture_json_sections_seed(
     state: &AppState,
 ) -> crate::store::MirrorSectionsSeed {
+    let _uci_guard = uci_mutex().lock().await;
+    capture_json_sections_seed_uci_locked(state).await
+}
+
+/// Variant for callers that already own uci_mutex. Lock order is UCI -> mirror -> Store/map.
+async fn capture_json_sections_seed_uci_locked(
+    state: &AppState,
+) -> crate::store::MirrorSectionsSeed {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
     capture_json_sections_seed_locked(state)
 }
 
-/// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
-/// Seeded transactions take the same gate before committing, so the pair cannot straddle
+/// Capture the canonical Store and its JSON/UCI extension fields under one UCI/mirror gate.
+/// Seeded transactions take the mirror gate before committing, so the pair cannot straddle
 /// a replacement commit and produce a mixed-revision candidate.
 pub(crate) async fn capture_store_and_json_sections_seed(
+    state: &AppState,
+) -> (crate::store::RouterStoreData, crate::store::MirrorSectionsSeed) {
+    let _uci_guard = uci_mutex().lock().await;
+    capture_store_and_json_sections_seed_uci_locked(state).await
+}
+
+async fn capture_store_and_json_sections_seed_uci_locked(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, crate::store::MirrorSectionsSeed) {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
@@ -18903,6 +18918,20 @@ async fn refresh_mirror_projection(
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
+    sync_app_state_to_json_and_cache_inner(state, true).await;
+}
+
+/// Variant for UCI handlers that already own uci_mutex.
+async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState) {
+    sync_app_state_to_json_and_cache_inner(state, false).await;
+}
+
+async fn sync_app_state_to_json_and_cache_inner(state: &AppState, acquire_uci: bool) {
+    let uci_guard = if acquire_uci {
+        Some(uci_mutex().lock().await)
+    } else {
+        None
+    };
     let (_mirror_guard, revision, snapshot) = capture_mirror_sync_snapshot(state).await;
     let seed = state.take_pending_mirror_sections_seed();
     let (snapshot, published) =
@@ -18914,12 +18943,28 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
             state.register_mirror_sections_seed(seed);
         }
     }
+    // The UCI lock protects the map-to-Store handoff, not cache generation.
+    drop(uci_guard);
     sync_section_cache(&snapshot);
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
+    sync_app_state_section_cache_inner(state, true).await;
+}
+
+/// Variant for UCI handlers that already own uci_mutex.
+async fn sync_app_state_section_cache_uci_locked(state: &AppState) {
+    sync_app_state_section_cache_inner(state, false).await;
+}
+
+async fn sync_app_state_section_cache_inner(state: &AppState, acquire_uci: bool) {
+    let uci_guard = if acquire_uci {
+        Some(uci_mutex().lock().await)
+    } else {
+        None
+    };
     let (_mirror_guard, revision, snapshot) = capture_mirror_sync_snapshot(state).await;
-    if let Some(seed) = state.take_pending_mirror_sections_seed() {
+    let snapshot = if let Some(seed) = state.take_pending_mirror_sections_seed() {
         let (snapshot, published) =
             publish_mirror_snapshot(state, revision, snapshot, Some(&seed)).await;
         if published {
@@ -18927,11 +18972,12 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
         } else {
             state.register_mirror_sections_seed(seed);
         }
-        sync_section_cache(&snapshot);
+        snapshot
     } else {
-        let snapshot = refresh_mirror_projection(state, revision, snapshot).await;
-        sync_section_cache(&snapshot);
-    }
+        refresh_mirror_projection(state, revision, snapshot).await
+    };
+    drop(uci_guard);
+    sync_section_cache(&snapshot);
 }
 
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
