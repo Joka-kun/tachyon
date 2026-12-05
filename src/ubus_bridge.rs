@@ -18675,10 +18675,12 @@ fn merge_json_sections_for_store(
     new_map
 }
 
+type MirrorPublishResult = Result<Option<u64>, Option<MirrorSectionsSeed>>;
+
 fn publish_json_sections_snapshot(
     store: &crate::store::RouterStoreData,
     replacement_seed: Option<MirrorSectionsSeed>,
-) -> Result<Option<u64>, Option<MirrorSectionsSeed>> {
+) -> MirrorPublishResult {
     let mut current_sections = match json_sections_store().write() {
         Ok(current_sections) => current_sections,
         Err(_) => return Err(replacement_seed),
@@ -18729,8 +18731,8 @@ async fn capture_mirror_sync_snapshot<'a>(
     crate::store::RouterStoreData,
 ) {
     let mirror_guard = state.mirror_sync_lock.lock().await;
-    // Keep the Store read lock only for the ownership copy. Cache work and file I/O
-    // run after the guard has been released.
+    // Copy only the mirror projection. Per-section cache generation and its file I/O
+    // run after the guard is released; JSON publication rechecks the source revision.
     let store = state.data.read().await;
     let revision = store.base_revision;
     let snapshot = store.mirror_sync_projection();
