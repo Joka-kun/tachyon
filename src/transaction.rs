@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use crate::config_gen;
 use crate::crypto_gen;
 use crate::store::{
-    AppState, MirrorSectionsSeed, RouterStoreData, cidrs_overlap, parse_ipv4_cidr,
-    parse_ipv6_cidr, unix_now_secs,
+    AppState, MirrorSectionsSeed, RouterStoreData, cidrs_overlap, parse_ipv4_cidr, parse_ipv6_cidr,
+    unix_now_secs,
 };
 
 pub const LKG_OBSERVATION_WINDOW_SECS: u64 = 180;
