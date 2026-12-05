@@ -5827,7 +5827,7 @@ mod tests {
     {
         std::thread::Builder::new()
             .name("api-route-test".to_string())
-            .stack_size(8 * 1024 * 1024)
+            .stack_size(2 * 1024 * 1024)
             .spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -5946,67 +5946,71 @@ mod tests {
         });
     }
 
-    #[tokio::test]
-    async fn stale_api_store_replacement_returns_400_without_changing_json_or_uci_mirror() {
-        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
-        let dir = std::env::temp_dir().join(format!(
-            "tachyon-api-store-conflict-{}-{}",
-            std::process::id(),
-            crate::crypto_gen::generate_hex(4)
-        ));
-        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-        let original_sections = ubus_bridge::get_json_sections_snapshot();
+    #[test]
+    fn stale_api_store_replacement_returns_400_without_changing_json_or_uci_mirror() {
+        run_api_test_with_large_stack(|| async move {
+            let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+            let dir = std::env::temp_dir().join(format!(
+                "tachyon-api-store-conflict-{}-{}",
+                std::process::id(),
+                crate::crypto_gen::generate_hex(4)
+            ));
+            let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+            let original_sections = ubus_bridge::get_json_sections_snapshot();
 
-        let mut baseline_settings = serde_json::Map::new();
-        baseline_settings.insert(".type".to_string(), json!("settings"));
-        baseline_settings.insert(".name".to_string(), json!("settings"));
-        baseline_settings.insert("ui_prefs_json".to_string(), json!("unchanged"));
-        let mut baseline_sections = serde_json::Map::new();
-        baseline_sections.insert("settings".to_string(), Value::Object(baseline_settings));
-        ubus_bridge::set_json_sections_snapshot(baseline_sections);
+            let mut baseline_settings = serde_json::Map::new();
+            baseline_settings.insert(".type".to_string(), json!("settings"));
+            baseline_settings.insert(".name".to_string(), json!("settings"));
+            baseline_settings.insert("ui_prefs_json".to_string(), json!("unchanged"));
+            let mut baseline_sections = serde_json::Map::new();
+            baseline_sections.insert("settings".to_string(), Value::Object(baseline_settings));
+            ubus_bridge::set_json_sections_snapshot(baseline_sections);
 
-        let core = CoreManager::new(Arc::clone(&state));
-        core.set_manual_stop(true);
-        let mut replacement = state.data.read().await.clone();
-        replacement.settings.tun_mtu = 1380;
-        let body = serde_json::to_vec(&replacement).unwrap();
-        let prepared = prepare_store_replacement(&state, &core, &body)
-            .await
-            .expect("prepare API replacement");
+            let core = CoreManager::new(Arc::clone(&state));
+            core.set_manual_stop(true);
+            let mut replacement = state.data.read().await.clone();
+            replacement.settings.tun_mtu = 1380;
+            let body = serde_json::to_vec(&replacement).unwrap();
+            let prepared = prepare_store_replacement(&state, &core, &body)
+                .await
+                .expect("prepare API replacement");
 
-        // A normal Store transaction commits after the API captured its revision.
-        let mut concurrent = state.data.read().await.clone();
-        concurrent.settings.tun_mtu = 1390;
-        transaction::commit_transaction_with_source(&state, concurrent, "concurrent")
-            .await
-            .expect("concurrent Store write");
-        ubus_bridge::sync_app_state_to_json_and_cache(&state).await;
+            // A normal Store transaction commits after the API captured its revision.
+            let mut concurrent = state.data.read().await.clone();
+            concurrent.settings.tun_mtu = 1390;
+            transaction::commit_transaction_with_source(&state, concurrent, "concurrent")
+                .await
+                .expect("concurrent Store write");
+            ubus_bridge::sync_app_state_to_json_and_cache(&state).await;
 
-        let before_sections = ubus_bridge::get_json_sections_snapshot();
-        let before_uci = ubus_bridge::serialize_json_sections_to_uci(&before_sections);
-        let response = finish_test_store_replacement_response(&state, &core, prepared).await;
-        assert!(
-            response.starts_with("HTTP/1.1 400 Bad Request"),
-            "stale full replacement must return HTTP 400: {response}"
-        );
-        let response_body = response.split_once("\r\n\r\n").unwrap().1;
-        let response_json: Value = serde_json::from_str(response_body).unwrap();
-        assert_eq!(response_json["ok"], json!(false));
+            let before_sections = ubus_bridge::get_json_sections_snapshot();
+            let before_uci = ubus_bridge::serialize_json_sections_to_uci(&before_sections);
+            let response = finish_test_store_replacement_response(&state, &core, prepared).await;
+            assert!(
+                response.starts_with("HTTP/1.1 400 Bad Request"),
+                "stale full replacement must return HTTP 400: {response}"
+            );
+            let response_body = response.split_once("\r\n\r\n").unwrap().1;
+            let response_json: Value = serde_json::from_str(response_body).unwrap();
+            assert_eq!(response_json["ok"], json!(false));
 
-        assert_eq!(state.data.read().await.settings.tun_mtu, 1390);
-        assert_eq!(
-            ubus_bridge::get_json_sections_snapshot(),
-            before_sections,
-            "a rejected replacement must not publish stale JSON sections"
-        );
-        assert_eq!(
-            ubus_bridge::serialize_json_sections_to_uci(&ubus_bridge::get_json_sections_snapshot()),
-            before_uci,
-            "a rejected replacement must not rewrite the UCI mirror"
-        );
+            assert_eq!(state.data.read().await.settings.tun_mtu, 1390);
+            assert_eq!(
+                ubus_bridge::get_json_sections_snapshot(),
+                before_sections,
+                "a rejected replacement must not publish stale JSON sections"
+            );
+            assert_eq!(
+                ubus_bridge::serialize_json_sections_to_uci(
+                    &ubus_bridge::get_json_sections_snapshot()
+                ),
+                before_uci,
+                "a rejected replacement must not rewrite the UCI mirror"
+            );
 
-        ubus_bridge::set_json_sections_snapshot(original_sections);
-        let _ = std::fs::remove_dir_all(&dir);
+            ubus_bridge::set_json_sections_snapshot(original_sections);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     #[test]
