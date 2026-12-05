@@ -1575,7 +1575,9 @@ fn ubus_item_requires_cancellation_safe_mutation(item: &Value) -> bool {
 
 fn ubus_request_requires_cancellation_safe_mutation(parsed: &Value) -> bool {
     match parsed {
-        Value::Array(items) => items.iter().any(ubus_item_requires_cancellation_safe_mutation),
+        Value::Array(items) => items
+            .iter()
+            .any(ubus_item_requires_cancellation_safe_mutation),
         Value::Object(_) => ubus_item_requires_cancellation_safe_mutation(parsed),
         _ => false,
     }
@@ -26171,8 +26173,12 @@ mod ubus_mutation_cancellation_tests {
             ]
         });
 
-        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec("uci")));
-        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec("tachyon")));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec(
+            "uci"
+        )));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec(
+            "tachyon"
+        )));
         assert!(ubus_item_requires_cancellation_safe_mutation(&uci_set));
         assert!(!ubus_item_requires_cancellation_safe_mutation(&uci_get));
     }
