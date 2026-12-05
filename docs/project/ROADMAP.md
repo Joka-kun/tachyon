@@ -60,7 +60,7 @@ Last updated: 2026-12-05
 ## 2026-12-05 — revision-safe mirror publication
 
 - Parent: PR #180 (`qualification/product-upstream-mirror-sync-order-lock-r2-20261205`).
-- Follow-up branch: `qualification/product-upstream-mirror-map-atomic-publication-20261205`, based on current parent head `79066c8ff10c2906b3c14a4f1bf281570c264048`.
+- Follow-up branch: `qualification/product-upstream-mirror-map-atomic-publication-20261205`, based on current parent head `f65181709a10b535c240c29492f430c5292a60c9`.
 - Full mirror syncs remain serialized by `AppState::mirror_sync_lock`. The initial Store clone is paired with its `base_revision`; immediately before publishing, the code reacquires a read guard and retries if the revision changed.
 - While the matching revision is pinned, the JSON section map is merged against the latest global map under its write lock and persisted. This makes partial UCI/UI writes atomic with full-map replacement.
 - The Store guard is released before expensive section-cache generation and per-section filesystem writes. The global map lock is also released before cache generation.
