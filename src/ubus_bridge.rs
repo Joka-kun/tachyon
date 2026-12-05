@@ -11589,14 +11589,15 @@ async fn execute_cli_store_independent_methods(
         }
         "snapshot_list" => {
             let state = Arc::clone(state);
-            let payload = tokio::task::spawn_blocking(move || crate::snapshots::snapshot_list(&state))
-                .await
-                .unwrap_or_else(|error| {
-                    json!({
-                        "success": false,
-                        "message": format!("Snapshot list worker failed: {error}")
-                    })
-                });
+            let payload =
+                tokio::task::spawn_blocking(move || crate::snapshots::snapshot_list(&state))
+                    .await
+                    .unwrap_or_else(|error| {
+                        json!({
+                            "success": false,
+                            "message": format!("Snapshot list worker failed: {error}")
+                        })
+                    });
             Some(cli_json_exec_output(payload))
         }
         "snapshot_delete" => {
