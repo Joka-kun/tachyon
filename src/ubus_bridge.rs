@@ -18866,8 +18866,7 @@ async fn capture_json_sections_seed_locked(
     let base_sections = get_json_sections_snapshot();
     // Capturing a baseline is read-only. The rebased map is carried by the seed
     // and is published only if the corresponding Store transaction commits.
-    let rebased =
-        rebase_json_sections_map_from_store(store, &base_sections, &base_sections);
+    let rebased = rebase_json_sections_map_from_store(store, &base_sections, &base_sections);
     MirrorSectionsSeed::payload_shared(Arc::new(rebased))
 }
 
@@ -24329,10 +24328,11 @@ mod mirror_sync_snapshot_tests {
         let initial_store = state.data.read().await.clone();
         let old_port = initial_store.settings.listen_port;
         let new_port = old_port.saturating_add(1);
-        let mut base_sections = match crate::store::sync_store_to_json_sections(&initial_store, None) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
+        let mut base_sections =
+            match crate::store::sync_store_to_json_sections(&initial_store, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
         base_sections
             .get_mut("settings")
             .and_then(Value::as_object_mut)
@@ -24347,10 +24347,7 @@ mod mirror_sync_snapshot_tests {
             captured["settings"]["listen_port"],
             json!(new_port.to_string())
         );
-        assert_eq!(
-            captured["settings"]["ui_prefs_json"],
-            json!("preserve-me")
-        );
+        assert_eq!(captured["settings"]["ui_prefs_json"], json!("preserve-me"));
         assert_eq!(
             get_json_sections_snapshot()["settings"]["listen_port"],
             json!(old_port.to_string()),
