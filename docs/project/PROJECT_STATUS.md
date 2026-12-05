@@ -72,7 +72,7 @@ Canonical engineering documentation is under `docs/project/`:
 - `PROJECT_STATUS.md` — exact current state and CI evidence.
 - `ENGINEERING_NOTES.md` — invariants, lock rules, compatibility contracts and implementation guidance.
 
-The architecture/roadmap content from superseded PR #150 is being consolidated here rather than maintaining a second root-level roadmap or duplicate architecture document.
+The architecture/roadmap content from superseded PR #150 has been consolidated here rather than maintaining a second root-level roadmap or duplicate architecture document.
 
 ## Repository hygiene and safety
 
