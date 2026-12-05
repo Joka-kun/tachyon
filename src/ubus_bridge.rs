@@ -24292,6 +24292,94 @@ mod mirror_sync_snapshot_tests {
     use super::*;
     use std::sync::Arc;
 
+    #[test]
+    fn three_way_mirror_merge_preserves_concurrent_partial_json_writes() {
+        let base = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "1000",
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "frontend_extension": "base"
+            },
+            "Main": {
+                "name": "Main",
+                "managed_option": "old"
+            }
+        }))
+        .expect("base map");
+        let replacement = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "2000",
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "frontend_extension": "base"
+            },
+            "Main": {
+                "name": "Main",
+                "managed_option": "new"
+            }
+        }))
+        .expect("replacement map");
+        let current = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "3000",
+                "ui_prefs_json": r#"{"theme":"dark"}"#,
+                "frontend_extension": "updated-by-ui",
+                "concurrent_extension": "keep"
+            },
+            "Main": {
+                "name": "Renamed",
+                "managed_option": "old",
+                "ui_only": "keep"
+            },
+            "LateSection": {
+                "custom": "keep"
+            }
+        }))
+        .expect("current map");
+
+        let merged = merge_json_object_three_way(&base, &replacement, &current);
+        assert_eq!(merged["settings"]["listen_port"], json!("3000"));
+        assert_eq!(
+            merged["settings"]["ui_prefs_json"],
+            json!(r#"{"theme":"dark"}"#)
+        );
+        assert_eq!(
+            merged["settings"]["frontend_extension"],
+            json!("updated-by-ui")
+        );
+        assert_eq!(
+            merged["settings"]["concurrent_extension"],
+            json!("keep")
+        );
+        assert_eq!(merged["Main"]["name"], json!("Renamed"));
+        assert_eq!(merged["Main"]["managed_option"], json!("new"));
+        assert_eq!(merged["Main"]["ui_only"], json!("keep"));
+        assert_eq!(merged["LateSection"]["custom"], json!("keep"));
+    }
+
+    #[test]
+    fn three_way_mirror_merge_applies_deletions_only_without_conflicts() {
+        let base = serde_json::from_value::<Map<String, Value>>(json!({
+            "unchanged": {"option":"old"},
+            "concurrently_changed": {"option":"old"},
+            "already_removed": {"option":"old"}
+        }))
+        .expect("base map");
+        let replacement = serde_json::from_value::<Map<String, Value>>(json!({
+            "unchanged": {"option":"old"}
+        }))
+        .expect("replacement map");
+        let current = serde_json::from_value::<Map<String, Value>>(json!({
+            "unchanged": {"option":"old"},
+            "concurrently_changed": {"option":"new"}
+        }))
+        .expect("current map");
+
+        let merged = merge_json_object_three_way(&base, &replacement, &current);
+        assert!(merged.contains_key("unchanged"));
+        assert_eq!(merged["concurrently_changed"]["option"], json!("new"));
+        assert!(!merged.contains_key("already_removed"));
+    }
+
     #[tokio::test]
     async fn mirror_sync_serializes_snapshots_without_holding_store_read_lock() {
         let dir = std::env::temp_dir().join(format!(
