@@ -15832,13 +15832,16 @@ async fn handle_service_action_async(
     let jobs_dir = crate::store::runtime_state_dir().join("service-jobs");
     let _ = std::fs::create_dir_all(&jobs_dir);
     let job_path = jobs_dir.join(format!("{job_id}.json"));
-    let sync_err = if act == "stop" {
-        core.set_manual_stop(true);
-        sync_uci_to_rust_store_with_reload(state, core, false)
-            .await
-            .err()
-    } else {
-        sync_uci_to_rust_store(state, core).await.err()
+    let sync_err = {
+        let _uci_guard = uci_mutex().lock().await;
+        if act == "stop" {
+            core.set_manual_stop(true);
+            sync_uci_to_rust_store_with_reload(state, core, false)
+                .await
+                .err()
+        } else {
+            sync_uci_to_rust_store(state, core).await.err()
+        }
     };
     let action_res: Result<(), String> = if let Some(err) = sync_err {
         Err(err)
