@@ -11996,16 +11996,6 @@ impl StoreDataLock {
         }
     }
 
-    #[cfg(test)]
-    pub fn blocking_write(&self) -> StoreDataWriteGuard<'_> {
-        StoreDataWriteGuard {
-            guard: self.inner.blocking_write(),
-            revision: &self.revision,
-            mutated: false,
-            _mirror_guard: None,
-        }
-    }
-
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
