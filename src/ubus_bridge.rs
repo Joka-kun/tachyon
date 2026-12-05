@@ -18793,7 +18793,7 @@ fn merge_mirror_sections_seed(
     merge_json_object_three_way(seed.base_sections(), desired, current)
 }
 
-fn sync_from_store_to_json_and_cache_with_seed(
+fn publish_store_to_json_sections_with_seed(
     store: &crate::store::RouterStoreData,
     seed: Option<&MirrorSectionsSeed>,
     base_sections: &Map<String, Value>,
@@ -18810,8 +18810,15 @@ fn sync_from_store_to_json_and_cache_with_seed(
         None => merge_json_object_three_way(base_sections, &desired, &current),
     };
     *current = new_map;
-    let persisted = persist_json_sections(&current);
-    drop(current);
+    persist_json_sections(&current)
+}
+
+fn sync_from_store_to_json_and_cache_with_seed(
+    store: &crate::store::RouterStoreData,
+    seed: Option<&MirrorSectionsSeed>,
+    base_sections: &Map<String, Value>,
+) -> bool {
+    let persisted = publish_store_to_json_sections_with_seed(store, seed, base_sections);
     sync_section_cache(store);
     persisted
 }
@@ -18878,6 +18885,7 @@ async fn capture_mirror_sync_snapshot<'a>(
     state: &'a AppState,
 ) -> (
     tokio::sync::MutexGuard<'a, ()>,
+    u64,
     crate::store::RouterStoreData,
     Map<String, Value>,
 ) {
@@ -18889,33 +18897,74 @@ async fn capture_mirror_sync_snapshot<'a>(
     } else {
         Map::new()
     };
-    // Keep the Store read lock only for the ownership copy. Cache work and file I/O
-    // run after the guard has been released.
-    let snapshot = state.data.read().await.mirror_sync_projection();
-    (mirror_guard, snapshot, base_sections)
+    // Pair the owned projection with the exact Store revision it represents.
+    let store = state.data.read().await;
+    let revision = store.base_revision;
+    let snapshot = store.mirror_sync_projection();
+    drop(store);
+    (mirror_guard, revision, snapshot, base_sections)
+}
+
+async fn publish_mirror_snapshot_revision_pinned(
+    state: &AppState,
+    mut revision: u64,
+    mut snapshot: crate::store::RouterStoreData,
+    seed: Option<&MirrorSectionsSeed>,
+    base_sections: &Map<String, Value>,
+) -> bool {
+    loop {
+        // A Store writer may commit after the initial ownership copy. Recheck under
+        // a fresh read guard and retry rather than publishing an older managed map.
+        let committed = state.data.read().await;
+        if committed.base_revision != revision {
+            let next_revision = committed.base_revision;
+            let next_snapshot = committed.mirror_sync_projection();
+            drop(committed);
+            revision = next_revision;
+            snapshot = next_snapshot;
+            continue;
+        }
+
+        // Pin this revision only through the short JSON/UCI map publication.
+        // Release the Store guard before derived-cache generation and file I/O.
+        let persisted = publish_store_to_json_sections_with_seed(&committed, seed, base_sections);
+        drop(committed);
+        sync_section_cache(&snapshot);
+        return persisted;
+    }
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
+    let (_mirror_guard, revision, snapshot, base_sections) =
+        capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
-    if sync_from_store_to_json_and_cache_with_seed(
-        &snapshot,
+    if publish_mirror_snapshot_revision_pinned(
+        state,
+        revision,
+        snapshot,
         pending.as_ref(),
         &base_sections,
-    ) && let Some(seed) = pending
+    )
+    .await
+        && let Some(seed) = pending
     {
         state.mark_mirror_sections_published(seed.generation);
     }
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
+    let (_mirror_guard, revision, snapshot, base_sections) =
+        capture_mirror_sync_snapshot(state).await;
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        if sync_from_store_to_json_and_cache_with_seed(
-            &snapshot,
+        if publish_mirror_snapshot_revision_pinned(
+            state,
+            revision,
+            snapshot,
             Some(&seed),
             &base_sections,
-        ) {
+        )
+        .await
+        {
             state.mark_mirror_sections_published(seed.generation);
         }
     } else {
@@ -24647,5 +24696,63 @@ mod json_mirror_merge_tests {
             json!(r#"{"theme":"dark"}"#),
             "frontend-only fields must survive mirror rebasing"
         );
+    }
+}
+
+#[cfg(test)]
+mod mirror_revision_pin_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn mirror_publisher_retries_when_store_changes_after_snapshot_capture() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-revision-pin-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        set_json_sections_snapshot(Map::new());
+
+        let _mirror_guard = state.mirror_sync_lock.lock().await;
+        let base_sections = get_json_sections_snapshot();
+        let store = state.data.read().await;
+        let captured_revision = store.base_revision;
+        let captured_snapshot = store.mirror_sync_projection();
+        drop(store);
+
+        let expected_port = {
+            let mut current = state.data.write().await;
+            let next = current.settings.listen_port.saturating_add(1);
+            current.settings.listen_port = next;
+            next
+        };
+
+        assert!(
+            state.data.revision() > captured_revision,
+            "the fixture must advance the Store revision after capture"
+        );
+        assert!(
+            publish_mirror_snapshot_revision_pinned(
+                &state,
+                captured_revision,
+                captured_snapshot,
+                None,
+                &base_sections,
+            )
+            .await
+        );
+
+        let published = get_json_sections_snapshot();
+        assert_eq!(
+            published["settings"]["listen_port"],
+            serde_json::json!(expected_port),
+            "the publisher must retry with the latest Store revision"
+        );
+
+        drop(_mirror_guard);
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
