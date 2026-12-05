@@ -12075,7 +12075,7 @@ impl AppState {
         &self,
         sections: Map<String, Value>,
     ) -> MirrorSectionsSeed {
-        MirrorSectionsSeed::new(self.next_mirror_sections_generation(), sections)
+        MirrorSectionsSeed::payload_shared(Arc::new(sections))
     }
 
     pub(crate) fn reseed_mirror_sections_seed(
