@@ -759,11 +759,7 @@ async fn sync_committed_store_to_json(
     state: &Arc<AppState>,
     replacement_sections: Option<serde_json::Map<String, Value>>,
 ) {
-    let committed = state.data.read().await;
-    if let Some(sections) = replacement_sections {
-        ubus_bridge::set_json_sections_snapshot(sections);
-    }
-    ubus_bridge::sync_from_store_to_json_and_cache(&committed);
+    ubus_bridge::sync_from_state_to_json_and_cache_with_sections(state, replacement_sections).await;
 }
 
 async fn commit_and_sync(
@@ -1227,10 +1223,7 @@ async fn dispatch_api(
                 .unwrap_or("");
             match core.select_section_node(section_id, tag).await {
                 Ok(()) => {
-                    {
-                        let cur = state.data.read().await;
-                        ubus_bridge::sync_from_store_to_json_and_cache(&cur);
-                    }
+                    ubus_bridge::sync_from_state_to_json_and_cache(state).await;
                     send_json(stream, 200, &json!({"ok": true})).await
                 }
                 Err(e) => {
@@ -1406,10 +1399,7 @@ async fn dispatch_api(
                 .unwrap_or_default();
             match core.refresh_subscription_source(&id).await {
                 Ok(cnt) => {
-                    {
-                        let cur = state.data.read().await;
-                        ubus_bridge::sync_from_store_to_json_and_cache(&cur);
-                    }
+                    ubus_bridge::sync_from_state_to_json_and_cache(state).await;
                     send_json(stream, 200, &json!({"ok": true, "updated": cnt})).await
                 }
                 Err(e) => {
@@ -1419,10 +1409,7 @@ async fn dispatch_api(
         }
         ("POST", "/api/sources/warp-register") => match core.register_warp_source().await {
             Ok(val) => {
-                {
-                    let cur = state.data.read().await;
-                    ubus_bridge::sync_from_store_to_json_and_cache(&cur);
-                }
+                ubus_bridge::sync_from_state_to_json_and_cache(state).await;
                 send_json(stream, 200, &val).await
             }
             Err(e) => send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await,
@@ -2444,10 +2431,7 @@ async fn dispatch_api(
         ("POST", "/api/diagnostics/known-good/rollback") | ("POST", "/api/lkg/rollback") => {
             match diagnostics::apply_quick_fix(state, core, "rollback_known_good").await {
                 Ok(msg) => {
-                    {
-                        let cur = state.data.read().await;
-                        ubus_bridge::sync_from_store_to_json_and_cache(&cur);
-                    }
+                    ubus_bridge::sync_from_state_to_json_and_cache(state).await;
                     send_json(stream, 200, &json!({"ok": true, "message": msg})).await
                 }
                 Err(e) => {

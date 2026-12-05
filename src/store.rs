@@ -12365,6 +12365,36 @@ impl AppState {
     }
 }
 
+impl RouterStoreData {
+    /// Detached snapshot consumed by JSON section serialization and section-cache generation.
+    ///
+    /// These are the transitive inputs of `sync_store_to_json_sections` and
+    /// `ubus_bridge::sync_section_cache`. Device discovery metadata and the
+    /// process-local base revision are deliberately excluded.
+    pub(crate) fn json_sync_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.settings.clone_from(&self.settings);
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.balancers.clone_from(&self.balancers);
+        projection
+            .outbound_groups
+            .clone_from(&self.outbound_groups);
+        projection.servers.clone_from(&self.servers);
+        projection.profiles.clone_from(&self.profiles);
+        projection.schedules.clone_from(&self.schedules);
+        projection.guest_mode.clone_from(&self.guest_mode);
+        projection.telegram.clone_from(&self.telegram);
+        projection
+            .applied_migrations
+            .clone_from(&self.applied_migrations);
+        projection
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

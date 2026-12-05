@@ -30,6 +30,7 @@ static TRANSLATIONS_RU_JS: OnceLock<String> = OnceLock::new();
 static TRANSLATIONS_RU_ETAG: OnceLock<String> = OnceLock::new();
 static PURE_UCI_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static JSON_SECTIONS_STORE: OnceLock<RwLock<Map<String, Value>>> = OnceLock::new();
+static JSON_SYNC_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static LAST_UCI_MTIME_NS: PortableAtomicU64 = PortableAtomicU64::new(0);
 static DAEMON_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PENDING_CORE_RELOAD: std::sync::atomic::AtomicBool =
@@ -4101,10 +4102,7 @@ async fn try_fast_ui_and_settings(
                 }
                 let s = serde_json::to_string(&json!({ "success": true, "ui_prefs": merged }))
                     .unwrap_or_else(|_| "{}".to_string());
-                {
-                    let d_updated = state.data.read().await;
-                    sync_from_store_to_json_and_cache(&d_updated);
-                }
+                sync_from_state_to_json_and_cache(state).await;
                 return Some((0, format!("{s}\n"), String::new()));
             }
             Some((0, "{\"success\":true}\n".to_string(), String::new()))
@@ -7284,8 +7282,7 @@ async fn handle_clash_set_group_proxy(
         }
     }
     let _ = state.save().await;
-    let d_updated = state.data.read().await;
-    sync_from_store_to_json_and_cache(&d_updated);
+    sync_from_state_to_json_and_cache(state).await;
     Some((0, "{\"success\":true}\n".to_string(), String::new()))
 }
 
@@ -12386,10 +12383,7 @@ async fn handle_config_import(
             "error": format!("{e:#}"),
         });
     }
-    {
-        let d_now = state.data.read().await;
-        sync_from_store_to_json_and_cache(&d_now);
-    }
+    sync_from_state_to_json_and_cache(state).await;
     let mut applied = false;
     if !core.is_manually_stopped() {
         if let Err(e) = Box::pin(core.apply_or_reload()).await {
@@ -12424,16 +12418,10 @@ async fn handle_reload_with_disk_sync(state: &Arc<AppState>, core: &Arc<CoreMana
         }
         reloaded_from_disk = true;
     }
-    {
-        let d_now = state.data.read().await;
-        sync_from_store_to_json_and_cache(&d_now);
-    }
+    sync_from_state_to_json_and_cache(state).await;
     match Box::pin(core.apply_or_reload()).await {
         Ok(()) => {
-            {
-                let d_now = state.data.read().await;
-                sync_from_store_to_json_and_cache(&d_now);
-            }
+            sync_from_state_to_json_and_cache(state).await;
             let live = state.live.read().await;
             json!({
                 "success": true,
@@ -13035,10 +13023,7 @@ async fn execute_cli_part_components(
         }
         "start" => match Box::pin(core.start()).await {
             Ok(()) => {
-                {
-                    let d_now = state.data.read().await;
-                    sync_from_store_to_json_and_cache(&d_now);
-                }
+                sync_from_state_to_json_and_cache(state).await;
                 json!({ "success": true })
             }
             Err(e) => json!({ "success": false, "error": format!("{e:#}") }),
@@ -14620,10 +14605,7 @@ async fn execute_cli_part_routes_state(
                     "error": format!("{e:#}")
                 })
             } else {
-                {
-                    let saved = state.data.read().await;
-                    sync_from_store_to_json_and_cache(&saved);
-                }
+                sync_from_state_to_json_and_cache(state).await;
                 let core_c = Arc::clone(core);
                 tokio::spawn(async move {
                     let _ = Box::pin(core_c.apply_or_reload()).await;
@@ -15129,10 +15111,7 @@ async fn execute_cli_part_routes_state(
                 {
                     json!({ "success": false, "ok": false, "error": format!("{e:#}") })
                 } else {
-                    {
-                        let cur = state.data.read().await;
-                        sync_from_store_to_json_and_cache(&cur);
-                    }
+                    sync_from_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     json!({ "success": true, "ok": true })
                 }
@@ -16770,8 +16749,7 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                let d = state.data.read().await;
-                sync_from_store_to_json_and_cache(&d);
+                sync_from_state_to_json_and_cache(state).await;
             }
             let rt_tags = {
                 let d = state.data.read().await;
@@ -18711,6 +18689,34 @@ async fn handle_probe_outbound_url_batch(
         "total_count": results.len(),
         "results": results,
     })
+}
+
+fn json_sync_lock() -> &'static tokio::sync::Mutex<()> {
+    JSON_SYNC_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// Snapshot the configuration read model, then perform CPU-heavy JSON/cache generation
+/// and filesystem writes on Tokio's blocking pool without holding the Store lock.
+pub async fn sync_from_state_to_json_and_cache(state: &Arc<AppState>) {
+    sync_from_state_to_json_and_cache_with_sections(state, None).await;
+}
+
+/// Variant used after a committed transaction that already produced replacement JSON sections.
+pub async fn sync_from_state_to_json_and_cache_with_sections(
+    state: &Arc<AppState>,
+    replacement_sections: Option<Map<String, Value>>,
+) {
+    let _sync_guard = json_sync_lock().lock().await;
+    if let Some(sections) = replacement_sections {
+        set_json_sections_snapshot(sections);
+    }
+    let snapshot = {
+        let store = state.data.read().await;
+        store.json_sync_projection()
+    };
+    tokio::task::spawn_blocking(move || sync_from_store_to_json_and_cache(&snapshot))
+        .await
+        .expect("store JSON/cache sync task panicked");
 }
 
 pub fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
@@ -22511,6 +22517,30 @@ tls=TLSv1.3
                 "non-empty servers must not trigger resync on every uci.get"
             );
         }
+    }
+
+    #[test]
+    fn json_sync_projection_preserves_section_export() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.settings.listen_port = 24_680;
+        store.sections.push(crate::store::RoutingSection {
+            id: "json-projection".to_owned(),
+            label: "JSON Projection".to_owned(),
+            enabled: true,
+            ..Default::default()
+        });
+        store
+            .applied_migrations
+            .push("projection-test".to_owned());
+
+        let projected = store.json_sync_projection();
+        assert_eq!(
+            crate::store::sync_store_to_json_sections(&store, None),
+            crate::store::sync_store_to_json_sections(&projected, None)
+        );
+        assert_eq!(projected.applied_migrations, store.applied_migrations);
+        assert!(projected.device_registry.is_empty());
+        assert_eq!(projected.base_revision, 0);
     }
 
     #[tokio::test]
