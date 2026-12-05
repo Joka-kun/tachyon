@@ -24352,10 +24352,7 @@ mod mirror_sync_snapshot_tests {
             rebased["settings"]["frontend_extension"],
             json!("updated-by-ui")
         );
-        assert_eq!(
-            rebased["settings"]["concurrent_extension"],
-            json!("keep")
-        );
+        assert_eq!(rebased["settings"]["concurrent_extension"], json!("keep"));
         assert_eq!(rebased["LateSection"]["custom_option"], json!("keep"));
     }
 
