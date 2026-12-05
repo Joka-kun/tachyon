@@ -23564,9 +23564,8 @@ tls=TLSv1.3
     #[tokio::test(flavor = "current_thread")]
     async fn test_get_tachyon_core_status_canonical_lock_order_no_deadlock() {
         let dir = std::env::temp_dir().join(format!("tachyon-bug001-{}", std::process::id()));
-        let data = crate::store::StoreDataLock::new(
-            crate::store::RouterStoreData::factory_defaults(),
-        );
+        let data =
+            crate::store::StoreDataLock::new(crate::store::RouterStoreData::factory_defaults());
         let mirror_sync_lock = data.mirror_sync_gate();
         let state = Arc::new(AppState {
             path: dir.join("tachyon.json"),
@@ -23622,8 +23621,7 @@ tls=TLSv1.3
 
     #[tokio::test]
     async fn test_build_status_json_preserves_status_snapshot_fields() {
-        let data =
-            crate::store::StoreDataLock::new(crate::store::RouterStoreData::default());
+        let data = crate::store::StoreDataLock::new(crate::store::RouterStoreData::default());
         let mirror_sync_lock = data.mirror_sync_gate();
         let state = Arc::new(AppState {
             path: std::env::temp_dir().join(format!("tachyon-status-{}", std::process::id())),
@@ -23665,8 +23663,7 @@ tls=TLSv1.3
 
     #[tokio::test]
     async fn test_engine_status_preserves_status_fields() {
-        let data =
-            crate::store::StoreDataLock::new(crate::store::RouterStoreData::default());
+        let data = crate::store::StoreDataLock::new(crate::store::RouterStoreData::default());
         let mirror_sync_lock = data.mirror_sync_gate();
         let state = Arc::new(AppState {
             path: std::env::temp_dir()
