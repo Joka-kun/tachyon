@@ -162,7 +162,7 @@ Every source change must be checked on its exact commit:
 6. Matched-device benchmarks for any performance claim: same router, firmware, dataset, command, build profile and measurement method; record latency, CPU, RSS, allocation/parse cost and lock wait/hold.
 
 A passing older commit does not qualify a newer commit. No merge, package promotion, install or deployment is implied by a green CI run.
-## Candidate internal module boundaries — source inventory, 2026-12-05
+## Candidate internal module boundaries — source inventory at `e3a85107`, 2026-12-05
 
 The following is a source-derived extraction map, not a claim that modules have already been split. No files were moved in this pass.
 
