@@ -24871,3 +24871,432 @@ mod json_mirror_merge_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod section_cache_projection_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn section_cache_projection_matches_full_store_builders() {
+        let store = crate::store::RouterStoreData {
+            outbound_sources: vec![crate::store::OutboundSource {
+                id: "sub_cache_projection".to_string(),
+                enabled: true,
+                name: "Cache Projection Sub".to_string(),
+                source_type: "subscription".to_string(),
+                subscription_urls: vec!["https://example.invalid/cache.txt".to_string()],
+                cached_nodes: vec![crate::store::ParsedProxyNode {
+                    tag: "DE-Cache1".to_string(),
+                    protocol: "vless".to_string(),
+                    server: "203.0.113.60".to_string(),
+                    server_port: 443,
+                    country: "DE".to_string(),
+                    raw_uri: "vless://11111111-2222-4333-8444-555555555555@203.0.113.60:443?encryption=none#DE-Cache1".to_string(),
+                    outbound_json: json!({
+                        "type": "vless",
+                        "tag": "DE-Cache1",
+                        "server": "203.0.113.60",
+                        "server_port": 443,
+                        "uuid": "11111111-2222-4333-8444-555555555555"
+                    }),
+                }],
+                ..Default::default()
+            }],
+            outbound_groups: vec![crate::store::OutboundGroup {
+                id: "group_cache".to_string(),
+                enabled: true,
+                name: "Cache Group".to_string(),
+                primary_refs: vec!["DE-Cache1".to_string()],
+                ..Default::default()
+            }],
+            balancers: vec![crate::store::BalancerConfig {
+                id: "bal_cache".to_string(),
+                enabled: true,
+                name: "Cache Balancer".to_string(),
+                balancer_type: "urltest".to_string(),
+                mode: "least_test".to_string(),
+                ..Default::default()
+            }],
+            sections: vec![crate::store::RoutingSection {
+                id: "CacheMain".to_string(),
+                enabled: true,
+                label: "CacheMain".to_string(),
+                connection_type: "proxy".to_string(),
+                action: "proxy".to_string(),
+                outbound_source_refs: vec!["sub_cache_projection".to_string()],
+                outbound_group_refs: vec!["group_cache".to_string()],
+                balancer_refs: vec!["bal_cache".to_string()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut store = store;
+        store.device_registry.insert(
+            "192.0.2.60".to_string(),
+            crate::store::DeviceMeta {
+                ip: "192.0.2.60".to_string(),
+                custom_name: "must-not-be-copied".to_string(),
+                ..Default::default()
+            },
+        );
+        store
+            .applied_migrations
+            .push("not-a-cache-input".to_string());
+
+        let projection = store.section_cache_projection();
+        assert_eq!(projection.sections.len(), store.sections.len());
+        assert_eq!(
+            projection.outbound_sources.len(),
+            store.outbound_sources.len()
+        );
+        assert_eq!(
+            projection.outbound_groups.len(),
+            store.outbound_groups.len()
+        );
+        assert_eq!(projection.balancers.len(), store.balancers.len());
+        assert!(projection.conditions.is_empty());
+        assert!(projection.servers.is_empty());
+        assert!(projection.profiles.is_empty());
+        assert!(projection.schedules.is_empty());
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+
+        let full_prepared = crate::config_gen::PreparedSources::build(&store);
+        let projected_prepared = crate::config_gen::PreparedSources::build(&projection);
+        assert_eq!(full_prepared.all_built, projected_prepared.all_built);
+        assert_eq!(
+            full_prepared.raw_source_tag_map,
+            projected_prepared.raw_source_tag_map
+        );
+        assert_eq!(
+            full_prepared.raw_group_tag_map,
+            projected_prepared.raw_group_tag_map
+        );
+        assert_eq!(
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &store,
+                &full_prepared
+            ),
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &projection,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links_with_prepared(
+                &store,
+                "CacheMain",
+                true,
+                &full_prepared
+            ),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "CacheMain",
+                true,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links_with_prepared(
+                &store,
+                "_sources",
+                true,
+                &full_prepared
+            ),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "_sources",
+                true,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            read_pure_rust_subscription_metadata_with_prepared(
+                &store,
+                "CacheMain",
+                Some(&full_prepared)
+            ),
+            read_pure_rust_subscription_metadata_with_prepared(
+                &projection,
+                "CacheMain",
+                Some(&projected_prepared)
+            )
+        );
+    }
+}
+
+#[cfg(test)]
+mod uci_cancellation_safety_tests {
+    use super::*;
+    use serde_json::{Map, Value, json};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    struct RestoreSections(Map<String, Value>);
+
+    impl Drop for RestoreSections {
+        fn drop(&mut self) {
+            clear_uci_rollback_baseline();
+            set_json_sections_snapshot(self.0.clone());
+        }
+    }
+
+    fn settings_sections(tun_mtu: &str) -> Map<String, Value> {
+        let mut settings = Map::new();
+        settings.insert(".type".to_string(), json!("settings"));
+        settings.insert(".name".to_string(), json!("settings"));
+        settings.insert(".index".to_string(), json!(0));
+        settings.insert("tun_mtu".to_string(), json!(tun_mtu));
+        let mut sections = Map::new();
+        sections.insert("settings".to_string(), Value::Object(settings));
+        sections
+    }
+
+    async fn wait_for_uci_gate_release() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(guard) = uci_mutex().try_lock() {
+                    drop(guard);
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached UCI transaction should release its gate");
+    }
+
+    #[tokio::test]
+    async fn cancelled_ubus_uci_batch_finishes_json_to_store_import() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        clear_uci_rollback_baseline();
+
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-cancel-ubus-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let core = CoreManager::new(Arc::clone(&state));
+        core.set_manual_stop(true);
+
+        let original_sections = get_json_sections_snapshot();
+        let _restore = RestoreSections(original_sections);
+        set_json_sections_snapshot(settings_sections("1420"));
+        {
+            let mut store = state.data.write().await;
+            store.settings.tun_mtu = 1420;
+        }
+        {
+            let _uci_guard = uci_mutex().lock().await;
+            capture_uci_rollback_baseline(&state).await;
+        }
+
+        // Hold Store after the baseline is captured. The UCI batch can mutate
+        // JSON, then blocks at Store import while still owning the UCI gate.
+        let store_guard = state.data.write().await;
+        let request = json!([{
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "call",
+            "params": [
+                "00000000000000000000000000000000",
+                "uci",
+                "set",
+                {
+                    "config": "tachyon",
+                    "section": "settings",
+                    "values": { "tun_mtu": "1380" }
+                }
+            ]
+        }]);
+        let body = serde_json::to_vec(&request).unwrap();
+        let task_state = Arc::clone(&state);
+        let task_core = Arc::clone(&core);
+        let caller =
+            tokio::spawn(async move { handle_ubus_post(&body, &task_state, &task_core).await });
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let snapshot = get_json_sections_snapshot();
+                if snapshot
+                    .get("settings")
+                    .and_then(|section| section.get("tun_mtu"))
+                    .and_then(Value::as_str)
+                    == Some("1380")
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("UCI edit should reach JSON before Store import");
+
+        assert!(
+            uci_mutex().try_lock().is_err(),
+            "the detached batch must retain the UCI gate while Store import is blocked"
+        );
+        caller.abort();
+        let _ = caller.await;
+        assert!(
+            uci_mutex().try_lock().is_err(),
+            "cancelling the HTTP caller must not cancel the UCI transaction"
+        );
+
+        drop(store_guard);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if state.data.read().await.settings.tun_mtu == 1380 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached UCI batch should finish Store import");
+
+        wait_for_uci_gate_release().await;
+        let sections = get_json_sections_snapshot();
+        assert_eq!(sections["settings"]["tun_mtu"], "1380");
+        assert!(
+            serialize_json_sections_to_uci(&sections).contains("option tun_mtu '1380'"),
+            "JSON and UCI serialization should agree after the detached transaction"
+        );
+
+        clear_uci_rollback_baseline();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancelled_uci_http_apply_finishes_store_import() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        clear_uci_rollback_baseline();
+
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-cancel-http-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let core = CoreManager::new(Arc::clone(&state));
+        core.set_manual_stop(true);
+
+        let original_sections = get_json_sections_snapshot();
+        let _restore = RestoreSections(original_sections);
+        set_json_sections_snapshot(settings_sections("1380"));
+        {
+            let mut store = state.data.write().await;
+            store.settings.tun_mtu = 1420;
+        }
+
+        let store_guard = state.data.write().await;
+        let task_state = Arc::clone(&state);
+        let task_core = Arc::clone(&core);
+        let caller = tokio::spawn(async move {
+            handle_uci_http_action("apply_unchecked", &task_state, &task_core).await
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if uci_mutex().try_lock().is_err() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("UCI HTTP action should acquire the transaction gate");
+
+        caller.abort();
+        let _ = caller.await;
+        assert!(
+            uci_mutex().try_lock().is_err(),
+            "cancelling the HTTP caller must leave the import task owning UCI"
+        );
+
+        drop(store_guard);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if state.data.read().await.settings.tun_mtu == 1380 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached UCI HTTP action should finish Store import");
+
+        wait_for_uci_gate_release().await;
+        assert_eq!(get_json_sections_snapshot()["settings"]["tun_mtu"], "1380");
+
+        clear_uci_rollback_baseline();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod mirror_blocking_publisher_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocking_worker_holds_shared_store_gate_until_completion() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-blocking-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = Arc::new(AppState::load_or_create(dir.join("tachyon.json")).unwrap());
+        let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+        let runtime_thread = std::thread::current().id();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        let worker = tokio::spawn(async move {
+            run_mirror_sync_blocking(move || {
+                let worker_thread = std::thread::current().id();
+                started_tx
+                    .send(worker_thread)
+                    .expect("signal blocking worker start");
+                release_rx.recv().expect("release blocking worker");
+                (worker_thread, mirror_guard)
+            })
+            .await
+        });
+
+        let worker_thread = started_rx.await.expect("blocking worker should start");
+        assert_ne!(
+            runtime_thread, worker_thread,
+            "serialization and file I/O must run outside the async runtime thread"
+        );
+
+        let writer_state = Arc::clone(&state);
+        let writer = tokio::spawn(async move {
+            let mut store = writer_state.data.write().await;
+            store.settings.lang = "en".to_string();
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !writer.is_finished(),
+            "Store writers must wait while a blocking mirror publication owns the shared gate"
+        );
+
+        release_tx.send(()).expect("release blocking publication");
+        let (finished_thread, returned_guard) = worker
+            .await
+            .expect("blocking worker task should complete")
+            .expect("blocking worker should not panic");
+        assert_eq!(finished_thread, worker_thread);
+        drop(returned_guard);
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), writer)
+            .await
+            .expect("Store writer should proceed after publication")
+            .expect("Store writer task should complete");
+        assert_eq!(state.data.read().await.settings.lang, "en");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
