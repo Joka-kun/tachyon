@@ -4050,6 +4050,22 @@ impl RouterStoreData {
         projection
     }
 
+    /// Owned inputs required to publish the JSON/UCI mirror and section caches.
+    ///
+    /// Reuses the config projection for section-cache inputs, then adds the fields
+    /// serialized by sync_store_to_json_sections. The LAN device registry is
+    /// intentionally excluded: neither mirror serialization nor section-cache
+    /// generation reads it.
+    pub(crate) fn mirror_sync_projection(&self) -> Self {
+        let mut projection = self.core_config_projection();
+        projection
+            .applied_migrations
+            .clone_from(&self.applied_migrations);
+        projection.guest_mode.clone_from(&self.guest_mode);
+        projection.telegram.clone_from(&self.telegram);
+        projection
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,

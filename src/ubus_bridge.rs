@@ -18606,7 +18606,7 @@ async fn capture_mirror_sync_snapshot<'a>(
     let mirror_guard = state.mirror_sync_lock.lock().await;
     // Keep the Store read lock only for the ownership copy. Cache work and file I/O
     // run after the guard has been released.
-    let snapshot = state.data.read().await.clone();
+    let snapshot = state.data.read().await.mirror_sync_projection();
     (mirror_guard, snapshot)
 }
 
@@ -23592,7 +23592,7 @@ tls=TLSv1.3
 
     #[test]
     fn test_sync_section_cache_with_prepared_matches_individual_builders() {
-        let store = crate::store::RouterStoreData {
+        let mut store = crate::store::RouterStoreData {
             outbound_sources: vec![crate::store::OutboundSource {
                 id: "sub_prep".to_string(),
                 enabled: true,
@@ -23630,8 +23630,56 @@ tls=TLSv1.3
             }],
             ..Default::default()
         };
+        store
+            .applied_migrations
+            .push("mirror-projection-test".to_string());
+        store.device_registry.insert(
+            "192.0.2.10".to_string(),
+            crate::store::DeviceMeta {
+                ip: "192.0.2.10".to_string(),
+                custom_name: "must-not-be-copied".to_string(),
+                ..Default::default()
+            },
+        );
+        #[cfg(feature = "tg-bot")]
+        {
+            store.telegram.enabled = true;
+            store.telegram.bot_token = "projection-test-token".to_string();
+        }
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.guest_mode.mode = "projection-test".to_string();
+        }
+
+        let mirror = store.mirror_sync_projection();
+        assert!(mirror.device_registry.is_empty());
+        assert_eq!(
+            crate::store::sync_store_to_json_sections(&store, None),
+            crate::store::sync_store_to_json_sections(&mirror, None),
+            "mirror projection must preserve the complete JSON/UCI representation"
+        );
 
         let prepared = crate::config_gen::PreparedSources::build(&store);
+        let projected_prepared = crate::config_gen::PreparedSources::build(&mirror);
+        assert_eq!(prepared.all_built, projected_prepared.all_built);
+        assert_eq!(
+            prepared.raw_source_tag_map,
+            projected_prepared.raw_source_tag_map
+        );
+        assert_eq!(
+            prepared.raw_group_tag_map,
+            projected_prepared.raw_group_tag_map
+        );
+        assert_eq!(
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(&store, &prepared),
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &mirror,
+                &projected_prepared
+            ),
+            "section cache balancer payloads must be identical"
+        );
+
         assert_eq!(
             build_outbound_metadata_and_links(&store, "MainPrep", true),
             build_outbound_metadata_and_links_with_prepared(&store, "MainPrep", true, &prepared)
