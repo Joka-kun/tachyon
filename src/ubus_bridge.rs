@@ -13327,7 +13327,7 @@ async fn execute_cli_part_components(
         }
         "leak_check_async" | "leak_check_status" | "leak_check" => {
             let jobs_dir = crate::store::runtime_state_dir().join("leak-jobs");
-            let _ = std::fs::create_dir_all(&jobs_dir);
+            let _ = tokio::fs::create_dir_all(&jobs_dir).await;
             if method == "leak_check_async" {
                 let now = crate::store::unix_now_secs();
                 let job_id = format!("rust-leak-{}", crate::store::unix_now_u64());
@@ -13342,8 +13342,8 @@ async fn execute_cli_part_components(
                     "stage": "probing",
                     "started_at": now,
                 });
-                let _ = crypto_gen::write_json_if_changed(&job_path, &init_payload);
-                let _ = crypto_gen::write_json_if_changed(&latest_path, &init_payload);
+                let _ = write_cli_status_json(job_path.clone(), init_payload.clone()).await;
+                let _ = write_cli_status_json(latest_path.clone(), init_payload.clone()).await;
                 let state_c = Arc::clone(state);
                 let core_c = Arc::clone(core);
                 let job_id_bg = job_id.clone();
@@ -13361,8 +13361,8 @@ async fn execute_cli_part_components(
                         "finished_at": finished,
                         "data": data,
                     });
-                    let _ = crypto_gen::write_json_if_changed(&job_path, &done_payload);
-                    let _ = crypto_gen::write_json_if_changed(&latest_path, &done_payload);
+                    let _ = write_cli_status_json(job_path.clone(), done_payload.clone()).await;
+                    let _ = write_cli_status_json(latest_path.clone(), done_payload.clone()).await;
                 });
                 init_payload
             } else if method == "leak_check_status" {
@@ -13372,9 +13372,7 @@ async fn execute_cli_part_components(
                 } else {
                     jobs_dir.join("latest.json")
                 };
-                if let Ok(raw) = std::fs::read_to_string(&target_path)
-                    && let Ok(val) = serde_json::from_str::<Value>(&raw)
-                {
+                if let Some(val) = read_cli_status_json(target_path).await {
                     val
                 } else {
                     json!({
