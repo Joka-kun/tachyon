@@ -1539,10 +1539,8 @@ pub async fn handle_ubus_post(
         let fallback = ubus_internal_error_response(&parsed);
         let state = Arc::clone(state);
         let core = Arc::clone(core);
-        return match tokio::spawn(async move {
-            handle_parsed_ubus_post(parsed, &state, &core).await
-        })
-        .await
+        return match tokio::spawn(async move { handle_parsed_ubus_post(parsed, &state, &core).await })
+            .await
         {
             Ok(response) => response,
             Err(error) => {
@@ -15934,10 +15932,8 @@ pub async fn handle_uci_http_action(
     let action = action.to_string();
     let state = Arc::clone(state);
     let core = Arc::clone(core);
-    tokio::spawn(async move {
-        handle_uci_http_action_inner(&action, &state, &core).await
-    })
-    .await
+    tokio::spawn(async move { handle_uci_http_action_inner(&action, &state, &core).await })
+        .await
     .unwrap_or_else(|error| {
         eprintln!("[tachyon] detached UCI HTTP action failed: {error}");
         (
@@ -24077,9 +24073,8 @@ tls=TLSv1.3
     #[tokio::test(flavor = "current_thread")]
     async fn test_get_tachyon_core_status_canonical_lock_order_no_deadlock() {
         let dir = std::env::temp_dir().join(format!("tachyon-bug001-{}", std::process::id()));
-        let data = crate::store::StoreDataLock::new(
-            crate::store::RouterStoreData::factory_defaults(),
-        );
+        let data =
+            crate::store::StoreDataLock::new(crate::store::RouterStoreData::factory_defaults());
         let mirror_sync_lock = data.mirror_sync_gate();
         let state = Arc::new(AppState {
             path: dir.join("tachyon.json"),
@@ -25273,11 +25268,8 @@ mod mirror_sync_snapshot_tests {
         // release the Store read lock immediately after taking its owned projection.
         let (first_guard, _first_revision, first_snapshot, _) =
             capture_mirror_sync_snapshot(&state).await;
-        let reader = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            state.data.read(),
-        )
-        .await
+        let reader = tokio::time::timeout(std::time::Duration::from_secs(2), state.data.read())
+            .await
         .expect("Store readers must remain available during mirror publication");
         drop(reader);
 
@@ -26107,7 +26099,6 @@ mod section_cache_projection_tests {
     }
 }
 
-
 #[cfg(test)]
 mod uci_cancellation_safety_tests {
     use super::*;
@@ -26196,9 +26187,8 @@ mod uci_cancellation_safety_tests {
         let body = serde_json::to_vec(&request).unwrap();
         let task_state = Arc::clone(&state);
         let task_core = Arc::clone(&core);
-        let caller = tokio::spawn(async move {
-            handle_ubus_post(&body, &task_state, &task_core).await
-        });
+        let caller =
+            tokio::spawn(async move { handle_ubus_post(&body, &task_state, &task_core).await });
 
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
