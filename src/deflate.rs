@@ -85,11 +85,22 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
             TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_COMPUTE_ADLER32,
         );
 
+        #[cfg(test)]
+        eprintln!(
+            "miniz status={status:?} in={in_consumed}/{} out={out_consumed}/{out_max} total={} pos={window_pos} window={}",
+            input.len(),
+            output.len(),
+            window.len()
+        );
         if in_consumed > input.len() || out_consumed > out_max {
+            #[cfg(test)]
+            eprintln!("miniz invalid consumed counters");
             return None;
         }
         let output_end = window_pos.checked_add(out_consumed)?;
         if output_end > window.len() || output.len().checked_add(out_consumed)? > out_limit {
+            #[cfg(test)]
+            eprintln!("miniz output bound exceeded");
             return None;
         }
         output.extend_from_slice(&window[window_pos..output_end]);
