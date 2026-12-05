@@ -178,3 +178,16 @@ The custom bounded decoder is existing functionality extracted into `src/deflate
 - PR #194 and #208 are candidates, not accepted changes.
 - PR #214/#216 are CI-qualified at their exact heads but remain Draft pending review and target-device benchmarks.
 - No PR merge, package promotion, install, service restart, live-router modification or deployment is authorized by this work.
+
+
+### PR #194 review follow-up — 2026-12-05 08:16 UTC
+
+The exact-head run `47497599858` failed in the Rust test job after the compile fixes in `acc9fb0`. Reported failures include the mirror retry/order tests, seed capture gate test, a MASQUE rename persistence test, and a stack overflow in `trace_rules_json_dispatch_uses_two_mode_analyzer`. Treat this as a failed qualification, not a transient success.
+
+Three review comments are open on PR #194:
+
+1. The no-pending-seed baseline path calls `rebase_json_sections_from_store` synchronously from an async function; its JSON merge and persistence should not block a Tokio worker.
+2. The revision-pinned publisher holds the Store read guard through JSON merge/persistence. This is a correctness trade-off that blocks Store writers on filesystem latency; measure p50/p95/p99 lock hold and writer wait on target hardware. If retained, move the closure to a blocking worker with an owned read guard.
+3. The revision retry loop is unbounded while holding the mirror gate; add a bounded progress policy or a stable fallback so sustained Store writes cannot starve later publishers.
+
+The current #180 parent remains unchanged by these review comments. Do not copy the revision-pinned implementation into #180 until the failed tests, lock order, cancellation semantics and performance trade-offs are resolved together.
