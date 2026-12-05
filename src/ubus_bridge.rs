@@ -2325,7 +2325,7 @@ async fn handle_file_exec(args: &Value, state: &Arc<AppState>, core: &Arc<CoreMa
     }
 
     let mut cmd = Command::new(command);
-    cmd.args(&params);
+    cmd.args(&params).kill_on_drop(true);
 
     match tokio::time::timeout(Duration::from_secs(60), cmd.output()).await {
         Ok(Ok(out)) => {
@@ -11611,7 +11611,7 @@ async fn read_syslog_tachyon_lines() -> String {
     let args = ["-e", "tachyon", "-l", "500"];
     match tokio::time::timeout(
         Duration::from_secs(2),
-        Command::new(bin).args(args).output(),
+        Command::new(bin).args(args).kill_on_drop(true).output(),
     )
     .await
     {
@@ -12876,12 +12876,18 @@ async fn execute_cli_part_components(
                     let arg_set = format!("luci.main.lang={lang}");
                     let _ = tokio::time::timeout(
                         Duration::from_secs(3),
-                        Command::new("uci").args(["-q", "set", &arg_set]).status(),
+                        Command::new("uci")
+                            .args(["-q", "set", &arg_set])
+                            .kill_on_drop(true)
+                            .status(),
                     )
                     .await;
                     let _ = tokio::time::timeout(
                         Duration::from_secs(3),
-                        Command::new("uci").args(["-q", "commit", "luci"]).status(),
+                        Command::new("uci")
+                            .args(["-q", "commit", "luci"])
+                            .kill_on_drop(true)
+                            .status(),
                     )
                     .await;
                 }
@@ -13175,7 +13181,10 @@ async fn execute_cli_part_components(
             {
                 match tokio::time::timeout(
                     Duration::from_secs(10),
-                    Command::new(init_script).arg(method).output(),
+                    Command::new(init_script)
+                        .arg(method)
+                        .kill_on_drop(true)
+                        .output(),
                 )
                 .await
                 {
@@ -16498,6 +16507,7 @@ async fn call_router_ubus_cli(object: &str, method: &str, args: &Value) -> Optio
         Duration::from_secs(15),
         Command::new(ubus_bin)
             .args(["call", object, method, &args_str])
+            .kill_on_drop(true)
             .output(),
     )
     .await
