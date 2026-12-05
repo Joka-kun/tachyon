@@ -2570,7 +2570,7 @@ async fn execute_pure_rust_uci_cli(
             if let Ok(store) = json_sections_store().read() {
                 persist_json_sections(&store);
             }
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
                 return (1, String::new(), format!("{err}\n"));
             }
             (0, String::new(), String::new())
