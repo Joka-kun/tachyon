@@ -6031,7 +6031,12 @@ mod tests {
         assert_eq!(response_json["ok"], json!(false));
 
         assert_eq!(state.data.revision(), before_revision);
-        assert_eq!(*state.data.read().await, before_store);
+        let after_store = state.data.read().await.clone();
+        assert_eq!(
+            serde_json::to_value(&after_store).unwrap(),
+            serde_json::to_value(&before_store).unwrap(),
+            "a rejected restore must not mutate the canonical Store"
+        );
         assert_eq!(
             ubus_bridge::get_json_sections_snapshot(),
             baseline_sections,
