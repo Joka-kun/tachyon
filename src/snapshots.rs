@@ -2415,7 +2415,6 @@ pub async fn import_client_transfer_ticket(
     // Reuse the captured section snapshot; the mirror publisher rebases it against
     // the latest committed store and rejects it if a newer seed has already won.
     let new_sections = current_sections;
-    state.register_mirror_sections_seed(new_sections.clone());
 
     ImportOutcome::AppliedState {
         response: json!({
