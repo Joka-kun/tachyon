@@ -173,3 +173,12 @@ PRs #234, #194 and #241 are closed/superseded. No PR was merged, no package was 
 | #243 temporary-file cleanup | closed without merge | No file deleted |
 
 Do not merge #257 and #259 together. Prefer one publisher implementation after exact-head qualification. PRs #231 and #242 are closed/superseded.
+
+
+## Latest continuation — 2026-12-05 08:44 UTC
+
+- PR #253 current head is `a9fc71ff`. Run [47500595253](https://github.com/Joka-kun/tachyon/actions/runs/47500595253) has Frontend/Locale and ShellCheck/Packager in progress; Rust/target qualification has not started on this head. Keep #253 Draft.
+- PR #253 remains based on the earlier #180 head `5e8d1a4d`; the #180 parent has advanced to `a36063fc`. Rebase/port after the parent stabilizes. Its lock-order changes must be integrated with the cancellation-safe, revision-pinned publisher in #257 before promotion; the focused branch alone does not prove cancellation safety for an interrupted UCI mutation.
+- PR #257 is the current consolidated mirror candidate on head `1ecb7b4b`, based on the latest #180 line. Run [47500075885](https://github.com/Joka-kun/tachyon/actions/runs/47500075885): ShellCheck passed; Frontend/Locale queued; Rust and ARM64 qualification pending. A newer run was cancelled after another branch update, so qualify the exact current head.
+- Earlier offload branches #231/#252 and alternative #259 are closed/superseded; do not revive their stale bases. Keep #194's non-UCI Store revision invariant represented in #257.
+- PR #220 remains fully qualified, including ARM64 package provenance. No tracked files were deleted.
