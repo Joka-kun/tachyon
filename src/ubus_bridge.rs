@@ -4347,8 +4347,7 @@ async fn try_fast_core_and_crypto(
                 let store = state.data.read().await;
                 collect_lan_client_bypass_ips(&store)
             };
-            let val =
-                build_lan_clients_payload(sys_info::discover_lan_devices(), &bypassed_ips);
+            let val = build_lan_clients_payload(sys_info::discover_lan_devices(), &bypassed_ips);
             let s = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
             Some((0, format!("{s}\n"), String::new()))
         }
@@ -24044,20 +24043,19 @@ mod lan_client_projection_tests {
 
     #[test]
     fn lan_client_payload_preserves_bypass_semantics_without_store_guard() {
-        let mut store = crate::store::RouterStoreData::default();
-        store.conditions = vec![
-            crate::store::TrafficCondition {
-                exclude_client_ips: vec![
-                    "192.168.1.20".to_string(),
-                    "192.168.1.20".to_string(),
-                ],
-                ..Default::default()
-            },
-            crate::store::TrafficCondition {
-                exclude_client_ips: vec!["192.168.1.30".to_string()],
-                ..Default::default()
-            },
-        ];
+        let store = crate::store::RouterStoreData {
+            conditions: vec![
+                crate::store::TrafficCondition {
+                    exclude_client_ips: vec!["192.168.1.20".to_string(), "192.168.1.20".to_string()],
+                    ..Default::default()
+                },
+                crate::store::TrafficCondition {
+                    exclude_client_ips: vec!["192.168.1.30".to_string()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
 
         let bypassed_ips = collect_lan_client_bypass_ips(&store);
         assert_eq!(bypassed_ips.len(), 2);
