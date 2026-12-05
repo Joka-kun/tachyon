@@ -95,7 +95,7 @@ Repeat this audit after:
 - Draft PR #229 adds one direct dependency (`miniz_oxide`) and two locked packages (`miniz_oxide`, `adler2`) on an experimental alternative branch. Re-run the dependency and package-footprint audit if that backend is selected; do not count it as part of the current #119 baseline. PR #228's initial non-wrapping prototype is closed and superseded.
 ## 2026-12-05 08:29 UTC — exact active-stack re-audit
 
-- Exact tree: PR #231 head `d7de9e1e` (source tree unchanged by the later formatting-only commit).
+- Exact tree measured: PR #231 head `d7de9e1e`. The later `e05833a0` follow-up only reformatted the same source path; path count and suspicious-artifact scan remain unchanged, but the byte total below is the measured `d7de9e1e` value.
 - Recursive Git tree: 637 tracked blobs, 98 directories, 29,598,803 bytes; tree response was not truncated.
 - No tracked `.bak`, `.tmp`, `.orig`, `.rej`, swap, log, profile, coverage, Python bytecode or generated build-output paths were found. No file was deleted.
 - Largest tracked source/build files include:
