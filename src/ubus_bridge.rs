@@ -18857,7 +18857,6 @@ async fn capture_json_sections_seed_locked(
     // external UCI edits that have not yet been committed to Store; rebasing from
     // Store here would overwrite those edits before sync_uci_to_rust_store_inner
     // can import them.
-    let _ = store;
     MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
 }
 
@@ -24435,6 +24434,47 @@ mod mirror_sync_snapshot_tests {
         assert_eq!(second_lang, "en");
         assert_ne!(first_snapshot.settings.lang, second_lang);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn store_and_json_seed_capture_preserves_unapplied_uci_values() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-seed-preserve-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        let store = state.data.read().await.clone();
+        let mut sections = match sync_store_to_json_sections(&store, None) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        let expected_port = store.settings.listen_port.saturating_add(1);
+        sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("listen_port".to_string(), json!(expected_port.to_string()));
+        set_json_sections_snapshot(sections.clone());
+
+        let (captured_store, captured_seed) =
+            capture_store_and_json_sections_seed(&state).await;
+        assert_eq!(captured_store.settings.listen_port, store.settings.listen_port);
+        assert_eq!(
+            captured_seed["settings"]["listen_port"],
+            json!(expected_port.to_string()),
+            "regular UCI import must receive the current JSON value, not a Store rewrite"
+        );
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["listen_port"],
+            json!(expected_port.to_string()),
+            "capturing an import seed must not mutate the live JSON mirror"
+        );
+
+        set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
