@@ -15679,13 +15679,11 @@ mod uci_rollback_revision_tests {
         let core_path = dir.join("tachyon-core-config.json");
 
         let initial_store = state.data.read().await.clone();
-        let mut initial_sections = match crate::store::sync_store_to_json_sections(
-            &initial_store,
-            None,
-        ) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
+        let mut initial_sections =
+            match crate::store::sync_store_to_json_sections(&initial_store, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
         initial_sections
             .get_mut("settings")
             .and_then(Value::as_object_mut)
@@ -15702,8 +15700,7 @@ mod uci_rollback_revision_tests {
         // rebuild managed JSON fields from the Store snapshot it returns.
         let mirror_guard = state.mirror_sync_lock.lock().await;
         let mut normal_candidate = state.data.read().await.clone();
-        normal_candidate.settings.core_config_path =
-            core_path.to_string_lossy().into_owned();
+        normal_candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
         normal_candidate.settings.tun_inet4 = "172.19.0.1/30".into();
         normal_candidate.settings.fakeip_inet4_range = "198.18.0.0/15".into();
         normal_candidate.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
@@ -15712,19 +15709,14 @@ mod uci_rollback_revision_tests {
         normal_candidate.base_revision = state.data.revision();
         tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            transaction::commit_transaction_with_source(
-                &state,
-                normal_candidate,
-                "normal",
-            ),
+            transaction::commit_transaction_with_source(&state, normal_candidate, "normal"),
         )
         .await
         .expect("non-seeded transaction must not wait for the mirror gate")
         .expect("normal Store transaction should commit");
         drop(mirror_guard);
 
-        let (baseline_store, baseline_seed) =
-            capture_store_and_json_sections_seed(&state).await;
+        let (baseline_store, baseline_seed) = capture_store_and_json_sections_seed(&state).await;
         assert_eq!(baseline_store.settings.listen_port, normal_port);
         assert_eq!(
             baseline_seed["settings"]["listen_port"],
@@ -15756,8 +15748,7 @@ mod uci_rollback_revision_tests {
         sync_app_state_to_json_and_cache(&state).await;
 
         let current_seed = capture_json_sections_seed(&state).await;
-        let rollback_seed =
-            current_seed.with_shared_sections(baseline_seed.shared_sections());
+        let rollback_seed = current_seed.with_shared_sections(baseline_seed.shared_sections());
         let mut rollback_store = baseline_store;
         rollback_store.base_revision = state.data.revision();
         transaction::commit_transaction_with_source_and_mirror_seed(
@@ -18954,7 +18945,6 @@ fn rebase_json_sections_from_store(
     let _ = persist_json_sections(&current);
     rebased
 }
-
 
 async fn capture_json_sections_seed_locked(
     state: &AppState,
