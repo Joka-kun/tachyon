@@ -11523,6 +11523,98 @@ async fn execute_cli_store_independent_methods(
                 "removed": removed
             })))
         }
+        "known_good" | "known_good_list" => {
+            let live = {
+                let live = state.live.read().await;
+                CliRouteLiveSnapshot::capture(&live, method, rest)
+            };
+            let state = Arc::clone(state);
+            let payload = tokio::task::spawn_blocking(move || {
+                let now = crate::store::unix_now_secs();
+                let has_lkg = state.lkg_path.is_file();
+                let lkg_bytes = std::fs::read(&state.lkg_path).unwrap_or_default();
+                let cur_bytes = std::fs::read(&state.path).unwrap_or_default();
+                let lkg_sha = if has_lkg {
+                    crypto_gen::sha256_bytes_hex(&lkg_bytes)
+                } else {
+                    String::new()
+                };
+                let is_same = has_lkg && lkg_bytes == cur_bytes;
+                let mtime = std::fs::metadata(&state.lkg_path)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(now);
+                let checks_passed = u32::from(has_lkg)
+                    + u32::from(live.core_running)
+                    + u32::from(live.nft_table_active)
+                    + u32::from(!live.lkg_observing)
+                    + u32::from(is_same);
+                json!({
+                    "has_known_good": has_lkg,
+                    "is_active_config_known_good": is_same,
+                    "history_count": usize::from(has_lkg),
+                    "manifest": {
+                        "promoted_at": mtime,
+                        "promoted_at_iso": crate::snapshots::unix_secs_to_stamp(mtime),
+                        "promotion_reason": "verified_runtime",
+                        "engine": "tachyon-core",
+                        "sha256": lkg_sha
+                    },
+                    "observation": {
+                        "status": if live.lkg_observing { "observing" } else if live.core_running { "healthy" } else { "degraded" },
+                        "reason": if live.lkg_observing { "observation_window" } else if live.core_running { "all_probes_passed" } else { "core_stopped" },
+                        "started_at": now.saturating_sub(60),
+                        "window_seconds": live.lkg_remaining_secs.max(120),
+                        "remaining_seconds": live.lkg_remaining_secs,
+                        "checks_passed": checks_passed,
+                        "all_passed": !live.lkg_observing && live.core_running && live.nft_table_active
+                    }
+                })
+            })
+            .await
+            .unwrap_or_else(|error| {
+                json!({
+                    "success": false,
+                    "error": format!("Known-good status worker failed: {error}")
+                })
+            });
+            Some(cli_json_exec_output(payload))
+        }
+        "known_good_clear" => {
+            let path = state.lkg_path.clone();
+            let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(path)).await;
+            Some(cli_json_exec_output(json!({ "success": true, "ok": true })))
+        }
+        "snapshot_list" => {
+            let state = Arc::clone(state);
+            let payload =
+                tokio::task::spawn_blocking(move || crate::snapshots::snapshot_list(&state))
+                    .await
+                    .unwrap_or_else(|error| {
+                        json!({
+                            "success": false,
+                            "message": format!("Snapshot list worker failed: {error}")
+                        })
+                    });
+            Some(cli_json_exec_output(payload))
+        }
+        "snapshot_delete" => {
+            let state = Arc::clone(state);
+            let file_arg = rest.first().cloned().unwrap_or_default();
+            let payload = tokio::task::spawn_blocking(move || {
+                crate::snapshots::snapshot_delete(&state, &file_arg)
+            })
+            .await
+            .unwrap_or_else(|error| {
+                json!({
+                    "success": false,
+                    "message": format!("Snapshot delete worker failed: {error}")
+                })
+            });
+            Some(cli_json_exec_output(payload))
+        }
         _ => None,
     }
 }
@@ -15166,7 +15258,6 @@ async fn execute_cli_part_routes_state(
                 }
             }
         }
-        "snapshot_list" => crate::snapshots::snapshot_list(state),
         "snapshot_save" => {
             let name = rest
                 .first()
@@ -15203,10 +15294,6 @@ async fn execute_cli_part_routes_state(
                     "message": format!("{e}")
                 }),
             }
-        }
-        "snapshot_delete" => {
-            let file_arg = rest.first().map(String::as_str).unwrap_or("");
-            crate::snapshots::snapshot_delete(state, file_arg)
         }
         "snapshot_diff" => {
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
@@ -15278,50 +15365,6 @@ async fn execute_cli_part_routes_state(
                 }),
             }
         }
-        "known_good" | "known_good_list" => {
-            let now = crate::store::unix_now_secs();
-            let has_lkg = state.lkg_path.is_file();
-            let lkg_bytes = std::fs::read(&state.lkg_path).unwrap_or_default();
-            let cur_bytes = std::fs::read(&state.path).unwrap_or_default();
-            let lkg_sha = if has_lkg {
-                crypto_gen::sha256_bytes_hex(&lkg_bytes)
-            } else {
-                String::new()
-            };
-            let is_same = has_lkg && lkg_bytes == cur_bytes;
-            let mtime = std::fs::metadata(&state.lkg_path)
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(now);
-            let checks_passed = u32::from(has_lkg)
-                + u32::from(live.core_running)
-                + u32::from(live.nft_table_active)
-                + u32::from(!live.lkg_observing)
-                + u32::from(is_same);
-            json!({
-                "has_known_good": has_lkg,
-                "is_active_config_known_good": is_same,
-                "history_count": usize::from(has_lkg),
-                "manifest": {
-                    "promoted_at": mtime,
-                    "promoted_at_iso": crate::snapshots::unix_secs_to_stamp(mtime),
-                    "promotion_reason": "verified_runtime",
-                    "engine": "tachyon-core",
-                    "sha256": lkg_sha
-                },
-                "observation": {
-                    "status": if live.lkg_observing { "observing" } else if live.core_running { "healthy" } else { "degraded" },
-                    "reason": if live.lkg_observing { "observation_window" } else if live.core_running { "all_probes_passed" } else { "core_stopped" },
-                    "started_at": now.saturating_sub(60),
-                    "window_seconds": live.lkg_remaining_secs.max(120),
-                    "remaining_seconds": live.lkg_remaining_secs,
-                    "checks_passed": checks_passed,
-                    "all_passed": !live.lkg_observing && live.core_running && live.nft_table_active
-                }
-            })
-        }
         "known_good_promote" | "known_good_save" => {
             let ok = transaction::promote_to_known_good(&state.lkg_path, d).is_ok();
             if ok {
@@ -15375,10 +15418,6 @@ async fn execute_cli_part_routes_state(
             } else {
                 json!({ "success": false, "ok": false, "error": "Снимок Last Known Good не найден" })
             }
-        }
-        "known_good_clear" => {
-            let _ = std::fs::remove_file(&state.lkg_path);
-            json!({ "success": true, "ok": true })
         }
         "escalation_status" => {
             let mut reasons = Vec::new();
@@ -19390,6 +19429,9 @@ mod tests {
             result.2.is_empty(),
             "event_tail should not return an error on the Store-independent fast path"
         );
+        let output: Value =
+            serde_json::from_str(&result.1).expect("event_tail should return valid JSON output");
+        assert!(output.is_array(), "event_tail should return an event array");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -19489,6 +19531,46 @@ mod tests {
         assert_eq!(cleared_json["success"], json!(true));
         assert!(state.live.read().await.events.is_empty());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cli_snapshot_and_known_good_queries_bypass_store_snapshot() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-cli-no-store-snapshots-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = Arc::new(AppState::load_or_create(dir.join("store.json")).unwrap());
+        let core = Arc::new(CoreManager::new(Arc::clone(&state)));
+
+        // These commands need only filesystem state and/or a small LiveTelemetry
+        // projection. Holding the Store write lock proves the dispatcher does not
+        // clone the entire RouterStoreData before handling them.
+        let store_guard = state.data.write().await;
+        for (method, rest) in [
+            ("known_good", vec![]),
+            ("known_good_list", vec![]),
+            ("known_good_clear", vec![]),
+            ("snapshot_list", vec![]),
+            ("snapshot_delete", vec!["missing-snapshot".to_string()]),
+        ] {
+            let result = tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                execute_pure_rust_tachyon_cli(method, &rest, &state, &core),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{method} unexpectedly waited for the Store lock"));
+            assert_eq!(result.0, 0, "{method} should return successfully");
+            assert!(
+                !result.1.trim().is_empty(),
+                "{method} should return a payload"
+            );
+            serde_json::from_str::<Value>(result.1.trim())
+                .unwrap_or_else(|_| panic!("{method} should return valid JSON"));
+        }
+        drop(store_guard);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
