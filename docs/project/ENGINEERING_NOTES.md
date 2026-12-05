@@ -224,3 +224,12 @@ The miniz_oxide alternative is no longer only a paper assessment: Draft PR #228 
 The high-level `decompress_to_vec_zlib_with_limit` helper alone is insufficient because it does not expose exact input consumption. The low-level streaming API does, and the caller-sized ring buffer preserves the zlib CINFO window. The adapter therefore keeps the important semantics of the existing decoder rather than substituting a one-shot decompressor blindly.
 
 Decision: keep #214/#216 as the custom baseline and #228 as a non-mergeable alternative until #228 passes Full/Light, Clippy, portability and ARM64 package checks. Then compare binary size, p50/p95 decode latency, CPU and peak RSS on the same target router and payload corpus. No performance winner is established yet.
+
+## Mirror publication review — current qualification
+
+- PR #180 remains the canonical parent candidate, but its current source still does not offload mirror/cache work to a blocking pool. Do not describe the async-worker performance objective as completed.
+- PR #194 provides a revision-pinned publication alternative. It prevents publishing a stale Store revision by holding the Store read guard through JSON merge/persistence, but that moves filesystem latency into the Store-writer critical path. Measure p50/p95/p99 publish duration and Store-writer wait on the target router before accepting this trade-off.
+- PR #194's no-pending baseline path calls `rebase_json_sections_from_store` synchronously from an async capture function; move that merge/persistence to a blocking worker while preserving the mirror gate, or explicitly defer it.
+- PR #194's revision retry loop is unbounded while holding the per-AppState mirror gate. Add a bounded progress policy or a stable fallback path so continuous Store writes cannot starve later publishers.
+- PRs #215, #219 and #222 are closed unmerged; do not treat their old heads as active candidates. The cancellation-safe offload implementation is WIP only and must be integrated with the selected revision-safe publisher before it can be qualified.
+- No numeric performance claim is supported until the same target device and payload corpus are used for baseline and candidate measurements.
