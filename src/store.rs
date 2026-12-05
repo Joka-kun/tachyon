@@ -803,9 +803,25 @@ pub fn resolve_effective_ipv6_state(
     settings: &GlobalSettings,
     wan6_available: bool,
 ) -> EffectiveIpv6State {
-    match normalize_ipv6_mode(&settings.ipv6_mode).as_str() {
+    resolve_effective_ipv6_state_from_values(
+        &settings.ipv6_mode,
+        settings.ipv6_leak_guard,
+        settings.enable_ipv6,
+        wan6_available,
+    )
+}
+
+/// Resolve IPv6 mode from the three settings that determine the effective state.
+/// This value-based boundary lets read-only operations snapshot only the fields they use.
+pub(crate) fn resolve_effective_ipv6_state_from_values(
+    ipv6_mode: &str,
+    ipv6_leak_guard: bool,
+    enable_ipv6: bool,
+    wan6_available: bool,
+) -> EffectiveIpv6State {
+    match normalize_ipv6_mode(ipv6_mode).as_str() {
         "off" => {
-            if settings.ipv6_leak_guard {
+            if ipv6_leak_guard {
                 EffectiveIpv6State::LeakGuard
             } else {
                 EffectiveIpv6State::Disabled
@@ -815,10 +831,10 @@ pub fn resolve_effective_ipv6_state(
         "tunnel_over_v4" => EffectiveIpv6State::TunnelOverV4,
         _ => {
             // In "auto" mode: active when upstream WAN6 exists, or when legacy callers/tests
-            // explicitly set `settings.enable_ipv6 = true`.
-            if wan6_available || settings.enable_ipv6 {
+            // explicitly set enable_ipv6 = true.
+            if wan6_available || enable_ipv6 {
                 EffectiveIpv6State::Full
-            } else if settings.ipv6_leak_guard {
+            } else if ipv6_leak_guard {
                 EffectiveIpv6State::LeakGuard
             } else {
                 EffectiveIpv6State::Disabled
