@@ -15610,11 +15610,16 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
         .ok()
         .and_then(|mut guard| guard.take());
     if let Some((_token, pre_sections, pre_store)) = saved {
+        // Rebase the historical baseline against the current post-UCI mirror so
+        // rollback restores it with a fresh commit generation.
+        let current_sections = capture_json_sections_seed(state).await;
+        let rollback_sections =
+            current_sections.with_shared_sections(pre_sections.shared_sections());
         if let Err(error) = transaction::commit_transaction_with_source_and_mirror_seed(
             state,
             pre_store,
             "save",
-            pre_sections,
+            rollback_sections,
         )
         .await
         {
