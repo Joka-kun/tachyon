@@ -1,57 +1,128 @@
-# Tachyon Fork — Architecture Roadmap
+# Tachyon Fork — Roadmap
 
-Last updated: 2026-12-05
+Last updated: 2026-12-05 (UTC)
 
-## Scope and invariants
+## Mission
 
-- Repository: `Joka-kun/tachyon`.
-- Working integration: PR #119, branch `qualification/product-upstream-architecture-stack-20261204`.
-- Preserve existing product behavior, Full/Light edition parity, feature-gated builds and upstream compatibility.
-- Do not modify Tachyon Core, the live router configuration, running services or deployed packages.
-- No merge, release, installation or deployment is authorized by this roadmap.
-- Add no dependency without a demonstrated need and a portability review.
-- Delete only files proven unused by source references, build scripts, packaging, documentation and tests.
+Keep the Tachyon 2.0 fork small, reliable, easy to update and inexpensive to maintain. Preserve essential behavior while removing avoidable copies, duplicate implementations, unnecessary dependencies and unneeded operational layers.
 
-## P0 — Correctness and qualification
+The source repository and exact branch commits are authoritative. Documentation, PR descriptions and previous design decisions are hypotheses until checked against the actual source.
 
-- [x] Move country/flag detection into pure `geo.rs`; retain compatibility re-exports.
-- [x] Move portable atomic primitives into `sync_primitives.rs`; retain the old public type path.
-- [x] Add versioned store writes and reject stale transaction candidates before validation and again under the publication write lock.
-- [x] Reject unstamped (`base_revision == 0`) candidates on the ordinary transaction path.
-- [x] Add an explicit replacement transaction API for imports, snapshots, LKG, history and reset operations; require the revision to be captured before loading or parsing the replacement.
-- [x] Migrate UBUS import, LKG restore, snapshot restore/reset, diagnostics rollback and CoreManager rollback to explicit replacement semantics.
-- [x] Migrate REST `/api/store`, `/api/wizard/apply` and `/api/restore` to capture and pass the expected revision.
-- [x] Publish restored JSON/UCI sections only after a successful transaction; keep publication within the committed-store read-lock scope.
-- [x] Remove avoidable full-store clones from REST mirror synchronization and use the current committed snapshot for UBUS/CoreManager synchronization.
-- [ ] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
-- [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
-- [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
-- [ ] Re-run the full Full/Light test suites with `RUST_MIN_STACK=524288` and confirm the AI Doctor tool-loop regression passes.
-- [ ] Run exact-head CI after the latest code and documentation commits: formatting, Clippy, Full/Light tests, service-probe, pure-Rust musl, MIPS32, cross-target and qualified package provenance.
-- [ ] Reconcile the stacked PR base with the current architecture parent before considering promotion.
+## Guardrails
 
-## P1 — Reduce copying and simplify hot paths
+- Work only in Joka-kun/tachyon; do not push fork changes to Dushnilin/tachyon.
+- Do not modify or rebuild Tachyon Core as part of this project.
+- Do not install, deploy, restart services, or change the working router.
+- Keep source changes on isolated qualification branches and Draft PRs until exact-head checks pass.
+- Preserve Full/Light behavior, API/schema compatibility, platform support and upstream syncability.
+- Delete files only after source references, generators, build scripts, packaging, CI, docs, tests and downstream ownership have been checked.
+- Prefer Rust standard library, existing OpenWrt mechanisms and maintained upstream components. Add dependencies only for a demonstrated need.
+- Do not claim performance gains without matched-device latency, CPU, RSS, allocation and lock measurements.
+- Never merge a stale branch solely because GitHub reports it mergeable; compare its exact parent and file-level diff first.
+- Keep one canonical implementation for each behavior. Close or supersede duplicate candidate PRs rather than retaining competing implementations.
 
-- [x] Introduce compact diagnostics and route-explain projections instead of cloning full `RouterStoreData` / `LiveTelemetry` for read-only views.
-- [x] Introduce compact Telegram `DeviceViewEntry` and detail-only indexes; perform discovery, merge and sorting after lock release.
-- [x] Replace device-list index callbacks with stable IP identity and fail closed when the selected device disappears.
-- [x] Keep mutation candidates as versioned full-store snapshots; do not weaken transaction checks to optimize read-only paths.
-- [ ] Continue auditing remaining full-store clones in API, UBUS, diagnostics, subscription and Telegram paths; distinguish required mutation snapshots from read-only projections.
-- [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
-- [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
+## Current baseline
 
-## P2 — Repository hygiene
+- Repository: Joka-kun/tachyon; upstream: Dushnilin/tachyon.
+- Active architecture parent: PR #119, branch `qualification/product-upstream-architecture-stack-20261204`.
+- Current parent HEAD: `e3a85107fab63ae4a9b634c5e530ef191bdbb419`. PR #119 remains Draft and unmerged.
+- Latest exact-head CI run observed: [47448913835](https://github.com/Joka-kun/tachyon/actions/runs/47448913835). Frontend/Locale and ShellCheck/Packager passed; the Rust job passed its unit-test step and continued through cross-target/package qualification at the last check. This run alone can qualify this exact parent HEAD.
+- Earlier run [47447294930](https://github.com/Joka-kun/tachyon/actions/runs/47447294930) exposed an AI Doctor tool-loop stack overflow after Clippy and test compilation passed. The current parent heap-boxes the provider future at production and test entry points; the latest run is checking that correction.
+- Earlier run [47446435514](https://github.com/Joka-kun/tachyon/actions/runs/47446435514) exposed missing blocking Store helpers in synchronous test fixtures. The parent now retains those helpers only under `#[cfg(test)]`.
+- The Rust application is a Rust 2024 single-binary executable with default Full and optional Light configurations.
+- Nine direct Cargo dependencies: anyhow, base64, num-bigint, rand, serde, serde_json, sha2, tokio and x25519-dalek.
+- Cargo.lock contains 56 package records and two locked syn major versions (2.0.119 and 3.0.10). This is a transitive version split, not proof of an unnecessary dependency; trace consumers before attempting deduplication.
+- The recursive source tree contains 637 tracked files, including 34 Rust and 373 TypeScript/TSX files. Do not equate file count with removable clutter.
+- AppState separates persistent RouterStoreData and volatile LiveTelemetry behind versioned async locks.
+- Large source files remain concentrated in config_gen.rs (39,075 lines), ubus_bridge.rs (24,020), store.rs (16,670), diagnostics.rs (14,436), core_mgr.rs (12,161) and net_stack.rs (10,770). Size is a reviewability signal, not a reason to split without a cohesive boundary.
+- Canonical engineering documents live under `docs/project/`; user documentation under `docs/ru` and `docs/en` remains separate.
+
+## Current optimization stack
+
+### Parent — PR #119
+
+- Integrated architecture qualification for geo and synchronization boundaries, followed by telemetry, diagnostics and compact Telegram device read models.
+- The parent includes compact DeviceViewEntry projections, observer store snapshot/policy separation, reusable diagnostic projections, UBUS leak-check settings projection and shared Core configuration projection.
+- Structural clone-count reductions are source observations only; they are not runtime speedup measurements.
+- Do not merge or promote the parent until exact-head Full/Light checks, tests, portability and package provenance all pass.
+
+### Active source candidates
+
+| PR | Area | Current scope | Qualification / dependency |
+|---|---|---|---|
+| #159 | Lazy Store snapshot in component CLI dispatch | Dispatch component commands that do not need RouterStoreData before cloning the full store; preserve snapshot fallback for commands that do need it | Based on current parent; exact-head CI run 47449338940 was still running at last check |
+| #160 | Snapshot-list metadata fast path | Parse native snapshot metadata without materializing large store/config payloads; retain compatibility parser | Clippy nested-if correction committed; branch still needs reconciliation with the latest parent |
+| #177 | Streaming snapshot-header envelope | Follow-up to #160: replace untagged enum buffering with a streaming MapAccess visitor while preserving direct and wrapped profiles | Stacked on #160; prior exact-head test run failed in the shared AI Doctor stack test; latest source revision requires a fresh run |
+| #170 | Test-only Store lock accessor visibility | Keep blocking_read/write behind cfg(test) and narrow to pub(crate) | Parent tests passed; this branch's exact-head run reported an AI Doctor stack overflow and needs rebase/retest |
+| #183 | Iterative JSON redaction | Use an explicit work stack for in-place redaction and redact AI Doctor's owned context without a second full-tree copy | Stacked on #119; exact-head CI and the AI Doctor test must confirm the change |
+| #148 | Flow-offload quick-fix projection | Capture a narrow FlowOffloadGuardSnapshot and release Store locks before probes, filesystem and nftables work | Rebase on the qualified parent; verify projection parity and lock release |
+| #156 | Telegram observer ring | Reduce observer-ring scans and full-ring clones | Recheck event ordering, notification behavior, bounded memory and Store-before-Live lock order |
+| #153 / #157 | Subscription refresh | Stale-result handling and subscription revision | Overlapping implementations; select one canonical path after reviewing full call paths |
+| #154 / #161 | Panel authentication | Source revision guard and compare-and-apply auth writes | Reconcile overlapping candidates; preserve conflict handling and save-failure rollback |
+| #168 / #172 | JSON/UCI mirror publication | Serialize publishers and prevent stale section-map publication | Combine mirror mutex, short owned-snapshot capture, pure merge and file/cache publication after releasing Store guard |
+| #169 | Node-status read projection | Reduce broad source/config projection in diagnostics | Rebase and verify report parity after parent qualification |
+
+All candidates remain isolated. A green run on an older base is historical evidence only. Reconcile each branch with the exact current parent before promotion; do not integrate overlapping implementations independently.
+
+## Prioritized next steps
+
+### P0 — Stabilize the integration parent
+
+- [ ] Complete exact-head CI run 47448913835 on `e3a85107fab63ae4a9b634c5e530ef191bdbb419`.
+- [ ] Require Full and Light formatting, Clippy and unit tests.
+- [ ] Require service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic compatibility, supported musl cross-compilation, ARM package checks and artifact provenance.
+- [ ] Confirm the AI Doctor provider/tool-loop test on the constrained CI stack; do not increase RUST_MIN_STACK or skip the test to hide a regression.
+- [ ] Keep PR #119 Draft until every required gate passes.
+
+### P1 — Reconcile independent optimizations
+
+- [ ] Reconcile #159 on the current parent; verify every component command alias and the store-required classification.
+- [ ] Qualify #160, then #177 on top of it. Verify direct, wrapped and legacy snapshot compatibility.
+- [ ] Qualify #183 and determine whether iterative in-place redaction resolves the AI Doctor stack failure; do not claim causality before the exact test passes.
+- [ ] Rebase #170 after parent and redaction qualification; keep the production StoreDataLock interface async-only.
+- [ ] Build one canonical subscription/auth candidate from #153/#154/#157/#161, preserving source-revision guards and compare-and-apply semantics.
+- [ ] Reconcile #168 and #172 into one publication design: mirror mutex + owned Store snapshot + pure section-map merge + cache/file publication after releasing the Store guard.
+- [ ] Rebase #148, #156 and #169 after parent qualification; run exact-head CI independently for each branch.
+
+### P2 — Measure and simplify
+
+- [ ] Benchmark CLI latency, snapshot-list time, CPU, RSS, allocation/parse volume and Store lock wait/hold on the same supported router and representative state size.
+- [ ] Record before/after commands, firmware, architecture, build profile, dataset and raw output. No numerical claim without this evidence.
+- [ ] Run a dependency audit using Cargo metadata/tree and a source-aware unused-dependency check. Investigate both syn major versions before attempting any reduction.
+- [ ] Map large modules by responsibility and call graph. Extract only cohesive, independently testable boundaries; do not split solely to reduce line count.
+- [ ] Continue auditing full-store clones; distinguish required mutation snapshots from read-only projections.
+- [ ] Measure lock wait/hold before adopting borrow-based serialization or extending lock scopes.
+
+### P3 — Repository hygiene
 
 - [ ] Recheck generated artifacts, duplicated resources and obsolete compatibility code against build/package manifests.
-- [ ] Remove a file only after proving it is not referenced by source, scripts, packaging, CI, docs, tests or downstream consumers.
+- [ ] Remove a file only after proving it is not referenced by source, scripts, packaging, CI, docs, tests, generators or downstream consumers.
 - [x] Audited the current integration tree for obvious temporary/backup/unused file names; no safe deletion candidate was identified in this pass.
+- [ ] Preserve translations, generated Full/Light LuCI assets, PO/POT sources, screenshots, package scripts, install/uninstall hooks, fixtures and platform adapters unless the complete audit proves them obsolete.
 
-## Exit criteria
+## Cleanup decision
+
+No tracked source or asset file is deleted in this update. The earlier proposed paths tachyon.ru.lmo, divider_stream.svg, fe-app-tachyon/.env.example and tmp_msg.txt are absent from the current parent tree; PO/POT translation sources and generated LuCI assets remain required by the build. No additional deletion is justified by current evidence.
+
+## Session log
+
+| Date | Work | Status |
+|---|---|---|
+| 2026-12-05 | Reassessed the architecture parent from source, manifests, build scripts and exact-head CI. | Parent remains Draft; current exact-head qualification is pending. |
+| 2026-12-05 | Restored the Store lock helpers for tests and narrowed their visibility. | Parent uses cfg(test); isolated PR #170 further narrows to pub(crate). |
+| 2026-12-05 | Reworked snapshot metadata parsing to avoid Serde untagged Content buffering. | PR #177 is stacked on #160; exact-head test qualification remains pending. |
+| 2026-12-05 | Reworked owned AI Doctor context redaction to use iterative in-place traversal. | PR #183 is stacked on #119; the AI Doctor stack test must confirm the fix. |
+| 2026-12-05 | Consolidated the architecture map and canonical engineering-document structure. | PR #184 replaces the superseded duplicate documentation layout from PR #150. |
+| 2026-12-05 | Audited obvious temporary/backup file candidates. | No safe deletion candidate found; no file deleted. |
+
+## Definition of done
 
 1. No stale or unversioned partial mutation can overwrite a newer store revision.
 2. Full replacement/import/restore paths use an explicit expected-revision contract.
 3. JSON/UCI mirror and section-cache publication cannot be performed from an older detached store snapshot.
 4. Existing behavior and Full/Light parity are covered by regression tests.
 5. Exact-head CI and package provenance checks pass on the final integrated tree.
-6. Same-device benchmarks demonstrate any claimed CPU/RAM/allocation improvement.
-7. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
+6. Performance claims are supported by reproducible same-device measurements.
+7. Every new component or abstraction removes more complexity than it adds.
+8. No tracked file is removed without a complete consumer/build/package audit.
+9. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
