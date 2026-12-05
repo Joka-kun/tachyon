@@ -7065,6 +7065,7 @@ async fn persist_clash_group_selection(
     // Acquire UCI before Store/mirror so an import cannot capture an intermediate
     // selection and later overwrite it with an older mirror.
     let _uci_guard = uci_mutex().lock().await;
+    CoreManager::save_selector_choice(effective_group, proxy);
     {
         let mut store = state.data.write().await;
         let base_id = group
@@ -7174,7 +7175,6 @@ async fn handle_clash_set_group_proxy(
         return Some((1, format!("{s}\n"), String::new()));
     }
     invalidate_clash_proxies_mem_cache();
-    CoreManager::save_selector_choice(&effective_group, proxy);
     persist_clash_group_selection(state, group, &effective_group, proxy).await;
     Some((0, "{\"success\":true}\n".to_string(), String::new()))
 }
