@@ -53,77 +53,78 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
         return None;
     }
 
+    // CINFO defines the LZ77 history window. Using a power-of-two wrapping
+    // buffer of exactly that size makes miniz_oxide reject distances outside
+    // the stream's advertised window instead of silently accepting up to 32 KiB.
+    let window_size = 1usize << (usize::from(zlib_slice[0] >> 4) + 8);
     let output_limit = expected_exact_len.unwrap_or(max_size);
-    // Keep one sentinel byte so an over-limit stream is distinguishable from a
-    // stream that finishes exactly at the configured bound.
-    let max_output = output_limit.checked_add(1)?;
-    let initial_capacity = zlib_slice.len().saturating_mul(2).max(1).min(max_output);
-    let mut output = vec![0u8; initial_capacity];
+    let mut window = vec![0u8; window_size];
     let mut decompressor = Box::new(DecompressorOxide::new());
-    let mut input_pos = 0usize;
-    let mut output_pos = 0usize;
+    let mut output =
+        Vec::with_capacity(expected_exact_len.unwrap_or_else(|| output_limit.min(4096)));
+    let mut input = zlib_slice;
+    let mut window_pos = 0usize;
 
     loop {
-        let remaining_input = zlib_slice.get(input_pos..)?;
-        let (status, input_read, output_written) = decompress(
+        if window_pos == window.len() {
+            window_pos = 0;
+        }
+
+        let output_room = window.len().checked_sub(window_pos)?;
+        // One sentinel byte distinguishes an exact-size stream from a stream
+        // that expands beyond the caller's limit, while keeping each write bounded.
+        let remaining_output = output_limit.checked_sub(output.len())?;
+        let out_max = output_room.min(remaining_output.checked_add(1)?);
+        let (status, in_consumed, out_consumed) = decompress_with_limit(
             &mut decompressor,
-            remaining_input,
-            &mut output,
-            output_pos,
-            TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+            input,
+            &mut window,
+            window_pos,
+            out_max,
+            TINFL_FLAG_PARSE_ZLIB_HEADER
+                | TINFL_FLAG_COMPUTE_ADLER32,
         );
 
-        if input_read > remaining_input.len()
-            || output_written > output.len().checked_sub(output_pos)?
-        {
+        if in_consumed > input.len() || out_consumed > out_max {
             return None;
         }
-        input_pos = input_pos.checked_add(input_read)?;
-        output_pos = output_pos.checked_add(output_written)?;
-        if output_pos > output_limit {
+        let output_end = window_pos.checked_add(out_consumed)?;
+        if output_end > window.len() || output.len().checked_add(out_consumed)? > output_limit {
             return None;
         }
+        output.extend_from_slice(&window[window_pos..output_end]);
+        window_pos = output_end;
+        input = input.get(in_consumed..)?;
 
         match status {
             TINFLStatus::Done => {
                 // Accept exactly one zlib stream, not a valid stream followed by
                 // arbitrary trailing bytes.
-                if input_pos != zlib_slice.len() {
+                if !input.is_empty() {
                     return None;
                 }
                 if let Some(exact) = expected_exact_len
-                    && output_pos != exact
+                    && output.len() != exact
                 {
                     return None;
                 }
-                if has_qt_header && output_pos == 0 {
+                if has_qt_header && output.is_empty() {
                     return None;
                 }
-                output.truncate(output_pos);
+                if output.len() > max_size {
+                    return None;
+                }
                 return Some(output);
             }
             TINFLStatus::HasMoreOutput => {
-                if input_read == 0 && output_written == 0 {
+                if in_consumed == 0 && out_consumed == 0 {
                     return None;
                 }
-                if output.len() >= max_output {
-                    return None;
-                }
-                let next_capacity = output
-                    .len()
-                    .saturating_mul(2)
-                    .max(output_pos.saturating_add(1))
-                    .min(max_output);
-                if next_capacity <= output.len() {
-                    return None;
-                }
-                output.resize(next_capacity, 0);
             }
             _ => return None,
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::{inflate_zlib_bounded, looks_like_zlib_or_qt};
