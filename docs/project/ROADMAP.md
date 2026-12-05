@@ -222,3 +222,11 @@ The current PR #231 head `2ab08ae4a669bafb58c6bec0e382a4032870f9d4` still contai
 - PR #236 head `427919928e48526a3c5240f4259f6be9b23f3ac8` is based on #230; Rust checks are running after ShellCheck and Frontend/Locale passed.
 - PR #237 head `60b23b069f240e7847cbf8d1dd9578608e92961d` remains based on the previous #180 head `5e8d1a4d`; it must be rebased onto `a36063fc` after #180 stabilizes. Its 2 MiB test stack and formatting corrections are in place; Rust checks are running.
 - PR #229 head `01d0fe0e301306a6010e060c04eb0b73fd1581d4`; the Qt size-hint and empty-frame tests are present. New Frontend/Locale and ShellCheck runs are queued; Rust/package qualification has not started on this head.
+
+
+## 2026-12-05 08:40 UTC — mirror-offload PR supersession
+
+- PR #231 is superseded by **PR #259**, which reapplies the offload work on current #180 head `a36063fcea12627366df3932f1f93a584b39b939`. Do not continue #231.
+- PR #259 head `ed32923cfa11631057d057484f02eab5ebb0ce52` retains the owned mirror-gate transfer, blocking-pool JSON/cache work, narrow cache projection and revision-pinned retries. ShellCheck passed; Frontend/Locale was running; Rust/package checks had not completed.
+- Review gates on #259: pending-seed capture still publishes/marks a seed without revision pinning; rollback-only no-pending rebase still needs an integration test proving an unapplied UCI edit survives an actual rollback; no-seed persistence failure still lacks a guaranteed retry/propagated error. Do not qualify until all three are resolved.
+- #231 is superseded; #234 remains closed. The rollback rebase must not be assumed safe merely because the live JSON map is not mutated during capture.
