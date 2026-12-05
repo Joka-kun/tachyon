@@ -15864,7 +15864,9 @@ async fn handle_watchdog_command(
         let target = method == "watchdog_start";
         let mut candidate = state.data.read().await.clone();
         candidate.settings.enable_watchdog = target;
-        let committed = transaction::commit_transaction(state, candidate).await.is_ok();
+        let committed = transaction::commit_transaction(state, candidate)
+            .await
+            .is_ok();
         let enabled = if committed {
             target
         } else {
