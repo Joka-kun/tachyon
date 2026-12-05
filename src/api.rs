@@ -760,10 +760,7 @@ async fn sync_committed_store_to_json(
 ) {
     let committed = state.data.read().await;
     if let Some(sections) = replacement_sections {
-        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(
-            &committed,
-            sections,
-        );
+        ubus_bridge::sync_from_store_to_json_and_cache_with_existing(&committed, sections);
     } else {
         ubus_bridge::sync_from_store_to_json_and_cache(&committed);
     }

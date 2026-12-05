@@ -18645,8 +18645,7 @@ where
 pub fn sync_from_store_to_json_and_cache_with_existing<G>(
     store: &G,
     existing_sections: Map<String, Value>,
-)
-where
+) where
     G: std::ops::Deref<Target = crate::store::RouterStoreData>,
 {
     let current = &**store;
@@ -23944,7 +23943,6 @@ tls=TLSv1.3
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-
 
 #[cfg(test)]
 mod committed_json_publication_tests {
