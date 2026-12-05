@@ -13997,7 +13997,7 @@ async fn execute_cli_part_dns_fuzzer(
             let cur_secs = capture_json_sections_seed(state).await;
             let raw_ticket = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::import_client_transfer_ticket(
-                state, &cur_secs, raw_ticket,
+                state, cur_secs, raw_ticket,
             ))
             .await
             {
@@ -14712,7 +14712,7 @@ async fn execute_cli_part_routes_state(
             let cur_secs = get_json_sections_snapshot();
             Box::pin(crate::snapshots::snapshot_export(
                 state,
-                &cur_secs,
+                cur_secs,
                 rest.first().map(String::as_str),
             ))
             .await
@@ -14745,7 +14745,7 @@ async fn execute_cli_part_routes_state(
         "reset_settings" => {
             let cur_secs = capture_json_sections_seed(state).await;
             match Box::pin(crate::snapshots::reset_settings_to_defaults(
-                state, &cur_secs,
+                state, cur_secs,
             ))
             .await
             {
