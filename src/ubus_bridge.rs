@@ -18840,8 +18840,8 @@ pub(crate) async fn capture_store_and_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
-    let sections = capture_json_sections_seed_locked(state, None).await;
     let store = state.data.read().await.clone();
+    let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
     (store, sections)
 }
 
