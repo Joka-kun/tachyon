@@ -111,3 +111,15 @@ Repeat this audit after:
 - Root `tmp_msg.txt` is absent. PR #243 remains closed unmerged; its user-facing latency-failure-reason requirement remains in the diagnostics/test work, not as an orphan file.
 - PR #271 changes existing `src/store.rs` and `src/ubus_bridge.rs`; it adds no new path. No deletion candidate is established by this path scan.
 - Keep tests, fixtures, locale assets, generated frontend outputs, platform adapters, build scripts and packaging files until source/generator/Full-Light/package/downstream-consumer checks prove a specific path unused. No tracked file was deleted in this continuation.
+
+
+## Exact-tree cleanup recheck — active baseline #119
+
+The recursive Git tree for active baseline commit `e3a85107fab63ae4a9b634c5e530ef191bdbb419` was complete (735 tree entries).
+
+- No tracked paths matched temporary, backup, swap, scratch, old/orphan, log, coverage or build-output naming patterns.
+- `tmp_msg.txt`, `assets/readme/divider_stream.svg`, `fe-app-tachyon/.env.example` and the compiled Russian `.lmo` are already absent from this active baseline. Their legacy-main cleanup branches are not a reason to delete anything from the current product tree.
+- `fe-app-tachyon/src/helpers/copyToClipboard.ts` is not orphaned: `renderModal.ts` imports it and calls it; `dashboard/initController.ts` imports it and calls it. Keep it until both consumers are migrated to a verified replacement.
+- The large tracked `main.js` is a packaged LuCI frontend asset and `config_gen.rs` is production source; size alone is not deletion evidence.
+
+No deletion is justified by this recheck. Repeat against the final integrated tree after the active PR stacks reconcile.
