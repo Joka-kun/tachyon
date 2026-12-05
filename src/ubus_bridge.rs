@@ -18999,7 +18999,7 @@ where
     loop {
         let pending_for_worker = plan.pending.clone();
         let base_for_worker = Arc::clone(&plan.base_sections);
-        let publish = plan.publish;
+        let mut publish = plan.publish;
         let result = run_mirror_sync_blocking(move || {
             let published = publish(
                 &snapshot,
@@ -24750,10 +24750,12 @@ mod mirror_sync_snapshot_tests {
                 mirror_guard,
                 revision,
                 snapshot,
-                crate::store::RouterStoreData::mirror_sync_projection,
-                None,
-                Arc::new(base_sections),
-                publish,
+                MirrorSnapshotPublishPlan {
+                    projection: crate::store::RouterStoreData::mirror_sync_projection,
+                    pending: None,
+                    base_sections: Arc::new(base_sections),
+                    publish,
+                },
             )
             .await
         });
