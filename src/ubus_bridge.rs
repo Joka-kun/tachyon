@@ -11492,7 +11492,7 @@ impl CliRouteLiveSnapshot {
         // In particular, ordinary event/job/list queries must not allocate a
         // duplicate Core version string or read unrelated telemetry fields.
         match method {
-            "event_query" => snapshot.core_version = live.core_version.clone(),
+            "event_query" | "event_tail" => snapshot.core_version = live.core_version.clone(),
             "known_good" | "known_good_list" => {
                 snapshot.core_running = live.core_running;
                 snapshot.nft_table_active = live.nft_table_active;
@@ -19284,7 +19284,7 @@ mod tests {
         assert_eq!(event_tail.event_query.len(), 1);
         assert_eq!(event_tail.event_query[0].index, 1);
         assert_eq!(event_tail.event_query[0].timestamp, 20);
-        assert!(event_tail.core_version.is_empty());
+        assert_eq!(event_tail.core_version, "0.6.9-test");
 
         let job_list = CliRouteLiveSnapshot::capture(&live, "job_list", &[]);
         assert_eq!(job_list.job_list.len(), 1);
