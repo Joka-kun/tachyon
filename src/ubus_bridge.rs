@@ -26370,7 +26370,6 @@ mod ubus_mutation_cancellation_tests {
     }
 }
 
-
 #[cfg(test)]
 mod scheduled_mirror_refresh_tests {
     use super::*;
