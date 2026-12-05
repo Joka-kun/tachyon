@@ -7834,6 +7834,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn network_stack_projection_preserves_compiled_outputs() {
+        let mut store = crate::store::RouterStoreData::factory_defaults();
+        store.settings.proxy_mode = "tproxy".to_owned();
+        store.settings.fakeip_enabled = true;
+        store.settings.enable_ipv6 = true;
+        store.settings.static_hosts = vec!["192.0.2.10 example.test".to_owned()];
+        let projection = store.network_stack_projection();
+
+        assert_eq!(
+            compile_nftables_ruleset_with_wan6(&store, false, &[]),
+            compile_nftables_ruleset_with_wan6(&projection, false, &[])
+        );
+        assert_eq!(
+            compile_tun_guard_ruleset_with_wan6(&store, false, &[]),
+            compile_tun_guard_ruleset_with_wan6(&projection, false, &[])
+        );
+        assert_eq!(
+            build_dnsmasq_dropin_config(&store),
+            build_dnsmasq_dropin_config(&projection)
+        );
+        assert_eq!(
+            direct_fallback_veto(&store),
+            direct_fallback_veto(&projection)
+        );
+    }
+
+    #[test]
     fn test_legacy_bypass_notrack_detection() {
         let bad = "table inet tachyon_raw {\n chain output {\n  meta mark & 0x40000000 == 0x40000000 notrack\n }\n}";
         assert!(nft_text_has_legacy_bypass_notrack(bad));
