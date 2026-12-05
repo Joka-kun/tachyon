@@ -24307,7 +24307,7 @@ mod mirror_sync_snapshot_tests {
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
         // Simulate a publisher that has captured revision N and is still writing caches.
-        let (first_guard, first_snapshot) = capture_mirror_sync_snapshot(&state).await;
+        let (first_guard, first_revision, first_snapshot) = capture_mirror_sync_snapshot(&state).await;
 
         // A store writer must proceed while the first publisher retains only the mirror lock.
         let writer_state = Arc::clone(&state);
@@ -24321,7 +24321,7 @@ mod mirror_sync_snapshot_tests {
         // A second publisher waits for the first, then captures the latest revision.
         let second_state = Arc::clone(&state);
         let second = tokio::spawn(async move {
-            let (_guard, snapshot) = capture_mirror_sync_snapshot(&second_state).await;
+            let (_guard, _revision, snapshot) = capture_mirror_sync_snapshot(&second_state).await;
             snapshot.settings.lang
         });
         tokio::task::yield_now().await;
@@ -24390,8 +24390,85 @@ mod mirror_sync_snapshot_tests {
 
 #[cfg(test)]
 mod json_mirror_merge_tests {
-    use super::merge_json_sections_for_store;
+    use super::{
+        merge_json_map_delta, merge_json_sections_for_store, merge_json_sections_snapshot,
+    };
+    use crate::store::MirrorSectionsSeed;
     use serde_json::{Map, Value, json};
+
+    #[test]
+    fn delayed_seed_preserves_newer_conflicts_and_unrelated_partial_writes() {
+        let base = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "ui_prefs_json": "base",
+                "stable": "same",
+                "removed": "old"
+            },
+            "obsolete": { "value": 1 }
+        }))
+        .unwrap();
+        let replacement = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "ui_prefs_json": "restore",
+                "stable": "same"
+            }
+        }))
+        .unwrap();
+        let current = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "ui_prefs_json": "concurrent",
+                "stable": "same",
+                "removed": "old",
+                "concurrent_only": true
+            },
+            "obsolete": { "value": 1 },
+            "new_section": { "value": "keep" }
+        }))
+        .unwrap();
+
+        let merged = merge_json_map_delta(&base, &replacement, &current);
+        assert_eq!(merged["settings"]["ui_prefs_json"], json!("concurrent"));
+        assert_eq!(merged["settings"]["stable"], json!("same"));
+        assert_eq!(merged["settings"]["concurrent_only"], json!(true));
+        assert!(!merged["settings"].as_object().unwrap().contains_key("removed"));
+        assert!(!merged.contains_key("obsolete"));
+        assert_eq!(merged["new_section"]["value"], json!("keep"));
+    }
+
+    #[test]
+    fn atomic_map_publication_merges_latest_partial_fields_before_store_projection() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.settings.listen_port = 18081;
+
+        let base = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "9999",
+                "ui_prefs_json": "base"
+            }
+        }))
+        .unwrap();
+        let replacement = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "10000",
+                "ui_prefs_json": "restore"
+            }
+        }))
+        .unwrap();
+        let mut current = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "9999",
+                "ui_prefs_json": "concurrent",
+                "partial_writer_field": "keep"
+            }
+        }))
+        .unwrap();
+        let seed = MirrorSectionsSeed::new(1, base).with_sections(replacement);
+
+        merge_json_sections_snapshot(&store, &mut current, Some(&seed));
+        assert_eq!(current["settings"]["listen_port"], json!("18081"));
+        assert_eq!(current["settings"]["ui_prefs_json"], json!("concurrent"));
+        assert_eq!(current["settings"]["partial_writer_field"], json!("keep"));
+    }
 
     #[test]
     fn current_store_wins_for_managed_fields_and_frontend_fields_survive() {
