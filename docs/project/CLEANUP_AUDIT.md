@@ -290,3 +290,16 @@ The latest source changes modify existing Rust files only; no new dependencies o
 
 - AI Doctor v4 future heap-boxing is a source change, not a file cleanup. It preserves the 512 KiB test stack and keeps the tool-loop/redaction test enabled.
 - No tracked files, dependencies, locale sources, generated assets, fixtures or package inputs were deleted in this step.
+
+
+## Qualification-stack audit — 2026-12-05
+
+A separate audit was performed against the active qualification parent, not the integration branch baseline above.
+
+- Branch: `qualification/product-upstream-architecture-stack-20261204`
+- Exact head: `e3a85107fab63ae4a9b634c5e530ef191bdbb419`
+- Tracked tree: **637 blobs**, including **34 Rust source files**.
+- No tracked paths matched temporary/backup/old/scratch naming patterns.
+- The previously discussed `tmp_msg.txt`, `tachyon.ru.lmo`, `divider_stream.svg` and `fe-app-tachyon/.env.example` paths are absent from this tree.
+- Locale `.po`/`.pot` sources and referenced frontend helpers were retained; they are project inputs, not disposable artifacts.
+- **No files were deleted**: this pass found no safe orphan or generated artifact whose removal could be justified from the repository evidence.
