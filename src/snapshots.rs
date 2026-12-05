@@ -2745,7 +2745,12 @@ mod tests {
             w.outbound_sources.clear();
         }
         let outcome =
-            import_client_transfer_ticket(&dst_state, &serde_json::Map::new(), ticket_uri).await;
+            import_client_transfer_ticket(
+            &dst_state,
+            dst_state.new_mirror_sections_seed(serde_json::Map::new()),
+            ticket_uri,
+        )
+        .await;
         match outcome {
             ImportOutcome::AppliedState { response, .. } => {
                 assert_eq!(response["success"], true);
