@@ -18973,11 +18973,7 @@ pub(crate) async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
     let result = run_mirror_sync_blocking_with_guard(mirror_guard, move || {
-        sync_from_store_to_json_and_cache_with_seed(
-            &snapshot,
-            pending.as_ref(),
-            &base_sections,
-        )
+        sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
     })
     .await;
     if let Some((published, mirror_guard)) = result {
