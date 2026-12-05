@@ -203,3 +203,18 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - No PR was merged; no package was promoted; no install, service restart, Core/router modification or deployment was performed.
 - No file was deleted. `tmp_msg.txt` is absent from the active #119 architecture baseline; the legacy `main` branch is outside this product cleanup scope. The cleanup audit found no safe deletion candidate.
 - Next: finish #180, qualify #226, reconcile revision-pinned children, and compare #214/#216 against #228 before choosing a DEFLATE backend.
+
+
+## Latest continuation snapshot — 2026-12-05 08:08 UTC
+
+| Workstream | Exact head / run | Current state | Next gate |
+|---|---|---|---|
+| #180 mirror publication parent | `5e8d1a4d806d8676f1536fcb8c745790781c0c21` / `47497358194` | ShellCheck passed; Frontend/Locale running | Full/Light Rust, tests, portability and package provenance |
+| #194 revision-pinned publication alternative | `f438056eea9a6006fdf2f81ccd5413fe8b5c1f72` / `47497237186` | ShellCheck and Frontend passed; Rust running; 30 ahead / 8 behind #180 | Rebase after parent stabilizes; address lock-scope, blocking and retry review |
+| #220 LiveTelemetry projection | `8a4278121077b029c626a5fa14f5c80c9f7a69ff` / `47497199540` | Latest run pending; previous run cancelled | Complete exact-head CI |
+| #228 miniz_oxide evaluation | `e341ad13ee76d0b3561dda7620ee037275d7b6a3` / `47497097068` | ShellCheck and Frontend passed; Rust running | Full/Light, Clippy, portability, ARM64 package and semantic parity |
+| #227 documentation refresh | `2d41b11b1e98578abb71b1e86e9bf231add9c9b2` / `47497389353` | CI queued | Verify documentation against merged implementation |
+
+Closed unmerged mirror candidates: #215, #219 and #222; earlier duplicates #217 and #218 are also closed. The cancellation-safe blocking-offload branch is currently WIP only (12 ahead / 8 behind #180), with no active PR or exact-head qualification.
+
+No files were deleted. No local build or same-device performance benchmark is claimed. No package was promoted or deployed.
