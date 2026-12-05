@@ -34,7 +34,8 @@ Last updated: 2026-12-05
 - [x] Introduce compact Telegram `DeviceViewEntry` and detail-only indexes; perform discovery, merge and sorting after lock release.
 - [x] Replace device-list index callbacks with stable IP identity and fail closed when the selected device disappears.
 - [x] Keep mutation candidates as versioned full-store snapshots; do not weaken transaction checks to optimize read-only paths.
-- [ ] Qualify metadata-only Serde parsing for native snapshot listing and retention; preserve legacy fallback and verify output parity on the exact PR head.
+- [ ] Qualify lazy component CLI dispatch in PR #182; avoid full-store cloning for commands that do not require a detached snapshot.
+- [ ] Qualify the complete streaming snapshot-header path in PR #160 (custom `MapAccess`; no untagged `Content` buffering); verify legacy fallback, count parity and same-device allocations/RSS.
 - [ ] Continue auditing remaining full-store clones in API, UBUS, diagnostics, subscription and Telegram paths; distinguish required mutation snapshots from read-only projections.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
@@ -45,6 +46,7 @@ Last updated: 2026-12-05
 - [ ] Remove a file only after proving it is not referenced by source, scripts, packaging, CI, docs, tests or downstream consumers.
 - [x] Confirmed root `tmp_msg.txt` is absent from the current integration tree.
 - [x] Retained `copyToClipboard.ts`: live modal/dashboard consumers remain; migrate both before reconsidering deletion.
+- [x] Confirmed LuCI `.pot` and `.ru.po` copies are generated from `fe-app-tachyon/locales` by `distribute-locales.js`; retain these packaging targets unless generation is moved into the build pipeline.
 
 ## Exit criteria
 
@@ -56,9 +58,11 @@ Last updated: 2026-12-05
 6. Same-device benchmarks demonstrate any claimed CPU/RAM/allocation improvement.
 7. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
 
-## 2026-12-05 — streaming snapshot-header envelope
+## 2026-12-05 — streaming snapshot-header implementation (PR #160)
 
-- PR #160's metadata-only snapshot fast path used a Serde `untagged` envelope. The repository pins `serde_derive` 1.0.229; its untagged derive uses `ContentVisitor` to buffer the whole input before variant deserialization, which defeats the intended `IgnoredAny` allocation reduction for large payloads. Reference: https://github.com/serde-rs/serde/blob/v1.0.229/serde_derive/src/de/enum_untagged.rs.
-- The follow-up replaces the untagged enum with a streaming `MapAccess` visitor. Direct profiles collect only small metadata values and skip payload fields with `IgnoredAny`; wrapped profiles deserialize their inner header as a normal struct, also avoiding untagged buffering.
-- Added a wrapped-profile regression fixture with unrelated outer metadata and payload to verify wrapper precedence and compatibility.
-- Follow-up branch: `qualification/product-upstream-snapshot-streaming-envelope-20261205`, based on PR #160 head `95500400e4e411a1ee633f6e55394d3f48623539`, including its Clippy `collapsible_if` correction. The streaming follow-up is rebased onto PR #160 head `95500400e4e411a1ee633f6e55394d3f48623539`. Exact-head CI is pending; no allocation or CPU improvement is claimed until measured.
+- The initial metadata fast-path draft used a Serde `untagged` envelope. In the repository's locked `serde_derive` 1.0.229 implementation, the derive uses `ContentVisitor` to materialize a `Content` tree before variant deserialization; `IgnoredAny` inside the variant therefore does not prevent buffering large payloads. Reference: https://github.com/serde-rs/serde/blob/v1.0.229/serde_derive/src/de/enum_untagged.rs.
+- The current PR #160 implementation replaces that envelope with a custom streaming `MapAccess` visitor. Direct profiles retain only small metadata values and skip payload fields with `IgnoredAny`; wrapped profiles deserialize the inner header as a normal struct.
+- Duplicate wrapped `profile` keys are rejected, including null/object permutations. Wrapper precedence is tested.
+- Regression coverage includes direct, wrapped and legacy formats, a 256 KiB payload, duplicate wrapper keys and canonical count parity against the full parser.
+- The full parser remains the compatibility path for restore/import/diff and legacy/incomplete formats.
+- Exact-head CI for the complete streaming implementation is pending. No allocation, CPU or RSS improvement is claimed until measured on the same target hardware.

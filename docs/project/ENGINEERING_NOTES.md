@@ -53,11 +53,20 @@ The metadata-only listing path must not use `#[serde(untagged)]` for its direct/
 - Parse a wrapped inner header with the ordinary `SnapshotProfileHeader` struct deserializer; its `IgnoredAny` fields skip payload values.
 - For a direct profile, retain only the small metadata fields and consume `store_data` / `config_sections` as `Option<IgnoredAny>`.
 - Keep the full parser as the compatibility path for non-native/incomplete formats. Wrapped profile support must preserve its precedence over unrelated outer fields.
+- Reject duplicate top-level `profile` keys (including null/object permutations) rather than silently accepting the last wrapper value.
 - Treat this as a source-level allocation design improvement only; verify with exact-head tests and same-device allocation/RSS measurements before claiming a runtime gain.
 
 - Keep the native-header acceptance predicate in one `if` chain (including `let Some(counts)`) rather than a nested `if let`; this satisfies Clippy without changing fallback semantics.
 
+## Component CLI store boundary
+
+- `cli_component_requires_store` is the allow-list for component commands that need a detached `RouterStoreData` snapshot. Keep it synchronized with the dispatcher and its unit test.
+- The early no-snapshot probe must return before side effects; store-dependent branches should guard with `let d = d?` before doing work so an omitted allow-list entry can safely fall through to the cloned-store retry.
+
 ## Cleanup policy
+
+- `copyToClipboard.ts` still has live modal/dashboard imports; do not delete it until both consumers migrate.
+- LuCI `.pot` and `.ru.po` files are generated mirrors from `fe-app-tachyon/distribute-locales.js`; keep the packaging targets unless the build pipeline is changed.
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
 
