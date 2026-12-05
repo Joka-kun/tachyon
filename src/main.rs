@@ -599,7 +599,7 @@ fn main() -> anyhow::Result<()> {
                 Ok(())
             }
             "reload" | "restart" => {
-                ubus_bridge::sync_app_state_to_json_and_cache(&state, None).await;
+                ubus_bridge::sync_app_state_to_json_and_cache(&state).await;
                 core.apply_or_reload().await
             }
             "daemon" | "serve" | "--daemon" => {
@@ -715,7 +715,7 @@ fn main() -> anyhow::Result<()> {
                 }
                 core.refresh_core_version().await;
                 core.poll_telemetry_and_reconcile(0).await;
-                ubus_bridge::sync_app_state_to_json_and_cache(&state, None).await;
+                ubus_bridge::sync_app_state_to_json_and_cache(&state).await;
                 core.spawn_background_loop();
                 #[cfg(feature = "adguard-hosts")]
                 adguard_hosts::spawn_adguard_hosts_loop(Arc::clone(&state), Arc::clone(&core));
