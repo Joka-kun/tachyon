@@ -18821,33 +18821,43 @@ fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
 
 async fn capture_json_sections_seed_locked(
     state: &AppState,
+    mirror_guard: tokio::sync::OwnedMutexGuard<()>,
     store: Option<&crate::store::RouterStoreData>,
 ) -> MirrorSectionsSeed {
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        let captured_store;
-        let store = match store {
-            Some(store) => store,
-            None => {
-                captured_store = state.data.read().await.mirror_sync_projection();
-                &captured_store
-            }
+        let snapshot = match store {
+            Some(store) => store.mirror_sync_projection(),
+            None => state.data.read().await.mirror_sync_projection(),
         };
-        let persisted =
-            sync_from_store_to_json_and_cache_with_seed(store, Some(&seed), seed.base_sections());
-        if persisted {
-            state.mark_mirror_sections_published(seed.generation);
+        let publish_seed = seed.clone();
+        let published_sections = run_mirror_sync_blocking(move || {
+            // The worker owns the mirror gate. If the caller is cancelled while
+            // awaiting this blocking task, no later publisher can overtake it.
+            let _mirror_guard = mirror_guard;
+            let persisted = sync_from_store_to_json_and_cache_with_seed(
+                &snapshot,
+                Some(&publish_seed),
+                publish_seed.base_sections(),
+            );
+            // Keep the actual in-memory map as the next baseline even if persistence
+            // fails; the pending seed remains registered for the next publisher.
+            (persisted, Arc::new(get_json_sections_snapshot()))
+        })
+        .await;
+        if let Some((persisted, sections)) = published_sections {
+            if persisted {
+                state.mark_mirror_sections_published(seed.generation);
+            }
+            return MirrorSectionsSeed::payload_shared(sections);
         }
-        // The in-memory map is updated before persistence. Even if disk I/O fails,
-        // subsequent transactions must base their merge on that actual current map;
-        // the pending seed remains registered and will be retried by the next publisher.
         return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
     }
     MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
 }
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
-    let _mirror_guard = state.mirror_sync_lock.lock().await;
-    capture_json_sections_seed_locked(state, None).await
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    capture_json_sections_seed_locked(state, mirror_guard, None).await
 }
 
 /// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
@@ -18856,20 +18866,20 @@ pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectio
 pub(crate) async fn capture_store_and_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
-    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let store = state.data.read().await.clone();
-    let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
+    let sections = capture_json_sections_seed_locked(state, mirror_guard, Some(&store)).await;
     (store, sections)
 }
 
-async fn capture_mirror_sync_snapshot<'a>(
-    state: &'a AppState,
+async fn capture_mirror_sync_snapshot(
+    state: &AppState,
 ) -> (
-    tokio::sync::MutexGuard<'a, ()>,
+    tokio::sync::OwnedMutexGuard<()>,
     crate::store::RouterStoreData,
     Map<String, Value>,
 ) {
-    let mirror_guard = state.mirror_sync_lock.lock().await;
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     // Capture the JSON base before Store projection. If a Store writer commits and
     // its partial mirror update follows, three-way publication can preserve it.
     let base_sections = if state.pending_mirror_sections_seed().is_none() {
@@ -18883,24 +18893,61 @@ async fn capture_mirror_sync_snapshot<'a>(
     (mirror_guard, snapshot, base_sections)
 }
 
+async fn run_mirror_sync_blocking<F, T>(work: F) -> Option<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => Some(result),
+        Err(error) => {
+            eprintln!("[tachyon] mirror synchronization task failed: {error}");
+            None
+        }
+    }
+}
+
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
+    let (mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
-    if sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
-        && let Some(seed) = pending
-    {
-        state.mark_mirror_sections_published(seed.generation);
+    let pending_generation = pending.as_ref().map(|seed| seed.generation);
+    let published = run_mirror_sync_blocking(move || {
+        // The worker owns the mirror gate. If the caller future is cancelled, the
+        // publication remains serialized until this blocking task completes.
+        let _mirror_guard = mirror_guard;
+        sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
+    })
+    .await
+    .unwrap_or(false);
+    if published && let Some(generation) = pending_generation {
+        state.mark_mirror_sections_published(generation);
     }
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
-    if let Some(seed) = state.pending_mirror_sections_seed() {
-        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), &base_sections) {
-            state.mark_mirror_sections_published(seed.generation);
-        }
+    // Cache-only refreshes need four Store collections, not the wider mirror projection.
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    let pending = state.pending_mirror_sections_seed();
+    let pending_generation = pending.as_ref().map(|seed| seed.generation);
+    let snapshot = if pending.is_some() {
+        state.data.read().await.mirror_sync_projection()
     } else {
-        sync_section_cache(&snapshot);
+        state.data.read().await.section_cache_projection()
+    };
+    let published = run_mirror_sync_blocking(move || {
+        // Move the gate into the worker so cancellation cannot release it early.
+        let _mirror_guard = mirror_guard;
+        if let Some(seed) = pending.as_ref() {
+            sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(seed), &Map::new())
+        } else {
+            sync_section_cache(&snapshot);
+            true
+        }
+    })
+    .await
+    .unwrap_or(false);
+    if published && let Some(generation) = pending_generation {
+        state.mark_mirror_sections_published(generation);
     }
 }
 
@@ -23532,7 +23579,7 @@ tls=TLSv1.3
             data: crate::store::StoreDataLock::new(
                 crate::store::RouterStoreData::factory_defaults(),
             ),
-            mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
@@ -23587,7 +23634,7 @@ tls=TLSv1.3
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-status-lkg-{}", std::process::id())),
             data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
-            mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
@@ -23628,7 +23675,7 @@ tls=TLSv1.3
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-engine-status-lkg-{}", std::process::id())),
             data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
-            mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
@@ -24356,6 +24403,58 @@ mod mirror_sync_snapshot_tests {
         assert!(merged.contains_key("unchanged"));
         assert_eq!(merged["concurrently_changed"]["option"], json!("new"));
         assert!(!merged.contains_key("already_removed"));
+    }
+
+    #[tokio::test]
+    async fn mirror_sync_work_runs_on_blocking_pool() {
+        let runtime_thread = std::thread::current().id();
+        let blocking_thread = run_mirror_sync_blocking(|| std::thread::current().id())
+            .await
+            .expect("blocking worker should complete");
+        assert_ne!(runtime_thread, blocking_thread);
+    }
+
+    #[tokio::test]
+    async fn mirror_sync_gate_survives_caller_cancellation_while_worker_runs() {
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let mirror_guard = Arc::clone(&gate).lock_owned().await;
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        let caller = tokio::spawn(async move {
+            let _ = run_mirror_sync_blocking(move || {
+                let _mirror_guard = mirror_guard;
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+            })
+            .await;
+        });
+
+        started_rx
+            .await
+            .expect("blocking mirror worker should start");
+        caller.abort();
+        let _ = caller.await;
+
+        let competing_publisher = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            Arc::clone(&gate).lock_owned(),
+        )
+        .await;
+        release_tx
+            .send(())
+            .expect("blocking mirror worker should be released");
+        assert!(
+            competing_publisher.is_err(),
+            "caller cancellation must not release the mirror gate before blocking publication ends"
+        );
+
+        let _mirror_guard = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            gate.lock_owned(),
+        )
+        .await
+        .expect("mirror gate should be released when the blocking worker completes");
     }
 
     #[tokio::test]
