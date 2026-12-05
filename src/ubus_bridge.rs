@@ -24077,13 +24077,14 @@ tls=TLSv1.3
     #[tokio::test(flavor = "current_thread")]
     async fn test_get_tachyon_core_status_canonical_lock_order_no_deadlock() {
         let dir = std::env::temp_dir().join(format!("tachyon-bug001-{}", std::process::id()));
+        let data =
+            crate::store::StoreDataLock::new(crate::store::RouterStoreData::factory_defaults());
+        let mirror_sync_lock = data.mirror_sync_gate();
         let state = Arc::new(AppState {
             path: dir.join("tachyon.json"),
             lkg_path: dir.join("tachyon.known_good.json"),
-            data: crate::store::StoreDataLock::new(
-                crate::store::RouterStoreData::factory_defaults(),
-            ),
-            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
+            data,
+            mirror_sync_lock,
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
@@ -24133,12 +24134,14 @@ tls=TLSv1.3
 
     #[tokio::test]
     async fn test_build_status_json_preserves_status_snapshot_fields() {
+        let data = crate::store::StoreDataLock::new(crate::store::RouterStoreData::default());
+        let mirror_sync_lock = data.mirror_sync_gate();
         let state = Arc::new(AppState {
             path: std::env::temp_dir().join(format!("tachyon-status-{}", std::process::id())),
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-status-lkg-{}", std::process::id())),
-            data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
-            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
+            data,
+            mirror_sync_lock,
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
@@ -24173,13 +24176,15 @@ tls=TLSv1.3
 
     #[tokio::test]
     async fn test_engine_status_preserves_status_fields() {
+        let data = crate::store::StoreDataLock::new(crate::store::RouterStoreData::default());
+        let mirror_sync_lock = data.mirror_sync_gate();
         let state = Arc::new(AppState {
             path: std::env::temp_dir()
                 .join(format!("tachyon-engine-status-{}", std::process::id())),
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-engine-status-lkg-{}", std::process::id())),
-            data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
-            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
+            data,
+            mirror_sync_lock,
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
@@ -25097,170 +25102,7 @@ mod mirror_sync_snapshot_tests {
     }
 
     #[tokio::test]
-    async fn mirror_sync_retries_when_store_changes_during_blocking_publish() {
-        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
-        let dir = std::env::temp_dir().join(format!(
-            "tachyon-mirror-revision-retry-{}-{}",
-            std::process::id(),
-            crate::crypto_gen::generate_hex(4)
-        ));
-        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-        let original_sections = get_json_sections_snapshot();
-        let initial_store = state.data.read().await.clone();
-        let initial_sections = match crate::store::sync_store_to_json_sections(&initial_store, None)
-        {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
-        set_json_sections_snapshot(initial_sections);
-
-        let (mirror_guard, revision, snapshot, base_sections) =
-            capture_mirror_sync_snapshot(&state).await;
-        let (publish, started_rx, release_tx) = delayed_mirror_publish_hook();
-        let publisher_state = Arc::clone(&state);
-        let publisher = tokio::spawn(async move {
-            publish_mirror_snapshot_revision_pinned(
-                &publisher_state,
-                mirror_guard,
-                revision,
-                snapshot,
-                MirrorSnapshotPublishPlan {
-                    projection: crate::store::RouterStoreData::mirror_sync_projection,
-                    pending: None,
-                    base_sections: Arc::new(base_sections),
-                    publish,
-                },
-            )
-            .await
-        });
-
-        started_rx
-            .await
-            .expect("first blocking mirror publish should start");
-        let latest_port = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            let mut current = state.data.write().await;
-            let next = current.settings.listen_port.saturating_add(1);
-            current.settings.listen_port = next;
-            next
-        })
-        .await
-        .expect("Store writer must proceed while blocking publisher holds only mirror gate");
-        release_tx
-            .send(())
-            .expect("release first blocking mirror publish");
-
-        let (published, stable, _mirror_guard) = publisher
-            .await
-            .expect("revision-pinned publisher task")
-            .expect("blocking publication should complete");
-        assert!(published, "latest mirror write should persist");
-        assert!(
-            stable,
-            "publisher should retry to the latest Store revision"
-        );
-        assert_eq!(
-            get_json_sections_snapshot()["settings"]["listen_port"],
-            json!(latest_port.to_string())
-        );
-
-        set_json_sections_snapshot(original_sections);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn pending_seed_publish_retries_when_store_changes_during_blocking_publish() {
-        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
-        let dir = std::env::temp_dir().join(format!(
-            "tachyon-pending-seed-revision-retry-{}-{}",
-            std::process::id(),
-            crate::crypto_gen::generate_hex(4)
-        ));
-        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-        let original_sections = get_json_sections_snapshot();
-        let initial_store = state.data.read().await.clone();
-        let base_sections = match crate::store::sync_store_to_json_sections(&initial_store, None) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
-        set_json_sections_snapshot(base_sections.clone());
-
-        let mut replacement_sections = base_sections.clone();
-        replacement_sections
-            .get_mut("settings")
-            .and_then(Value::as_object_mut)
-            .expect("settings section")
-            .insert("ui_prefs_json".to_string(), json!("restored-seed"));
-        let seed = state
-            .new_mirror_sections_seed(base_sections.clone())
-            .with_sections(replacement_sections);
-        state.register_mirror_sections_seed(seed.clone());
-
-        let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
-        let store = state.data.read().await;
-        let revision = store.base_revision;
-        let snapshot = store.mirror_sync_projection();
-        drop(store);
-
-        let (publish, started_rx, release_tx) = delayed_mirror_publish_hook();
-
-        let publisher_state = Arc::clone(&state);
-        let publish_seed = seed.clone();
-        let publisher = tokio::spawn(async move {
-            publish_mirror_snapshot_revision_pinned(
-                &publisher_state,
-                mirror_guard,
-                revision,
-                snapshot,
-                MirrorSnapshotPublishPlan {
-                    projection: crate::store::RouterStoreData::mirror_sync_projection,
-                    pending: Some(publish_seed.clone()),
-                    base_sections: Arc::new(publish_seed.base_sections().clone()),
-                    publish,
-                },
-            )
-            .await
-        });
-
-        started_rx
-            .await
-            .expect("first pending-seed blocking publish should start");
-        let latest_port = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            let mut current = state.data.write().await;
-            let next = current.settings.listen_port.saturating_add(1);
-            current.settings.listen_port = next;
-            next
-        })
-        .await
-        .expect("Store writer must proceed while pending-seed publisher holds only mirror gate");
-        release_tx
-            .send(())
-            .expect("release first pending-seed publish");
-
-        let (published, stable, _mirror_guard) = publisher
-            .await
-            .expect("pending-seed publisher task")
-            .expect("blocking pending-seed publication should complete");
-        assert!(published, "latest pending-seed mirror should persist");
-        assert!(
-            stable,
-            "pending-seed publisher should retry to the latest Store revision"
-        );
-        assert_eq!(
-            get_json_sections_snapshot()["settings"]["listen_port"],
-            json!(latest_port.to_string())
-        );
-        assert_eq!(
-            get_json_sections_snapshot()["settings"]["ui_prefs_json"],
-            json!("restored-seed")
-        );
-        state.mark_mirror_sections_published(seed.generation);
-
-        set_json_sections_snapshot(original_sections);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn mirror_sync_serializes_snapshots_without_holding_store_read_lock() {
+    async fn mirror_sync_gate_orders_store_writes_and_snapshots_without_holding_store_read_lock() {
         let dir = std::env::temp_dir().join(format!(
             "tachyon-mirror-sync-{}-{}",
             std::process::id(),
@@ -25268,37 +25110,52 @@ mod mirror_sync_snapshot_tests {
         ));
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
-        // Simulate a publisher that has captured revision N and is still writing caches.
+        // A publisher may retain the gate while doing disk/cache work, but it must
+        // release the Store read lock immediately after taking its owned projection.
         let (first_guard, _first_revision, first_snapshot, _) =
             capture_mirror_sync_snapshot(&state).await;
+        let reader = tokio::time::timeout(std::time::Duration::from_secs(2), state.data.read())
+            .await
+            .expect("Store readers must remain available during mirror publication");
+        drop(reader);
 
-        // A store writer must proceed while the first publisher retains only the mirror lock.
+        // A Store writer must start but cannot complete while the publisher owns the gate.
         let writer_state = Arc::clone(&state);
-        tokio::time::timeout(std::time::Duration::from_secs(2), async move {
+        let (writer_started_tx, writer_started_rx) = tokio::sync::oneshot::channel();
+        let writer = tokio::spawn(async move {
+            writer_started_tx
+                .send(())
+                .expect("signal Store writer start");
             let mut current = writer_state.data.write().await;
             current.settings.lang = "en".to_string();
-        })
-        .await
-        .expect("mirror publication must not retain the Store read lock");
-
-        // A second publisher waits for the first, then captures the latest revision.
-        let second_state = Arc::clone(&state);
-        let second = tokio::spawn(async move {
-            let (_guard, _revision, snapshot, _) =
-                capture_mirror_sync_snapshot(&second_state).await;
-            snapshot.settings.lang
         });
+        writer_started_rx
+            .await
+            .expect("Store writer should start while publication is in flight");
         tokio::task::yield_now().await;
         assert!(
-            !second.is_finished(),
-            "mirror publications must remain serialized"
+            !writer.is_finished(),
+            "Store writes must not interleave with a captured mirror snapshot"
         );
 
         drop(first_guard);
-        let second_lang = tokio::time::timeout(std::time::Duration::from_secs(2), second)
+        tokio::time::timeout(std::time::Duration::from_secs(2), writer)
             .await
-            .expect("second mirror publication should acquire the lock")
-            .expect("snapshot task should complete");
+            .expect("Store writer should acquire the gate after publication")
+            .expect("Store writer task should complete");
+
+        // A later publisher must observe the Store revision written after the first publish.
+        let second_state = Arc::clone(&state);
+        let second_lang = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            async move {
+                let (_guard, _revision, snapshot, _) =
+                    capture_mirror_sync_snapshot(&second_state).await;
+                snapshot.settings.lang
+            },
+        )
+        .await
+        .expect("second mirror publication should acquire the lock");
         assert_eq!(second_lang, "en");
         assert_ne!(first_snapshot.settings.lang, second_lang);
 
@@ -25635,7 +25492,7 @@ mod mirror_sync_snapshot_tests {
 
     #[cfg(feature = "smart-detect")]
     #[tokio::test]
-    async fn delayed_full_publish_preserves_concurrent_partial_json_writes() {
+    async fn delayed_full_publish_serializes_store_transaction_and_preserves_pending_seed() {
         let _test_uci_guard = test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
             "tachyon-mirror-partial-{}-{}",
@@ -25680,8 +25537,8 @@ mod mirror_sync_snapshot_tests {
             .with_sections(replacement_sections);
         state.register_mirror_sections_seed(state.reseed_mirror_sections_seed(&seed));
 
-        // The publisher captures the old Store, then pauses while partial writers
-        // commit newer Store-backed fields directly into config_sections.json.
+        // The publisher captures the old Store and pauses while retaining the shared
+        // gate. A newer transaction must wait rather than mutate the published baseline.
         let (captured_tx, captured_rx) = tokio::sync::oneshot::channel();
         let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
         let publisher_state = Arc::clone(&state);
@@ -25706,25 +25563,24 @@ mod mirror_sync_snapshot_tests {
         let mut candidate = state.data.read().await.clone();
         candidate.sections[0].user_domains = new_domains.clone();
         candidate.settings.smart_detect_exclude = new_excludes.clone();
-        transaction::commit_transaction_with_source(&state, candidate, "smart_detect")
-            .await
-            .expect("commit newer Store values while the first publisher is paused");
-
-        // The canonical state-aware publisher must queue behind the delayed publisher.
-        // Once it acquires the mirror gate, it captures the newer committed Store.
-        let latest_state = Arc::clone(&state);
-        let latest_publisher = tokio::spawn(async move {
-            sync_app_state_to_json_and_cache(&latest_state).await;
+        let commit_state = Arc::clone(&state);
+        let commit = tokio::spawn(async move {
+            transaction::commit_transaction_with_source(&commit_state, candidate, "smart_detect")
+                .await
         });
         tokio::task::yield_now().await;
         assert!(
-            !latest_publisher.is_finished(),
-            "newer publication must wait for the in-flight mirror publisher"
+            !commit.is_finished(),
+            "Store transaction must wait for the in-flight mirror publisher"
         );
 
         resume_tx.send(()).expect("resume publisher");
         publisher.await.expect("publisher task");
-        latest_publisher.await.expect("latest publisher task");
+        commit
+            .await
+            .expect("transaction task")
+            .expect("Store transaction should commit after publication");
+        sync_app_state_to_json_and_cache(&state).await;
 
         let published = get_json_sections_snapshot();
         assert_eq!(
@@ -25870,7 +25726,7 @@ mod json_mirror_merge_tests {
     }
 
     #[tokio::test]
-    async fn publisher_after_final_revision_check_waits_for_queued_store_update() {
+    async fn store_writer_waits_for_publisher_gate_then_queued_publisher_publishes_latest_revision() {
         let _test_uci_guard = test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
             "tachyon-mirror-post-check-{}-{}",
@@ -25904,34 +25760,51 @@ mod json_mirror_merge_tests {
             "initial publication should match its Store revision"
         );
 
-        let next_port = {
-            let mut store = state.data.write().await;
+        let writer_state = Arc::clone(&state);
+        let (writer_started_tx, writer_started_rx) = tokio::sync::oneshot::channel();
+        let writer = tokio::spawn(async move {
+            writer_started_tx
+                .send(())
+                .expect("signal Store writer start");
+            let mut store = writer_state.data.write().await;
             store.settings.listen_port = if store.settings.listen_port == 1081 {
                 1082
             } else {
                 1081
             };
             store.settings.listen_port
-        };
+        });
+        writer_started_rx
+            .await
+            .expect("Store writer should start while the publisher retains the gate");
+        tokio::task::yield_now().await;
+        assert!(
+            !writer.is_finished(),
+            "Store writer must wait until the publisher releases the mirror gate"
+        );
+        assert!(
+            state.mirror_sync_lock.try_lock().is_err(),
+            "the first publisher must retain the gate until its caller releases it"
+        );
+
+        drop(mirror_guard);
+        let next_port = tokio::time::timeout(std::time::Duration::from_secs(2), writer)
+            .await
+            .expect("Store writer should acquire the gate after publication")
+            .expect("Store writer task should complete");
 
         let queued_state = Arc::clone(&state);
         let queued_publisher = tokio::spawn(async move {
             sync_app_state_to_json_and_cache(&queued_state).await;
         });
-        tokio::task::yield_now().await;
-        assert!(
-            state.mirror_sync_lock.try_lock().is_err(),
-            "the first publisher must retain the gate until its caller releases it"
-        );
-        drop(mirror_guard);
         queued_publisher
             .await
-            .expect("queued publisher should complete after the gate is released");
+            .expect("queued publisher should complete after the Store update");
 
         assert_eq!(
             get_json_sections_snapshot()["settings"]["listen_port"],
             json!(next_port),
-            "the queued publisher must publish the Store revision committed after the first revision check"
+            "the queued publisher must publish the Store revision committed after the first publication"
         );
         set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);

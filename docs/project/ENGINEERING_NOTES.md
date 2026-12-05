@@ -66,3 +66,5 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Do not merge competing DEFLATE implementations together; choose one only after target-device latency, throughput, memory and package measurements.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
+
+**Store-writer boundary:** production `StoreDataLock::write()` acquires the same per-AppState mirror gate used by publication, and transaction commits acquire that gate explicitly before taking the Store write lock. This prevents a Store mutation from crossing an in-flight snapshot-to-persistence window. The gate only serializes access: direct Store mutations still need their existing explicit save/mirror-publication path, and must not be described as automatically persisted or published. Synchronous `blocking_write()` remains test-only and does not participate in the async gate.

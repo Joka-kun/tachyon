@@ -11886,6 +11886,9 @@ pub(crate) fn persist_web_sessions_in(
 pub struct StoreDataLock {
     inner: RwLock<RouterStoreData>,
     revision: PortableAtomicU64,
+    /// Shared with AppState's mirror publisher: Store writers and mirror publication
+    /// must never cross the snapshot-to-persistence boundary.
+    mirror_sync_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub struct StoreDataReadGuard<'a> {
@@ -11904,6 +11907,8 @@ pub struct StoreDataWriteGuard<'a> {
     guard: RwLockWriteGuard<'a, RouterStoreData>,
     revision: &'a PortableAtomicU64,
     mutated: bool,
+    // Drop the Store write guard before releasing the shared publication gate.
+    _mirror_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
 impl StoreDataWriteGuard<'_> {
@@ -11943,6 +11948,7 @@ impl StoreDataLock {
         Self {
             inner: RwLock::new(data),
             revision: PortableAtomicU64::new(INITIAL_REVISION),
+            mirror_sync_gate: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -11952,12 +11958,34 @@ impl StoreDataLock {
         }
     }
 
+    /// Acquire the shared mirror gate before the Store write lock. This prevents a
+    /// publisher from persisting a snapshot older than a concurrent Store mutation.
     pub async fn write(&self) -> StoreDataWriteGuard<'_> {
+        let mirror_guard = Arc::clone(&self.mirror_sync_gate).lock_owned().await;
+        let guard = self.inner.write().await;
         StoreDataWriteGuard {
-            guard: self.inner.write().await,
+            guard,
             revision: &self.revision,
             mutated: false,
+            _mirror_guard: Some(mirror_guard),
         }
+    }
+
+    /// Write while the caller already owns this Store's mirror publication gate.
+    /// Keep this crate-private and use it only for transaction commits that acquired
+    /// AppState::mirror_sync_lock before entering the Store.
+    pub(crate) async fn write_under_mirror_gate(&self) -> StoreDataWriteGuard<'_> {
+        let guard = self.inner.write().await;
+        StoreDataWriteGuard {
+            guard,
+            revision: &self.revision,
+            mutated: false,
+            _mirror_guard: None,
+        }
+    }
+
+    pub(crate) fn mirror_sync_gate(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.mirror_sync_gate)
     }
 
     // Synchronous lock access is intentionally available only to unit-test fixtures.
@@ -11965,15 +11993,6 @@ impl StoreDataLock {
     pub fn blocking_read(&self) -> StoreDataReadGuard<'_> {
         StoreDataReadGuard {
             guard: self.inner.blocking_read(),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn blocking_write(&self) -> StoreDataWriteGuard<'_> {
-        StoreDataWriteGuard {
-            guard: self.inner.blocking_write(),
-            revision: &self.revision,
-            mutated: false,
         }
     }
 
@@ -12499,11 +12518,13 @@ impl AppState {
         #[cfg(test)]
         let (loaded_sessions, loaded_users) = (HashMap::new(), HashMap::new());
 
+        let data = StoreDataLock::new(data);
+        let mirror_sync_lock = data.mirror_sync_gate();
         Ok(Arc::new(Self {
             path,
             lkg_path,
-            data: StoreDataLock::new(data),
-            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
+            data,
+            mirror_sync_lock,
             mirror_sections_generation: PortableAtomicU64::new(0),
             mirror_published_sections_generation: PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
