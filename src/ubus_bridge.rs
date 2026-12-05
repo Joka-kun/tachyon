@@ -22546,9 +22546,7 @@ tls=TLSv1.3
             enabled: true,
             ..Default::default()
         });
-        store
-            .applied_migrations
-            .push("projection-test".to_owned());
+        store.applied_migrations.push("projection-test".to_owned());
 
         let projected = store.json_sync_projection();
         assert_eq!(
