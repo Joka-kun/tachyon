@@ -1879,15 +1879,14 @@ mod tests {
         });
 
         // Composite condition must NOT receive the detected domain
-        let outcome = insert_domain_into_section_and_linked_condition(
-            &mut candidate,
-            "vpn",
-            "detected.example",
-        )
-        .expect("insert into composite-linked section")
-        .expect("changed");
-        assert!(outcome.1.is_none());
-        assert!(outcome.2.is_none());
+        assert!(
+            insert_domain_into_section_and_linked_condition(
+                &mut candidate,
+                "vpn",
+                "detected.example",
+            )
+            .expect("insert into composite-linked section")
+        );
         assert_eq!(
             candidate
                 .sections

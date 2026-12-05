@@ -15603,11 +15603,11 @@ mod uci_rollback_revision_tests {
         }
         state.save().await.expect("persist baseline Store");
 
-        let mut baseline_map =
-            match crate::store::sync_store_to_json_sections(&state.data.read().await, None) {
-                Value::Object(map) => map,
-                _ => Map::new(),
-            };
+        let baseline_store = state.data.read().await.clone();
+        let mut baseline_map = match crate::store::sync_store_to_json_sections(&baseline_store, None) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
         baseline_map
             .get_mut("settings")
             .and_then(Value::as_object_mut)
@@ -24469,11 +24469,11 @@ mod mirror_sync_snapshot_tests {
             store.settings.smart_detect_exclude = vec!["old.exclude".to_string()];
             section_id
         };
-        let mut base_sections =
-            match crate::store::sync_store_to_json_sections(&state.data.read().await, None) {
-                Value::Object(map) => map,
-                _ => Map::new(),
-            };
+        let initial_store = state.data.read().await.clone();
+        let mut base_sections = match crate::store::sync_store_to_json_sections(&initial_store, None) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
         base_sections
             .get_mut("settings")
             .and_then(Value::as_object_mut)
@@ -24514,34 +24514,45 @@ mod mirror_sync_snapshot_tests {
 
         let new_domains = vec!["new.example".to_string()];
         let new_excludes = vec!["new.exclude".to_string()];
-        {
-            let mut store = state.data.write().await;
-            store.sections[0].user_domains = new_domains.clone();
-            store.settings.smart_detect_exclude = new_excludes.clone();
-        }
-        sync_section_user_domains_to_json(&section_id, &new_domains, None, None);
-        sync_smart_detect_exclude_to_json(&new_excludes);
+        let mut candidate = state.data.read().await.clone();
+        candidate.sections[0].user_domains = new_domains.clone();
+        candidate.settings.smart_detect_exclude = new_excludes.clone();
+        transaction::commit_transaction_with_source(&state, candidate, "smart_detect")
+            .await
+            .expect("commit newer Store values while the first publisher is paused");
+
+        // The canonical state-aware publisher must queue behind the delayed publisher.
+        // Once it acquires the mirror gate, it captures the newer committed Store.
+        let latest_state = Arc::clone(&state);
+        let latest_publisher = tokio::spawn(async move {
+            sync_app_state_to_json_and_cache(&latest_state).await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !latest_publisher.is_finished(),
+            "newer publication must wait for the in-flight mirror publisher"
+        );
+
         resume_tx.send(()).expect("resume publisher");
         publisher.await.expect("publisher task");
+        latest_publisher.await.expect("latest publisher task");
 
         let published = get_json_sections_snapshot();
         assert_eq!(
             published[&section_id]["user_domains"],
             json!(["new.example"]),
-            "a delayed Store snapshot must not overwrite the direct section writer"
+            "the queued publisher must publish the newest committed section domains"
         );
         assert_eq!(
             published["settings"]["smart_detect_exclude"],
             json!(["new.exclude"]),
-            "a delayed Store snapshot must not overwrite the direct settings writer"
+            "the queued publisher must publish the newest committed Smart Detect exclusions"
         );
         assert_eq!(
             published["settings"]["ui_prefs_json"],
             json!("restored"),
-            "the replacement seed must still apply fields untouched by partial writers"
+            "the replacement seed must still apply untouched frontend fields"
         );
-
-        sync_section_cache(&state.data.read().await);
         set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
     }
