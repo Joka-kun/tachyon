@@ -24407,12 +24407,9 @@ mod mirror_sync_snapshot_tests {
 
         // The publisher owns the mirror gate but must not retain the Store read lock.
         let (first_guard, first_snapshot, _) = capture_mirror_sync_snapshot(&state).await;
-        let reader = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            state.data.read(),
-        )
-        .await
-        .expect("Store readers must remain available during mirror publication");
+        let reader = tokio::time::timeout(std::time::Duration::from_secs(2), state.data.read())
+            .await
+            .expect("Store readers must remain available during mirror publication");
         drop(reader);
 
         // Every Store writer waits for the same gate as the publisher.
