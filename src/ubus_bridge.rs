@@ -24399,10 +24399,11 @@ mod mirror_sync_snapshot_tests {
 
         let section_id = {
             let mut store = state.data.write().await;
-            let section = store.sections.first_mut().expect("default section");
-            section.user_domains = vec!["old.example".to_string()];
+            let section_id = store.sections.first().expect("default section").id.clone();
+            store.sections.first_mut().expect("default section").user_domains =
+                vec!["old.example".to_string()];
             store.settings.smart_detect_exclude = vec!["old.exclude".to_string()];
-            section.id.clone()
+            section_id
         };
         let mut base_sections = match crate::store::sync_store_to_json_sections(
             &state.data.read().await,
@@ -24480,6 +24481,7 @@ mod mirror_sync_snapshot_tests {
             "the replacement seed must still apply fields untouched by partial writers"
         );
 
+        sync_section_cache(&state.data.read().await);
         set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
     }
