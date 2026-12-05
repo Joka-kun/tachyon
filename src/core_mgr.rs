@@ -12181,3 +12181,80 @@ mod core_mgr_tests {
         assert!(CoreManager::ensure_no_safe_minimal_downgrade(&partial, true).is_ok());
     }
 }
+
+
+#[cfg(test)]
+mod subscription_memory_update_tests {
+    use super::{SubscriptionMemoryUpdate, apply_subscription_memory_updates};
+    use crate::store::{OutboundSource, RouterStoreData};
+
+    fn test_source() -> OutboundSource {
+        OutboundSource {
+            id: "sub-memory-guard".to_string(),
+            source_type: "subscription".to_string(),
+            last_updated_unix: 10,
+            sub_last_error: "old error".to_string(),
+            sub_upload_bytes: 100,
+            sub_download_bytes: 200,
+            sub_preferred_user_agent: "old-agent".to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn test_update(id: &str) -> SubscriptionMemoryUpdate {
+        SubscriptionMemoryUpdate {
+            id: id.to_string(),
+            last_updated_unix: 20,
+            last_error: "new error".to_string(),
+            upload_bytes: 300,
+            download_bytes: 400,
+            preferred_user_agent: "new-agent".to_string(),
+        }
+    }
+
+    #[test]
+    fn stale_memory_only_refresh_does_not_overwrite_newer_store_state() {
+        let mut store = RouterStoreData {
+            outbound_sources: vec![test_source()],
+            base_revision: 11,
+            ..Default::default()
+        };
+
+        let result = apply_subscription_memory_updates(&mut store, 10, vec![test_update("sub-memory-guard")]);
+
+        assert!(result.is_err(), "stale candidate must be rejected");
+        let source = &store.outbound_sources[0];
+        assert_eq!(source.last_updated_unix, 10);
+        assert_eq!(source.sub_last_error, "old error");
+        assert_eq!(source.sub_upload_bytes, 100);
+        assert_eq!(source.sub_download_bytes, 200);
+        assert_eq!(source.sub_preferred_user_agent, "old-agent");
+    }
+
+    #[test]
+    fn current_memory_only_refresh_applies_updates_and_returns_only_applied_ids() {
+        let mut store = RouterStoreData {
+            outbound_sources: vec![test_source()],
+            base_revision: 10,
+            ..Default::default()
+        };
+
+        let applied = apply_subscription_memory_updates(
+            &mut store,
+            10,
+            vec![
+                test_update("sub-memory-guard"),
+                test_update("removed-source"),
+            ],
+        )
+        .expect("current candidate should be applied");
+
+        assert_eq!(applied, vec!["sub-memory-guard"]);
+        let source = &store.outbound_sources[0];
+        assert_eq!(source.last_updated_unix, 20);
+        assert_eq!(source.sub_last_error, "new error");
+        assert_eq!(source.sub_upload_bytes, 300);
+        assert_eq!(source.sub_download_bytes, 400);
+        assert_eq!(source.sub_preferred_user_agent, "new-agent");
+    }
+}
