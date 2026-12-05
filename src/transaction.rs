@@ -861,8 +861,8 @@ pub(crate) fn commit_transaction_boxed_in_history_dir_with_mirror_seed<'a>(
         // A seed captured before parsing/validation is only a section payload.
         // Assign its publication generation while both mirror and commit gates are held,
         // so generation order follows successful Store commit order (including rollback).
-        let mirror_seed = mirror_seed
-            .map(|seed| state.new_mirror_sections_seed_shared(seed.shared_sections()));
+        let mirror_seed =
+            mirror_seed.map(|seed| state.new_mirror_sections_seed_shared(seed.shared_sections()));
 
         // Keep the data lock through persistence, rollback and history. No other
         // in-process writer may interleave with publication of these two files.
@@ -1253,14 +1253,9 @@ mod tests {
         applied.settings.fakeip_inet6_range = "fc00::/18".into();
         applied.settings.listen_port = original_port.saturating_add(1);
         let applied_seed = state.new_mirror_sections_seed(serde_json::Map::new());
-        commit_transaction_with_source_and_mirror_seed(
-            &state,
-            applied,
-            "uci_apply",
-            applied_seed,
-        )
-        .await
-        .expect("apply transaction commits");
+        commit_transaction_with_source_and_mirror_seed(&state, applied, "uci_apply", applied_seed)
+            .await
+            .expect("apply transaction commits");
 
         let published_apply = state
             .pending_mirror_sections_seed()
