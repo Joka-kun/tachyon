@@ -24575,6 +24575,48 @@ mod mirror_sync_snapshot_tests {
     }
 
     #[test]
+    fn mirror_retry_rebases_after_its_own_stale_publication() {
+        let base = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "1000",
+                "ui_prefs_json": r#"{"theme":"light"}"#
+            }
+        }))
+        .expect("base map");
+        let stale_desired = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "1001",
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "frontend_extension": "keep"
+            }
+        }))
+        .expect("first publication");
+        let current_after_stale = merge_json_object_three_way(&base, &stale_desired, &base);
+        let latest_desired = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "1002",
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "frontend_extension": "keep"
+            }
+        }))
+        .expect("retry publication");
+
+        // Without rebasing, the first publication looks like a conflicting
+        // concurrent write and incorrectly wins over the newer Store snapshot.
+        let stale_retry =
+            merge_json_object_three_way(&base, &latest_desired, &current_after_stale);
+        assert_eq!(stale_retry["settings"]["listen_port"], json!("1001"));
+
+        let retry_seed = MirrorSectionsSeed::new(42, base)
+            .with_current_baseline(Arc::new(current_after_stale.clone()));
+        let retried =
+            merge_mirror_sections_seed(&retry_seed, &latest_desired, &current_after_stale);
+        assert_eq!(retry_seed.generation, 42);
+        assert_eq!(retried["settings"]["listen_port"], json!("1002"));
+        assert_eq!(retried["settings"]["frontend_extension"], json!("keep"));
+    }
+
+    #[test]
     fn three_way_mirror_merge_preserves_concurrent_partial_json_writes() {
         let base = serde_json::from_value::<Map<String, Value>>(json!({
             "settings": {
