@@ -32,7 +32,7 @@ Last updated: 2026-12-05 (UTC)
 | #214 — bounded DEFLATE decoder | `c7afbad3` | Run 47494954777 in progress | Draft; bounded dynamic-Huffman decode and bulk-copy path; preserve malformed-input and output-size guards |
 | #216 — fixed Huffman table cache | `aac6fa99` | Run 47495667741 in progress | Draft; stacked on #214; reuse immutable fixed tables across DEFLATE blocks |
 | #215 — mirror seed baseline/generation follow-up | `71001213` | No exact-head run observed yet | Draft; base is stale at #180 SHA 3501a90f; rebase onto current #180 head 0347ef6e before qualification |
-| #220 — CLI LiveTelemetry read-model projection | `478c85cd` | Run 47495817646 in progress | Draft; one-file method-specific snapshot and regression test; no performance claim until matched-device benchmark |
+| #220 — CLI LiveTelemetry read-model projection | `41415067` | Earlier run 47495817646 failed only rustfmt; correction is on this head and run 47496087367 is in progress | Draft; one-file method-specific snapshot and regression test; no performance claim until matched-device benchmark |
 | #210 — Smart Detect/LKG file I/O outside state locks | `7f165202` | Run 47493878165 in progress after rustfmt-only correction | Draft; dedicated cooldown-load gate; LKG parsing on blocking pool; expiry regression test |
 | #202 — UBUS Clash lookup projection | `f33a4360` | Run 47492389203: all four jobs passed, including Rust Full/Light, tests, Pure-Rust audit and ARM64 package qualification | Draft; four-collection resolver snapshot; no numeric speedup claimed |
 | #204 — async lock lifetime follow-up | `939625bf` | Run 47492485775: Frontend/Locale and ShellCheck passed; Rust qualification in progress | Draft; stacked on #202; no lock held across Core child check or batch probe wait |
@@ -64,7 +64,7 @@ Component commands that do not need RouterStoreData are dispatched before clonin
 
 ### CLI LiveTelemetry projection — PR #220
 
-The route/state CLI path previously cloned the entire LiveTelemetry after the Store snapshot, even when a command needed only a few scalar fields or one small read model. PR #220 captures Core/LKG scalars and selects data by command: bounded event tail, event/job aggregates, display-only job summaries, one selected job, server latency map only for server commands, and stability aggregates plus at most ten recent incidents. The Live read guard is released before the handler runs. A regression test checks method-specific capture and aggregate parity. Exact-head run 47495817646 is in progress; output parity and Full/Light CI remain required.
+The route/state CLI path previously cloned the entire LiveTelemetry after the Store snapshot, even when a command needed only a few scalar fields or one small read model. PR #220 captures Core/LKG scalars and selects data by command: bounded event tail, event/job aggregates, display-only job summaries, one selected job, server latency map only for server commands, and stability aggregates plus at most ten recent incidents. The Live read guard is released before the handler runs. A regression test checks method-specific capture and aggregate parity. Exact-head run 47496087367 is in progress; output parity and Full/Light CI remain required.
 
 ### Snapshot listing — PR #186
 
