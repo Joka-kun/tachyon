@@ -182,3 +182,23 @@ No tracked files or dependencies were removed in this continuation. The existing
 7. Every new component or abstraction removes more complexity than it adds.
 8. No tracked file is removed without a complete consumer/build/package audit.
 9. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
+
+
+## 2026-12-05 — latest continuation and exact-head state
+
+- PR #210 — Smart Detect cooldown and Telegram LKG file I/O outside shared-state locks — exact-head run `47493878165` passed all four jobs, including ARM64 package qualification. This qualifies that PR head only; it is not merged or deployed.
+- PR #214 — isolated bounded zlib/DEFLATE decoder and bulk LZ77 back-reference copy — head `c7afbad3129a035d0a9cce2455822e1ace39729e`; Frontend/Locale and ShellCheck/Packager passed in run `47494954777`; Rust qualification was still running.
+- PR #216 — process-wide fixed Huffman table cache — current head `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d`; ShellCheck/Packager passed and Frontend/Locale was running in `47495667741`; Rust and package checks remain pending.
+- PR #217 — detached JSON-sync projection and `spawn_blocking` publication — current head `2ea842445b7dba247b37719cef7685ad6f119095`; latest run `47495515040` passed Frontend/Locale and ShellCheck/Packager while Rust qualification remained in progress. An earlier run was cancelled after the replacement run started.
+- PR #218 — single production JSON/UCI/cache publisher, stacked on #217 — current head `d6b6476aa6b539369ff5b8ad348c25e55b7186fc`; run `47495703117` passed ShellCheck/Packager, with Frontend/Locale in progress and Rust/package checks not yet complete.
+- PR #218 converts the remaining CLI startup/reload and CoreManager rollback/subscription paths to the state-based publisher. The detached-store wrapper is test-only, so production code cannot bypass the ordered snapshot boundary.
+
+### Next execution order
+
+1. Complete exact-head Full/Light, Clippy, tests, portability and ARM64 package qualification for #217.
+2. Complete the same qualification for child #218 after its parent head is stable; review the final diff and verify no production detached-store publisher remains.
+3. Complete exact-head qualification for #214 and #216; benchmark the decoder on the same target hardware before making numerical claims.
+4. Keep #210, #214, #216, #217 and #218 Draft until their parent relationships, tests and qualification evidence are reviewed. A green run is not merge authorization.
+5. Keep the cleanup decision unchanged: no tracked deletion is justified until the exact integrated candidate tree is re-audited.
+
+No PR was merged, no package was promoted, and no Core/router/service/deployment action was performed.
