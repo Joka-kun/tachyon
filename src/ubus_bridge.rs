@@ -18875,9 +18875,24 @@ where
     }
 }
 
+/// Keep the publication gate inside the blocking task, not only in its async waiter.
+/// Dropping the waiter detaches spawn_blocking; the owned guard is then released only
+/// after the synchronous map update, persistence and cache rebuild have finished.
+async fn run_mirror_sync_blocking_with_guard<F, T>(
+    mirror_guard: tokio::sync::OwnedMutexGuard<()>,
+    work: F,
+) -> Option<(T, tokio::sync::OwnedMutexGuard<()>)>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    run_mirror_sync_blocking(move || (work(), mirror_guard)).await
+}
+
 async fn capture_json_sections_seed_locked(
     state: &AppState,
     store: Option<&crate::store::RouterStoreData>,
+    mirror_guard: tokio::sync::OwnedMutexGuard<()>,
 ) -> MirrorSectionsSeed {
     if let Some(seed) = state.pending_mirror_sections_seed() {
         let snapshot = match store {
@@ -18885,7 +18900,7 @@ async fn capture_json_sections_seed_locked(
             None => state.data.read().await.mirror_sync_projection(),
         };
         let publish_seed = seed.clone();
-        let result = run_mirror_sync_blocking(move || {
+        let result = run_mirror_sync_blocking_with_guard(mirror_guard, move || {
             let persisted = sync_from_store_to_json_and_cache_with_seed(
                 &snapshot,
                 Some(&publish_seed),
@@ -18894,13 +18909,14 @@ async fn capture_json_sections_seed_locked(
             (persisted, Arc::new(get_json_sections_snapshot()))
         })
         .await;
-        if let Some((persisted, sections)) = result {
+        if let Some(((persisted, sections), mirror_guard)) = result {
             if persisted {
                 state.mark_mirror_sections_published(seed.generation);
             }
             // The in-memory map is updated before persistence. Even if disk I/O fails,
             // subsequent transactions must base their merge on that actual current map;
             // the pending seed remains registered and will be retried by the next publisher.
+            drop(mirror_guard);
             return MirrorSectionsSeed::payload_shared(sections);
         }
     }
@@ -18908,8 +18924,8 @@ async fn capture_json_sections_seed_locked(
 }
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
-    let _mirror_guard = state.mirror_sync_lock.lock().await;
-    capture_json_sections_seed_locked(state, None).await
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    capture_json_sections_seed_locked(state, None, mirror_guard).await
 }
 
 /// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
@@ -18918,9 +18934,9 @@ pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectio
 pub(crate) async fn capture_store_and_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
-    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let store = state.data.read().await.clone();
-    let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
+    let sections = capture_json_sections_seed_locked(state, Some(&store), mirror_guard).await;
     (store, sections)
 }
 
@@ -18956,13 +18972,12 @@ pub(crate) async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState
     let (mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
-    let result = run_mirror_sync_blocking(move || {
-        let published = sync_from_store_to_json_and_cache_with_seed(
+    let result = run_mirror_sync_blocking_with_guard(mirror_guard, move || {
+        sync_from_store_to_json_and_cache_with_seed(
             &snapshot,
             pending.as_ref(),
             &base_sections,
-        );
-        (published, mirror_guard)
+        )
     })
     .await;
     if let Some((published, mirror_guard)) = result {
@@ -19015,14 +19030,13 @@ async fn sync_app_state_section_cache_with_guard(
     let snapshot = projection(&store);
     drop(store);
 
-    let result = run_mirror_sync_blocking(move || {
-        let published = if let Some(seed) = pending.as_ref() {
+    let result = run_mirror_sync_blocking_with_guard(mirror_guard, move || {
+        if let Some(seed) = pending.as_ref() {
             sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(seed), &Map::new())
         } else {
             sync_section_cache(&snapshot);
             true
-        };
-        (published, mirror_guard)
+        }
     })
     .await;
     if let Some((published, mirror_guard)) = result {
@@ -25301,5 +25315,33 @@ mod mirror_blocking_publisher_tests {
         assert_eq!(state.data.read().await.settings.lang, "en");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocking_worker_retains_mirror_gate_after_waiter_cancellation() {
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let mirror_guard = Arc::clone(&gate).lock_owned().await;
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        let waiter = tokio::spawn(async move {
+            run_mirror_sync_blocking_with_guard(mirror_guard, move || {
+                let _ = started_tx.send(());
+                release_rx.recv().expect("release blocking worker");
+            })
+            .await
+        });
+
+        started_rx.await.expect("blocking worker should start");
+        waiter.abort();
+        let _ = waiter.await;
+        assert!(
+            gate.try_lock().is_err(),
+            "cancelling the async waiter must not release the gate while blocking work is active"
+        );
+
+        release_tx.send(()).expect("release blocking worker");
+        tokio::time::timeout(std::time::Duration::from_secs(2), gate.lock())
+            .await
+            .expect("blocking worker should release the gate after completion");
     }
 }
