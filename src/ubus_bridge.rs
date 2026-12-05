@@ -18978,7 +18978,8 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
         sync_app_state_section_cache_locked(state).await;
         return;
     }
-    let snapshot = state.data.read().await.section_cache_projection();
+    let store = state.data.read().await;
+    let snapshot = crate::store::RouterStoreData::section_cache_projection(&*store);
     sync_section_cache(&snapshot);
 }
 
@@ -18995,7 +18996,8 @@ async fn sync_app_state_section_cache_locked(state: &AppState) {
             state.mark_mirror_sections_published(seed.generation);
         }
     } else {
-        let snapshot = state.data.read().await.section_cache_projection();
+        let store = state.data.read().await;
+    let snapshot = crate::store::RouterStoreData::section_cache_projection(&*store);
         sync_section_cache(&snapshot);
     }
 }
