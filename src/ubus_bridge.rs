@@ -18707,7 +18707,7 @@ fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
     sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
 }
 
-async fn capture_json_sections_seed_locked(state: &AppState) -> MirrorSectionsSeed {
+fn capture_json_sections_seed_locked(state: &AppState) -> MirrorSectionsSeed {
     let sections = state
         .pending_mirror_sections_seed()
         .map(|seed| seed.shared_sections())
@@ -18717,7 +18717,7 @@ async fn capture_json_sections_seed_locked(state: &AppState) -> MirrorSectionsSe
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
-    capture_json_sections_seed_locked(state).await
+    capture_json_sections_seed_locked(state)
 }
 
 /// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
@@ -18728,7 +18728,7 @@ pub(crate) async fn capture_store_and_json_sections_seed(
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
     let store = state.data.read().await.clone();
-    let sections = capture_json_sections_seed_locked(state).await;
+    let sections = capture_json_sections_seed_locked(state);
     (store, sections)
 }
 
