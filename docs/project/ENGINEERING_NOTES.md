@@ -30,10 +30,6 @@ External section maps from restore/import/reset must be published only after the
 
 Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_json_and_cache` callers. Test-only helpers may continue using detached fixtures; production callers should use a current guarded store snapshot.
 
-## Constrained async stack
-
-AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin that future at entry points and test call sites so it does not inflate caller stack frames on targets and CI runs using a 512 KiB thread stack. Do not mask stack regressions by increasing `RUST_MIN_STACK` or ignoring the tool-loop test.
-
 ## Read models and performance
 
 - Read-only diagnostics should copy only the fields required by the view, not full `RouterStoreData` or `LiveTelemetry`.
@@ -42,20 +38,26 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 - Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
 - Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
 
-## Snapshot list and retention
+## Snapshot listing and retention
 
 - Use `SnapshotProfileHeader` only for native snapshot listing and retention; parse through `BufReader` and represent `store_data` / `config_sections` as `IgnoredAny` so large payloads are not materialized into the heap.
-- Keep the full `TachyonProfileV1` parser for restore, import, diff, legacy `config_text`, raw-section maps and incomplete native headers.
+- Keep the full `TachyonProfileV1` parser for restore, import, diff, legacy `config_text`, raw section maps and incomplete native headers.
 - Native snapshot list metadata trusts the persisted `counts` summary. The save path computes it before writing; a parity regression test compares header metadata with the full parser for a canonical profile.
 - This still reads and validates the JSON stream; it reduces payload deserialization/allocation, not disk I/O. Do not claim CPU/RSS gains without same-device measurements.
 
-## Component CLI store boundary
+## Snapshot header deserialization must stay streaming
 
-- Component CLI dispatch checks `cli_component_requires_store` before cloning `RouterStoreData`; only subscription update variants and service health check currently require the detached snapshot.
-- When adding a component command that reads the detached store, update the allow-list and its unit test together. Keep the `d?` guard before side effects so the early no-snapshot probe can safely fall through to the cloned-snapshot dispatch.
+The metadata-only listing path must not use `#[serde(untagged)]` for its direct/wrapped envelope. In the locked `serde_derive` 1.0.229 implementation, untagged deserialization first builds a `Content` tree through `ContentVisitor`; that buffers large nested payloads before `IgnoredAny` can skip them. See https://github.com/serde-rs/serde/blob/v1.0.229/serde_derive/src/de/enum_untagged.rs.
+
+- Use a custom streaming `MapAccess` visitor to detect a wrapped `profile` field without buffering the enclosing object.
+- Parse a wrapped inner header with the ordinary `SnapshotProfileHeader` struct deserializer; its `IgnoredAny` fields skip payload values.
+- For a direct profile, retain only the small metadata fields and consume `store_data` / `config_sections` as `Option<IgnoredAny>`.
+- Keep the full parser as the compatibility path for non-native/incomplete formats. Wrapped profile support must preserve its precedence over unrelated outer fields.
+- Treat this as a source-level allocation design improvement only; verify with exact-head tests and same-device allocation/RSS measurements before claiming a runtime gain.
+
+- Keep the native-header acceptance predicate in one `if` chain (including `let Some(counts)`) rather than a nested `if let`; this satisfies Clippy without changing fallback semantics.
 
 ## Cleanup policy
-- The root `tmp_msg.txt` file is already absent. Keep `copyToClipboard.ts` until its live modal/dashboard consumers are migrated and reference checks prove removal safe.
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
 
