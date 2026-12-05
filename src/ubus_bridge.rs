@@ -13626,6 +13626,77 @@ async fn execute_cli_part_early(
                 worker_fut.await
             }
         }
+        _ => return None,
+    };
+    let s = serde_json::to_string(&out_val).unwrap_or_else(|_| "{}".to_string());
+    Some((0, format!("{s}\n"), String::new()))
+}
+
+type ImportParseOutcome = Result<
+    (
+        Box<crate::store::RouterStoreData>,
+        usize,
+        (usize, usize, usize, usize),
+    ),
+    String,
+>;
+
+#[inline(never)]
+fn load_and_parse_import_store(src_path: &Path, state_path: &Path) -> ImportParseOutcome {
+    let raw = std::fs::read_to_string(src_path)
+        .map_err(|e| format!("Не удалось прочитать {}: {e}", src_path.display()))?;
+    let (candidate_val, normalized_aliases) = crate::store::parse_store_from_str_tolerant(&raw)
+        .map_err(|e| format!("Невалидный JSON хранилища {}: {e:#}", src_path.display()))?;
+    let mut candidate = Box::new(candidate_val);
+    let _ = crate::store::normalize_loaded_store_data(&mut candidate, &raw, state_path);
+    let counts = (
+        candidate.sections.len(),
+        candidate.outbound_sources.len(),
+        candidate.conditions.len(),
+        candidate.balancers.len(),
+    );
+    Ok((candidate, normalized_aliases, counts))
+}
+
+async fn handle_config_import(
+    rest: &[String],
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> Value {
+    let src_path = rest
+        .first()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.path.clone());
+    if !src_path.is_file() {
+        return json!({
+            "success": false,
+            "error": format!("Файл конфигурации не найден: {}", src_path.display()),
+        });
+    }
+    let base_revision = state.data.revision();
+    let src_clone = src_path.clone();
+    let state_path_clone = state.path.clone();
+    let parse_res = tokio::task::spawn_blocking(move || {
+        load_and_parse_import_store(&src_clone, &state_path_clone)
+    })
+    .await
+    .map_err(|e| format!("Задача разбора конфигурации завершилась с ошибкой: {e}"))
+    .and_then(|res| res);
+    let (candidate, normalized_aliases, counts) = match parse_res {
+        Ok(res) => res,
+        Err(err) => {
+            return json!({
+                "success": false,
+                "error": err,
+            });
+        }
+    };
+    if let Err(e) = transaction::commit_transaction_boxed_replacement(
+        state,
+        candidate,
+        base_revision,
         "config_import",
     )
     .await
@@ -13661,7 +13732,6 @@ async fn execute_cli_part_early(
         "balancers": counts.3,
     })
 }
-
 async fn handle_reload_with_disk_sync(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
     let mut reloaded_from_disk = false;
     if state.is_disk_modified_externally() {
