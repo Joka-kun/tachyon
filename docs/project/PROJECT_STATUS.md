@@ -203,7 +203,7 @@ The #180 review blocker is that `mirror_sync_lock` serializes publishers but not
 
 - #180's last fully green exact head is `5e8d1a4d`; current head `a36063fc` is requalifying after a test-only JSON-section path change. Run 47499619665 has Frontend/Locale and ShellCheck passed, Rust in progress.
 - #257 is the preferred consolidated mirror candidate. It combines cancellation-safe per-AppState publication ordering, blocking-pool JSON/cache work, bounded Store-revision retries and pending-seed retry. Head `1ecb7b4b`, current #180 base `a36063fc`, workflow 47500075885 queued.
-- #253 supplies the complementary lock order global UCI transaction gate → per-AppState mirror gate. Head `93fd3ac6`; run 47499821734 has Frontend/Locale and ShellCheck passed, Rust queued. Its base is stale; integrate it into #257 rather than merging as a second publisher.
+- #253 supplies the complementary lock order proposed UCI transaction gate → per-AppState mirror gate. Head `93fd3ac6`; run 47499821734 has Frontend/Locale and ShellCheck passed, Rust queued. Its base is stale; integrate it into #257 rather than merging as a second publisher.
 - #256 guards memory-only subscription refreshes against concurrent Store edits. Head `38610652`; run 47499847695 has ShellCheck passed, Frontend/Locale in progress, Rust pending. Rebase from superseded #231 to #257.
 - #237 replaces closed #226 with route-level replacement/restore tests. Head `60b23b06`; run 47499700072 has Frontend/Locale and ShellCheck passed, Rust in progress. Rebase from older #180 head `5e8d1a4d` before merge.
 - #231 and earlier #234/#242/#244/#247/#248/#252 branches are superseded/closed; do not merge them independently.
