@@ -22786,7 +22786,7 @@ tls=TLSv1.3
             sync_from_store_to_json_and_cache(&d);
         }
         // Complete initial store/uci baseline sync (marks legacy_uci_imported), then clear events.
-        sync_uci_to_rust_store_inner_uci_locked(&state, &core, false, false)
+        sync_uci_to_rust_store_inner(&state, &core, false, false)
             .await
             .expect("initial uci baseline sync");
         PENDING_CORE_RELOAD.store(false, std::sync::atomic::Ordering::Release);
@@ -22909,7 +22909,7 @@ tls=TLSv1.3
         // without committing an extra transaction.
         Box::pin(async {
             let _ = Box::pin(core.stop()).await;
-            Box::pin(sync_uci_to_rust_store_inner_uci_locked(&state, &core, true, false))
+            Box::pin(sync_uci_to_rust_store_inner(&state, &core, true, false))
                 .await
                 .expect("follow-up apply sync");
         })
@@ -23024,11 +23024,11 @@ tls=TLSv1.3
             }
 
             // 1. First sync (uci.save batch): reconciles rename and writes back to json_sections_store.
-            sync_uci_to_rust_store_inner_uci_locked(&state, &core, false, false)
+            sync_uci_to_rust_store_inner(&state, &core, false, false)
                 .await
                 .expect("save sync");
             // 2. Second sync (apply_unchecked): must NOT revert to stale "SingleScalar".
-            sync_uci_to_rust_store_inner_uci_locked(&state, &core, false, false)
+            sync_uci_to_rust_store_inner(&state, &core, false, false)
                 .await
                 .expect("apply sync");
 
