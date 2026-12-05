@@ -9256,7 +9256,7 @@ mod core_mgr_tests {
     }
 
     #[test]
-    fn subscription_memory_only_updates_reject_stale_revisions_and_skip_removed_sources() {
+    fn subscription_memory_only_updates_merge_unrelated_changes_and_skip_stale_sources() {
         let node = ParsedProxyNode {
             tag: "cached-node".to_string(),
             ..Default::default()
@@ -9272,7 +9272,7 @@ mod core_mgr_tests {
             cached_nodes: vec![node.clone()],
             ..Default::default()
         };
-        let mut store = crate::store::RouterStoreData {
+        let store = crate::store::RouterStoreData {
             outbound_sources: vec![source.clone()],
             base_revision: 10,
             ..Default::default()
@@ -9281,7 +9281,6 @@ mod core_mgr_tests {
         let mut updated_src = Box::new(source.clone());
         updated_src.sub_upload_bytes = 100;
         updated_src.sub_download_bytes = 200;
-        updated_src.sub_preferred_user_agent = "new-agent".to_string();
 
         let plan = build_subscription_refresh_commit_plan(
             &store,
@@ -9296,32 +9295,39 @@ mod core_mgr_tests {
         );
         assert!(!plan.persist_needed);
 
-        let mut stale_store = store.clone();
-        stale_store.base_revision = 11;
-        let err = apply_subscription_memory_only_updates(
-            &mut stale_store,
-            plan.base_revision,
-            &snapshot,
-            &plan.updates,
-        )
-        .expect_err("stale telemetry-only plan must be rejected");
-        assert!(err.to_string().contains("Transaction conflict"));
-        assert_eq!(stale_store.outbound_sources[0].sub_upload_bytes, 10);
-        assert_eq!(stale_store.outbound_sources[0].sub_download_bytes, 20);
+        let mut concurrent_store = store.clone();
+        concurrent_store.settings.listen_port = 1081;
+        concurrent_store.outbound_sources[0].sub_upload_bytes = 500;
+        concurrent_store.outbound_sources[0].sub_download_bytes = 600;
+        concurrent_store.outbound_sources[0].sub_last_error = "newer concurrent status".to_string();
 
         let applied = apply_subscription_memory_only_updates(
-            &mut store,
-            plan.base_revision,
+            &mut concurrent_store,
             &snapshot,
             &plan.updates,
-        )
-        .expect("current telemetry-only plan should apply");
+        );
         assert_eq!(applied, vec!["sub-main".to_string()]);
-        assert_eq!(store.outbound_sources[0].sub_upload_bytes, 100);
-        assert_eq!(store.outbound_sources[0].sub_download_bytes, 200);
+        assert_eq!(concurrent_store.settings.listen_port, 1081);
+        assert_eq!(concurrent_store.outbound_sources[0].sub_upload_bytes, 500);
+        assert_eq!(concurrent_store.outbound_sources[0].sub_download_bytes, 600);
         assert_eq!(
-            store.outbound_sources[0].sub_preferred_user_agent,
-            "new-agent"
+            concurrent_store.outbound_sources[0].sub_last_error,
+            "newer concurrent status"
+        );
+        assert_eq!(concurrent_store.outbound_sources[0].last_updated_unix, 9_999);
+
+        let mut edited_store = store.clone();
+        edited_store.outbound_sources[0].subscription_urls =
+            vec!["https://example.net/edited".to_string()];
+        let skipped = apply_subscription_memory_only_updates(
+            &mut edited_store,
+            &snapshot,
+            &plan.updates,
+        );
+        assert!(skipped.is_empty());
+        assert_eq!(
+            edited_store.outbound_sources[0].sub_upload_bytes,
+            source.sub_upload_bytes
         );
 
         let removed_snapshot = build_subscription_refresh_snapshot(&store, "removed-source");
@@ -9337,15 +9343,12 @@ mod core_mgr_tests {
             10_000,
         );
         assert!(removed_plan.updates.is_empty());
-        let removed_revision = store.base_revision;
         assert!(
             apply_subscription_memory_only_updates(
-                &mut store,
-                removed_revision,
+                &mut concurrent_store,
                 &removed_snapshot,
                 &removed_plan.updates,
             )
-            .expect("removed source is a no-op")
             .is_empty()
         );
     }
@@ -12482,7 +12485,7 @@ mod subscription_memory_update_tests {
     }
 
     #[tokio::test]
-    async fn stale_memory_only_update_does_not_mutate_store_or_advance_revision() {
+    async fn unrelated_store_changes_do_not_discard_refresh_or_overwrite_newer_telemetry() {
         let initial = RouterStoreData {
             outbound_sources: vec![test_source()],
             ..Default::default()
@@ -12493,81 +12496,78 @@ mod subscription_memory_update_tests {
         {
             let mut store = lock.write().await;
             store.settings.listen_port = 1081;
+            let source = &mut store.outbound_sources[0];
+            source.sub_upload_bytes = 500;
+            source.sub_download_bytes = 600;
+            source.sub_last_error = "newer concurrent status".to_string();
         }
-        let current_revision = lock.revision();
+        let revision_after_unrelated_write = lock.revision();
+
         let mut store = lock.write().await;
-        let err = apply_subscription_memory_only_updates(
+        let applied = apply_subscription_memory_only_updates(
             &mut store,
-            current_revision.saturating_sub(1),
             &snapshot,
             &[test_update("sub-main")],
-        )
-        .expect_err("stale telemetry-only plan must be rejected");
-        assert!(err.to_string().contains("Transaction conflict"));
+        );
+        assert_eq!(applied, vec!["sub-main".to_string()]);
         drop(store);
 
-        assert_eq!(
-            lock.revision(),
-            current_revision,
-            "a rejected stale plan must not advance the Store revision"
+        assert!(
+            lock.revision() > revision_after_unrelated_write,
+            "the valid telemetry update should advance the Store revision"
         );
         let store = lock.read().await;
-        assert_eq!(store.outbound_sources[0].sub_upload_bytes, 10);
-        assert_eq!(store.outbound_sources[0].sub_download_bytes, 20);
+        assert_eq!(store.settings.listen_port, 1081);
+        assert_eq!(store.outbound_sources[0].sub_upload_bytes, 500);
+        assert_eq!(store.outbound_sources[0].sub_download_bytes, 600);
+        assert_eq!(
+            store.outbound_sources[0].sub_last_error,
+            "newer concurrent status"
+        );
+        assert_eq!(store.outbound_sources[0].last_updated_unix, 9_999);
         assert_eq!(
             store.outbound_sources[0].sub_preferred_user_agent,
-            "old-agent"
+            "new-agent"
         );
     }
 
     #[tokio::test]
-    async fn current_memory_only_update_applies_and_removed_source_is_a_noop() {
+    async fn changed_request_and_removed_source_are_noops_without_revision_changes() {
         let initial = RouterStoreData {
             outbound_sources: vec![test_source()],
             ..Default::default()
         };
         let snapshot = build_subscription_refresh_snapshot(&initial, "sub-main");
         let lock = StoreDataLock::new(initial);
+
+        {
+            let mut store = lock.write().await;
+            store.outbound_sources[0].subscription_urls =
+                vec!["https://example.net/edited".to_string()];
+        }
+        let revision = lock.revision();
         let mut store = lock.write().await;
-        let current_revision = store.current_revision();
         let applied = apply_subscription_memory_only_updates(
             &mut store,
-            current_revision,
             &snapshot,
             &[test_update("sub-main")],
-        )
-        .expect("current telemetry-only plan should apply");
-        assert_eq!(applied, vec!["sub-main".to_string()]);
-        drop(store);
-
-        let store = lock.read().await;
-        assert_eq!(store.outbound_sources[0].sub_upload_bytes, 100);
-        assert_eq!(store.outbound_sources[0].sub_download_bytes, 200);
-        assert_eq!(
-            store.outbound_sources[0].sub_preferred_user_agent,
-            "new-agent"
         );
+        assert!(applied.is_empty());
         drop(store);
+        assert_eq!(lock.revision(), revision);
 
         let removed_lock = StoreDataLock::new(RouterStoreData::default());
-        let removed_initial = RouterStoreData::default();
-        let removed_snapshot =
-            build_subscription_refresh_snapshot(&removed_initial, "removed-source");
+        let removed_snapshot = build_subscription_refresh_snapshot(&RouterStoreData::default(), "removed-source");
         let mut removed_store = removed_lock.write().await;
-        let revision = removed_store.current_revision();
+        let removed_revision = removed_store.current_revision();
         let applied = apply_subscription_memory_only_updates(
             &mut removed_store,
-            revision,
             &removed_snapshot,
             &[test_update("removed-source")],
-        )
-        .expect("removed source should be ignored");
+        );
         assert!(applied.is_empty());
         drop(removed_store);
-        assert_eq!(
-            removed_lock.revision(),
-            revision,
-            "a no-op for a removed source must not mark the Store as mutated"
-        );
+        assert_eq!(removed_lock.revision(), removed_revision);
     }
 }
+
