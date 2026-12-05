@@ -24273,7 +24273,7 @@ mod mirror_sync_snapshot_tests {
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
         // Simulate a publisher that has captured revision N and is still writing caches.
-        let (first_guard, first_snapshot) = capture_mirror_sync_snapshot(&state).await;
+        let (first_guard, first_snapshot, _) = capture_mirror_sync_snapshot(&state).await;
 
         // A store writer must proceed while the first publisher retains only the mirror lock.
         let writer_state = Arc::clone(&state);
@@ -24287,7 +24287,7 @@ mod mirror_sync_snapshot_tests {
         // A second publisher waits for the first, then captures the latest revision.
         let second_state = Arc::clone(&state);
         let second = tokio::spawn(async move {
-            let (_guard, snapshot) = capture_mirror_sync_snapshot(&second_state).await;
+            let (_guard, snapshot, _) = capture_mirror_sync_snapshot(&second_state).await;
             snapshot.settings.lang
         });
         tokio::task::yield_now().await;
@@ -24350,6 +24350,105 @@ mod mirror_sync_snapshot_tests {
             .expect("capture task should complete");
         assert_eq!(store.settings.listen_port, 18082);
         assert_eq!(seed["settings"]["ui_prefs_json"], json!("committed-seed"));
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "smart-detect")]
+    #[tokio::test]
+    async fn delayed_full_publish_preserves_concurrent_partial_json_writes() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-partial-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+
+        let section_id = {
+            let mut store = state.data.write().await;
+            let section = store.sections.first_mut().expect("default section");
+            section.user_domains = vec!["old.example".to_string()];
+            store.settings.smart_detect_exclude = vec!["old.exclude".to_string()];
+            section.id.clone()
+        };
+        let mut base_sections = match crate::store::sync_store_to_json_sections(
+            &state.data.read().await,
+            None,
+        ) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        base_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("before-restore"));
+        set_json_sections_snapshot(base_sections.clone());
+
+        let mut replacement_sections = base_sections.clone();
+        replacement_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("restored"));
+        let seed = state
+            .new_mirror_sections_seed(base_sections)
+            .with_sections(replacement_sections);
+        state.register_mirror_sections_seed(state.reseed_mirror_sections_seed(&seed));
+
+        // The publisher captures the old Store, then pauses while partial writers
+        // commit newer Store-backed fields directly into config_sections.json.
+        let (captured_tx, captured_rx) = tokio::sync::oneshot::channel();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+        let publisher_state = Arc::clone(&state);
+        let publisher = tokio::spawn(async move {
+            let (_guard, snapshot, base) =
+                capture_mirror_sync_snapshot(&publisher_state).await;
+            captured_tx.send(()).expect("signal captured snapshot");
+            resume_rx.await.expect("resume delayed publisher");
+            let pending = publisher_state.pending_mirror_sections_seed();
+            if sync_from_store_to_json_and_cache_with_seed(
+                &snapshot,
+                pending.as_ref(),
+                &base,
+            ) && let Some(seed) = pending
+            {
+                publisher_state.mark_mirror_sections_published(seed.generation);
+            }
+        });
+        captured_rx.await.expect("publisher captured Store snapshot");
+
+        let new_domains = vec!["new.example".to_string()];
+        let new_excludes = vec!["new.exclude".to_string()];
+        {
+            let mut store = state.data.write().await;
+            store.sections[0].user_domains = new_domains.clone();
+            store.settings.smart_detect_exclude = new_excludes.clone();
+        }
+        sync_section_user_domains_to_json(&section_id, &new_domains, None, None);
+        sync_smart_detect_exclude_to_json(&new_excludes);
+        resume_tx.send(()).expect("resume publisher");
+        publisher.await.expect("publisher task");
+
+        let published = get_json_sections_snapshot();
+        assert_eq!(
+            published[&section_id]["user_domains"],
+            json!(["new.example"]),
+            "a delayed Store snapshot must not overwrite the direct section writer"
+        );
+        assert_eq!(
+            published["settings"]["smart_detect_exclude"],
+            json!(["new.exclude"]),
+            "a delayed Store snapshot must not overwrite the direct settings writer"
+        );
+        assert_eq!(
+            published["settings"]["ui_prefs_json"],
+            json!("restored"),
+            "the replacement seed must still apply fields untouched by partial writers"
+        );
 
         set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
