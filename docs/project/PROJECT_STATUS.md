@@ -5,6 +5,7 @@ Last updated: 2026-12-05 (UTC)
 ## Current integration parent
 
 - Repository: Joka-kun/tachyon; upstream: Dushnilin/tachyon.
+- Target-source boundary: the installed HomeLab deployment is not authoritative and is being replaced; use this fork's source, dependencies, tests, package/build metadata and upstream Tachyon references.
 - Parent PR: [#119](https://github.com/Joka-kun/tachyon/pull/119).
 - Branch: `qualification/product-upstream-architecture-stack-20261204`.
 - Exact parent HEAD: `e3a85107fab63ae4a9b634c5e530ef191bdbb419`.
@@ -20,7 +21,7 @@ Last updated: 2026-12-05 (UTC)
 |---|---|---|---|
 | #119 — architecture parent | `e3a85107` | Run 47448913835: all qualification jobs passed | Draft; parent qualified at this exact HEAD |
 | #182 — lazy CLI Store snapshot | `b66889c2` | Run 47450522505: Frontend/Locale, ShellCheck/Packager, Rust Check/Test/Pure-Rust and ARM64 package all passed | Draft; based on current parent |
-| #160 — snapshot metadata fast path + streaming envelope | `3f9c57ba` | Run 47453009478: Frontend/Locale and ShellCheck passed; Full/Light format, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation passed; ARMv6/ARMv7 packaging in progress, ARM64 pending | Draft; code-only src/snapshots.rs; streaming envelope consolidated |
+| #186 — streaming snapshot metadata | `66c45b30` | Run 47452570319: Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, unit tests (including 4 MiB allocation guard), Pure-Rust, MIPS32 and musl passed; ARMv6/ARMv7 release packaging in progress | Draft; code-only src/snapshots.rs; allocation guard <512 KiB per direct/wrapped read |
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: Frontend/Locale and ShellCheck passed; Full/Light format, Clippy, tests (including deep nesting), Pure-Rust, MIPS32 and musl cross-compilation passed; ARMv6/ARMv7 packaging in progress, ARM64 pending | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
 | #178 — config validation settings projection | `69dffbbee` | Run 47453815616: Rust qualification in progress | Draft; 77/229 settings-field projection |
@@ -49,7 +50,7 @@ Component commands that do not need RouterStoreData are dispatched before clonin
 
 ### Snapshot listing — PR #186
 
-The code-only change in `src/snapshots.rs` reads only the fields needed by list/retention operations. The streaming envelope avoids Serde's untagged `ContentVisitor` buffering, uses `IgnoredAny` for large payload fields, preserves direct and wrapped profiles, and keeps the full compatibility parser for legacy/incomplete formats. Exact-head run 47453009478 has passed Frontend/Locale, ShellCheck, Full/Light formatting, Clippy, unit tests, Pure-Rust, MIPS32 and musl cross-compilation; ARM package jobs are still running.
+The code-only change in `src/snapshots.rs` reads only the fields needed by list/retention operations. The streaming envelope avoids Serde's untagged `ContentVisitor` buffering, uses `IgnoredAny` for large payload fields, preserves direct and wrapped profiles, and keeps the full compatibility parser for legacy/incomplete formats. Exact-head run 47452570319 has passed Frontend/Locale, ShellCheck, Full/Light formatting, Clippy, unit tests (including the 4 MiB allocation regression), Pure-Rust, MIPS32 and musl cross-compilation; ARMv6/ARMv7 release packaging is in progress.
 
 ### Store test API — PR #170
 
