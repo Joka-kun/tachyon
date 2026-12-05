@@ -812,7 +812,7 @@ pub(crate) fn commit_transaction_boxed_in_history_dir_with_mirror_seed<'a>(
     Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
 > {
     Box::pin(async move {
-        let _commit_guard = commit_lock().lock().await;
+        let commit_guard = commit_lock().lock().await;
         let expected_revision = candidate.base_revision;
         if expected_revision == 0 {
             anyhow::bail!(
@@ -846,13 +846,16 @@ pub(crate) fn commit_transaction_boxed_in_history_dir_with_mirror_seed<'a>(
         .await
         .map_err(|e| anyhow::anyhow!("Transaction compile task failed: {e}"))??;
 
-        // A replacement seed is registered while the mirror gate is held and
-        // before the commit gate is released. Readers therefore cannot capture a
-        // post-commit Store with a pre-commit section mirror.
-        let mirror_guard = if mirror_seed.is_some() {
-            Some(state.mirror_sync_lock.lock().await)
+        // Do not hold the global commit gate while waiting for a mirror publisher.
+        // Seeded commits acquire the mirror gate first, then reacquire the commit gate;
+        // the Store revision is checked again under the write guard below.
+        let (mirror_guard, _commit_guard) = if mirror_seed.is_some() {
+            drop(commit_guard);
+            let mirror_guard = state.mirror_sync_lock.lock().await;
+            let commit_guard = commit_lock().lock().await;
+            (Some(mirror_guard), commit_guard)
         } else {
-            None
+            (None, commit_guard)
         };
 
         // Keep the data lock through persistence, rollback and history. No other
