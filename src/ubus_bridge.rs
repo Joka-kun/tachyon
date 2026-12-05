@@ -18883,21 +18883,39 @@ async fn capture_mirror_sync_snapshot<'a>(
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
     let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
-    if sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
-        && let Some(seed) = pending
-    {
-        state.mark_mirror_sections_published(seed.generation);
+    let pending_generation = pending.as_ref().map(|seed| seed.generation);
+
+    // Keep the mirror gate held until publication finishes so a newer snapshot
+    // cannot overtake this one. The Store read guard was released during capture.
+    let published = tokio::task::spawn_blocking(move || {
+        sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
+    })
+    .await
+    .unwrap_or(false);
+
+    if published && let Some(generation) = pending_generation {
+        state.mark_mirror_sections_published(generation);
     }
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
-    if let Some(seed) = state.pending_mirror_sections_seed() {
-        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), &base_sections) {
-            state.mark_mirror_sections_published(seed.generation);
+    let pending = state.pending_mirror_sections_seed();
+    let pending_generation = pending.as_ref().map(|seed| seed.generation);
+
+    let published = tokio::task::spawn_blocking(move || {
+        if let Some(seed) = pending.as_ref() {
+            sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(seed), &base_sections)
+        } else {
+            sync_section_cache(&snapshot);
+            true
         }
-    } else {
-        sync_section_cache(&snapshot);
+    })
+    .await
+    .unwrap_or(false);
+
+    if published && let Some(generation) = pending_generation {
+        state.mark_mirror_sections_published(generation);
     }
 }
 
