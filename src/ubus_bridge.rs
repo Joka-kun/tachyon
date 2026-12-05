@@ -16103,6 +16103,7 @@ fn apply_entware_dns_from_json_sections(
     }
 }
 
+#[cfg(test)]
 async fn sync_uci_to_rust_store_inner(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
