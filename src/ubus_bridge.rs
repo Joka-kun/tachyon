@@ -11486,17 +11486,36 @@ struct CliRouteLiveSnapshot {
 
 impl CliRouteLiveSnapshot {
     fn capture(live: &crate::store::LiveTelemetry, method: &str, rest: &[String]) -> Self {
-        let mut snapshot = Self {
-            core_running: live.core_running,
-            core_pid: live.core_pid,
-            core_version: live.core_version.clone(),
-            core_uptime_secs: live.core_uptime_secs,
-            core_rss_bytes: live.core_rss_bytes,
-            nft_table_active: live.nft_table_active,
-            lkg_observing: live.lkg_observing,
-            lkg_remaining_secs: live.lkg_remaining_secs,
-            ..Self::default()
-        };
+        let mut snapshot = Self::default();
+
+        // Copy shared health fields only for commands that serialize them.
+        // In particular, ordinary event/job/list queries must not allocate a
+        // duplicate Core version string or read unrelated telemetry fields.
+        match method {
+            "event_query" => snapshot.core_version = live.core_version.clone(),
+            "known_good" | "known_good_list" => {
+                snapshot.core_running = live.core_running;
+                snapshot.nft_table_active = live.nft_table_active;
+                snapshot.lkg_observing = live.lkg_observing;
+                snapshot.lkg_remaining_secs = live.lkg_remaining_secs;
+            }
+            "escalation_status" => {
+                snapshot.core_running = live.core_running;
+                snapshot.nft_table_active = live.nft_table_active;
+                snapshot.lkg_remaining_secs = live.lkg_remaining_secs;
+            }
+            "emergency_status" => {
+                snapshot.core_running = live.core_running;
+            }
+            "stability_report" | "stability_status" => {
+                snapshot.core_running = live.core_running;
+                snapshot.core_pid = live.core_pid;
+                snapshot.core_uptime_secs = live.core_uptime_secs;
+                snapshot.core_rss_bytes = live.core_rss_bytes;
+                snapshot.nft_table_active = live.nft_table_active;
+            }
+            _ => {}
+        }
 
         match method {
             "event_query" | "event_tail" => {
