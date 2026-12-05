@@ -11387,7 +11387,7 @@ async fn execute_pure_rust_tachyon_cli(
     }
 
     // Early commands that only read Core/live state must not clone the full Store.
-    if cli_early_store_requirement(method) == Some(false) {
+    if cli_early_store_requirement(method) == CliEarlyStoreRequirement::Independent {
         let early_live = {
             let live = state.live.read().await;
             CliEarlyLiveSnapshot {
@@ -11618,6 +11618,29 @@ async fn read_syslog_tachyon_lines() -> String {
         Ok(Ok(out)) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
         _ => String::new(),
     }
+}
+
+fn read_cli_status_json_sync(path: &Path) -> Option<Value> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<Value>(&raw).ok()
+}
+
+async fn read_cli_status_json(path: PathBuf) -> Option<Value> {
+    tokio::task::spawn_blocking(move || read_cli_status_json_sync(&path))
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn cleanup_finished_cli_status(path: PathBuf) {
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Some(value) = read_cli_status_json_sync(&path)
+            && value.get("running").and_then(Value::as_bool) != Some(true)
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    })
+    .await;
 }
 
 async fn execute_cli_part_early(
@@ -12051,17 +12074,14 @@ async fn execute_cli_part_early(
         }
         "service_action_status" => {
             let job_id = rest.first().map(String::as_str).unwrap_or("");
-            let mut found: Option<Value> = None;
-            if is_safe_sub_job_id(job_id) {
+            let found = if is_safe_sub_job_id(job_id) {
                 let job_path = crate::store::runtime_state_dir()
                     .join("service-jobs")
                     .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(v) = serde_json::from_str::<Value>(&raw)
-                {
-                    found = Some(v);
-                }
-            }
+                read_cli_status_json(job_path).await
+            } else {
+                None
+            };
             found.unwrap_or_else(|| {
                 json!({
                     "success": false,
@@ -12302,17 +12322,14 @@ async fn execute_cli_part_early(
         }
         "latency_test_status" => {
             let job_id = rest.first().map(String::as_str).unwrap_or("rust-lat-Main");
-            let mut found: Option<Value> = None;
-            if is_safe_sub_job_id(job_id) {
+            let found = if is_safe_sub_job_id(job_id) {
                 let job_path = crate::store::runtime_state_dir()
                     .join("latency-jobs")
                     .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(v) = serde_json::from_str::<Value>(&raw)
-                {
-                    found = Some(v);
-                }
-            }
+                read_cli_status_json(job_path).await
+            } else {
+                None
+            };
             found.unwrap_or_else(|| {
                 json!({
                     "success": false,
@@ -12334,12 +12351,7 @@ async fn execute_cli_part_early(
                 let job_path = crate::store::runtime_state_dir()
                     .join("subscription-jobs")
                     .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(val) = serde_json::from_str::<Value>(&raw)
-                    && val.get("running").and_then(Value::as_bool) != Some(true)
-                {
-                    let _ = std::fs::remove_file(&job_path);
-                }
+                cleanup_finished_cli_status(job_path).await;
             }
             json!({
                 "success": true
@@ -12706,7 +12718,16 @@ async fn execute_cli_engine_commands(
 
 /// Returns whether an early CLI command needs the detached Store snapshot.
 /// `None` means the method belongs to another dispatcher.
-fn cli_early_store_requirement(method: &str) -> Option<bool> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CliEarlyStoreRequirement {
+    NeedsStore,
+    Independent,
+    NotHandled,
+}
+
+/// Classify commands handled by the early CLI dispatcher.
+/// Commands routed through the engine/component dispatchers are explicitly NotHandled.
+fn cli_early_store_requirement(method: &str) -> CliEarlyStoreRequirement {
     match method {
         "check_proxy"
         | "global_check"
@@ -12726,11 +12747,11 @@ fn cli_early_store_requirement(method: &str) -> Option<bool> {
         | "get_tailscale_status"
         | "engine_plan"
         | "latency_test_async"
-        | "latency_test_start" => Some(true),
+        | "latency_test_start" => CliEarlyStoreRequirement::NeedsStore,
         #[cfg(feature = "server-inbounds")]
-        "check_inbounds" => Some(true),
+        "check_inbounds" => CliEarlyStoreRequirement::NeedsStore,
         #[cfg(not(feature = "server-inbounds"))]
-        "check_inbounds" => Some(false),
+        "check_inbounds" => CliEarlyStoreRequirement::Independent,
         "check_zapret_runtime"
         | "check_zapret2_runtime"
         | "check_byedpi_runtime"
@@ -12745,11 +12766,10 @@ fn cli_early_store_requirement(method: &str) -> Option<bool> {
         | "service_action_status"
         | "latency_test_status"
         | "ui_action_ack"
-        | "component_action_ack" => Some(false),
-        _ => None,
+        | "component_action_ack" => CliEarlyStoreRequirement::Independent,
+        _ => CliEarlyStoreRequirement::NotHandled,
     }
 }
-
 /// Component CLI branches that read the detached store passed by the dispatcher.
 /// Other branches either use AppState directly or do not need persistent configuration.
 fn cli_component_requires_store(method: &str) -> bool {
@@ -24176,7 +24196,7 @@ mod cli_component_store_snapshot_tests {
 
 #[cfg(test)]
 mod cli_early_store_snapshot_tests {
-    use super::cli_early_store_requirement;
+    use super::{CliEarlyStoreRequirement, cli_early_store_requirement};
 
     #[test]
     fn early_commands_are_classified_by_detached_store_requirements() {
@@ -24203,10 +24223,21 @@ mod cli_early_store_snapshot_tests {
         ] {
             assert_eq!(
                 cli_early_store_requirement(method),
-                Some(true),
+                CliEarlyStoreRequirement::NeedsStore,
                 "{method} must retain the Store snapshot"
             );
         }
+
+        #[cfg(feature = "server-inbounds")]
+        assert_eq!(
+            cli_early_store_requirement("check_inbounds"),
+            CliEarlyStoreRequirement::NeedsStore
+        );
+        #[cfg(not(feature = "server-inbounds"))]
+        assert_eq!(
+            cli_early_store_requirement("check_inbounds"),
+            CliEarlyStoreRequirement::Independent
+        );
 
         for method in [
             "check_zapret_runtime",
@@ -24227,41 +24258,81 @@ mod cli_early_store_snapshot_tests {
         ] {
             assert_eq!(
                 cli_early_store_requirement(method),
-                Some(false),
+                CliEarlyStoreRequirement::Independent,
                 "{method} should run before cloning the Store"
             );
         }
 
-        #[cfg(feature = "server-inbounds")]
-        assert_eq!(
-            cli_early_store_requirement("check_inbounds"),
-            Some(true),
-            "check_inbounds reads the Store when server-inbounds is enabled"
-        );
-        #[cfg(not(feature = "server-inbounds"))]
-        assert_eq!(
-            cli_early_store_requirement("check_inbounds"),
-            Some(false),
-            "check_inbounds is a static response without server-inbounds"
-        );
-
         for method in [
-            "job_list",
-            "subscription_update",
-            "component_action",
             "engine_status",
             "engine_apply",
             "engine_reload",
             "config_validate",
             "diagnose_json",
             "config_import",
+            "job_list",
+            "subscription_update",
+            "component_action",
             "unknown",
         ] {
             assert_eq!(
                 cli_early_store_requirement(method),
-                None,
+                CliEarlyStoreRequirement::NotHandled,
                 "{method} belongs to another dispatcher"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod cli_status_file_io_tests {
+    use super::{cleanup_finished_cli_status, read_cli_status_json};
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn temp_status_path(kind: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "tachyon-cli-{kind}-{}-{}.json",
+            std::process::id(),
+            crate::store::unix_now_u64()
+        ))
+    }
+
+    #[tokio::test]
+    async fn status_json_is_read_and_parsed() {
+        let path = temp_status_path("status");
+        std::fs::write(&path, r#"{"status":"completed","progress":3}"#)
+            .expect("write temporary status fixture");
+
+        let value = read_cli_status_json(path.clone())
+            .await
+            .expect("status JSON should be parsed");
+        assert_eq!(value, json!({"status": "completed", "progress": 3}));
+        std::fs::remove_file(path).expect("remove temporary status fixture");
+    }
+
+    #[tokio::test]
+    async fn status_json_returns_none_for_missing_or_invalid_files() {
+        let missing = temp_status_path("missing");
+        assert!(read_cli_status_json(missing).await.is_none());
+
+        let invalid = temp_status_path("invalid");
+        std::fs::write(&invalid, "{not-json").expect("write invalid fixture");
+        assert!(read_cli_status_json(invalid.clone()).await.is_none());
+        std::fs::remove_file(invalid).expect("remove invalid fixture");
+    }
+
+    #[tokio::test]
+    async fn acknowledgement_removes_finished_jobs_but_keeps_running_jobs() {
+        let finished = temp_status_path("finished");
+        std::fs::write(&finished, r#"{"running":false}"#).expect("write finished job");
+        cleanup_finished_cli_status(finished.clone()).await;
+        assert!(!finished.exists());
+
+        let running = temp_status_path("running");
+        std::fs::write(&running, r#"{"running":true}"#).expect("write running job");
+        cleanup_finished_cli_status(running.clone()).await;
+        assert!(running.exists());
+        std::fs::remove_file(running).expect("remove running fixture");
     }
 }
