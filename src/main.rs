@@ -15,6 +15,7 @@ mod config_gen;
 mod config_history;
 mod core_mgr;
 mod crypto_gen;
+mod deflate;
 mod diagnostics;
 #[cfg(feature = "fuzzer")]
 mod fuzzer;
