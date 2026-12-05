@@ -7091,6 +7091,35 @@ async fn handle_clash_get_connections(
     Some((0, format!("{raw}\n"), String::new()))
 }
 
+async fn persist_clash_group_selection(
+    state: &Arc<AppState>,
+    group: &str,
+    effective_group: &str,
+    proxy: &str,
+) {
+    // The Store mutation and JSON mirror publication are one UCI transaction.
+    // Acquire the UCI gate before changing Store so an import cannot capture
+    // an intermediate selection and then overwrite it with an older mirror.
+    let _uci_guard = uci_mutex().lock().await;
+    {
+        let mut store = state.data.write().await;
+        let base_id = group
+            .strip_prefix("sel-")
+            .or_else(|| group.strip_suffix("-out"))
+            .unwrap_or(group);
+        if let Some(section) = store.sections.iter_mut().find(|section| {
+            section.id == group
+                || section.id == base_id
+                || format!("sel-{}", section.id) == effective_group
+                || effective_group.starts_with(&format!("bal-{}-", section.id))
+        }) {
+            section.active_selected_tag = proxy.to_string();
+        }
+    }
+    let _ = state.save().await;
+    sync_app_state_to_json_and_cache_uci_locked(state).await;
+}
+
 async fn handle_clash_set_group_proxy(
     rest: &[String],
     state: &Arc<AppState>,
@@ -7182,23 +7211,7 @@ async fn handle_clash_set_group_proxy(
     }
     invalidate_clash_proxies_mem_cache();
     CoreManager::save_selector_choice(&effective_group, proxy);
-    {
-        let mut d = state.data.write().await;
-        let base_id = group
-            .strip_prefix("sel-")
-            .or_else(|| group.strip_suffix("-out"))
-            .unwrap_or(group);
-        if let Some(sec) = d.sections.iter_mut().find(|s| {
-            s.id == group
-                || s.id == base_id
-                || format!("sel-{}", s.id) == effective_group
-                || effective_group.starts_with(&format!("bal-{}-", s.id))
-        }) {
-            sec.active_selected_tag = proxy.to_string();
-        }
-    }
-    let _ = state.save().await;
-    sync_app_state_to_json_and_cache(state).await;
+    persist_clash_group_selection(state, group, &effective_group, proxy).await;
     Some((0, "{\"success\":true}\n".to_string(), String::new()))
 }
 
@@ -25225,6 +25238,68 @@ mod mirror_sync_snapshot_tests {
             get_json_sections_snapshot()["settings"]["update_interval"],
             json!("12h"),
             "capturing a rollback baseline must leave unapplied UCI edits available for import"
+        );
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn clash_selection_waits_for_uci_gate_before_store_and_mirror_update() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-clash-selection-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        {
+            let mut store = state.data.write().await;
+            store.sections = vec![crate::store::RoutingSection {
+                id: "Main".to_string(),
+                enabled: true,
+                action: "proxy".to_string(),
+                active_selected_tag: "old-node".to_string(),
+                ..Default::default()
+            }];
+        }
+        state.save().await.expect("save initial Store");
+        set_json_sections_snapshot(Map::new());
+        let initial = state.data.read().await.clone();
+        sync_from_store_to_json_and_cache(&initial);
+        assert_eq!(
+            get_json_sections_snapshot()["Main"]["active_selected_tag"],
+            "old-node"
+        );
+
+        let uci_guard = uci_mutex().lock().await;
+        let task_state = Arc::clone(&state);
+        let update = tokio::spawn(async move {
+            persist_clash_group_selection(&task_state, "Main", "sel-Main", "new-node").await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !update.is_finished(),
+            "selection mutation must wait before changing Store while UCI owns the mirror"
+        );
+        assert_eq!(
+            state.data.read().await.sections[0].active_selected_tag,
+            "old-node"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), update)
+            .await
+            .expect("selection update should proceed after UCI releases the gate")
+            .expect("selection update task should complete");
+        assert_eq!(
+            state.data.read().await.sections[0].active_selected_tag,
+            "new-node"
+        );
+        assert_eq!(
+            get_json_sections_snapshot()["Main"]["active_selected_tag"],
+            "new-node"
         );
 
         set_json_sections_snapshot(original_sections);
