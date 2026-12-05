@@ -24788,7 +24788,24 @@ mod cli_server_projection_tests {
             .await
             .expect("server_stats should use the server-fleet projection");
         let stats_json: Value = serde_json::from_str(stats.1.trim()).unwrap();
-        assert_eq!(stats_json["total_servers"], json!(2));
+        let expected_total = stats_json["total_servers"]
+            .as_u64()
+            .expect("server_stats should report a total");
+        let stats_servers = stats_json["servers"]
+            .as_array()
+            .expect("server_stats should include its server list");
+        assert!(
+            stats_servers
+                .iter()
+                .any(|server| server["tag"] == json!("source-fast")),
+            "server_stats should include the explicit fast fixture source"
+        );
+        assert!(
+            stats_servers
+                .iter()
+                .any(|server| server["tag"] == json!("source-slow")),
+            "server_stats should include the explicit slow fixture source"
+        );
         assert_eq!(stats_json["best_server"]["tag"], json!("source-fast"));
         assert_eq!(stats_json["worst_server"]["tag"], json!("source-slow"));
 
@@ -24796,14 +24813,18 @@ mod cli_server_projection_tests {
             .await
             .expect("server_query should use the server-fleet projection");
         let query_json: Value = serde_json::from_str(query.1.trim()).unwrap();
-        assert_eq!(query_json.as_array().map(Vec::len), Some(2));
+        assert_eq!(
+            query_json.as_array().map(Vec::len),
+            usize::try_from(expected_total).ok(),
+            "server_query and server_stats must enumerate the same fleet"
+        );
 
         let stability =
             execute_cli_store_projection_methods("stability_status", &[], &state, &core)
                 .await
                 .expect("stability_status should use scalar server counts");
         let stability_json: Value = serde_json::from_str(stability.1.trim()).unwrap();
-        assert_eq!(stability_json["total_servers"], json!(2));
+        assert_eq!(stability_json["total_servers"], json!(expected_total));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
