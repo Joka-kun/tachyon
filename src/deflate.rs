@@ -33,18 +33,14 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
         return None;
     }
 
-    let (has_qt_header, expected_exact_len, zlib_slice) = if data[0] == 0 {
+    let (has_qt_header, size_hint, zlib_slice) = if data[0] == 0 {
         if data.len() < 12 {
             return None;
         }
         let declared = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
-        if declared == 0xFF {
-            (true, None, &data[4..])
-        } else if declared == 0 || declared > max_size {
-            return None;
-        } else {
-            (true, Some(declared), &data[4..])
-        }
+        // Qt treats the four-byte field as a capacity hint, not an exact
+        // output-size assertion. Clamp untrusted hints before allocating.
+        (true, Some(declared.min(max_size).min(64 * 1024)), &data[4..])
     } else {
         (false, None, data)
     };
@@ -57,11 +53,11 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
     // buffer of exactly that size makes miniz_oxide reject distances outside
     // the stream's advertised window instead of silently accepting up to 32 KiB.
     let window_size = 1usize << (usize::from(zlib_slice[0] >> 4) + 8);
-    let output_limit = expected_exact_len.unwrap_or(max_size);
+    let output_limit = max_size;
+    let initial_capacity = size_hint.unwrap_or_else(|| output_limit.min(4096));
     let mut window = vec![0u8; window_size];
     let mut decompressor = Box::new(DecompressorOxide::new());
-    let mut output =
-        Vec::with_capacity(expected_exact_len.unwrap_or_else(|| output_limit.min(4096)));
+    let mut output = Vec::with_capacity(initial_capacity);
     let mut input = zlib_slice;
     let mut window_pos = 0usize;
 
@@ -100,11 +96,6 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
                 // Accept exactly one zlib stream, not a valid stream followed by
                 // arbitrary trailing bytes.
                 if !input.is_empty() {
-                    return None;
-                }
-                if let Some(exact) = expected_exact_len
-                    && output.len() != exact
-                {
                     return None;
                 }
                 if has_qt_header && output.is_empty() {
@@ -195,23 +186,28 @@ mod tests {
     }
 
     #[test]
-    fn qt_qcompress_length_and_unknown_length_framing_are_supported() {
-        let mut exact = vec![0, 0, 0, 12];
-        exact.extend_from_slice(ZLIB_HELLO);
-        assert!(looks_like_zlib_or_qt(&exact));
-        assert_eq!(
-            inflate_zlib_bounded(&exact, 12).as_deref(),
-            Some(b"Hello, zlib!".as_slice())
-        );
+    fn qt_qcompress_size_hint_is_not_an_exact_output_limit() {
+        for hint in [0u32, 11, 12, 13, 255] {
+            let mut framed = hint.to_be_bytes().to_vec();
+            framed.extend_from_slice(ZLIB_HELLO);
+            assert!(looks_like_zlib_or_qt(&framed));
+            assert_eq!(
+                inflate_zlib_bounded(&framed, 12).as_deref(),
+                Some(b"Hello, zlib!".as_slice()),
+                "Qt size hint {hint} must not be treated as an exact length"
+            );
+        }
+    }
 
-        let mut unknown = vec![0, 0, 0, 0xff];
-        unknown.extend_from_slice(ZLIB_HELLO);
+    #[test]
+    fn qt_qcompress_accepts_a_real_255_byte_payload() {
+        let mut framed = vec![0, 0, 0, 0xff, 0x78, 0x01, 0x01, 0xff, 0x00, 0x00, 0xff];
+        framed.extend(std::iter::repeat(b'A').take(255));
+        framed.extend_from_slice(&[0x62, 0x5f, 0x40, 0xc0]);
         assert_eq!(
-            inflate_zlib_bounded(&unknown, 12).as_deref(),
-            Some(b"Hello, zlib!".as_slice())
+            inflate_zlib_bounded(&framed, 255),
+            Some(vec![b'A'; 255])
         );
-
-        exact[3] = 13;
-        assert!(inflate_zlib_bounded(&exact, 12).is_none());
+        assert!(inflate_zlib_bounded(&framed, 254).is_none());
     }
 }
