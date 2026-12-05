@@ -3491,7 +3491,7 @@ impl CoreManager {
         )
         .await?;
 
-        crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state, None).await;
+        crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
 
         let rb_rev_id = {
             let mut live = self.state.live.write().await;
@@ -6033,7 +6033,7 @@ impl CoreManager {
                 );
                 return Err(e);
             }
-            crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state, None).await;
+            crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
             if core_reload_needed
                 && !self.is_manually_stopped()
                 && let Err(err) = boxed_fut(|| self.apply_or_reload()).await
@@ -6066,7 +6066,7 @@ impl CoreManager {
             }
             drop(d);
             self.state.bump_generation();
-            crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state, None).await;
+            crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
         }
         Ok(updated_sources)
     }
