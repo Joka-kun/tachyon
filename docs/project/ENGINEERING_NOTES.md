@@ -76,6 +76,6 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 
 - Parent PR #119 at HEAD `e3a85107fab63ae4a9b634c5e530ef191bdbb419` passed exact-head run 47448913835, but remains Draft and unmerged.
 - PR #159 passed exact-head run 47449338940; PR #160 and PR #170 have newer exact-head runs in progress; PR #183 is an independent redaction-hardening candidate.
-- PR #177 was closed after its streaming envelope change was consolidated into PR #160. The architecture/roadmap content from PR #150 is being consolidated into this canonical documentation tree.
+- PR #177 was closed after its streaming envelope change was consolidated into PR #160. The architecture/roadmap content from PR #150 has been consolidated into this canonical documentation tree through PR #189; PR #150 is closed.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
