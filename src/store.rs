@@ -4066,6 +4066,22 @@ impl RouterStoreData {
         projection
     }
 
+    /// Detached inputs used by `sync_section_cache`.
+    ///
+    /// The cache builder and its transitive helpers read only these four collections:
+    /// sections, outbound sources, outbound groups and balancers. Keep unrelated
+    /// settings, runtime state and the LAN device registry out of this copy.
+    pub(crate) fn section_cache_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.sections.clone_from(&self.sections);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.outbound_groups.clone_from(&self.outbound_groups);
+        projection.balancers.clone_from(&self.balancers);
+        projection
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
