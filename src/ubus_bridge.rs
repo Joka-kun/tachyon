@@ -23780,7 +23780,58 @@ tls=TLSv1.3
             ..Default::default()
         };
 
+        let projection = store.section_cache_projection();
+        assert!(projection.conditions.is_empty());
+        assert!(projection.servers.is_empty());
+        assert!(projection.profiles.is_empty());
+        assert!(projection.schedules.is_empty());
+        assert!(projection.device_registry.is_empty());
+
         let prepared = crate::config_gen::PreparedSources::build(&store);
+        let projected_prepared = crate::config_gen::PreparedSources::build(&projection);
+        assert_eq!(prepared.all_built, projected_prepared.all_built);
+        assert_eq!(prepared.raw_source_tag_map, projected_prepared.raw_source_tag_map);
+        assert_eq!(prepared.raw_group_tag_map, projected_prepared.raw_group_tag_map);
+        assert_eq!(
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &store,
+                &prepared
+            ),
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &projection,
+                &projected_prepared
+            ),
+            "balancer cache payloads must be identical for the narrow projection"
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links(&store, "MainPrep", true),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "MainPrep",
+                true,
+                &projected_prepared
+            ),
+            "section outbound metadata must be identical for the narrow projection"
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links(&store, "_sources", true),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "_sources",
+                true,
+                &projected_prepared
+            ),
+            "aggregate outbound metadata must be identical for the narrow projection"
+        );
+        assert_eq!(
+            read_pure_rust_subscription_metadata(&store, "MainPrep"),
+            read_pure_rust_subscription_metadata_with_prepared(
+                &projection,
+                "MainPrep",
+                Some(&projected_prepared)
+            ),
+            "subscription metadata must be identical for the narrow projection"
+        );
         assert_eq!(
             build_outbound_metadata_and_links(&store, "MainPrep", true),
             build_outbound_metadata_and_links_with_prepared(&store, "MainPrep", true, &prepared)
