@@ -15610,7 +15610,9 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        sync_app_state_to_json_and_cache(state, Some(pre_sections)).await;
+        let rollback_seed =
+            state.new_mirror_sections_seed_shared(pre_sections.shared_sections());
+        sync_app_state_to_json_and_cache(state, Some(rollback_seed)).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
