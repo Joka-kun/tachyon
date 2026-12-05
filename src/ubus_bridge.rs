@@ -25356,6 +25356,7 @@ mod mirror_blocking_publisher_tests {
                 .await
                 .expect("blocking worker should release the gate after completion");
     }
+
     #[tokio::test]
     async fn store_and_json_capture_waits_for_uci_transaction_gate() {
         let _test_guard = test_uci_snapshot_lock().lock().await;
