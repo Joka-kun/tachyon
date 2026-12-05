@@ -28,6 +28,16 @@ Last updated: 2026-12-05
 - The AI Doctor v4 entry future is now heap-boxed at the public wrapper and direct async test call sites. This reduces future storage on the constrained stack without increasing the stack size or skipping the test.
 - The new exact-head CI run is pending; no passing test result is claimed yet.
 
+## Mirror publication follow-up
+
+- Parent PR #180 now uses `RouterStoreData::mirror_sync_projection()` to avoid cloning the LAN device registry and other unrelated state for mirror/cache work.
+- Follow-up branch: `qualification/product-upstream-mirror-store-revision-recheck-20261205`, based on observed parent HEAD `5d1583bbed75f52923a766aaf196a29e1f16f121`.
+- The follow-up captures `base_revision` separately from the projection and rechecks it immediately before JSON publication. A changed revision refreshes the projection and retries, preventing an older detached snapshot from overwriting newer managed fields.
+- Ordinary JSON-section map merges now read/replace under the global write lock. Explicit `MirrorSectionsSeed` publications remain generation-ordered replacements; all seed producers and partial map writers still need a full interleaving audit.
+- The Store read guard and global section-map lock are released before section-cache generation and per-section file I/O.
+- A focused test exercises revision refresh after a writer commits while the mirror mutex remains held. Exact-head CI is pending; no runtime performance claim is made.
+- PR #193 proposes a competing three-way merge strategy. Do not merge it independently until its semantics are reconciled with the parent generation-based seed model.
+
 ## Qualification state
 
 - No local build or benchmark result is claimed by this pass.
