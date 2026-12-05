@@ -18775,8 +18775,10 @@ pub(crate) async fn sync_app_state_section_cache(
 
 #[cfg(feature = "tg-bot")]
 pub(crate) async fn sync_app_state_telegram_section_to_json(state: &AppState) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    sync_telegram_section_to_json(&snapshot.telegram);
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    // Telegram-only updates need no clone of the much larger RouterStoreData.
+    let telegram = state.data.read().await.telegram.clone();
+    sync_telegram_section_to_json(&telegram);
 }
 
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
