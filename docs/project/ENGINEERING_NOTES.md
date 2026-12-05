@@ -42,13 +42,40 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 - Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
 - Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
 
+## Snapshot metadata must stay streaming
+
+Snapshot listing and retention need only a small metadata header. Large `store_data` and `config_sections` payloads should be consumed as `IgnoredAny`, not materialized into a second object tree.
+
+- Do not use `#[serde(untagged)]` for the direct/wrapped header envelope. In the locked `serde_derive 1.0.229` implementation, untagged deserialization first builds a `Content` tree through `ContentVisitor`, defeating field-level `IgnoredAny` for large payloads.
+- Use a custom streaming `MapAccess` visitor to detect wrapped profiles without buffering the enclosing object.
+- Parse the wrapped inner header with the normal `SnapshotProfileHeader` struct deserializer. For direct profiles, retain only the small metadata fields and skip payload values.
+- Keep the full compatibility parser for legacy and incomplete formats. Direct, wrapped and legacy fixtures must preserve existing list/retention behavior.
+- Treat source-level allocation reduction as a design property, not a measured runtime improvement. Benchmark representative snapshots on the same target hardware.
+
+## JSON redaction and ownership
+
+- Keep sensitive-key matching and redaction semantics identical across borrowed and in-place APIs.
+- The in-place redactor should use an explicit work stack for objects and arrays; recursion makes stack usage proportional to untrusted JSON nesting depth.
+- If the caller already owns the JSON context, call `redact_json_value_in_place` directly. Do not construct a second complete redacted tree.
+- Sensitive values and arrays under sensitive keys are redacted as whole values/elements; do not descend into them.
+- Keep parity tests and a deep-nesting regression test. The borrowed `redact_json_value` API remains unchanged for callers that cannot transfer ownership.
+
+## Store lock accessors in tests
+
+Blocking `StoreDataLock` read/write helpers exist only under `#[cfg(test)]` and should be `pub(crate)`, not part of the production API. Production handlers and mutations must use the async lock interface. Do not add a synchronous production escape hatch to simplify tests.
+
+## Component CLI snapshot boundary
+
+Dispatch component CLI commands that do not need persistent `RouterStoreData` before cloning the full store. Keep an explicit classification/test for every command alias that uses this path. Commands that need store data retain the safe snapshot fallback; do not pass an incomplete placeholder store into them.
+
 ## Cleanup policy
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
 
 ## Known qualification constraints
 
-- PR #119 remains Draft and stacked on an architecture parent that still requires reconciliation.
-- PR #143 is superseded by #119; do not duplicate its implementation.
+- Parent PR #119 at HEAD `e3a85107fab63ae4a9b634c5e530ef191bdbb419` passed exact-head run 47448913835, but remains Draft and unmerged.
+- PR #159 passed exact-head run 47449338940; PR #160 and PR #170 have newer exact-head runs in progress; PR #183 is an independent redaction-hardening candidate.
+- PR #177 was closed after its streaming envelope change was consolidated into PR #160. The architecture/roadmap content from PR #150 is being consolidated into this canonical documentation tree.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
