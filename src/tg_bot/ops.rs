@@ -2449,7 +2449,7 @@ async fn import_snapshot_payload_reply(
         );
     }
 
-    let secs = ubus_bridge::get_json_sections_snapshot();
+    let secs = ubus_bridge::capture_json_sections_seed(state).await;
     let is_code = trimmed
         .get(..10)
         .is_some_and(|p| p.eq_ignore_ascii_case("tachyon://"))
@@ -2462,7 +2462,7 @@ async fn import_snapshot_payload_reply(
         trimmed.to_string()
     };
 
-    match Box::pin(snapshots::snapshot_import(state, &secs, Some(&arg_str))).await {
+    match Box::pin(snapshots::snapshot_import(state, secs, Some(&arg_str))).await {
         snapshots::ImportOutcome::AppliedState {
             response,
             new_sections,
