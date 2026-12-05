@@ -185,9 +185,9 @@ PR #214 extracts the custom bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qComp
 
 PR #216 adds fixed-Huffman table reuse with `OnceLock`. Its exact-head run 47495667741 passed Frontend/Locale and Rust Full/Light; ARM64 package qualification is still in progress. Do not claim a speedup before target benchmarking.
 
-Draft PR #228 is an alternative backend experiment stacked on #214. It replaces the hand-written bit reader, Huffman tables and match copier with `miniz_oxide 0.9.1`, default features disabled. The low-level `decompress_with_limit` API is used rather than the convenience Vec helper because exact input consumption is needed to reject trailing bytes. A power-of-two ring buffer sized from zlib CINFO preserves the advertised LZ77 window; the adapter retains Qt framing, exact declared length, Adler-32 validation and the application output limit. The decompressor state is heap-allocated to avoid inflating task stack usage.
+Historical PR #228 was the initial non-wrapping `miniz_oxide` prototype and is closed/superseded by #229. It is not an integration candidate: the non-wrapping output buffer bypassed the zlib CINFO-advertised history window. The active adapter uses a caller-sized wrapping ring buffer instead.
 
-The module falls from 419 to 196 lines; the dependency graph grows by one direct dependency and two locked packages. Exact-head run 47497097068 has ShellCheck passed and Frontend/Locale in progress; Rust Full/Light and ARM64 are pending. Do not merge #228 together with #216. Compare release package/binary size, decode p50/p95, CPU and peak RSS on the same router and corpus before choosing the custom or library backend.
+The first prototype reduced the decoder module from 419 to 196 lines and introduced one direct dependency plus two locked packages, but it was not qualified and is superseded. Do not use its measurements or merge it. Backend selection remains blocked on exact-head CI and matched-device release-size, decode-latency, CPU and peak-RSS comparison.
 
 ## Narrow section-cache and config-plan read models
 
@@ -211,7 +211,7 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - PR #182 passed exact-head run 47450522505, including ARM64 package qualification; PR #181 passed exact-head run 47450409223.
 - PR #186 passed exact-head run 47452570319 across Frontend/Locale, ShellCheck, Full/Light format, Clippy, the 4 MiB allocation guard, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
 - PR #183 passed exact-head run 47453039003 across Frontend/Locale, ShellCheck, Full/Light format, Clippy, deep-nesting/parity tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
-- PR #180 is the canonical mirror-publication candidate; current head `5e8d1a4d` is under exact-head run 47497358194. ShellCheck passed; Frontend/Locale and Rust/target qualification are still running. The publisher remains synchronous.
+- PR #180 is the canonical mirror-publication parent; exact-head run 47497358194 passed Frontend/Locale, ShellCheck, Rust Full/Light, Clippy, tests, Pure-Rust audit and ARM64 package qualification. The parent publisher remains synchronous.
 - PR #190's exact-head run 47454064849 passed Frontend/Locale and ShellCheck; Rust target qualification is in progress. PR #178's runs 47453815616/47454133408 passed Frontend/Locale and ShellCheck; Rust tests and target qualification are in progress.
 - PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot PR. The architecture/roadmap content from PR #150 has been consolidated into this canonical documentation tree through PR #189; PR #150 is closed.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
@@ -219,23 +219,29 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 
 ## DEFLATE implementation evaluation — PR #229
 
-PR #229 is the active Draft alternative backend stacked on the architecture base. It uses `miniz_oxide 0.9.1`'s bounded low-level API with a power-of-two ring buffer sized from zlib CINFO. It retains Qt framing and exact declared length, explicit Adler-32 computation, strict input consumption, trailing-byte rejection and the application output limit.
+PR #229 is the active Draft alternative backend on the architecture base, separate from the custom #214/#216 chain. It uses `miniz_oxide 0.9.1`'s bounded low-level `decompress_with_limit` API with a power-of-two wrapping ring buffer sized from zlib CINFO. It detects raw zlib versus Qt framing, treats Qt's four-byte prefix as a bounded capacity hint rather than an exact output-length assertion, enforces the caller's output cap with a one-byte sentinel, validates Adler-32 and rejects trailing input.
 
-The adapter reduces custom decoder logic but adds two locked packages (`miniz_oxide`, `adler2`) and a per-call ring buffer up to 32 KiB alongside the output Vec. Exact-head run 47498285649 is in progress. PR #228's non-wrapping experiment is closed/superseded. Do not call #229 faster or more memory-efficient until the same target router and payload corpus are used to compare decode p50/p95, CPU, peak RSS, allocations and release binary size. Keep it as an alternative to #216; never merge both backends.
+The adapter adds two locked packages (`miniz_oxide`, `adler2`) and a per-call ring buffer up to 32 KiB alongside the output Vec. Regression coverage includes exact output limits, trailing bytes, bad Adler-32, 513-byte back-references against 512/1024-byte windows, repeated wraps with a 256-byte window, Qt size-hint variations and a 255-byte Qt payload. Current head `ac9644ba`; exact-head run 47498623008 is in progress. Do not call #229 faster or more memory-efficient until the same target router and payload corpus are used to compare decode p50/p95, CPU, peak RSS, allocations and release binary size. Keep it as an alternative to #216; never merge both backends.
 
 ## Ready-made DEFLATE alternative assessment
 
-The miniz_oxide alternative is no longer only a paper assessment: Draft PR #228 implements a bounded streaming adapter and adds tests for exact output limits, trailing bytes, bad Adler-32, Qt qCompress framing and a back-reference larger than the advertised window. It uses `miniz_oxide 0.9.1` with default features disabled; the only additional locked packages are `miniz_oxide` and `adler2`.
+The miniz_oxide alternative is no longer only a paper assessment: Draft PR #229 implements a bounded streaming adapter and tests output limits, trailing bytes, bad Adler-32, Qt framing and size-hint semantics, advertised-window enforcement and repeated ring-buffer wraps. It uses `miniz_oxide 0.9.1` with default features disabled; the only additional locked packages are `miniz_oxide` and `adler2`.
 
 The high-level `decompress_to_vec_zlib_with_limit` helper alone is insufficient because it does not expose exact input consumption. The low-level streaming API does, and the caller-sized ring buffer preserves the zlib CINFO window. The adapter therefore keeps the important semantics of the existing decoder rather than substituting a one-shot decompressor blindly.
 
-Decision: keep #214/#216 as the custom baseline and #228 as a non-mergeable alternative until #228 passes Full/Light, Clippy, portability and ARM64 package checks. Then compare binary size, p50/p95 decode latency, CPU and peak RSS on the same target router and payload corpus. No performance winner is established yet.
+Decision: keep #214/#216 as the custom baseline and #229 as a non-mergeable alternative until #229 passes Full/Light, Clippy, portability and ARM64 package checks. Then compare binary size, p50/p95 decode latency, CPU and peak RSS on the same target router and payload corpus. No performance winner is established yet.
 
 ## Mirror publication review — current qualification
 
-- PR #180 remains the canonical parent candidate and still publishes synchronously.
-- PR #234 is the current no-pending Store-to-JSON baseline rebase candidate. It merges Store-managed fields into the captured JSON/UCI base while preserving frontend and concurrent extensions. Review is open on its ignored `persist_json_sections` result: if persistence fails, in-memory state may be correct while the disk mirror remains stale without a guaranteed retry.
-- PR #231 is the current cancellation-safe offload child, now stacked on #234. It moves both pending-seed publication and no-pending rebase/persistence into `spawn_blocking`. It transfers an `OwnedMutexGuard` into the worker and returns it with the result, so generation marking occurs before gate release; a cancelled caller cannot let a later publisher overtake the in-flight write.
-- The cancellation-safe pattern and narrow four-field section-cache projection are candidates only; they are not production-integrated until #234 and #231 pass exact-head Full/Light, Clippy, parity, portability and package checks.
+- PR #180 is the canonical mirror-publication parent; its exact-head Full/Light and ARM64 qualification passed.
+- PR #234 is the current no-pending Store-to-JSON baseline rebase child. It merges Store-managed fields into the captured JSON/UCI base while preserving frontend and concurrent extensions. Its persistence error is still ignored; if persistence fails, in-memory state may be correct while disk remains stale. Keep this failure/retry behavior as an explicit review gate.
+- PR #231 is the cancellation-safe offload child stacked on current #234. It moves pending-seed publication and no-pending rebase/persistence into `spawn_blocking`, transfers an `OwnedMutexGuard` into the worker, and returns it with the result so caller cancellation cannot release the gate while publication is still running. Current head `2e531c8f`; exact-head run 47498666882 is in progress after a formatting-only correction.
+- The cancellation-safe pattern and narrow four-field section-cache projection are not production-integrated until #234 and #231 pass exact-head Full/Light, Clippy, parity, portability and package checks.
 - Older candidates #217/#218/#219/#221/#222/#224 and #215 are closed; do not treat their branch heads as active.
+
+## CLI Store snapshot bypasses — PRs #182, #220, #230 and #233
+
+- PR #182 passed exact-head run 47450522505, including ARM64 package qualification. PR #233 is stacked on #182 and moves Store-independent early diagnostics/state handlers before the full Store clone; current head `4323ed4e`, exact-head run 47498486451 is in progress after a Clippy-only unused-variable fix.
+- PR #220 introduces method-specific LiveTelemetry read models; current head `8a427812`, exact-head run 47497199540 is in progress. PR #230 is stacked on #220 and moves event/job read and mutation commands ahead of the Store snapshot; current head `c9d16974`, exact-head run 47498258352 is in progress after an earlier proxy-cache unit-test failure.
+- Keep the two chains separate until each passes exact-head output-parity, Full/Light, Clippy, portability and package checks. No numeric speedup is claimed without matched-device measurements.
 - No numeric performance claim is supported until the same target device and payload corpus are used for baseline and candidate measurements.
