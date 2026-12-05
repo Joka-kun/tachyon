@@ -134,6 +134,12 @@ This is a structural copy/allocation reduction, not a measured speedup. Benchmar
 
 The current dispatcher still performs `state.data.read().await.clone()` before component, early and route/state dispatch. PR #220 removes only the later full `LiveTelemetry` clone. The next audit should identify the exact methods that do not read `RouterStoreData` (for example event/job operations) and dispatch those before the Store clone. Do not pass a partial/default `RouterStoreData` to handlers that depend on real configuration; classify command aliases explicitly and preserve the existing response/error contracts. Treat this as a separate follow-up after #220 qualification, because the handler currently shares a large match over both Store-dependent and Store-independent methods.
 
+PR #182 already provides a working implementation pattern for component commands: `cli_component_requires_store(method)` and `Option<&RouterStoreData>`, with exact-head qualification run 47450522505 passing. Reuse that pattern rather than adding a second snapshot abstraction.
+
+Initial route/state candidates found by direct match-arm inspection that do not use the detached Store parameter: `event_query`/`event_tail`, `event_stats`, `event_record`, `event_clear`, `job_list`, `job_query`, `job_cancel`/`job_request_cancel`/`job_gc`, `known_good`/`known_good_list`, `known_good_restore`, `known_good_clear`, `resolve_domain`, `hosts_list_update`, `snapshot_save`/`snapshot_restore`/`snapshot_delete`/`snapshot_diff`/`snapshot_export`/`snapshot_import`, `reset_settings`, and `wan_failover_status`/`wan_failover_check`. These methods may still read or mutate `AppState` directly; the finding is only that they do not need the prebuilt detached Store clone.
+
+Keep `trace_rules`/`route_explain`, `hosts_list_status`, `toggle_client_bypass`, watchdog/Telegram commands, `known_good_promote`, escalation/emergency status, server statistics/probes and stability reports on the Store-dependent path. `probe_outbound_url` is mixed: its direct Core probe path does not need Store data, while the URL-batch path does. Split it only with separate parity tests.
+
 
 
 ## Config-validation settings projection
