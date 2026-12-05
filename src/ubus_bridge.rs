@@ -24294,7 +24294,7 @@ mod cli_early_store_snapshot_tests {
 
 #[cfg(test)]
 mod cli_status_file_io_tests {
-    use super::{cleanup_finished_cli_status, read_cli_status_json};
+    use super::{cleanup_finished_cli_status, read_cli_status_json, write_cli_status_json};
     use serde_json::json;
     use std::path::PathBuf;
 
