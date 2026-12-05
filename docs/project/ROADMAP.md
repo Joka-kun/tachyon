@@ -141,91 +141,60 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 | 2026-12-05 | Reviewed subscription refresh conflict handling against the mirror publisher stack. | PR #198 is not qualified; a whole-Store revision guard may reject unrelated writes and needs a targeted race test. |
 | 2026-12-05 | Reassessed mirror publication follow-ups. | PR #193/#194 are stacked on older #180 heads and must be reconciled after #180's latest head stabilizes. |
 
-## Latest continuation — 2026-12-05 07:48 UTC
+## Latest continuation — 2026-12-05 08:10 UTC
 
-### Exact-head qualification status
+### Active and qualified work
 
-- PR #180 latest head: `0347ef6e8c1bb9f9d4245b40b9121acc83643128`. Run `47495609516`: Frontend/Locale and ShellCheck/Packager passed; Rust Check/Test/Pure-Rust Audit is still running. Keep Draft.
-- PR #197 latest head: `fd642e7f59f0e73c71909dfbeb0ef653aaa13c55`. The formatting-only fix is pushed. Run `47495559556`: Frontend/Locale and ShellCheck/Packager passed; Rust Check/Test/Pure-Rust Audit is still running. Its base is stale relative to current #180: comparison shows 12 commits ahead and 1 behind. Rebase onto the final #180 head only after #180 stabilizes.
-- PR #216 latest head: `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d`. The earlier E0597 lifetime issue in fixed/dynamic table selection has been corrected with an explicit match. Run `47495667741`: ShellCheck passed; Frontend/Locale is still running.
-- PR #217 is closed unmerged and superseded. Do not revive its independent process-global JSON ordering mutexes.
-- PR #219 is the canonical offload follow-up, stacked directly on PR #180 at exact base `0347ef6e8c1bb9f9d4245b40b9121acc83643128`. It changes only `src/ubus_bridge.rs`: the per-AppState mirror guard remains held until `spawn_blocking` completes; Store read guards are released before blocking serialization/cache/file work; pending generations are marked published only after successful worker completion; worker failures are logged and leave pending seeds available. Verified the branch contains no `JSON_SYNC_ORDER_LOCK` / `JSON_SYNC_LOCK`. Run `47495737663`: ShellCheck passed; Frontend/Locale is running.
-- A passing run on a prior head does not qualify the latest commit.
-
-### Mirror publication integration decision
-
-Use PR #180's per-`AppState` `mirror_sync_lock` as the only publication-order boundary. PR #219 supersedes #217 and correctly stacks on #180 rather than #205. The blocking worker is subordinate to the existing mirror gate; it does not introduce another global ordering lock. Keep #219 Draft until exact-head Full/Light Rust checks, tests, portability and package provenance pass.
-
-PR #215 is also stacked on an older #180 base. The current #180 head comparison shows it 5 commits ahead / 7 behind; rebase only after the parent protocol is stable. Treat #193/#194/#197/#213/#215 as dependent mirror work, not independent implementations to merge in parallel.
-
-### Cleanup decision
-
-No tracked files or dependencies were removed in this continuation. The existing audit found no safe orphan; generated locale mirrors, Full/Light LuCI assets, packaging scripts, migration fixtures and compatibility inputs remain protected. Do not use filename heuristics or broad cleanup commands as deletion evidence.
-
-### Next actions
-
-1. Complete exact-head CI for #180 and resolve any non-format failures before promoting its mirror protocol.
-2. Rebase and qualify #197 against the final #180 head; preserve its four-field cache projection and full-vs-projection parity tests.
-3. Complete #216 Full/Light Clippy, tests, portability and package qualification after the lifetime correction.
-4. Qualify #219 on its exact head; verify the mirror guard remains held through blocking work and pending seeds are retained on worker failure.
-5. Keep all PRs Draft and do not merge, promote packages, install, restart services or deploy.
-6. Continue same-device benchmarks for p50/p95 latency, CPU, RSS, allocations and lock wait/hold before making numeric performance claims.
-
-## Definition of done
-
-1. No stale or unversioned partial mutation can overwrite a newer store revision.
-2. Full replacement/import/restore paths use an explicit expected-revision contract.
-3. JSON/UCI mirror and section-cache publication cannot be performed from an older detached store snapshot.
-4. Existing behavior and Full/Light parity are covered by regression tests.
-5. Exact-head CI and package provenance checks pass on the final integrated tree.
-6. Performance claims are supported by reproducible same-device measurements.
-7. Every new component or abstraction removes more complexity than it adds.
-8. No tracked file is removed without a complete consumer/build/package audit.
-9. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
-
-
-## Current continuation — 2026-12-05 07:56 UTC
-
-### Canonical mirror publication stack
-
-- PR #180 latest head: `ba57d518e33cc674d536326e036ee7bf47bb1246`. The previous head failed Clippy because `MirrorSectionsSeed::payload_from_seed` was unused in the parent. The helper is now child-only in #219; it was removed from #180 to keep the parent independently warning-free. Exact-head run `47496477821` is in progress.
-- PR #219 latest head: `16cbdb665debfef5e1903858ca9f84620efffc39`, currently based on earlier #180 head `0347ef6e8c1bb9f9d4245b40b9121acc83643128`. Comparison with current #180 shows 12 commits ahead / 2 behind; rebase only after the parent exact-head qualification is stable. Exact-head run `47496649146` is in progress.
-- #219 is the sole canonical offload candidate. It moves full JSON/UCI/cache publication, pending-seed publication and seed-map snapshot cloning to `spawn_blocking`; keeps the per-`AppState` `mirror_sync_lock` held until the worker completes; releases Store read guards before serialization and filesystem work; and marks a seed published only after successful persistence.
-- Cache-only refresh without a pending seed uses the four-field `section_cache_projection` (sections, outbound sources, outbound groups, balancers). Pending-seed refresh uses the wider mirror projection. A parity test compares the projected cache builders with the full Store builders.
-- The worker helper reports `JoinError` without panicking and returns the worker result. The branch has no second process-global JSON ordering mutex.
-- PR #197's section-cache projection is already incorporated in #219 and #197 is closed as superseded. PRs #217, #221, #222 and #224 are also closed as superseded; PR #223's stale docs branch is closed. Do not revive duplicate publisher implementations.
-
-### Other active qualification
-
-| PR | Latest head / run | State and next gate |
+| Workstream | Exact head / state | Qualification and next action |
 |---|---|---|
-| #216 fixed Huffman cache | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` / `47495667741` | Rust qualification still running after the explicit-match lifetime fix; require Full/Light tests, portability and package checks |
-| #220 CLI LiveTelemetry projection | `1a74d9a33e48ed9fd63dd6e02ef43aac147be82a` / `47496417091` | Clippy fixture initialization fix pushed; exact-head qualification running |
-| #215 mirror seed baseline | `97475e6e6cabdf94eb127ff7efacf41b0996508e` | 13 commits ahead / 2 behind current #180; rebase after parent stabilizes |
-| #210 Smart Detect/LKG I/O | `7f165202d1b2887d851102d5be5d52e95076497b` / `47493878165` | Previously passed all four qualification jobs; this does not qualify a later combined tree |
-| #214 bounded DEFLATE extraction | `c7afbad3129a035d0a9cce2455822e1ace39729e` | Keep Draft until exact-head Rust, portability and ARM package qualification complete |
+| PR #180 — canonical mirror publisher | `5e8d1a4d806d8676f1536fcb8c745790781c0c21` | Frontend/Locale and ShellCheck/Packager passed; Rust Check/Test/Pure-Rust Audit queued in run `47497358194`. Draft; 128 commits across 13 files. Complete exact-head Rust qualification before promoting the parent. |
+| PR #194 — revision-pinned JSON publication | `acc9fb0689a8fd200cffe3ba8898e575a4efe5ec` | Candidate adds Store-revision recheck/retry and holds the Store read guard only through JSON-map merge/persist, then releases it before cache generation. Latest run: ShellCheck passed, Frontend in progress; Rust re-run pending. Previous Rust run found an optional-Store mismatch and three stale tuple destructures; commit `acc9fb0` fixes them. Still based on the closed #215 branch: 30 commits ahead / 8 behind current #180. Rebase and requalify before merge. |
+| PR #208 — UCI writer serialization | `247cd533d75191f6ac3ec7d996420b85990a9e36` | Proposes lock order UCI transaction mutex → per-AppState mirror gate and UCI-already-held helpers. Its base PR #168 is closed; branch is 8 ahead / 127 behind current #180 and its CI was cancelled. The lock-order concept remains a required integration review, but this branch is not mergeable as-is. |
+| PR #214 — bounded DEFLATE extraction | `c7afbad3129a035d0a9cce2455822e1ace39729e` | Exact-head qualification passed 4/4 jobs. |
+| PR #216 — fixed-Huffman cache and bulk-copy optimization | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` | Exact-head qualification passed 4/4 jobs, including the ARM64 package job. Still requires target-device performance comparison before claiming a speedup. |
 
-### Writer-coverage audit
+### Closed experiments — not accepted implementation
 
-Keep one documented lock order and one publication-order protocol. Do not add a second process-global JSON lock to compensate for missed writers. Audit every production `persist_json_sections` callsite and classify it as: (a) already inside the canonical transaction/mirror gate, (b) guarded by the UCI entrypoint, or (c) requiring conversion to a state-aware publisher. Add a deterministic interleaving test for every uncovered writer before changing lock structure.
+- PR #219 (blocking mirror/cache offload) closed unmerged. Its cancellation-safe `OwnedMutexGuard` experiment is not in #180; no `spawn_blocking` mirror offload is accepted.
+- PR #215 (seed-baseline follow-up), #197 (four-field cache projection), #217, #221, #222 and #224 (offload variants) closed unmerged. Their changes must not be described as landed.
+- PR #193 and #168 closed unmerged. PR #211 and #223 closed as documentation follow-ups; project records are consolidated here in #207.
+- Keep the closed branches as review history only. Do not revive a competing publisher implementation without a fresh comparison against the current #180 head.
+
+### Required mirror publication protocol
+
+The current #180 per-AppState mirror gate is necessary, but it is not sufficient until every production partial JSON writer is covered.
+
+The final protocol must combine the two still-open correctness concerns:
+
+1. **UCI serialization:** acquire the UCI transaction mutex before the per-AppState mirror gate. UCI call sites that already hold the UCI mutex must use a private UCI-already-held publisher rather than recursively acquiring it.
+2. **Revision pinning:** capture Store projection plus revision; before publishing JSON/UCI, verify the revision under a Store read guard. If it changed, recapture and retry. Hold that Store guard only through the atomic JSON-map merge/persist step, then release it before derived-cache and file generation.
+3. **Cache-only publication:** acquire the mirror gate and the narrow Store projection only. Do not acquire the UCI mutex or write JSON sections from a cache-only path.
+4. **Partial writers:** audit every production `persist_json_sections` call site. Each must use the UCI → mirror lock order or have a deterministic test proving that it commutes with the full publisher.
+5. **Failure semantics:** if persistence fails after the in-memory map changes, return the actual current in-memory map and leave the pending seed available for retry. Do not return a stale pre-publication seed.
+6. Do not add a second process-global `JSON_SYNC_ORDER_LOCK` / `JSON_SYNC_LOCK` to compensate for missed writers.
+
+PR #194 is the current revision-pin candidate; PR #208 contains a lock-order proposal that must be ported/reconciled with the same canonical publisher. Neither is ready to merge until rebased onto the current #180 parent and exact-head tests pass.
 
 ### Mature DEFLATE alternative
 
-Before accepting the custom DEFLATE implementation in #214/#216, compare it with mature Rust implementations:
+The strongest ready-made candidate is [`flate2` 1.1.11](https://docs.rs/flate2/1.1.11/flate2/), using its explicit `miniz_oxide` backend rather than relying on a backend alias that may change. It is a pure-Rust path and does not require a C compiler.
 
-- [`flate2`](https://docs.rs/flate2/latest/flate2/) 1.1.11 defaults to a pure-Rust `miniz_oxide` backend and does not require a C compiler.
-- [`miniz_oxide`](https://docs.rs/miniz_oxide/latest/miniz_oxide/) 0.9.1 exposes a bounded zlib decoder (`decompress_to_vec_zlib_with_limit`).
-- [`flate2::bufread::ZlibDecoder`](https://docs.rs/flate2/latest/flate2/bufread/struct.ZlibDecoder.html) exposes `total_in()`, which can be used to verify exact compressed-stream consumption.
+A bounded wrapper can preserve the current safety contract:
 
-The Qt `qCompress` length prefix can be validated outside the library. Preserve the current maximum-output bound, Adler-32 validation, exact declared-length check and trailing-byte rejection. Benchmark the library and custom decoder on target ARMv6/ARMv7 hardware, including binary size and peak allocation, before choosing. Do not retain a 400+ line custom parser solely because it can be optimized; do not add a dependency solely because it is mature.
+- Use [`flate2::bufread::ZlibDecoder`](https://docs.rs/flate2/1.1.11/flate2/bufread/struct.ZlibDecoder.html) with the existing zlib/Qt header detection.
+- Read through `Read::take(limit + 1)`; reject output longer than the declared Qt length or configured maximum.
+- After reaching EOF, inspect `into_inner()` and reject any unread trailing bytes. Do not rely on `total_in()` alone when the decoder may buffer input.
+- Compare the final output length with the Qt prefix, and retain tests for Adler failure, truncation, invalid distances, trailing bytes and oversized expansion.
 
-### Updated execution order
+The current lockfile has 56 packages and contains neither `flate2` nor `miniz_oxide`; adopting `flate2` adds a direct crate and several transitive packages. The current 482-line decoder was extracted from existing code in #214 (397 lines removed from `config_gen.rs`, 446 added in the new module), so this is not 482 lines of new functionality. Existing integration tests cover stored/fixed/dynamic blocks, Qt `qCompress`, oversized expansion, corrupt checksum and invalid distance; #214/#216 pass exact-head CI.
 
-1. Complete exact-head CI for #180 `ba57d51`; resolve any non-format failures before promoting its mirror protocol.
-2. Rebase #219 and #215 onto the final #180 head; complete Full/Light tests, Clippy, portability and package provenance for the resulting exact heads.
-3. Complete #216 and #220 exact-head qualification.
-4. Compare the custom DEFLATE implementation with `flate2`/`miniz_oxide` on target hardware.
-5. Continue same-device p50/p95 latency, CPU, RSS, allocation and lock wait/hold measurements.
-6. Keep cleanup conservative: no tracked-file deletion without consumer, build, packaging and migration-fixture evidence.
+**Decision:** retain the qualified custom decoder for now. Do not claim the library is faster or smaller without a same-corpus benchmark on target ARMv6/ARMv7 hardware. Compare p50/p95 decode time, peak allocation/RSS, release binary size and dependency footprint before adopting the library.
 
-No PR was merged, no package was promoted, no install/service restart/deployment occurred, and no tracked file was deleted.
+### Cleanup and next steps
+
+- The recursive source tree audit found 637 tracked files and no safe orphan deletion. No tracked files were deleted. Generated PO/POT mirrors, LuCI assets, packaging scripts and migration fixtures remain protected.
+- Complete exact-head Rust qualification for #180.
+- Rebase #194 onto the final #180 head, then integrate the UCI → mirror lock order and revision pin as one protocol; add deterministic interleaving tests for each uncovered partial writer.
+- Keep #214/#216 Draft until review and target-device benchmarks are complete.
+- Revisit `flate2` only with a reproducible target-hardware comparison.
+- Continue conservative cleanup: no filename-only deletion and no broad cleanup/reset commands.
