@@ -191,3 +191,19 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 7. Re-audit the exact integrated tree before any tracked-file deletion.
 
 No PR was merged, no package was promoted, no files were deleted, and no Core/router/service/deployment action was performed.
+
+
+## 2026-12-05 08:36 UTC — current qualification and review gates
+
+This checkpoint supersedes earlier status entries for PRs #180, #220, #226, #229–#238.
+
+- **PR #180** current head `a36063fcea12627366df3932f1f93a584b39b939`. Previous head `5e8d1a4d` passed Frontend/Locale, ShellCheck/Packager, Rust formatting, Clippy, tests, Pure-Rust audit and ARM package qualification. The new head changes only the test-only JSON-section path to a process-local temp file; exact-head requalification is running. Keep Draft until the new head passes.
+- **PR #237** is the canonical REST replacement regression branch, head `60b23b069f240e7847cbf8d1dd9578608e92961d`, based on old #180 head `5e8d1a4d`. It covers successful full PUT, deterministic stale revision conflict, and invalid restore preserving Store/JSON/UCI. Tests use a 2 MiB stack. Frontend and ShellCheck were running; Rust/package qualification pending. Rebase onto final #180 head after it stabilizes.
+- **PR #226** was closed as a stale-base duplicate, superseded by #237. Do not revive it.
+- **PR #231** current offload candidate, head `2ab08ae4a669bafb58c6bec0e382a4032870f9d4`, based on #180 head `5e8d1a4d`. It transfers an owned mirror gate into the blocking worker and has a Store-revision-pinned retry loop. Remaining correctness gate: persistence failure and retry after a no-seed publication (including retry-limit exhaustion) still lack a retry-pending marker or propagated error. Rebase onto final #180 head and qualify only after this is addressed.
+- **PR #234** was closed after its no-pending rollback rebase overwrote unapplied UCI edits; do not reuse that intermediate branch. The current #231 branch is based directly on #180 and does not carry the failing #234 change.
+- **PR #229** current direct `miniz_oxide 0.9.1` candidate, head `c702853f50eef43e22dda45fc71bdfdaabf9bece4`. ShellCheck passed and Frontend/Locale was running; Rust/package qualification pending. The qCompress prefix is treated as an initial-size hint, not an exact-length assertion; tests now explicitly reject the four-byte empty Qt frame at the VPN-payload boundary. No performance claim until matched-device benchmarks.
+- **PR #230** live-only CLI query optimization, head `c9d16974866b7d833e51be526ca8eaf0cbc75d72`. Frontend/Locale, ShellCheck, Rust checks and tests passed; ARM64 package qualification was running. It moves event/job query methods before the full Store snapshot.
+- **PR #236** snapshot metadata CLI follow-up, head `427919928e48526a3c5240f4259f6be9b23f3ac8`, child of #230. It moves snapshot list/show/delete filesystem work to the blocking pool before Store cloning; Frontend/Locale and ShellCheck passed, Rust qualification was running after a formatting correction.
+- #238 and #234 are closed alternatives. Keep #230/#236 stacked; do not merge parallel duplicate dispatchers.
+- No PR was merged, no package was promoted, no install/service/router/deployment action was performed, and no tracked files were deleted.
