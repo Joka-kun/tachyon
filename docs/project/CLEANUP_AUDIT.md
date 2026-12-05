@@ -86,3 +86,10 @@ Repeat this audit after:
 - package builder or install/uninstall changes;
 - removal of a dependency or platform adapter;
 - any proposed deletion of generated assets, tests, fixtures or migration files.
+
+
+## Latest check against the active architecture stack
+
+- The exact #119 architecture branch does not contain root `tmp_msg.txt`; the similarly named file remains only on the legacy `main` branch, which is not the active product baseline. Do not remove it from legacy `main` as part of this work.
+- No newly identified unreferenced source, configuration, migration, test or generated asset is safe to delete from the active #119 baseline. No files were removed.
+- Draft PR #228 adds one direct dependency and two locked packages on an experimental child branch. Re-run the dependency and package-footprint audit if that backend is selected; do not count it as part of the current #119 baseline.
