@@ -2580,7 +2580,7 @@ async fn execute_pure_rust_uci_cli(
             (0, String::new(), String::new())
         }
         "revert" => {
-            if revert_uci_rollback_baseline(state, core).await {
+            if revert_uci_rollback_baseline(state, core, _guard).await {
                 (0, String::new(), String::new())
             } else {
                 (
@@ -3964,7 +3964,8 @@ async fn try_fast_ui_and_settings(
                 }
                 let s = serde_json::to_string(&json!({ "success": true, "ui_prefs": merged }))
                     .unwrap_or_else(|_| "{}".to_string());
-                sync_app_state_to_json_and_cache_uci_locked(state).await;
+                let _uci_guard =
+                    sync_app_state_to_json_and_cache_uci_locked(state, _uci_guard).await;
                 return Some((0, format!("{s}\n"), String::new()));
             }
             Some((0, "{\"success\":true}\n".to_string(), String::new()))
@@ -4022,7 +4023,8 @@ async fn try_fast_ui_and_settings(
                 "lite_mode": i32::from(en)
             }))
             .unwrap_or_else(|_| "{}".to_string());
-            sync_app_state_to_json_and_cache_uci_locked(state).await;
+            let _uci_guard =
+                sync_app_state_to_json_and_cache_uci_locked(state, _uci_guard).await;
             Some((0, format!("{s}\n"), String::new()))
         }
         "get_outbound_metadata" => {
@@ -12586,7 +12588,8 @@ async fn execute_cli_part_components(
                     }
                     persist_json_sections(&store);
                 }
-                sync_app_state_to_json_and_cache_uci_locked(state).await;
+                let _uci_guard =
+                    sync_app_state_to_json_and_cache_uci_locked(state, _uci_guard).await;
                 drop(_uci_guard);
                 let job_id = format!("rust-lang-{lang}");
                 let job_payload = json!({
@@ -15506,8 +15509,9 @@ async fn handle_uci_call_with_sync(
     core: &Arc<CoreManager>,
     sync_after_mutation: bool,
 ) -> Value {
-    let _guard = uci_mutex().lock().await;
-    handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
+    let uci_guard = uci_mutex().lock().await;
+    handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation, uci_guard)
+        .await
 }
 
 fn stamp_uci_rollback_store_revision(
@@ -15556,7 +15560,11 @@ fn clear_uci_rollback_baseline() {
     }
 }
 
-async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreManager>) -> bool {
+async fn revert_uci_rollback_baseline(
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    uci_guard: tokio::sync::MutexGuard<'static, ()>,
+) -> bool {
     let saved = uci_rollback_slot()
         .lock()
         .ok()
@@ -15578,7 +15586,11 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        sync_app_state_to_json_and_cache_uci_locked(state).await;
+        let Some(_uci_guard) =
+            sync_app_state_to_json_and_cache_uci_locked(state, uci_guard).await
+        else {
+            return false;
+        };
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -15788,7 +15800,7 @@ pub async fn handle_uci_http_action(
             (204, None)
         }
         "revert" => {
-            let reverted = revert_uci_rollback_baseline(state, core).await;
+            let reverted = revert_uci_rollback_baseline(state, core, guard).await;
             (200, Some(json!({ "reverted": reverted })))
         }
         _ => (404, Some(json!({ "error": "unknown uci action" }))),
@@ -16680,7 +16692,9 @@ async fn handle_pure_rust_uci_with_sync(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     sync_after_mutation: bool,
+    uci_guard: tokio::sync::MutexGuard<'static, ()>,
 ) -> Value {
+    let mut _uci_guard = Some(uci_guard);
     let config = args
         .get("config")
         .and_then(Value::as_str)
@@ -16718,7 +16732,13 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                sync_app_state_to_json_and_cache_uci_locked(state).await;
+                let Some(guard) = _uci_guard.take() else {
+                    return json!([1, { "error": "UCI serialization guard unavailable" }]);
+                };
+                _uci_guard = sync_app_state_to_json_and_cache_uci_locked(state, guard).await;
+                if _uci_guard.is_none() {
+                    return json!([1, { "error": "Mirror publication failed" }]);
+                }
             }
             let rt_tags = {
                 let d = state.data.read().await;
@@ -16923,7 +16943,10 @@ async fn handle_pure_rust_uci_with_sync(
             json!([0])
         }
         "revert" => {
-            if revert_uci_rollback_baseline(state, core).await {
+            let Some(guard) = _uci_guard.take() else {
+                return json!([1, { "error": "UCI serialization guard unavailable" }]);
+            };
+            if revert_uci_rollback_baseline(state, core, guard).await {
                 json!([0])
             } else {
                 json!([1, { "error": "UCI rollback baseline is missing or stale" }])
@@ -19214,6 +19237,7 @@ async fn sync_app_state_section_cache_with_guard(
     drop(store);
     let result = publish_mirror_snapshot_revision_pinned(
         state,
+        None,
         mirror_guard,
         revision,
         snapshot,
@@ -19232,7 +19256,7 @@ async fn sync_app_state_section_cache_with_guard(
         },
     )
     .await;
-    if let Some((true, true, _mirror_guard)) = result
+    if let Some((true, true, None, _mirror_guard)) = result
         && let Some(generation) = pending_generation
     {
         state.mark_mirror_sections_published(generation);
@@ -24877,6 +24901,7 @@ mod mirror_sync_snapshot_tests {
         let publisher = tokio::spawn(async move {
             publish_mirror_snapshot_revision_pinned(
                 &publisher_state,
+                None,
                 mirror_guard,
                 revision,
                 snapshot,
@@ -24905,7 +24930,7 @@ mod mirror_sync_snapshot_tests {
             .send(())
             .expect("release first blocking mirror publish");
 
-        let (published, stable, _mirror_guard) = publisher
+        let (published, stable, _uci_guard, _mirror_guard) = publisher
             .await
             .expect("revision-pinned publisher task")
             .expect("blocking publication should complete");
@@ -24951,6 +24976,7 @@ mod mirror_sync_snapshot_tests {
             .with_sections(replacement_sections);
         state.register_mirror_sections_seed(seed.clone());
 
+        let uci_guard = uci_mutex().lock().await;
         let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
         let store = state.data.read().await;
         let revision = store.base_revision;
@@ -24986,6 +25012,7 @@ mod mirror_sync_snapshot_tests {
         let publisher = tokio::spawn(async move {
             publish_mirror_snapshot_revision_pinned(
                 &publisher_state,
+                Some(uci_guard),
                 mirror_guard,
                 revision,
                 snapshot,
@@ -25014,7 +25041,7 @@ mod mirror_sync_snapshot_tests {
             .send(())
             .expect("release first pending-seed publish");
 
-        let (published, stable, _mirror_guard) = publisher
+        let (published, stable, _uci_guard, _mirror_guard) = publisher
             .await
             .expect("pending-seed publisher task")
             .expect("blocking pending-seed publication should complete");
@@ -25282,14 +25309,15 @@ mod mirror_sync_snapshot_tests {
             crate::crypto_gen::generate_hex(4)
         ));
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-        let _uci_guard = uci_mutex().lock().await;
+        let uci_guard = uci_mutex().lock().await;
 
-        tokio::time::timeout(
+        let returned_guard = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            sync_app_state_to_json_and_cache_uci_locked(&state),
+            sync_app_state_to_json_and_cache_uci_locked(&state, uci_guard),
         )
         .await
         .expect("UCI-locked publisher must not recursively acquire UCI");
+        assert!(returned_guard.is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -25602,6 +25630,7 @@ mod json_mirror_merge_tests {
             capture_mirror_sync_snapshot(&state).await;
         let result = publish_mirror_snapshot_revision_pinned(
             &state,
+            None,
             mirror_guard,
             revision,
             snapshot,
@@ -25616,7 +25645,7 @@ mod json_mirror_merge_tests {
         )
         .await
         .expect("first publication should complete");
-        let (published, stable, mirror_guard) = result;
+        let (published, stable, _uci_guard, mirror_guard) = result;
         assert!(published, "initial publication should succeed");
         assert!(
             stable,
