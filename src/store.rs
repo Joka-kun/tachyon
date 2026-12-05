@@ -4050,6 +4050,17 @@ impl RouterStoreData {
         projection
     }
 
+    pub(crate) fn server_fleet_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.sections.clone_from(&self.sections);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.balancers.clone_from(&self.balancers);
+        projection.outbound_groups.clone_from(&self.outbound_groups);
+        projection
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
@@ -12384,6 +12395,50 @@ mod tests {
         assert!(store.settings.core_config_path.is_empty());
         assert!(store.settings.rulesets_dir.is_empty());
     }
+
+    #[test]
+    fn server_fleet_projection_copies_only_server_graph_inputs() {
+        let mut store = RouterStoreData::empty_base();
+        store.sections.push(
+            serde_json::from_value(json!({ "id": "section-main" }))
+                .expect("routing section fixture"),
+        );
+        store.outbound_sources.push(
+            serde_json::from_value(json!({
+                "id": "source-main",
+                "name": "Main source",
+                "source_type": "proxy_links"
+            }))
+            .expect("outbound source fixture"),
+        );
+        store.outbound_groups.push(
+            serde_json::from_value(json!({ "id": "group-main" })).expect("outbound group fixture"),
+        );
+        store.balancers.push(
+            serde_json::from_value(json!({ "id": "balancer-main" })).expect("balancer fixture"),
+        );
+
+        let projection = store.server_fleet_projection();
+
+        assert_eq!(projection.sections.len(), 1);
+        assert_eq!(projection.sections[0].id, "section-main");
+        assert_eq!(projection.outbound_sources.len(), 1);
+        assert_eq!(projection.outbound_sources[0].id, "source-main");
+        assert_eq!(projection.outbound_groups.len(), 1);
+        assert_eq!(projection.outbound_groups[0].id, "group-main");
+        assert_eq!(projection.balancers.len(), 1);
+        assert_eq!(projection.balancers[0].id, "balancer-main");
+
+        assert!(projection.conditions.is_empty());
+        assert!(projection.servers.is_empty());
+        assert!(projection.profiles.is_empty());
+        assert!(projection.schedules.is_empty());
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert!(projection.settings.admin_pass_hash.is_empty());
+        assert!(projection.settings.session_secret.is_empty());
+    }
+
 
     #[test]
     fn global_settings_default_still_generates_runtime_credentials() {
