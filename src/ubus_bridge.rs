@@ -19047,11 +19047,17 @@ struct MirrorSnapshotPublishPlan<F> {
 
 async fn publish_mirror_snapshot_revision_pinned<F>(
     state: &AppState,
+    mut uci_guard: Option<tokio::sync::MutexGuard<'static, ()>>,
     mut mirror_guard: tokio::sync::OwnedMutexGuard<()>,
     mut revision: u64,
     mut snapshot: crate::store::RouterStoreData,
     mut plan: MirrorSnapshotPublishPlan<F>,
-) -> Option<(bool, bool, tokio::sync::OwnedMutexGuard<()>)>
+) -> Option<(
+    bool,
+    bool,
+    Option<tokio::sync::MutexGuard<'static, ()>>,
+    tokio::sync::OwnedMutexGuard<()>,
+)>
 where
     F: FnMut(
             &crate::store::RouterStoreData,
@@ -19063,30 +19069,47 @@ where
 {
     let mut retries = 0usize;
     loop {
-        let pending_for_worker = plan.pending.clone();
-        let base_for_worker = Arc::clone(&plan.base_sections);
-        let publish = plan.publish;
-        let result = run_mirror_sync_blocking(move || {
-            let published = publish(
+        // A pending seed means this operation publishes JSON as well as derived
+        // caches. If the caller already owns UCI but cannot transfer that guard
+        // (the UCI-locked import path), run this rare path inline: cancellation
+        // cannot detach a worker after releasing the outer UCI gate.
+        let result = if uci_guard.is_none() && plan.pending.is_some() {
+            let published = (plan.publish)(
                 &snapshot,
-                pending_for_worker.as_ref(),
-                base_for_worker.as_ref(),
+                plan.pending.as_ref(),
+                plan.base_sections.as_ref(),
             );
-            (published, mirror_guard, publish)
-        })
-        .await?;
-        let (published, returned_guard, returned_publish) = result;
+            (published, uci_guard, mirror_guard, plan.publish)
+        } else {
+            let pending_for_worker = plan.pending.clone();
+            let base_for_worker = Arc::clone(&plan.base_sections);
+            let publish = plan.publish;
+            run_mirror_sync_blocking(move || {
+                let published = publish(
+                    &snapshot,
+                    pending_for_worker.as_ref(),
+                    base_for_worker.as_ref(),
+                );
+                // Keep both serialization gates in the worker. Tokio's
+                // spawn_blocking tasks continue after their async JoinHandle is
+                // dropped, so neither gate may be owned only by the caller.
+                (published, uci_guard, mirror_guard, publish)
+            })
+            .await?
+        };
+        let (published, returned_uci_guard, returned_guard, returned_publish) = result;
+        uci_guard = returned_uci_guard;
         mirror_guard = returned_guard;
         plan.publish = returned_publish;
 
         if state.data.revision() == revision {
-            return Some((published, true, mirror_guard));
+            return Some((published, true, uci_guard, mirror_guard));
         }
         // Bound retries so sustained Store writes cannot starve later publishers.
         // The last unstable result is deliberately not acknowledged; the writer's
         // queued publisher can then publish its newer revision after this gate drops.
         if retries >= MAX_MIRROR_SYNC_REVISION_RETRIES {
-            return Some((published, false, mirror_guard));
+            return Some((published, false, uci_guard, mirror_guard));
         }
 
         // The previous attempt has already updated the in-memory mirror. Treat
@@ -19107,18 +19130,24 @@ where
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    let _uci_guard = uci_mutex().lock().await;
-    sync_app_state_to_json_and_cache_uci_locked(state).await;
+    let uci_guard = uci_mutex().lock().await;
+    let _ = sync_app_state_to_json_and_cache_uci_locked(state, uci_guard).await;
 }
 
 /// Publish while the caller already holds the global UCI transaction gate.
-async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState) {
+/// The guard is returned after blocking work so the caller can keep its UCI
+/// transaction serialized until any subsequent state/Core operations complete.
+async fn sync_app_state_to_json_and_cache_uci_locked(
+    state: &AppState,
+    uci_guard: tokio::sync::MutexGuard<'static, ()>,
+) -> Option<tokio::sync::MutexGuard<'static, ()>> {
     let (mirror_guard, revision, snapshot, base_sections) =
         capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
     let result = publish_mirror_snapshot_revision_pinned(
         state,
+        Some(uci_guard),
         mirror_guard,
         revision,
         snapshot,
@@ -19132,11 +19161,15 @@ async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState) {
         },
     )
     .await;
-    if let Some((true, true, _mirror_guard)) = result
+    let Some((published, stable, Some(uci_guard), _mirror_guard)) = result else {
+        return None;
+    };
+    if published && stable
         && let Some(generation) = pending_generation
     {
         state.mark_mirror_sections_published(generation);
     }
+    Some(uci_guard)
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
