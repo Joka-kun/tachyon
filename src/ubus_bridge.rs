@@ -18747,7 +18747,7 @@ async fn sync_app_state_section_cache(state: &AppState) {
 }
 
 #[cfg(feature = "tg-bot")]
-async fn sync_app_state_telegram_section_to_json(state: &AppState) {
+pub(crate) async fn sync_app_state_telegram_section_to_json(state: &AppState) {
     let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
     // Telegram-only updates need no clone of the much larger RouterStoreData.
     let telegram = state.data.read().await.telegram.clone();
