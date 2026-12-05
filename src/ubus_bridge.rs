@@ -1556,6 +1556,7 @@ pub async fn handle_ubus_post(
                 let can_defer = items.len() > 1;
                 let mut out = Vec::with_capacity(items.len());
                 let mut pending_tachyon_uci_sync = false;
+                let mut uci_batch_guard: Option<tokio::sync::MutexGuard<'static, ()>> = None;
                 for item in &items {
                     let defer = can_defer && is_deferrable_tachyon_uci_mutation(item);
                     if !defer && pending_tachyon_uci_sync {
@@ -1570,25 +1571,49 @@ pub async fn handle_ubus_post(
                                     )
                             });
                         if !is_explicit_uci_apply_or_revert {
-                            let _guard = uci_mutex().lock().await;
+                            // Keep the UCI gate from the first deferred edit until its
+                            // Store import completes. Otherwise a full publisher can
+                            // overwrite the edited JSON mirror with the old Store state.
+                            if uci_batch_guard.is_none() {
+                                uci_batch_guard = Some(uci_mutex().lock().await);
+                            }
                             let _ =
                                 sync_uci_to_rust_store_inner_uci_locked(state, core, false, false)
                                     .await;
+                            drop(uci_batch_guard.take());
                         }
                         pending_tachyon_uci_sync = false;
                     }
+                    if defer && uci_batch_guard.is_none() {
+                        uci_batch_guard = Some(uci_mutex().lock().await);
+                    }
+                    let uci_gate_held = uci_batch_guard.is_some();
                     out.push(
-                        Box::pin(handle_single_ubus_rpc_with_sync(item, state, core, !defer)).await,
+                        Box::pin(handle_single_ubus_rpc_with_sync(
+                            item,
+                            state,
+                            core,
+                            !defer,
+                            uci_gate_held,
+                        ))
+                        .await,
                     );
                     if defer {
                         pending_tachyon_uci_sync = true;
+                    } else {
+                        // Explicit apply/commit/revert ran under the retained batch
+                        // gate and has completed its own import before we release it.
+                        drop(uci_batch_guard.take());
                     }
                 }
                 if pending_tachyon_uci_sync {
-                    let _guard = uci_mutex().lock().await;
+                    if uci_batch_guard.is_none() {
+                        uci_batch_guard = Some(uci_mutex().lock().await);
+                    }
                     let _ =
                         sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                 }
+                drop(uci_batch_guard);
                 return Value::Array(out);
             }
             let mut out = Vec::with_capacity(items.len());
@@ -1619,7 +1644,7 @@ async fn handle_single_ubus_rpc(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> Value {
-    handle_single_ubus_rpc_with_sync(req, state, core, true).await
+    handle_single_ubus_rpc_with_sync(req, state, core, true, false).await
 }
 
 async fn handle_single_ubus_rpc_with_sync(
@@ -1627,6 +1652,7 @@ async fn handle_single_ubus_rpc_with_sync(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     sync_after_uci_mutation: bool,
+    uci_gate_held: bool,
 ) -> Value {
     let id = req.get("id").cloned().unwrap_or(json!(1));
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
@@ -1667,6 +1693,7 @@ async fn handle_single_ubus_rpc_with_sync(
         state,
         core,
         sync_after_uci_mutation,
+        uci_gate_held,
     )
     .await;
     json!({
@@ -1698,6 +1725,7 @@ async fn dispatch_ubus_call_with_sync(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     sync_after_uci_mutation: bool,
+    uci_gate_held: bool,
 ) -> Value {
     match (object, method) {
         ("session", "access") => json!([0, { "access": true }]),
@@ -1762,7 +1790,15 @@ async fn dispatch_ubus_call_with_sync(
         ("file", "remove") => handle_file_remove(args),
         ("file", "exec") => handle_file_exec(args, state, core).await,
         ("uci", uci_method) => {
-            handle_uci_call_with_sync(uci_method, args, state, core, sync_after_uci_mutation).await
+            handle_uci_call_with_sync(
+                uci_method,
+                args,
+                state,
+                core,
+                sync_after_uci_mutation,
+                uci_gate_held,
+            )
+            .await
         }
         ("luci-rpc", _) | ("network.interface", _) | ("network", _) => {
             if should_forward_router_ubus_call(object, method)
@@ -15505,9 +15541,14 @@ async fn handle_uci_call_with_sync(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     sync_after_mutation: bool,
+    uci_gate_held: bool,
 ) -> Value {
-    let _guard = uci_mutex().lock().await;
-    handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
+    if uci_gate_held {
+        handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
+    } else {
+        let _guard = uci_mutex().lock().await;
+        handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
+    }
 }
 
 fn stamp_uci_rollback_store_revision(
@@ -15677,6 +15718,60 @@ mod uci_rollback_revision_tests {
             "rollback must restore pre-apply frontend-only JSON fields"
         );
 
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn uci_mirror_edit_stays_serialized_until_store_import_completes() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-batch-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
+        let core = CoreManager::new(Arc::clone(&state));
+        let original_sections = get_json_sections_snapshot();
+        let original_store = state.data.read().await.clone();
+        let expected_port = original_store.settings.listen_port.saturating_add(1);
+        let mut edited_sections =
+            match crate::store::sync_store_to_json_sections(&original_store, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
+        edited_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("listen_port".to_string(), json!(expected_port.to_string()));
+
+        let uci_guard = uci_mutex().lock().await;
+        set_json_sections_snapshot(edited_sections);
+        let publisher_state = Arc::clone(&state);
+        let publisher = tokio::spawn(async move {
+            sync_app_state_to_json_and_cache(&publisher_state).await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !publisher.is_finished(),
+            "a full Store publisher must wait while a UCI edit is awaiting import"
+        );
+
+        sync_uci_to_rust_store_inner_uci_locked(&state, &core, false, false)
+            .await
+            .expect("import edited UCI mirror");
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), publisher)
+            .await
+            .expect("publisher should proceed after the UCI import")
+            .expect("publisher task should complete");
+
+        assert_eq!(state.data.read().await.settings.listen_port, expected_port);
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["listen_port"],
+            json!(expected_port.to_string())
+        );
         set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
     }
