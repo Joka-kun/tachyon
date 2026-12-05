@@ -794,6 +794,115 @@ async fn commit_and_sync_replacement(
     Ok(plan)
 }
 
+#[derive(Debug)]
+enum StoreReplacementPrepareError {
+    InvalidSchema,
+    InvalidProxyLinks(String),
+}
+
+struct PreparedStoreReplacement {
+    candidate: RouterStoreData,
+    expected_revision: u64,
+    subs_to_refresh: Vec<String>,
+}
+
+async fn prepare_store_replacement(
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    body: &[u8],
+) -> Result<PreparedStoreReplacement, StoreReplacementPrepareError> {
+    // Capture the optimistic precondition before deserialization and any awaited
+    // subscription parsing. A concurrent writer must invalidate this replacement.
+    let expected_revision = state.data.revision();
+    let mut candidate = serde_json::from_slice::<RouterStoreData>(body)
+        .map_err(|_| StoreReplacementPrepareError::InvalidSchema)?;
+
+    let mut subs_to_refresh = Vec::new();
+    let mut inline_links_to_parse: Vec<(usize, Vec<String>)> = Vec::new();
+    for (src_idx, src) in candidate.outbound_sources.iter_mut().enumerate() {
+        if !src.proxy_links.is_empty() {
+            validate_source_proxy_links(&src.proxy_links)
+                .map_err(StoreReplacementPrepareError::InvalidProxyLinks)?;
+            if src.cached_nodes.is_empty() {
+                inline_links_to_parse.push((src_idx, src.proxy_links.clone()));
+            }
+        } else if src.source_type == "subscription"
+            && !src.subscription_urls.is_empty()
+            && src.cached_nodes.is_empty()
+        {
+            subs_to_refresh.push(src.id.clone());
+        }
+    }
+
+    for (src_idx, links) in inline_links_to_parse {
+        let mut taken_tags = std::collections::HashSet::new();
+        for link_or_b64 in &links {
+            for mut node in core
+                .parse_subscription_payload_via_core_or_fallback(link_or_b64)
+                .await
+            {
+                crate::config_gen::assign_unique_node_tag(&mut node, &mut taken_tags);
+                candidate.outbound_sources[src_idx].cached_nodes.push(node);
+            }
+        }
+        candidate.outbound_sources[src_idx].last_updated_unix = unix_now_secs();
+    }
+
+    Ok(PreparedStoreReplacement {
+        candidate,
+        expected_revision,
+        subs_to_refresh,
+    })
+}
+
+#[inline(never)]
+async fn handle_store_replacement(
+    stream: &mut TcpStream,
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    body: &[u8],
+) -> anyhow::Result<()> {
+    let prepared = match Box::pin(prepare_store_replacement(state, core, body)).await {
+        Ok(prepared) => prepared,
+        Err(StoreReplacementPrepareError::InvalidSchema) => {
+            return send_json(stream, 400, &json!({"error": "invalid store schema"})).await;
+        }
+        Err(StoreReplacementPrepareError::InvalidProxyLinks(err)) => {
+            return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
+        }
+    };
+    Box::pin(finish_store_replacement(stream, state, core, prepared)).await
+}
+
+async fn finish_store_replacement(
+    stream: &mut TcpStream,
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    prepared: PreparedStoreReplacement,
+) -> anyhow::Result<()> {
+    let PreparedStoreReplacement {
+        candidate,
+        expected_revision,
+        subs_to_refresh,
+    } = prepared;
+    let plan =
+        match commit_and_sync_replacement(state, candidate, expected_revision, "api_store", None)
+            .await
+        {
+            Ok(plan) => plan,
+            Err(err) => {
+                return send_json(stream, 400, &json!({"ok": false, "error": err.to_string()}))
+                    .await;
+            }
+        };
+
+    for sid in &subs_to_refresh {
+        let _ = core.refresh_subscription_source(sid).await;
+    }
+    let _ = core.apply_or_reload().await;
+    send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
+}
+
 async fn run_route_trace(state: &Arc<AppState>, core: &Arc<CoreManager>, body: &[u8]) -> Value {
     let val = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
     let client_ip = val
@@ -1103,54 +1212,7 @@ async fn dispatch_api(
             }
         }
         ("PUT", "/api/store") | ("POST", "/api/wizard/apply") => {
-            let base_revision = state.data.revision();
-            let Ok(mut candidate) = serde_json::from_slice::<RouterStoreData>(body) else {
-                return send_json(stream, 400, &json!({"error": "invalid store schema"})).await;
-            };
-            let mut subs_to_refresh = Vec::new();
-            let mut inline_links_to_parse: Vec<(usize, Vec<String>)> = Vec::new();
-            for (src_idx, src) in candidate.outbound_sources.iter_mut().enumerate() {
-                if !src.proxy_links.is_empty() {
-                    if let Err(err) = validate_source_proxy_links(&src.proxy_links) {
-                        return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
-                    }
-                    if src.cached_nodes.is_empty() {
-                        inline_links_to_parse.push((src_idx, src.proxy_links.clone()));
-                    }
-                } else if src.source_type == "subscription"
-                    && !src.subscription_urls.is_empty()
-                    && src.cached_nodes.is_empty()
-                {
-                    subs_to_refresh.push(src.id.clone());
-                }
-            }
-            for (src_idx, links) in inline_links_to_parse {
-                let mut taken_tags = std::collections::HashSet::new();
-                for link_or_b64 in &links {
-                    for mut node in core
-                        .parse_subscription_payload_via_core_or_fallback(link_or_b64)
-                        .await
-                    {
-                        crate::config_gen::assign_unique_node_tag(&mut node, &mut taken_tags);
-                        candidate.outbound_sources[src_idx].cached_nodes.push(node);
-                    }
-                }
-                candidate.outbound_sources[src_idx].last_updated_unix = unix_now_secs();
-            }
-            match commit_and_sync_replacement(state, candidate, base_revision, "api_store", None)
-                .await
-            {
-                Ok(plan) => {
-                    for sid in &subs_to_refresh {
-                        let _ = core.refresh_subscription_source(sid).await;
-                    }
-                    let _ = core.apply_or_reload().await;
-                    send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
-                }
-                Err(e) => {
-                    send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
-                }
-            }
+            Box::pin(handle_store_replacement(stream, state, core, body)).await
         }
         ("POST", "/api/settings/save") | ("POST", "/api/agent/v1/config/set") => {
             let Ok(val) = serde_json::from_slice::<Value>(body) else {
@@ -5050,6 +5112,14 @@ mod p5_api_contract_tests {
 mod tests {
     use super::*;
 
+    struct JsonSectionsRestore(serde_json::Map<String, Value>);
+
+    impl Drop for JsonSectionsRestore {
+        fn drop(&mut self) {
+            ubus_bridge::set_json_sections_snapshot(std::mem::take(&mut self.0));
+        }
+    }
+
     fn set_telegram_router_name(store: &mut RouterStoreData, name: &str) {
         #[cfg(feature = "tg-bot")]
         {
@@ -5653,7 +5723,7 @@ mod tests {
     fn test_dns_block_stats_endpoint_requires_auth_and_filters_period() {
         std::thread::Builder::new()
             .name("api-dns-stats-test".to_string())
-            .stack_size(8 * 1024 * 1024)
+            .stack_size(2 * 1024 * 1024)
             .spawn(|| {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -5766,6 +5836,305 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    #[inline(never)]
+    fn clone_store_boxed_for_api_test(
+        store: &crate::store::RouterStoreData,
+    ) -> Box<crate::store::RouterStoreData> {
+        Box::new(store.clone())
+    }
+
+    fn run_api_test_with_large_stack<F, Fut>(test: F)
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        std::thread::Builder::new()
+            .name("api-route-test".to_string())
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(Box::pin(test()));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    async fn dispatch_test_api_request(
+        state: &Arc<AppState>,
+        core: &Arc<CoreManager>,
+        method: &str,
+        path: &str,
+        body: &[u8],
+    ) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (server_result, client_result) =
+            tokio::join!(listener.accept(), TcpStream::connect(addr));
+        let (mut server_stream, _) = server_result.unwrap();
+        let mut client_stream = client_result.unwrap();
+
+        Box::pin(async {
+            dispatch_api(
+                &mut server_stream,
+                state,
+                core,
+                method,
+                path,
+                "",
+                body,
+                None,
+            )
+            .await
+        })
+        .await
+        .expect("dispatch test API request");
+        server_stream.shutdown().await.unwrap();
+
+        let mut response = Vec::new();
+        client_stream.read_to_end(&mut response).await.unwrap();
+        String::from_utf8_lossy(&response).into_owned()
+    }
+
+    async fn finish_test_store_replacement_response(
+        state: &Arc<AppState>,
+        core: &Arc<CoreManager>,
+        prepared: PreparedStoreReplacement,
+    ) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (server_result, client_result) =
+            tokio::join!(listener.accept(), TcpStream::connect(addr));
+        let (mut server_stream, _) = server_result.unwrap();
+        let mut client_stream = client_result.unwrap();
+
+        finish_store_replacement(&mut server_stream, state, core, prepared)
+            .await
+            .expect("finish prepared replacement");
+        server_stream.shutdown().await.unwrap();
+
+        let mut response = Vec::new();
+        client_stream.read_to_end(&mut response).await.unwrap();
+        String::from_utf8_lossy(&response).into_owned()
+    }
+
+    #[test]
+    fn api_store_put_commits_full_replacement_and_publishes_json_uci_mirror() {
+        run_api_test_with_large_stack(|| async move {
+            let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+            let dir = std::env::temp_dir().join(format!(
+                "tachyon-api-store-put-{}-{}",
+                std::process::id(),
+                crate::crypto_gen::generate_hex(4)
+            ));
+            let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+            let _json_sections_restore =
+                JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
+            ubus_bridge::set_json_sections_snapshot(serde_json::Map::new());
+
+            let core = CoreManager::new(Arc::clone(&state));
+            core.set_manual_stop(true);
+            let body = {
+                let store = state.data.read().await;
+                let mut candidate = serde_json::to_value(&*store).unwrap();
+                candidate["settings"]["tun_mtu"] = json!(1380);
+                serde_json::to_vec(&candidate).unwrap()
+            };
+
+            let response =
+                dispatch_test_api_request(&state, &core, "PUT", "/api/store", &body).await;
+            assert!(
+                response.starts_with("HTTP/1.1 200 OK"),
+                "unexpected API response: {response}"
+            );
+            let response_body = response.split_once("\r\n\r\n").unwrap().1;
+            let response_json: Value = serde_json::from_str(response_body).unwrap();
+            assert_eq!(response_json["ok"], json!(true));
+
+            let committed = state.data.read().await;
+            assert_eq!(committed.settings.tun_mtu, 1380);
+            let expected = match crate::store::sync_store_to_json_sections(&committed, None) {
+                Value::Object(map) => map,
+                _ => serde_json::Map::new(),
+            };
+            let actual = ubus_bridge::get_json_sections_snapshot();
+            assert_eq!(
+                actual["settings"]["tun_mtu"],
+                expected["settings"]["tun_mtu"]
+            );
+            let actual_uci = ubus_bridge::serialize_json_sections_to_uci(&actual);
+            assert!(
+                actual_uci.contains("option tun_mtu '1380'"),
+                "successful full replacement must publish the committed tun_mtu to UCI"
+            );
+
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
+    fn stale_api_store_replacement_returns_400_without_changing_json_or_uci_mirror() {
+        run_api_test_with_large_stack(|| async move {
+            let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+            let dir = std::env::temp_dir().join(format!(
+                "tachyon-api-store-conflict-{}-{}",
+                std::process::id(),
+                crate::crypto_gen::generate_hex(4)
+            ));
+            let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+            let _json_sections_restore =
+                JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
+
+            let mut baseline_settings = serde_json::Map::new();
+            baseline_settings.insert(".type".to_string(), json!("settings"));
+            baseline_settings.insert(".name".to_string(), json!("settings"));
+            baseline_settings.insert("ui_prefs_json".to_string(), json!("unchanged"));
+            let mut baseline_sections = serde_json::Map::new();
+            baseline_sections.insert("settings".to_string(), Value::Object(baseline_settings));
+            ubus_bridge::set_json_sections_snapshot(baseline_sections);
+
+            let core = CoreManager::new(Arc::clone(&state));
+            core.set_manual_stop(true);
+            let body = {
+                let store = state.data.read().await;
+                let mut replacement = serde_json::to_value(&*store).unwrap();
+                replacement["settings"]["tun_mtu"] = json!(1380);
+                serde_json::to_vec(&replacement).unwrap()
+            };
+            let prepared = prepare_store_replacement(&state, &core, &body)
+                .await
+                .expect("prepare API replacement");
+
+            // A normal Store transaction commits after the API captured its revision.
+            let mut concurrent = {
+                let store = state.data.read().await;
+                clone_store_boxed_for_api_test(&store)
+            };
+            concurrent.settings.tun_mtu = 1390;
+            transaction::commit_transaction_boxed_in_history_dir(
+                &state,
+                concurrent,
+                "concurrent",
+                None,
+            )
+            .await
+            .expect("concurrent Store write");
+            ubus_bridge::sync_app_state_to_json_and_cache(&state).await;
+
+            let before_sections = ubus_bridge::get_json_sections_snapshot();
+            let before_uci = ubus_bridge::serialize_json_sections_to_uci(&before_sections);
+            let response = finish_test_store_replacement_response(&state, &core, prepared).await;
+            assert!(
+                response.starts_with("HTTP/1.1 400 Bad Request"),
+                "stale full replacement must return HTTP 400: {response}"
+            );
+            let response_body = response.split_once("\r\n\r\n").unwrap().1;
+            let response_json: Value = serde_json::from_str(response_body).unwrap();
+            assert_eq!(response_json["ok"], json!(false));
+
+            assert_eq!(state.data.read().await.settings.tun_mtu, 1390);
+            assert_eq!(
+                ubus_bridge::get_json_sections_snapshot(),
+                before_sections,
+                "a rejected replacement must not publish stale JSON sections"
+            );
+            assert_eq!(
+                ubus_bridge::serialize_json_sections_to_uci(
+                    &ubus_bridge::get_json_sections_snapshot()
+                ),
+                before_uci,
+                "a rejected replacement must not rewrite the UCI mirror"
+            );
+
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
+    fn failed_api_restore_preserves_store_json_and_uci_mirrors() {
+        run_api_test_with_large_stack(|| async move {
+            let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+            let dir = std::env::temp_dir().join(format!(
+                "tachyon-api-restore-failure-{}-{}",
+                std::process::id(),
+                crate::crypto_gen::generate_hex(4)
+            ));
+            let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+            let _json_sections_restore =
+                JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
+
+            let mut baseline_settings = serde_json::Map::new();
+            baseline_settings.insert(".type".to_string(), json!("settings"));
+            baseline_settings.insert(".name".to_string(), json!("settings"));
+            baseline_settings.insert("ui_prefs_json".to_string(), json!("preserve-on-failure"));
+            let mut baseline_sections = serde_json::Map::new();
+            baseline_sections.insert("settings".to_string(), Value::Object(baseline_settings));
+            ubus_bridge::set_json_sections_snapshot(baseline_sections.clone());
+            let before_uci = ubus_bridge::serialize_json_sections_to_uci(&baseline_sections);
+            let before_revision = state.data.revision();
+            let before_store = {
+                let store = state.data.read().await;
+                serde_json::to_value(&*store).unwrap()
+            };
+
+            let core = CoreManager::new(Arc::clone(&state));
+            core.set_manual_stop(true);
+            let mut invalid_store = before_store.clone();
+            invalid_store["sections"][0]["outbound_group_refs"] = json!(["missing_group"]);
+            invalid_store["sections"][0]["section_refs"] = json!(["missing_section"]);
+            let body = serde_json::to_vec(&json!({
+                "format": snapshots::PROFILE_FORMAT,
+                "store_data": invalid_store,
+                "config_sections": {}
+            }))
+            .unwrap();
+
+            let response =
+                dispatch_test_api_request(&state, &core, "POST", "/api/restore", &body).await;
+            assert!(
+                response.starts_with("HTTP/1.1 400 Bad Request"),
+                "invalid restore must be rejected: {response}"
+            );
+            let response_body = response.split_once("\r\n\r\n").unwrap().1;
+            let response_json: Value = serde_json::from_str(response_body).unwrap();
+            assert_eq!(response_json["ok"], json!(false));
+            assert!(
+                response_json["error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("Transaction validation failed"),
+                "restore must reach transaction validation: {response}"
+            );
+
+            assert_eq!(state.data.revision(), before_revision);
+            let after_store = {
+                let store = state.data.read().await;
+                serde_json::to_value(&*store).unwrap()
+            };
+            assert_eq!(
+                after_store, before_store,
+                "a rejected restore must not mutate the canonical Store"
+            );
+            assert_eq!(
+                ubus_bridge::get_json_sections_snapshot(),
+                baseline_sections,
+                "a rejected restore must not replace the JSON section mirror"
+            );
+            assert_eq!(
+                ubus_bridge::serialize_json_sections_to_uci(
+                    &ubus_bridge::get_json_sections_snapshot()
+                ),
+                before_uci,
+                "a rejected restore must not rewrite the UCI mirror"
+            );
+
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     #[test]
@@ -5945,7 +6314,7 @@ mod tests {
     fn test_panel_auth_blocks_lan_without_session_allows_ipc_and_switches_modes() {
         std::thread::Builder::new()
             .name("api-panel-auth-test".to_string())
-            .stack_size(8 * 1024 * 1024)
+            .stack_size(2 * 1024 * 1024)
             .spawn(|| {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()

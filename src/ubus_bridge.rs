@@ -248,14 +248,14 @@ pub fn get_json_sections_snapshot() -> Map<String, Value> {
 }
 
 #[cfg(test)]
-fn set_json_sections_snapshot(map: Map<String, Value>) {
+pub(crate) fn set_json_sections_snapshot(map: Map<String, Value>) {
     if let Ok(mut store) = json_sections_store().write() {
         *store = map;
         let _ = persist_json_sections(&store);
     }
 }
 
-fn serialize_json_sections_to_uci(map: &Map<String, Value>) -> String {
+pub(crate) fn serialize_json_sections_to_uci(map: &Map<String, Value>) -> String {
     let mut ordered: Vec<(usize, &String, &Value)> = map
         .iter()
         .map(|(k, v)| {
