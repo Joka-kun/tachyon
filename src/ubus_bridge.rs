@@ -18819,6 +18819,28 @@ fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
     sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
 }
 
+fn rebase_json_sections_map_from_store(
+    store: &crate::store::RouterStoreData,
+    base_sections: &Map<String, Value>,
+    current_sections: &Map<String, Value>,
+) -> Map<String, Value> {
+    let desired = merge_json_sections_for_store(store, base_sections);
+    merge_json_object_three_way(base_sections, &desired, current_sections)
+}
+
+fn rebase_json_sections_from_store(
+    store: &crate::store::RouterStoreData,
+    base_sections: &Map<String, Value>,
+) -> Map<String, Value> {
+    let Ok(mut current) = json_sections_store().write() else {
+        return base_sections.clone();
+    };
+    let rebased = rebase_json_sections_map_from_store(store, base_sections, &current);
+    *current = rebased.clone();
+    let _ = persist_json_sections(&current);
+    rebased
+}
+
 async fn capture_json_sections_seed_locked(
     state: &AppState,
     store: Option<&crate::store::RouterStoreData>,
@@ -18842,7 +18864,21 @@ async fn capture_json_sections_seed_locked(
         // the pending seed remains registered and will be retried by the next publisher.
         return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
     }
-    MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
+
+    // Store is canonical for managed fields. Rebase those fields into the JSON/UCI
+    // mirror even when there is no pending replacement seed, while preserving
+    // frontend-only and concurrently changed extension fields.
+    let captured_store;
+    let store = match store {
+        Some(store) => store,
+        None => {
+            captured_store = state.data.read().await.mirror_sync_projection();
+            &captured_store
+        }
+    };
+    let base_sections = get_json_sections_snapshot();
+    let rebased = rebase_json_sections_from_store(store, &base_sections);
+    MirrorSectionsSeed::payload_shared(Arc::new(rebased))
 }
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
@@ -24272,6 +24308,56 @@ tls=TLSv1.3
 mod mirror_sync_snapshot_tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn no_pending_seed_rebases_store_fields_and_preserves_json_extensions() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.settings.listen_port = 18082;
+
+        let base = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                ".index": 0,
+                "listen_port": "18081",
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "frontend_extension": "base"
+            }
+        }))
+        .expect("base mirror");
+        let current = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                ".index": 0,
+                "listen_port": "18081",
+                "ui_prefs_json": r#"{"theme":"dark"}"#,
+                "frontend_extension": "updated-by-ui",
+                "concurrent_extension": "keep"
+            },
+            "LateSection": {
+                "custom_option": "keep"
+            }
+        }))
+        .expect("current mirror");
+
+        let rebased = rebase_json_sections_map_from_store(&store, &base, &current);
+
+        assert_eq!(rebased["settings"]["listen_port"], json!("18082"));
+        assert_eq!(
+            rebased["settings"]["ui_prefs_json"],
+            json!(r#"{"theme":"dark"}"#)
+        );
+        assert_eq!(
+            rebased["settings"]["frontend_extension"],
+            json!("updated-by-ui")
+        );
+        assert_eq!(
+            rebased["settings"]["concurrent_extension"],
+            json!("keep")
+        );
+        assert_eq!(rebased["LateSection"]["custom_option"], json!("keep"));
+    }
 
     #[test]
     fn three_way_mirror_merge_preserves_concurrent_partial_json_writes() {
