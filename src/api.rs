@@ -5827,7 +5827,7 @@ mod tests {
     {
         std::thread::Builder::new()
             .name("api-route-test".to_string())
-            .stack_size(8 * 1024 * 1024)
+            .stack_size(2 * 1024 * 1024)
             .spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
