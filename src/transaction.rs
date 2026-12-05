@@ -355,6 +355,7 @@ fn build_balancer_enabled_index<'a>(
 fn analyze_config_plan_with_compiled(
     candidate: &RouterStoreData,
 ) -> (ConfigPlanReport, Option<Value>) {
+    // Build borrowed indexes once; keep legacy duplicate-ID semantics explicit.
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
 
