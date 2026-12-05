@@ -15665,6 +15665,129 @@ mod uci_rollback_revision_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn rollback_baseline_rebases_managed_json_fields_from_same_store_revision() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-rollback-baseline-rebase-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load store");
+        let original_sections = get_json_sections_snapshot();
+        let core_path = dir.join("tachyon-core-config.json");
+
+        let initial_store = state.data.read().await.clone();
+        let mut initial_sections = match crate::store::sync_store_to_json_sections(
+            &initial_store,
+            None,
+        ) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        initial_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("baseline-prefs"));
+        set_json_sections_snapshot(initial_sections);
+
+        let baseline_port = initial_store.settings.listen_port;
+        let normal_port = baseline_port.saturating_add(1);
+        let applied_port = normal_port.saturating_add(1);
+
+        // A non-seeded Store commit deliberately proceeds while the mirror gate is
+        // held. Its normal publisher cannot run yet, so the baseline capture must
+        // rebuild managed JSON fields from the Store snapshot it returns.
+        let mirror_guard = state.mirror_sync_lock.lock().await;
+        let mut normal_candidate = state.data.read().await.clone();
+        normal_candidate.settings.core_config_path =
+            core_path.to_string_lossy().into_owned();
+        normal_candidate.settings.tun_inet4 = "172.19.0.1/30".into();
+        normal_candidate.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        normal_candidate.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        normal_candidate.settings.fakeip_inet6_range = "fc00::/18".into();
+        normal_candidate.settings.listen_port = normal_port;
+        normal_candidate.base_revision = state.data.revision();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            transaction::commit_transaction_with_source(
+                &state,
+                normal_candidate,
+                "normal",
+            ),
+        )
+        .await
+        .expect("non-seeded transaction must not wait for the mirror gate")
+        .expect("normal Store transaction should commit");
+        drop(mirror_guard);
+
+        let (baseline_store, baseline_seed) =
+            capture_store_and_json_sections_seed(&state).await;
+        assert_eq!(baseline_store.settings.listen_port, normal_port);
+        assert_eq!(
+            baseline_seed["settings"]["listen_port"],
+            json!(normal_port.to_string()),
+            "managed JSON fields must match the captured Store revision"
+        );
+        assert_eq!(
+            baseline_seed["settings"]["ui_prefs_json"],
+            json!("baseline-prefs"),
+            "frontend-only JSON fields must survive the baseline rebase"
+        );
+
+        // Apply a newer seeded UCI state, publish it, then roll back to the exact
+        // Store/JSON baseline captured above.
+        let mut applied_store = baseline_store.clone();
+        applied_store.settings.listen_port = applied_port;
+        applied_store.base_revision = state.data.revision();
+        let mut applied_sections = (*baseline_seed).clone();
+        applied_sections["settings"]["ui_prefs_json"] = json!("applied-prefs");
+        let applied_seed = baseline_seed.clone().with_sections(applied_sections);
+        transaction::commit_transaction_with_source_and_mirror_seed(
+            &state,
+            applied_store,
+            "uci_apply",
+            applied_seed,
+        )
+        .await
+        .expect("seeded UCI apply should commit");
+        sync_app_state_to_json_and_cache(&state).await;
+
+        let current_seed = capture_json_sections_seed(&state).await;
+        let rollback_seed =
+            current_seed.with_shared_sections(baseline_seed.shared_sections());
+        let mut rollback_store = baseline_store;
+        rollback_store.base_revision = state.data.revision();
+        transaction::commit_transaction_with_source_and_mirror_seed(
+            &state,
+            rollback_store,
+            "uci_rollback",
+            rollback_seed,
+        )
+        .await
+        .expect("UCI rollback should commit");
+        sync_app_state_to_json_and_cache(&state).await;
+
+        let restored = get_json_sections_snapshot();
+        assert_eq!(state.data.read().await.settings.listen_port, normal_port);
+        assert_eq!(
+            restored["settings"]["listen_port"],
+            json!(normal_port.to_string())
+        );
+        assert_eq!(
+            restored["settings"]["ui_prefs_json"],
+            json!("baseline-prefs")
+        );
+        let uci = serialize_json_sections_to_uci(&restored);
+        assert!(uci.contains(&format!("option listen_port '{normal_port}'")));
+        assert!(uci.contains("option ui_prefs_json 'baseline-prefs'"));
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn expected_uci_sync_rebases_only_the_exact_post_commit_revision() {
         assert_eq!(expected_uci_post_commit_revision(7, 8), Some(8));
@@ -18818,6 +18941,21 @@ fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
     sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
 }
 
+fn rebase_json_sections_from_store(
+    store: &crate::store::RouterStoreData,
+    base_sections: &Map<String, Value>,
+) -> Map<String, Value> {
+    let Ok(mut current) = json_sections_store().write() else {
+        return base_sections.clone();
+    };
+    let desired = merge_json_sections_for_store(store, base_sections);
+    let rebased = merge_json_object_three_way(base_sections, &desired, &current);
+    *current = rebased.clone();
+    let _ = persist_json_sections(&current);
+    rebased
+}
+
+
 async fn capture_json_sections_seed_locked(
     state: &AppState,
     store: Option<&crate::store::RouterStoreData>,
@@ -18839,12 +18977,11 @@ async fn capture_json_sections_seed_locked(
         return MirrorSectionsSeed::payload_from_seed(&seed);
     }
 
-    // Rebuild Store-managed fields from the exact Store snapshot supplied by the
-    // caller before returning a payload seed. This prevents a stale JSON mirror
-    // from being paired with a newer Store candidate.
+    // Rebase only the JSON/UCI representation from the exact Store snapshot.
+    // Baseline capture must not rebuild the derived section cache.
     let base_sections = get_json_sections_snapshot();
-    let _ = sync_from_store_to_json_and_cache_with_seed(store, None, &base_sections);
-    MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
+    let rebased = rebase_json_sections_from_store(store, &base_sections);
+    MirrorSectionsSeed::payload_shared(Arc::new(rebased))
 }
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
