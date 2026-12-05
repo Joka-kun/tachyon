@@ -26086,3 +26086,215 @@ mod section_cache_projection_tests {
         );
     }
 }
+
+
+#[cfg(test)]
+mod uci_cancellation_safety_tests {
+    use super::*;
+    use serde_json::{Map, Value, json};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    struct RestoreSections(Map<String, Value>);
+
+    impl Drop for RestoreSections {
+        fn drop(&mut self) {
+            clear_uci_rollback_baseline();
+            set_json_sections_snapshot(self.0.clone());
+        }
+    }
+
+    fn settings_sections(tun_mtu: &str) -> Map<String, Value> {
+        let mut settings = Map::new();
+        settings.insert(".type".to_string(), json!("settings"));
+        settings.insert(".name".to_string(), json!("settings"));
+        settings.insert(".index".to_string(), json!(0));
+        settings.insert("tun_mtu".to_string(), json!(tun_mtu));
+        let mut sections = Map::new();
+        sections.insert("settings".to_string(), Value::Object(settings));
+        sections
+    }
+
+    async fn wait_for_uci_gate_release() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(guard) = uci_mutex().try_lock() {
+                    drop(guard);
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached UCI transaction should release its gate");
+    }
+
+    #[tokio::test]
+    async fn cancelled_ubus_uci_batch_finishes_json_to_store_import() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        clear_uci_rollback_baseline();
+
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-cancel-ubus-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let core = CoreManager::new(Arc::clone(&state));
+        core.set_manual_stop(true);
+
+        let original_sections = get_json_sections_snapshot();
+        let _restore = RestoreSections(original_sections);
+        set_json_sections_snapshot(settings_sections("1420"));
+        {
+            let mut store = state.data.write().await;
+            store.settings.tun_mtu = 1420;
+        }
+        {
+            let _uci_guard = uci_mutex().lock().await;
+            capture_uci_rollback_baseline(&state).await;
+        }
+
+        // Hold Store after the baseline is captured. The UCI batch can mutate
+        // JSON, then blocks at Store import while still owning the UCI gate.
+        let store_guard = state.data.write().await;
+        let request = json!([{
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "call",
+            "params": [
+                "00000000000000000000000000000000",
+                "uci",
+                "set",
+                {
+                    "config": "tachyon",
+                    "section": "settings",
+                    "values": { "tun_mtu": "1380" }
+                }
+            ]
+        }]);
+        let body = serde_json::to_vec(&request).unwrap();
+        let task_state = Arc::clone(&state);
+        let task_core = Arc::clone(&core);
+        let caller = tokio::spawn(async move {
+            handle_ubus_post(&body, &task_state, &task_core).await
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let snapshot = get_json_sections_snapshot();
+                if snapshot
+                    .get("settings")
+                    .and_then(|section| section.get("tun_mtu"))
+                    .and_then(Value::as_str)
+                    == Some("1380")
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("UCI edit should reach JSON before Store import");
+
+        assert!(
+            uci_mutex().try_lock().is_err(),
+            "the detached batch must retain the UCI gate while Store import is blocked"
+        );
+        caller.abort();
+        let _ = caller.await;
+        assert!(
+            uci_mutex().try_lock().is_err(),
+            "cancelling the HTTP caller must not cancel the UCI transaction"
+        );
+
+        drop(store_guard);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if state.data.read().await.settings.tun_mtu == 1380 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached UCI batch should finish Store import");
+
+        wait_for_uci_gate_release().await;
+        let sections = get_json_sections_snapshot();
+        assert_eq!(sections["settings"]["tun_mtu"], "1380");
+        assert!(
+            serialize_json_sections_to_uci(&sections).contains("option tun_mtu '1380'"),
+            "JSON and UCI serialization should agree after the detached transaction"
+        );
+
+        clear_uci_rollback_baseline();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancelled_uci_http_apply_finishes_store_import() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        clear_uci_rollback_baseline();
+
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-cancel-http-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let core = CoreManager::new(Arc::clone(&state));
+        core.set_manual_stop(true);
+
+        let original_sections = get_json_sections_snapshot();
+        let _restore = RestoreSections(original_sections);
+        set_json_sections_snapshot(settings_sections("1380"));
+        {
+            let mut store = state.data.write().await;
+            store.settings.tun_mtu = 1420;
+        }
+
+        let store_guard = state.data.write().await;
+        let task_state = Arc::clone(&state);
+        let task_core = Arc::clone(&core);
+        let caller = tokio::spawn(async move {
+            handle_uci_http_action("apply_unchecked", &task_state, &task_core).await
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if uci_mutex().try_lock().is_err() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("UCI HTTP action should acquire the transaction gate");
+
+        caller.abort();
+        let _ = caller.await;
+        assert!(
+            uci_mutex().try_lock().is_err(),
+            "cancelling the HTTP caller must leave the import task owning UCI"
+        );
+
+        drop(store_guard);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if state.data.read().await.settings.tun_mtu == 1380 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached UCI HTTP action should finish Store import");
+
+        wait_for_uci_gate_release().await;
+        assert_eq!(get_json_sections_snapshot()["settings"]["tun_mtu"], "1380");
+
+        clear_uci_rollback_baseline();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
