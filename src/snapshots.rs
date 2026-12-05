@@ -2579,8 +2579,7 @@ mod tests {
                 assert_eq!(response.get("success").and_then(Value::as_bool), Some(true));
                 let new_sections = state
                     .pending_mirror_sections_seed()
-                    .expect("committed import seed")
-                    .into_sections();
+                    .expect("committed import seed");
                 assert!(new_sections.contains_key("Existing"));
                 assert!(new_sections.contains_key("Gaming"));
             }
