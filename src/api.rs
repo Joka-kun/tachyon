@@ -2741,8 +2741,7 @@ async fn dispatch_api(
             send_json(stream, status, &resp).await
         }
         ("POST", "/api/settings/reset") => {
-            let cur_secs = ubus_bridge::capture_json_sections_seed(state).await;
-            match snapshots::reset_settings_to_defaults(state, cur_secs).await {
+            match snapshots::reset_settings_to_defaults(state).await {
                 Ok((resp, default_secs)) => {
                     ubus_bridge::sync_app_state_to_json_and_cache(state, Some(default_secs)).await;
                     let _ = core.apply_or_reload().await;
