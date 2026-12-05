@@ -200,3 +200,42 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 7. Re-audit the exact integrated tree before any tracked-file deletion.
 
 No PR was merged, no package was promoted, no files were deleted, and no Core/router/service/deployment action was performed.
+
+
+## 2026-12-05 — current architecture and qualification recheck (08:06 UTC)
+
+### Mirror publisher: exact source state
+
+- PR #180 is the active parent at exact HEAD 5e8d1a4d806d8676f1536fcb8c745790781c0c21, based on e3a85107fab63ae4a9b634c5e530ef191bdbb419. Exact-head push run 47497358194 is queued; this commit has no completed qualification result yet.
+- Rechecked the actual source at that SHA: AppState::mirror_sync_lock is still a per-AppState tokio::sync::Mutex<()>; capture_json_sections_seed_locked performs synchronous mirror publication. The current tree does not contain a spawn_blocking mirror publisher, an OwnedMutexGuard handoff, or section_cache_projection.
+- The no-pending-seed branch returns the current JSON snapshot without rebasing Store-managed fields from the captured Store projection. The former PR #215 fix (commit 97475e6e6cabdf94eb127ff7efacf41b0996508e) added that rebase behavior, but PR #215 is closed/reset and the fix is absent from current #180. Treat this as a correctness gap to resolve before promoting the mirror design.
+- The earlier report of 834 passing tests and one failing baseline test applies to an older #180 head only. The latest exact-head run is queued; do not present the old count as the current result.
+- Offload candidates #217, #218, #219, #221, #222 and #224 are closed and their implementations are not present in the current #180 tree. Blocking-pool offload is not currently delivered.
+- PR #194 remains an alternative on stale base ba57d518e33cc674d536326e036ee7bf47bb1246. Its revision-pinned publisher holds the Store read guard while persist_json_sections writes JSON/UCI files. That trades stale-snapshot protection for longer Store lock duration; do not adopt it without redesigning the persistence boundary.
+- PR #197 is closed; its section-cache projection is not present in current #180.
+
+### Other active optimization candidates
+
+- PR #214: bounded DEFLATE extraction and bulk-copy matches, HEAD c7afbad3129a035d0a9cce2455822e1ace39729e. Latest run 47496559112 was cancelled; earlier run 47494954777 succeeded. Re-run the exact current head before promotion.
+- PR #216: fixed Huffman table cache, HEAD aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d; exact-head run 47495667741 succeeded. Keep it as an alternative to the decoder replacement, not something to merge blindly with it.
+- PR #228: draft miniz_oxide 0.9.1 low-level decoder adapter, HEAD e341ad13ee76d0b3561dda7620ee037275d7b6a3; run 47497097068 is in progress. It preserves exact input-consumption checks and uses a caller-sized wrapping window, but no target-hardware benchmark has been run. It adds one direct dependency (miniz_oxide) and two lockfile package records (miniz_oxide, transitive adler2). Do not select it over #214/#216 until semantic parity and matched-device CPU, RSS and binary-size measurements are available.
+- PR #220: method-specific CLI LiveTelemetry read models, HEAD 8a4278121077b029c626a5fa14f5c80c9f7a69ff; run 47497199540 is pending. It deliberately leaves the full Store clone in execute_pure_rust_tachyon_cli as a separate follow-up.
+- PR #203: config-plan group/balancer reference indexes, HEAD 9f9844c25d637b057679d9edbae1ba1580ba5593; preserve first-match and enabled-match semantics and avoid claiming measured speedup from asymptotic complexity alone.
+
+### Cleanup result
+
+- No tracked files were deleted. The #119-based target tree has no tmp_msg.txt; the default main snapshot still has a scratch file with that name, so verify the exact target tree rather than creating a duplicate deletion PR.
+- On main, tools/package.json declares "type": "module"; the Node scripts under tools/ use ESM imports and import.meta.url. Keep that module-scope marker where those scripts are present. It is absent from the current #180 target tree, so it is not a deletion candidate there.
+- The identical PO/POT blobs remain active generated locale mirrors; copyToClipboard.ts still has live consumers. No safe orphan was established.
+
+### Next execution order
+
+1. Freeze #180 long enough to finish exact-head Full/Light format, Clippy, tests, Pure-Rust audit and target package qualification.
+2. Restore the no-pending Store-to-JSON baseline rebase from the former #215 behavior in a small child PR, with a regression test proving Store-managed fields and frontend extension fields are both preserved.
+3. Audit all partial JSON/UCI writers and lock ordering against the canonical mirror gate; compare #194's revision-pin alternative without extending Store locks across disk I/O.
+4. Only after correctness is stable, reintroduce one cancellation-safe blocking-pool publisher: move the owned per-AppState gate into the blocking closure, keep Store locks short, and use a narrow section-cache projection. Do not add a second global ordering mutex.
+5. Qualify #214/#216 and #228 separately; use matched router hardware for CPU, RSS, binary size, allocation and p50/p95 latency measurements.
+6. Continue #220 and #203 as independent read-path/config-plan improvements.
+7. Re-run the exact-tree cleanup audit before any deletion.
+
+No PR was merged, no package was promoted, no files were deleted, and no Core/router/service/deployment action was performed.

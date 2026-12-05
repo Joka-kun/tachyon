@@ -198,3 +198,45 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - PR #227 is the active documentation branch.
 - No PR was merged; no package was promoted; no install, service restart, Core/router modification or deployment was performed.
 - No file was deleted. The #119 cleanup audit found no safe deletion candidate.
+
+
+## Current status override — 2026-12-05 08:06 UTC
+
+This section supersedes older dated snapshots above wherever the exact head or PR state differs.
+
+### Mirror publication
+
+| Item | Exact state | Qualification |
+|---|---|---|
+| PR #180 | HEAD 5e8d1a4d806d8676f1536fcb8c745790781c0c21, base e3a85107fab63ae4a9b634c5e530ef191bdbb419 | Run 47497358194 queued; no completed result for this exact head |
+| PR #215 | Closed/reset to ba57d518e33cc674d536326e036ee7bf47bb1246 | Its former no-pending Store-to-JSON rebase fix is absent from current #180 |
+| PRs #217/#218/#219/#221/#222/#224 | Closed | Their blocking-pool implementations are absent from current #180; offload is not delivered |
+| PR #194 | Open, HEAD f438056eea9a6006fdf2f81ccd5413fe8b5c1f72, stale base ba57d518... | Alternative revision-pinned publisher; holds Store read lock across JSON/UCI disk persistence |
+| PR #197 | Closed | Section-cache projection not integrated |
+
+Current #180 source still uses the per-AppState Tokio mutex and synchronous publication. The no-pending seed capture path returns the current JSON snapshot without rebasing Store-managed fields. Resolve and test this before accepting the mirror design. The previously reported 834-pass/1-fail result belongs to an older head; the current exact-head run is queued.
+
+### Other active candidates
+
+| PR | HEAD | Latest exact-head push run | Status |
+|---|---|---|---|
+| #214 bounded DEFLATE/bulk copy | c7afbad3129a035d0a9cce2455822e1ace39729e | 47496559112 cancelled; earlier 47494954777 succeeded | Re-run required |
+| #216 fixed Huffman cache | aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d | 47495667741 success | Candidate only; benchmark still required |
+| #228 miniz_oxide adapter | e341ad13ee76d0b3561dda7620ee037275d7b6a3 | 47497097068 in progress | Draft; semantic and target benchmark gate pending |
+| #220 CLI LiveTelemetry read models | 8a4278121077b029c626a5fa14f5c80c9f7a69ff | 47497199540 pending | Draft; retains one separately documented full Store clone |
+| #203 config-plan indexes | 9f9844c25d637b057679d9edbae1ba1580ba5593 | No completed exact-head result recorded here | Review duplicate semantics and qualify |
+
+### Repository hygiene
+
+No tracked files were deleted. The target #180 tree does not contain tmp_msg.txt; the default main tree does, so deletion must remain branch-specific. On main, tools/package.json is the ESM module-scope marker for Node scripts using imports and import.meta.url; retain it where those scripts are present. Generated locale mirrors and live frontend consumers remain protected.
+
+### Safety and next actions
+
+1. Finish exact-head Full/Light and target qualification for #180.
+2. Reapply the no-pending Store-to-JSON rebase fix as a child PR and add the regression test.
+3. Audit partial JSON/UCI writers and compare #194 without holding Store locks over disk I/O.
+4. Reintroduce blocking-pool offload only after correctness, with one cancellation-safe per-AppState gate.
+5. Qualify #214/#216/#228 and benchmark on the same supported router hardware.
+6. Continue #220/#203 independently.
+
+No merge, package promotion, deployment, Core/router/service action or file deletion was performed.

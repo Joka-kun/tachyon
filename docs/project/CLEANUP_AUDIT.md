@@ -93,3 +93,10 @@ Repeat this audit after:
 - The exact #119 architecture branch does not contain root `tmp_msg.txt`; the similarly named file remains only on the legacy `main` branch, which is not the active product baseline. Do not remove it from legacy `main` as part of this work.
 - No newly identified unreferenced source, configuration, migration, test or generated asset is safe to delete from the active #119 baseline. No files were removed.
 - Draft PR #228 adds one direct dependency and two locked packages on an experimental child branch. Re-run the dependency and package-footprint audit if that backend is selected; do not count it as part of the current #119 baseline.
+
+
+## 2026-12-05 follow-up — Node module marker and target-tree check
+
+- On the default main tree, tools/package.json contains only "type": "module". The scripts tools/generate_rpc_contract.js and tools/generate_rpc_surface.js use ESM imports and import.meta.url; the marker defines their Node module scope. Retain it when those scripts are present.
+- The current #180 target tree does not contain tools/package.json or tmp_msg.txt. Do not create a duplicate deletion PR against that target. The presence/absence of these paths differs by branch and must be checked against the exact candidate tree.
+- No new safe orphan was established and no file was deleted.

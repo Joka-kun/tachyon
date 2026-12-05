@@ -239,3 +239,23 @@ Decision: keep #214/#216 as the custom baseline and #228 as a non-mergeable alte
 - PR #194's revision retry loop is unbounded while holding the per-AppState mirror gate. Add a bounded progress policy or a stable fallback path so continuous Store writes cannot starve later publishers.
 - PRs #215, #219 and #222 are closed unmerged; do not treat their old heads as active candidates. The cancellation-safe offload implementation is WIP only and must be integrated with the selected revision-safe publisher before it can be qualified.
 - No numeric performance claim is supported until the same target device and payload corpus are used for baseline and candidate measurements.
+
+
+## Current architecture status override — 2026-12-05 08:06 UTC
+
+This section supersedes earlier dated mirror-offload notes where they conflict with the current exact source tree.
+
+- Current #180 HEAD is 5e8d1a4d806d8676f1536fcb8c745790781c0c21. It still has a per-AppState tokio::sync::Mutex<()> and synchronous JSON/UCI/cache publication. The offload candidates #217/#218/#219/#221/#222/#224 are closed and their code is not present in current #180.
+- The former #215 commit 97475e6e6cabdf94eb127ff7efacf41b0996508e contained a no-pending Store-to-JSON rebase helper. That behavior is absent from current #180: the no-pending capture path returns the current JSON map without rebuilding Store-managed fields. Restore and test this correctness behavior before adding performance changes.
+- The intended offload design remains: capture a detached Store projection under a short Store read lock; move an owned per-AppState mirror gate into the spawn_blocking closure so cancellation cannot release the gate while the worker is still publishing; mark a seed generation only after successful publication. Do not add a second global ordering mutex. This is a target design, not current implementation.
+- PR #194's revision-pinned alternative holds the Store read guard while persist_json_sections writes JSON/UCI files. That can block Store writers on filesystem latency. Prefer a design that keeps Store locks short and protects publication ordering separately.
+- Partial JSON writers still need a complete call-site and lock-order audit. Preserve the JSON-map write lock and three-way merge semantics; do not assume every partial writer takes the per-AppState mirror gate. Check UCI serialization and rollback paths before claiming all writers are ordered.
+- No numeric runtime benefit is established by spawn_blocking; it changes executor responsiveness, not total work. Measure CPU, RSS, allocations, lock wait/hold and p50/p95 on the same target device.
+
+## DEFLATE replacement proof-of-concept — PR #228
+
+PR #228 replaces the custom DEFLATE implementation from #214 with miniz_oxide 0.9.1 behind a small application-specific adapter. The current branch is draft and its exact-head CI is still in progress; no target-hardware benchmark or replacement decision is complete.
+
+The adapter uses the low-level decompress_with_limit API rather than the convenience one-shot helper so it can observe consumed input and reject trailing bytes. It derives a power-of-two wrapping window from zlib CINFO, uses the same buffer across calls, caps output, validates exact Qt length where present, and relies on zlib-header parsing for Adler-32 validation. The upstream API documents that a wrapping output buffer must be power-of-two and at least as large as the decompression window, and that input/output progress must be tracked across calls: [miniz_oxide core documentation](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/inflate/core/index.html), [low-level decompressor](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/inflate/core/fn.decompress.html).
+
+Keep #214/#216 as the custom-decoder alternative until #228 passes malformed, truncated, trailing-input, bad-checksum, CINFO/window, Qt framing and output-limit tests and a matched-device benchmark compares throughput, CPU, RSS and package size. The current #228 manifest adds one direct dependency (miniz_oxide); adler2 is transitive. Do not merge both decoder implementations into the production path.
