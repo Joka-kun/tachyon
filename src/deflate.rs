@@ -34,7 +34,11 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
         let declared = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
         // Qt treats the four-byte field as a capacity hint, not an exact
         // output-size assertion. Clamp untrusted hints before allocating.
-        (true, Some(declared.min(max_size).min(64 * 1024)), &data[4..])
+        (
+            true,
+            Some(declared.min(max_size).min(64 * 1024)),
+            &data[4..],
+        )
     } else if raw_zlib_header {
         (false, None, data)
     } else {
@@ -212,10 +216,7 @@ mod tests {
         let mut framed = vec![0, 0, 0, 0xff, 0x78, 0x01, 0x01, 0xff, 0x00, 0x00, 0xff];
         framed.extend(std::iter::repeat(b'A').take(255));
         framed.extend_from_slice(&[0x62, 0x5f, 0x40, 0xc0]);
-        assert_eq!(
-            inflate_zlib_bounded(&framed, 255),
-            Some(vec![b'A'; 255])
-        );
+        assert_eq!(inflate_zlib_bounded(&framed, 255), Some(vec![b'A'; 255]));
         assert!(inflate_zlib_bounded(&framed, 254).is_none());
     }
 }
