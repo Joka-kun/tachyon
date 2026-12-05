@@ -207,3 +207,8 @@ This checkpoint supersedes earlier status entries for PRs #180, #220, #226, #229
 - **PR #236** snapshot metadata CLI follow-up, head `427919928e48526a3c5240f4259f6be9b23f3ac8`, child of #230. It moves snapshot list/show/delete filesystem work to the blocking pool before Store cloning; Frontend/Locale and ShellCheck passed, Rust qualification was running after a formatting correction.
 - #238 and #234 are closed alternatives. Keep #230/#236 stacked; do not merge parallel duplicate dispatchers.
 - No PR was merged, no package was promoted, no install/service/router/deployment action was performed, and no tracked files were deleted.
+
+
+## 2026-12-05 08:38 UTC — correction to #231 rollback baseline
+
+The current PR #231 head `2ab08ae4a669bafb58c6bec0e382a4032870f9d4` still contains the rollback-only no-pending rebase path inherited from the closed #234 work: `capture_store_and_rebased_json_sections_seed` calls `rebase_json_sections_from_store`, which uses the current JSON mirror as both merge base and current value. That can overwrite unapplied UCI edits to Store-managed fields. The #234 Rust failures demonstrated this for selected-tag rename and 12-hour time format. Do not treat closing #234 as removing this code from #231. Remove this rebase or provide a distinct last-published base/generation before qualifying #231.
