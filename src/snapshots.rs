@@ -5,7 +5,7 @@
 //! 100% pure Rust, zero C/FFI crates, zero full-binary heap allocations,
 //! and flash-wear safe via `crypto_gen::write_file_if_changed`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -356,11 +356,15 @@ fn filter_routes_only_store(store: &RouterStoreData) -> RouterStoreData {
         balancers: store.balancers.clone(),
         conditions: store.conditions.clone(),
         servers: store.servers.clone(),
-        ..RouterStoreData::default()
+        ..RouterStoreData::empty_base()
     }
 }
 
-fn collect_active_components(state: &AppState, store: &RouterStoreData) -> Vec<SnapshotComponent> {
+fn collect_active_components(
+    state: &AppState,
+    fptn_enabled: bool,
+    ts_enabled: bool,
+) -> Vec<SnapshotComponent> {
     let mut comps = vec![SnapshotComponent {
         id: "tachyon".to_string(),
         name: "Tachyon".to_string(),
@@ -394,14 +398,6 @@ fn collect_active_components(state: &AppState, store: &RouterStoreData) -> Vec<S
         version: core_ver,
     });
 
-    let fptn_enabled = store
-        .sections
-        .iter()
-        .any(|s| s.enabled && s.connection_type == "fptn")
-        || store
-            .outbound_sources
-            .iter()
-            .any(|s| s.enabled && s.source_type == "fptn");
     if fptn_enabled {
         let fptn_ver = std::fs::read_to_string("/etc/tachyon/fptn-version")
             .ok()
@@ -415,7 +411,6 @@ fn collect_active_components(state: &AppState, store: &RouterStoreData) -> Vec<S
         });
     }
 
-    let ts_enabled = crate::net_stack::is_tailscale_enabled(store);
     if ts_enabled {
         let ts_ver = std::fs::read_to_string("/etc/tachyon/tailscale-version")
             .ok()
@@ -440,16 +435,29 @@ pub async fn build_active_profile(
 ) -> TachyonProfileV1 {
     let now = unix_now_secs();
     let stamp = unix_secs_to_stamp(now);
-    let full_store = state.data.read().await.clone();
-    let components = collect_active_components(state, &full_store);
-    let (store_data, sec_map, certs) = if scope == "routes" {
-        (
-            filter_routes_only_store(&full_store),
-            filter_routes_only_sections(config_sections),
-            BTreeMap::new(),
-        )
+    let (store_data, fptn_enabled, ts_enabled) = {
+        let store = state.data.read().await;
+        let fptn_enabled = store
+            .sections
+            .iter()
+            .any(|section| section.enabled && section.connection_type == "fptn")
+            || store
+                .outbound_sources
+                .iter()
+                .any(|source| source.enabled && source.source_type == "fptn");
+        let ts_enabled = crate::net_stack::is_tailscale_enabled(&store);
+        let store_data = if scope == "routes" {
+            filter_routes_only_store(&store)
+        } else {
+            store.clone()
+        };
+        (store_data, fptn_enabled, ts_enabled)
+    };
+    let components = collect_active_components(state, fptn_enabled, ts_enabled);
+    let (sec_map, certs) = if scope == "routes" {
+        (filter_routes_only_sections(config_sections), BTreeMap::new())
     } else {
-        (full_store, config_sections.clone(), collect_certs(state))
+        (config_sections.clone(), collect_certs(state))
     };
     let (counts, section_names) = compute_counts(&store_data, &sec_map, certs.len());
     TachyonProfileV1 {
@@ -2154,28 +2162,81 @@ pub fn decode_client_transfer_ticket(raw: &str) -> anyhow::Result<ClientTransfer
 }
 
 pub async fn build_client_transfer_ticket(state: &AppState) -> Value {
-    let d = state.data.read().await.clone();
+    // Capture only ticket inputs. Cloning RouterStoreData here also copies cached
+    // subscription nodes, parental state, Telegram credentials and device metadata
+    // that are not part of the transfer payload.
+    let (sources, sections, conditions, tg_router_name, server_subscription_title, dns_upstream, fakeip, listen_port) = {
+        let store = state.data.read().await;
+        let sources = store
+            .outbound_sources
+            .iter()
+            .filter(|source| source.enabled)
+            .map(|source| {
+                let subscription = (source.source_type == "subscription").then(|| {
+                    (
+                        source.name.clone(),
+                        parse_sub_interval_mins(&source.subscription_update_interval),
+                        source.subscription_urls.clone(),
+                    )
+                });
+                (subscription, source.proxy_links.clone())
+            })
+            .collect::<Vec<_>>();
+        let sections = store
+            .sections
+            .iter()
+            .map(|section| {
+                (
+                    section.action == "bypass" || section.action == "direct",
+                    section.community_lists.clone(),
+                    section.domains.clone(),
+                    section.user_domains.clone(),
+                    section.condition_refs.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let conditions = store
+            .conditions
+            .iter()
+            .filter(|condition| condition.enabled)
+            .map(|condition| {
+                (
+                    condition.id.clone(),
+                    condition.remote_domain_lists.clone(),
+                    condition.community_lists.clone(),
+                    condition.domains.clone(),
+                    condition.user_domains.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        (
+            sources,
+            sections,
+            conditions,
+            store.preserved_telegram_router_name(),
+            store.settings.server_subscription_title.trim().to_string(),
+            store.settings.dns_servers.first().cloned().unwrap_or_default(),
+            store.settings.fakeip_enabled,
+            store.settings.listen_port,
+        )
+    };
+
     let mut subscriptions = Vec::new();
     let mut nodes = Vec::new();
-
-    for src in &d.outbound_sources {
-        if !src.enabled {
-            continue;
-        }
-        if src.source_type == "subscription" {
-            let interval_min = parse_sub_interval_mins(&src.subscription_update_interval);
-            for raw_url in &src.subscription_urls {
+    for (subscription, proxy_links) in sources {
+        if let Some((name, interval_min, urls)) = subscription {
+            for raw_url in &urls {
                 let url = raw_url.split(" | ").next().unwrap_or(raw_url).trim();
                 if url.starts_with("http://") || url.starts_with("https://") {
                     subscriptions.push(TransferTicketSub {
-                        name: src.name.clone(),
+                        name: name.clone(),
                         url: url.to_string(),
                         interval_min,
                     });
                 }
             }
         }
-        for link in &src.proxy_links {
+        for link in &proxy_links {
             let trimmed = link.trim();
             if !trimmed.is_empty() {
                 nodes.push(trimmed.to_string());
@@ -2183,83 +2244,75 @@ pub async fn build_client_transfer_ticket(state: &AppState) -> Value {
         }
     }
 
-    let mut trs_lists: Vec<String> = Vec::new();
-    let mut custom_domains: Vec<String> = Vec::new();
-    let mut bypass_domains: Vec<String> = Vec::new();
+    let mut trs_lists = Vec::new();
+    let mut trs_seen = HashSet::new();
+    let mut custom_domains = Vec::new();
+    let mut custom_seen = HashSet::new();
+    let mut bypass_domains = Vec::new();
+    let mut bypass_seen = HashSet::new();
 
-    let mut bypass_cond_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    for sec in &d.sections {
-        let is_bypass = sec.action == "bypass" || sec.action == "direct";
-        for list_id in &sec.community_lists {
+    let mut bypass_cond_ids = HashSet::new();
+    for (is_bypass, community_lists, domains, user_domains, condition_refs) in &sections {
+        for list_id in community_lists {
             let clean = list_id
                 .trim()
                 .trim_end_matches(".trs")
                 .trim_end_matches(".srs");
             let name = clean.rsplit('/').next().unwrap_or(clean).trim().to_string();
-            if !name.is_empty() && !trs_lists.contains(&name) {
+            if !name.is_empty() && trs_seen.insert(name.clone()) {
                 trs_lists.push(name);
             }
         }
-        for dom in sec.domains.iter().chain(sec.user_domains.iter()) {
-            let clean = dom.trim().to_string();
+        for domain in domains.iter().chain(user_domains.iter()) {
+            let clean = domain.trim().to_string();
             if clean.is_empty() {
                 continue;
             }
-            if is_bypass {
-                if !bypass_domains.contains(&clean) {
+            if *is_bypass {
+                if bypass_seen.insert(clean.clone()) {
                     bypass_domains.push(clean);
                 }
-            } else if !custom_domains.contains(&clean) {
+            } else if custom_seen.insert(clean.clone()) {
                 custom_domains.push(clean);
             }
         }
-        if is_bypass {
-            for cid in &sec.condition_refs {
-                bypass_cond_ids.insert(cid.as_str());
-            }
+        if *is_bypass {
+            bypass_cond_ids.extend(condition_refs.iter().map(String::as_str));
         }
     }
 
-    for cond in &d.conditions {
-        if !cond.enabled {
-            continue;
-        }
-        let is_bypass = bypass_cond_ids.contains(cond.id.as_str());
-        for list_id in cond
-            .remote_domain_lists
-            .iter()
-            .chain(cond.community_lists.iter())
-        {
+    for (condition_id, remote_lists, community_lists, domains, user_domains) in &conditions {
+        let is_bypass = bypass_cond_ids.contains(condition_id.as_str());
+        for list_id in remote_lists.iter().chain(community_lists.iter()) {
             let clean = list_id
                 .trim()
                 .trim_end_matches(".trs")
                 .trim_end_matches(".srs");
             let name = clean.rsplit('/').next().unwrap_or(clean).trim().to_string();
-            if !name.is_empty() && !trs_lists.contains(&name) {
+            if !name.is_empty() && trs_seen.insert(name.clone()) {
                 trs_lists.push(name);
             }
         }
-        for dom in cond.domains.iter().chain(cond.user_domains.iter()) {
-            let clean = dom.trim().to_string();
+        for domain in domains.iter().chain(user_domains.iter()) {
+            let clean = domain.trim().to_string();
             if clean.is_empty() {
                 continue;
             }
             if is_bypass {
-                if !bypass_domains.contains(&clean) {
+                if bypass_seen.insert(clean.clone()) {
                     bypass_domains.push(clean);
                 }
-            } else if !custom_domains.contains(&clean) {
+            } else if custom_seen.insert(clean.clone()) {
                 custom_domains.push(clean);
             }
         }
     }
 
     let (lan_ip, _) = crate::sys_info::detect_router_ips();
-    let tg_router_name = d.preserved_telegram_router_name();
     let router_name = if !tg_router_name.is_empty() {
         tg_router_name
-    } else if !d.settings.server_subscription_title.trim().is_empty() {
-        d.settings.server_subscription_title.trim().to_string()
+    } else if !server_subscription_title.is_empty() {
+        server_subscription_title
     } else {
         "Tachyon Router".to_string()
     };
@@ -2274,12 +2327,12 @@ pub async fn build_client_transfer_ticket(state: &AppState) -> Value {
         custom_domains,
         bypass_domains,
         dns: TransferTicketDns {
-            upstream: d.settings.dns_servers.first().cloned().unwrap_or_default(),
-            fakeip: d.settings.fakeip_enabled,
+            upstream: dns_upstream,
+            fakeip,
         },
         router_lan: TransferTicketRouterLan {
             ip: lan_ip,
-            port: d.settings.listen_port,
+            port: listen_port,
             ssid: String::new(),
         },
     };
@@ -2712,6 +2765,27 @@ mod tests {
         )));
     }
 
+    #[test]
+    fn routes_only_store_projection_uses_inert_defaults() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.admin_user = "router-admin".to_string();
+        store.settings.admin_pass_salt = "private-salt".to_string();
+        store.settings.session_secret = "private-session-secret".to_string();
+        store.device_registry.insert(
+            "192.0.2.10".to_string(),
+            crate::store::DeviceMeta::default(),
+        );
+        store.applied_migrations.push("private-migration-marker".to_string());
+
+        let projected = filter_routes_only_store(&store);
+
+        assert!(projected.settings.admin_user.is_empty());
+        assert!(projected.settings.admin_pass_salt.is_empty());
+        assert!(projected.settings.session_secret.is_empty());
+        assert!(projected.device_registry.is_empty());
+        assert!(projected.applied_migrations.is_empty());
+    }
+
     #[tokio::test]
     async fn test_client_transfer_ticket_roundtrip_and_import() {
         let tmp = std::env::temp_dir().join(format!("tachyon_ticket_test_{}", std::process::id()));
@@ -2732,6 +2806,44 @@ mod tests {
             });
             w.settings.dns_servers = vec!["https://1.1.1.1/dns-query".to_string()];
             w.settings.fakeip_enabled = true;
+            w.outbound_sources.push(crate::store::OutboundSource {
+                id: "disabled_src".to_string(),
+                enabled: false,
+                name: "Disabled".to_string(),
+                source_type: "subscription".to_string(),
+                subscription_urls: vec!["https://disabled.example/sub".to_string()],
+                proxy_links: vec!["vless://disabled-node".to_string()],
+                ..Default::default()
+            });
+            w.sections.push(crate::store::RoutingSection {
+                id: "bypass_section".to_string(),
+                action: "bypass".to_string(),
+                community_lists: vec!["/lists/shared.trs".to_string()],
+                domains: vec!["bypass.example".to_string()],
+                user_domains: vec!["duplicate-bypass.example".to_string()],
+                condition_refs: vec!["cond_bypass".to_string()],
+                ..Default::default()
+            });
+            w.sections.push(crate::store::RoutingSection {
+                id: "custom_section".to_string(),
+                action: "proxy".to_string(),
+                domains: vec!["custom.example".to_string()],
+                ..Default::default()
+            });
+            w.conditions.push(crate::store::TrafficCondition {
+                id: "cond_bypass".to_string(),
+                enabled: true,
+                remote_domain_lists: vec![
+                    "/lists/shared.srs".to_string(),
+                    "/lists/other.trs".to_string(),
+                ],
+                domains: vec![
+                    "bypass.example".to_string(),
+                    "condition-bypass.example".to_string(),
+                ],
+                user_domains: vec!["condition-bypass.example".to_string()],
+                ..Default::default()
+            });
         }
         let exported = build_client_transfer_ticket(&state).await;
         assert_eq!(exported.get("success").and_then(Value::as_bool), Some(true));
@@ -2743,6 +2855,19 @@ mod tests {
         assert_eq!(decoded.source, "router");
         assert_eq!(decoded.subscriptions.len(), 1);
         assert_eq!(decoded.nodes.len(), 1);
+        assert_eq!(decoded.trs_lists, vec!["shared", "other"]);
+        assert_eq!(
+            decoded.custom_domains,
+            vec!["custom.example".to_string()]
+        );
+        assert_eq!(
+            decoded.bypass_domains,
+            vec![
+                "bypass.example".to_string(),
+                "duplicate-bypass.example".to_string(),
+                "condition-bypass.example".to_string(),
+            ]
+        );
 
         let tmp2 = std::env::temp_dir().join(format!("tachyon_ticket_dst_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp2);
