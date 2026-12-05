@@ -122,7 +122,11 @@ fn percent_decode_query_val(raw: &str) -> std::borrow::Cow<'_, str> {
             }
         }
     }
-    std::borrow::Cow::Owned(String::from_utf8_lossy(&out).into_owned())
+    let decoded = match String::from_utf8(out) {
+        Ok(decoded) => decoded,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    };
+    std::borrow::Cow::Owned(decoded)
 }
 
 fn parse_exit_country_query(query: &str) -> (bool, Option<String>) {
@@ -6183,6 +6187,7 @@ mod tests {
             "A B+C%GG%2"
         );
         assert_eq!(percent_decode_query_val("%FF").as_ref(), "�");
+        assert_eq!(percent_decode_query_val("%E2%9C%93").as_ref(), "✓");
         assert_eq!(percent_decode_query_val("plain").as_ref(), "plain");
     }
 
