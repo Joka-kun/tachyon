@@ -24300,6 +24300,21 @@ mod mirror_sync_snapshot_tests {
     use super::*;
     use std::sync::Arc;
 
+    #[tokio::test]
+    async fn mirror_sync_work_runs_on_blocking_pool() {
+        let runtime_thread = std::thread::current().id();
+        let (thread_tx, thread_rx) = std::sync::mpsc::channel();
+        let published = run_mirror_sync_blocking(move || {
+            thread_tx
+                .send(std::thread::current().id())
+                .expect("send blocking-pool thread id");
+            true
+        })
+        .await;
+        assert!(published);
+        assert_ne!(runtime_thread, thread_rx.recv().expect("blocking-pool thread id"));
+    }
+
     #[test]
     fn three_way_mirror_merge_preserves_concurrent_partial_json_writes() {
         let base = serde_json::from_value::<Map<String, Value>>(json!({
