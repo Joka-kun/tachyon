@@ -150,3 +150,25 @@ PR #219 is the canonical JSON/UCI/cache offload follow-up. It uses #180's per-Ap
 PR #197 and #215 are based on older #180 commits. The #197 branch is 12 commits ahead / 1 behind the current parent; #215 is 5 ahead / 7 behind. Reconcile these stacks only after #180's exact head is stable.
 
 No PR was merged, no package was promoted, and no install, service restart, router change or deployment was performed. No tracked file or dependency was deleted.
+
+
+## 2026-12-05 07:46 UTC — latest continuation
+
+### JSON/UCI/cache publication
+
+- PR #217 is the parent candidate for the detached JSON-sync projection and `spawn_blocking` work. Current head: `2ea842445b7dba247b37719cef7685ad6f119095`. Latest run `47495515040`: Frontend/Locale and ShellCheck/Packager passed; Rust qualification was still in progress.
+- PR #218 is a Draft child of #217. Head: `d6b6476aa6b539369ff5b8ad348c25e55b7186fc`; base head: `2ea842445b7dba247b37719cef7685ad6f119095`. It routes the remaining production CLI and CoreManager synchronization call sites through the state-based publisher and restricts the detached-store wrapper to tests. Run `47495703117`: ShellCheck/Packager passed; Frontend/Locale was in progress; Rust and ARM64 package checks were pending.
+- The child branch is three commits ahead of #217 and has no divergence from its recorded parent head. Keep it stacked and Draft.
+
+### Decoder and I/O qualification
+
+- PR #210 exact-head run `47493878165` passed all four qualification jobs, including ARM64 package qualification. This is qualification evidence only, not merge or deployment approval.
+- PR #214 head `c7afbad3129a035d0a9cce2455822e1ace39729e`: Frontend/Locale and ShellCheck/Packager passed in run `47494954777`; Rust qualification remained in progress.
+- PR #216 current head `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d`: ShellCheck/Packager passed and Frontend/Locale remained in progress in run `47495667741`; Rust and package qualification remained pending.
+
+### Safety and next actions
+
+- No local build, benchmark or numerical performance result is claimed by this continuation.
+- No PR was merged; no package was promoted; no install, service restart, router/Core modification or deployment was performed.
+- No file was deleted. The cleanup audit remains tied to its exact #119 baseline and found no safe deletion candidate.
+- Next: finish parent #217 qualification, then child #218; finish #214/#216 exact-head qualification; review Full/Light behavior and update the roadmap with the resulting evidence.
