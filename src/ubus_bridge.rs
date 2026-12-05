@@ -18799,6 +18799,7 @@ fn publish_store_to_json_sections_with_seed(
     Some(persist_json_sections(&current))
 }
 
+#[cfg(test)]
 fn sync_from_store_to_json_and_cache_with_seed(
     store: &crate::store::RouterStoreData,
     seed: Option<&MirrorSectionsSeed>,
@@ -18907,6 +18908,7 @@ pub(crate) async fn capture_store_and_json_sections_seed(
     (store, sections)
 }
 
+#[cfg(test)]
 async fn capture_mirror_sync_snapshot(
     state: &AppState,
 ) -> (
