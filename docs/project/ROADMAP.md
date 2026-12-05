@@ -294,3 +294,15 @@ Choose either custom #214/#216 or library #229, never both. The initial #229 fai
 - #260 exact-head run 47500711029 passed all four jobs. Keep its job-status I/O/cache changes separate from the #261/#263/#271 snapshot stack until the parent chain is reconciled.
 
 The CLI stack still requires exact JSON/exit-code/side-effect parity, Full/Light tests, target package qualification and matched-device latency/CPU/RSS/lock measurements. No PR is accepted solely because an earlier parent run passed.
+
+
+## 2026-12-05 continuation — integration and cleanup gates
+
+1. Finish exact-head Full/Light formatting, Clippy, tests, Pure-Rust audit and ARM package qualification for #257. Resolve the CoreManager selector-mirror boundary without introducing a reload-lock/UCI-lock cycle.
+2. Rebase #237 onto the final #257 head and qualify full replacement, stale conflict and restore-failure parity across Store, JSON and UCI.
+3. Reconcile #271, #273 and #274 around one source-derived projection per read set. Do not keep duplicate Store projection methods or duplicate diagnostics call-site migrations.
+4. Rebase #267 and #272 onto the final integration parent after their exact-head four-job passes; preserve their output and compatibility tests.
+5. Keep #229 as the bounded library alternative to #214/#216. Select one decoder only after matched target-router measurements of package size, decode latency, CPU, peak RSS and malformed-input behavior.
+6. Re-run cleanup against the exact integrated tree. Current active #119 tree evidence establishes no safe deletion candidate; do not delete a file because an older cleanup branch proposed it.
+
+No merge, package promotion, install, Core/router/service change or deployment is implied by these CI results.
