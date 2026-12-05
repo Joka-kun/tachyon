@@ -28,14 +28,14 @@ Last updated: 2026-12-05 (UTC)
 | #180 — serialized JSON/UCI mirror publisher | `1815b8ca` | Run 47455309151: ShellCheck passed, Frontend/Locale running, Rust qualification pending | Draft; generation-ordered section seeds and per-AppState publication gate; production path no longer calls the cfg(test)-only adapter |
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
 | #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build; ARM64 pending | Draft; one-file UBUS read-path optimization |
-| #199 — config-plan reference indexes | `2d9077ce` | No exact-head workflow run/status observed | Draft; borrowed source/group/balancer indexes replace repeated linear scans |
+| #206 — config-plan reference indexes | `37201934` | Run 47492710047 in progress | Draft; borrowed source/group/balancer indexes replace repeated linear scans; #199 closed because branch prefix did not trigger CI |
 | #196 — flow-offload compact snapshot | `7872df00` | Run 47454612679 passed all jobs including ARM64 package qualification | Draft; supersedes stale #148 |
-| #200 — source-save revision guard | `6cfc27eb` | Run 47492174641 in progress after rustfmt correction | Draft; captures Store revision before async proxy-link parsing; adds stale-candidate regression test |
-| #201 — scoped panel-auth writes | `0ac6f18d` | Run 47492266506 in progress after rustfmt correction | Draft; compares auth-only fields and rolls back on save failure |
+| #200 — source-save revision guard | `b0db9d3a` | Run 47492478293 in progress after rustfmt corrections | Draft; captures Store revision before async proxy-link parsing; adds stale-candidate regression test |
+| #201 — scoped panel-auth writes | `2e519eb3` | Run 47492504890 in progress after rustfmt corrections | Draft; compares auth-only fields and rolls back on save failure |
 | #198 — subscription refresh conflict guard | `26d87573` | Run 47491986574 failed Clippy because the branch is behind the current mirror parent API | Draft; whole-Store revision check is under review versus source-scoped fingerprint |
-| #193 — mirror seed three-way merge | `bc73d2b8` | Stacked on an older #180 head; 27 commits behind current #180 comparison | Draft; rebase after #180 stabilizes |
-| #194 — atomic mirror-map publication | `2316717d` | Stacked on an older #180 head; 26 commits behind current #180 comparison | Draft; coordinate with #193, not an independent merge |
-| #189 — canonical documentation consolidation | `457ad454` | Run 47456696723 passed all four jobs | Draft; canonical architecture, roadmap and engineering notes |
+| #193 — mirror seed three-way merge | `bc73d2b8` | Stacked on an older #180 head; 42 commits behind current #180 HEAD `8e4a6aca` | Draft; rebase after #180 stabilizes |
+| #194 — atomic mirror-map publication | `2316717d` | Stacked on an older #180 head; 41 commits behind current #180 HEAD `8e4a6aca` | Draft; coordinate with #193, not an independent merge |
+| #189 — canonical documentation consolidation | `8d026c57` | Run 47492438580 in progress after latest status/roadmap updates | Draft; canonical architecture, roadmap and engineering notes |
 
 PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot implementation. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
 
@@ -74,9 +74,9 @@ PR #180 serializes publishers with a per-AppState gate, captures the latest Stor
 
 The `lan_clients` path copies only the bypass-IP set under the Store read guard, then releases the guard before DHCP/ARP/Keenetic discovery. Device classification uses a HashSet while preserving exact string matching, device order and response shape. Exact-head run 47454064849 has Frontend/Locale and ShellCheck passed; Rust target qualification is in progress.
 
-### Config-plan reference indexes — PR #199
+### Config-plan reference indexes — PR #206
 
-The planner reuses the source-by-ID map for both reference validation and source lookup, and builds borrowed group/balancer enabled indexes once per planning call. Group lookup preserves first-match semantics for duplicate IDs; balancer lookup preserves the existing any-enabled semantics. A focused test protects both behaviors. This is an algorithmic complexity improvement, not a measured runtime claim. Exact-head CI is pending.
+The planner reuses the source-by-ID map for both reference validation and source lookup, and builds borrowed group/balancer enabled indexes once per planning call. Group lookup preserves first-match semantics for duplicate IDs; balancer lookup preserves the existing any-enabled semantics. A focused test protects both behaviors. This is an algorithmic complexity improvement, not a measured runtime claim. Exact-head run 47492710047 is in progress.
 
 ### JSON redaction — PR #183
 
@@ -105,7 +105,7 @@ The branch moves retry timestamps until after a result is applied and avoids clo
 - JSON/UCI mirror publication — PR #180: verify serialized ordering, current-store merge, transaction-success gating and exact-head Full/Light CI.
 - Config-validation settings projection — PR #178: verify all 79 selected settings inputs and compiled output/error parity.
 - LAN client read projection — PR #190: verify bypass-set parity and discovery outside the Store read lock.
-- Config-plan reference indexes — PR #199: verify duplicate-ID semantics and exact-head Full/Light CI before integration.
+- Config-plan reference indexes — PR #206: verify duplicate-ID semantics and exact-head Full/Light CI before integration.
 - Flow-offload quick-fix projection (#148) and Telegram observer ring (#156): verify lock release, ordering and bounded memory.
 
 Do not rebase or merge these candidates until the exact current parent and overlapping call paths have been reviewed.
