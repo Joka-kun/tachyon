@@ -21,7 +21,7 @@ Last updated: 2026-12-05 (UTC)
 | #160 — snapshot metadata fast path + streaming envelope | `70740aa1` | Run 47452195350: ShellCheck passed, frontend CI running; Rust qualification not yet started | Draft; streaming envelope and formatting correction consolidated |
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 passed formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation; ARM package qualification in progress | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `63f729bd` | Run 47450664210: formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation passed; ARM package qualification in progress | Draft; independent hardening on current parent |
-| #189 — canonical documentation consolidation | `c283ece2` | Exact-head CI run 47452426284 pending | Draft; consolidates architecture, roadmap and engineering notes |
+| #189 — canonical documentation consolidation | Current docs-only branch | Exact-head CI pending after latest documentation updates | Draft; consolidates architecture, roadmap and engineering notes |
 
 PR #177 was closed as superseded after its streaming MapAccess visitor and regression coverage were consolidated into PR #160. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
 
