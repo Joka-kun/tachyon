@@ -19988,7 +19988,7 @@ mod tests {
                 },
                 ..Default::default()
             };
-            let sec_map = merge_json_sections_for_store(&tg_store, Map::new());
+            let sec_map = merge_json_sections_for_store(&tg_store, &Map::new());
             let tg_sec = sec_map["telegram"]
                 .as_object()
                 .expect("telegram section map");
@@ -24178,7 +24178,7 @@ mod mirror_sync_snapshot_tests {
             .and_then(Value::as_object_mut)
             .expect("settings section")
             .insert("ui_prefs_json".to_string(), json!("newer"));
-        let newer_seed = captured.with_sections(newer_sections);
+        let newer_seed = state.new_mirror_sections_seed(newer_sections);
         state.register_mirror_sections_seed(newer_seed.clone());
 
         // Newer publication completes first; the delayed older publisher must not roll it back.
