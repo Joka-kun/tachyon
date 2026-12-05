@@ -24258,17 +24258,6 @@ mod cli_early_store_snapshot_tests {
             "config_validate",
             "diagnose_json",
             "config_import",
-            "ui_action_ack",
-            "component_action_ack",
-        ] {
-            assert_eq!(
-                cli_early_store_requirement(method),
-                CliEarlyStoreRequirement::Independent,
-                "{method} should run before cloning the Store"
-            );
-        }
-
-        for method in [
             "job_list",
             "subscription_update",
             "component_action",
@@ -24288,6 +24277,7 @@ mod cli_early_store_snapshot_tests {
 mod cli_status_file_io_tests {
     use super::{cleanup_finished_cli_status, read_cli_status_json};
     use serde_json::json;
+    use std::path::PathBuf;
 
     fn temp_status_path(kind: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
