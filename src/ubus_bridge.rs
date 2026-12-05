@@ -19203,25 +19203,27 @@ mod tests {
 
     #[test]
     fn cli_route_live_snapshot_captures_only_the_selected_read_model() {
-        let mut live = crate::store::LiveTelemetry::default();
-        live.core_running = true;
-        live.core_version = "0.6.9-test".to_string();
-        live.events = vec![
-            crate::store::EventRecord {
-                timestamp: 10,
-                seq: 1,
-                level: "info".to_string(),
-                subsystem: "transaction".to_string(),
-                message: "saved".to_string(),
-            },
-            crate::store::EventRecord {
-                timestamp: 20,
-                seq: 2,
-                level: "error".to_string(),
-                subsystem: "watchdog".to_string(),
-                message: "WAN unreachable".to_string(),
-            },
-        ];
+        let mut live = crate::store::LiveTelemetry {
+            core_running: true,
+            core_version: "0.6.9-test".to_string(),
+            events: vec![
+                crate::store::EventRecord {
+                    timestamp: 10,
+                    seq: 1,
+                    level: "info".to_string(),
+                    subsystem: "transaction".to_string(),
+                    message: "saved".to_string(),
+                },
+                crate::store::EventRecord {
+                    timestamp: 20,
+                    seq: 2,
+                    level: "error".to_string(),
+                    subsystem: "watchdog".to_string(),
+                    message: "WAN unreachable".to_string(),
+                },
+            ],
+            ..Default::default()
+        };
         live.jobs.push(crate::store::JobRecord {
             id: "job-1".to_string(),
             kind: "update".to_string(),
