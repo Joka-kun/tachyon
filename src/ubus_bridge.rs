@@ -1571,7 +1571,7 @@ pub async fn handle_ubus_post(
                             });
                         if !is_explicit_uci_apply_or_revert {
                             let _guard = uci_mutex().lock().await;
-                            let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                            let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                         }
                         pending_tachyon_uci_sync = false;
                     }
@@ -1584,7 +1584,7 @@ pub async fn handle_ubus_post(
                 }
                 if pending_tachyon_uci_sync {
                     let _guard = uci_mutex().lock().await;
-                    let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                    let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                 }
                 return Value::Array(out);
             }
@@ -2348,7 +2348,7 @@ async fn execute_pure_rust_uci_cli(
                 persist_json_sections(&store);
                 name
             };
-            let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+            let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             (0, format!("{sname}\n"), String::new())
         }
         "reorder" => {
@@ -2391,7 +2391,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                 return (0, String::new(), String::new());
             }
             (1, String::new(), "Invalid reorder argument\n".to_string())
@@ -2420,7 +2420,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                 return (0, String::new(), String::new());
             }
             (1, String::new(), "Invalid rename argument\n".to_string())
@@ -2490,7 +2490,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             (0, String::new(), String::new())
         }
@@ -2523,7 +2523,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             (0, String::new(), String::new())
         }
@@ -2545,7 +2545,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             (0, String::new(), String::new())
         }
@@ -2562,7 +2562,7 @@ async fn execute_pure_rust_uci_cli(
                 }
                 persist_json_sections(&store);
             }
-            let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+            let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             (0, String::new(), String::new())
         }
         "commit" | "apply" => {
@@ -13845,7 +13845,7 @@ async fn execute_cli_part_dns_fuzzer(
                 }
                 persist_json_sections(&store);
             }
-            if let Err(err) = sync_uci_to_rust_store_inner(state, core, true, true).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
                 json!({
                     "success": false,
                     "error": err
@@ -14058,7 +14058,7 @@ async fn execute_cli_part_dns_fuzzer(
                 };
                 match apply_res {
                     Ok(applied_section) => {
-                        if let Err(err) = sync_uci_to_rust_store_inner(state, core, true, true).await {
+                        if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
                             json!({
                                 "success": false,
                                 "error": err
@@ -15716,7 +15716,7 @@ pub async fn handle_uci_http_action(
                 .ok()
                 .and_then(|g| g.as_ref().map(|(t, _, _)| t.clone()))
                 .unwrap_or_else(|| crypto_gen::generate_hex(16));
-            if let Err(err) = sync_uci_to_rust_store_inner(state, core, true, true).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
                 clear_uci_rollback_baseline();
                 return (400, Some(json!({ "error": err })));
             }
@@ -15724,7 +15724,7 @@ pub async fn handle_uci_http_action(
         }
         "apply_unchecked" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store_inner(state, core, false, true).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, false, true).await {
                 return (400, Some(json!({ "success": false, "error": err })));
             }
             let has_empty_sub = {
@@ -15746,7 +15746,7 @@ pub async fn handle_uci_http_action(
                 .await
                 {
                     Ok(Ok(())) => {
-                        sync_app_state_section_cache(state).await;
+                        sync_app_state_section_cache_uci_locked(state).await;
                         if has_empty_sub {
                             let core_clone = Arc::clone(core);
                             tokio::spawn(async move {
@@ -16067,7 +16067,7 @@ pub async fn sync_uci_to_rust_store(
     core: &Arc<CoreManager>,
 ) -> Result<(), String> {
     let _uci_guard = uci_mutex().lock().await;
-    sync_uci_to_rust_store_inner(state, core, true, true).await
+    sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
 }
 
 pub async fn sync_uci_to_rust_store_with_reload(
@@ -16076,7 +16076,7 @@ pub async fn sync_uci_to_rust_store_with_reload(
     trigger_reload: bool,
 ) -> Result<(), String> {
     let _uci_guard = uci_mutex().lock().await;
-    sync_uci_to_rust_store_inner(state, core, trigger_reload, true).await
+    sync_uci_to_rust_store_inner_uci_locked(state, core, trigger_reload, true).await
 }
 
 fn apply_entware_dns_from_json_sections(
@@ -16102,6 +16102,16 @@ fn apply_entware_dns_from_json_sections(
 }
 
 async fn sync_uci_to_rust_store_inner(
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    trigger_reload: bool,
+    log_on_err: bool,
+) -> Result<(), String> {
+    let _uci_guard = uci_mutex().lock().await;
+    sync_uci_to_rust_store_inner_uci_locked(state, core, trigger_reload, log_on_err).await
+}
+
+async fn sync_uci_to_rust_store_inner_uci_locked(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     trigger_reload: bool,
@@ -16762,7 +16772,7 @@ async fn handle_pure_rust_uci_with_sync(
                 name
             };
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0, { "section": sname }])
         }
@@ -16803,7 +16813,7 @@ async fn handle_pure_rust_uci_with_sync(
                 persist_json_sections(&store);
             }
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0])
         }
@@ -16853,7 +16863,7 @@ async fn handle_pure_rust_uci_with_sync(
                 persist_json_sections(&store);
             }
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0])
         }
@@ -16879,14 +16889,14 @@ async fn handle_pure_rust_uci_with_sync(
                 persist_json_sections(&store);
             }
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0])
         }
         "changes" => json!([0, { "changes": {} }]),
         "apply" | "commit" | "confirm" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store_inner(state, core, true, true).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
                 return json!([5, { "error": err }]);
             }
             json!([0])
@@ -22774,7 +22784,7 @@ tls=TLSv1.3
             sync_from_store_to_json_and_cache(&d);
         }
         // Complete initial store/uci baseline sync (marks legacy_uci_imported), then clear events.
-        sync_uci_to_rust_store_inner(&state, &core, false, false)
+        sync_uci_to_rust_store_inner_uci_locked(&state, &core, false, false)
             .await
             .expect("initial uci baseline sync");
         PENDING_CORE_RELOAD.store(false, std::sync::atomic::Ordering::Release);
@@ -22897,7 +22907,7 @@ tls=TLSv1.3
         // without committing an extra transaction.
         Box::pin(async {
             let _ = Box::pin(core.stop()).await;
-            Box::pin(sync_uci_to_rust_store_inner(&state, &core, true, false))
+            Box::pin(sync_uci_to_rust_store_inner_uci_locked(&state, &core, true, false))
                 .await
                 .expect("follow-up apply sync");
         })
@@ -23012,11 +23022,11 @@ tls=TLSv1.3
             }
 
             // 1. First sync (uci.save batch): reconciles rename and writes back to json_sections_store.
-            sync_uci_to_rust_store_inner(&state, &core, false, false)
+            sync_uci_to_rust_store_inner_uci_locked(&state, &core, false, false)
                 .await
                 .expect("save sync");
             // 2. Second sync (apply_unchecked): must NOT revert to stale "SingleScalar".
-            sync_uci_to_rust_store_inner(&state, &core, false, false)
+            sync_uci_to_rust_store_inner_uci_locked(&state, &core, false, false)
                 .await
                 .expect("apply sync");
 
