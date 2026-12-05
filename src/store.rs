@@ -11958,22 +11958,36 @@ impl StoreDataLock {
 #[derive(Clone, Debug)]
 pub struct MirrorSectionsSeed {
     pub generation: u64,
+    base_sections: Arc<Map<String, Value>>,
     sections: Arc<Map<String, Value>>,
 }
 
 impl MirrorSectionsSeed {
+    /// Start a replacement from the map observed when the operation began.
+    /// with_sections then carries the intended replacement while retaining this base.
     pub fn new(generation: u64, sections: Map<String, Value>) -> Self {
+        let sections = Arc::new(sections);
         Self {
             generation,
-            sections: Arc::new(sections),
+            base_sections: Arc::clone(&sections),
+            sections,
         }
     }
 
     pub fn with_sections(self, sections: Map<String, Value>) -> Self {
         Self {
             generation: self.generation,
+            base_sections: self.base_sections,
             sections: Arc::new(sections),
         }
+    }
+
+    pub fn base_sections(&self) -> &Map<String, Value> {
+        &self.base_sections
+    }
+
+    pub fn sections(&self) -> &Map<String, Value> {
+        &self.sections
     }
 
     pub fn shared_sections(&self) -> Arc<Map<String, Value>> {
@@ -12039,6 +12053,7 @@ impl AppState {
     ) -> MirrorSectionsSeed {
         MirrorSectionsSeed {
             generation: self.next_mirror_sections_generation(),
+            base_sections: Arc::clone(&sections),
             sections,
         }
     }
