@@ -12380,9 +12380,7 @@ impl RouterStoreData {
             .outbound_sources
             .clone_from(&self.outbound_sources);
         projection.balancers.clone_from(&self.balancers);
-        projection
-            .outbound_groups
-            .clone_from(&self.outbound_groups);
+        projection.outbound_groups.clone_from(&self.outbound_groups);
         projection.servers.clone_from(&self.servers);
         projection.profiles.clone_from(&self.profiles);
         projection.schedules.clone_from(&self.schedules);
