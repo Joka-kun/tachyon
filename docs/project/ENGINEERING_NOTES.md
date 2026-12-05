@@ -34,6 +34,8 @@ The current candidate PR #180 uses a per-`AppState` `mirror_sync_lock`:
 
 A later publisher waits for the mirror lock and then captures the latest Store revision. This prevents an older publisher from finishing after a newer publication, provided every relevant state-changing path uses the state-aware helper. The Store lock is not held during cache generation or filesystem I/O, so ordinary Store writers can proceed during that work.
 
+The no-pending-seed path must call the production `sync_from_store_to_json_and_cache_with_existing` helper. The shorter `sync_from_store_to_json_and_cache` wrapper is `#[cfg(test)]` only and must never be referenced by production code.
+
 External section maps from restore/import/reset are supplied only after the Store transaction succeeds. A failed transaction must leave the existing JSON/UCI mirror untouched. PR #180 incorporates the current-store merge behavior from closed PR #174; do not merge a second competing implementation.
 
 The current mirror snapshot is still a full `RouterStoreData` clone. This bounds Store lock duration and gives cache builders a consistent owned view, but it does not prove a runtime speedup. A narrower mirror projection is a follow-up only after a transitive field audit and output-parity tests. Closed PR #188 was not merged; no narrow mirror projection is part of the parent baseline.
