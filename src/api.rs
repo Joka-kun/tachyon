@@ -92,7 +92,7 @@ fn extract_luci_shell_subview(path: &str) -> Option<Option<&str>> {
 
 fn percent_decode_query_val(raw: &str) -> std::borrow::Cow<'_, str> {
     let bytes = raw.as_bytes();
-    if !bytes.iter().any(|byte| matches!(byte, b'+' | b'%')) {
+    if !bytes.iter().any(|byte| matches!(*byte, b'+' | b'%')) {
         return std::borrow::Cow::Borrowed(raw);
     }
 
