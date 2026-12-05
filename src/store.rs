@@ -11975,20 +11975,10 @@ impl MirrorSectionsSeed {
         }
     }
 
-    pub fn with_sections(self, sections: Map<String, Value>) -> Self {
-        Self {
-            generation: self.generation,
-            sections: Arc::new(sections),
-        }
-    }
-
     pub fn shared_sections(&self) -> Arc<Map<String, Value>> {
         Arc::clone(&self.sections)
     }
 
-    pub fn into_sections(self) -> Map<String, Value> {
-        Arc::try_unwrap(self.sections).unwrap_or_else(|sections| (*sections).clone())
-    }
 }
 
 impl Deref for MirrorSectionsSeed {
@@ -12084,22 +12074,6 @@ impl AppState {
             .as_ref()
             .filter(|seed| seed.generation > published)
             .cloned()
-    }
-
-    pub(crate) fn take_pending_mirror_sections_seed(&self) -> Option<MirrorSectionsSeed> {
-        let mut pending = self.pending_mirror_sections_seed.lock().ok()?;
-        let published = self
-            .mirror_published_sections_generation
-            .load(Ordering::Acquire);
-        if pending
-            .as_ref()
-            .is_some_and(|seed| seed.generation > published)
-        {
-            pending.take()
-        } else {
-            *pending = None;
-            None
-        }
     }
 
     pub(crate) fn mark_mirror_sections_published(&self, generation: u64) {
