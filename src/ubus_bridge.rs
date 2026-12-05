@@ -343,50 +343,13 @@ fn apply_user_domains_to_json_obj(
     }
 }
 
-/// Synchronize a section's (and optionally its linked condition's) `user_domains` back into `config_sections.json`.
-#[cfg(feature = "smart-detect")]
-pub fn sync_section_user_domains_to_json(
-    section_id: &str,
-    domains: &[String],
-    linked_condition_id: Option<&str>,
-    cond_domains: Option<&[String]>,
-) {
-    if let Ok(mut store) = json_sections_store().write() {
-        let mut changed = false;
-        if let Some(sec_obj) = store.get_mut(section_id).and_then(Value::as_object_mut) {
-            changed |= apply_user_domains_to_json_obj(sec_obj, domains);
-        }
-        if let (Some(cid), Some(cdoms)) = (linked_condition_id, cond_domains)
-            && let Some(cond_obj) = store.get_mut(cid).and_then(Value::as_object_mut)
-        {
-            changed |= apply_user_domains_to_json_obj(cond_obj, cdoms);
-        }
-        if changed {
-            persist_json_sections(&store);
-        }
-    }
-}
-
-/// Synchronize `settings.smart_detect_exclude` back into `config_sections.json`.
-#[cfg(feature = "smart-detect")]
-pub fn sync_smart_detect_exclude_to_json(excludes: &[String]) {
-    if let Ok(mut store) = json_sections_store().write()
-        && let Some(set_obj) = store.get_mut("settings").and_then(Value::as_object_mut)
-    {
-        let val = Value::Array(excludes.iter().cloned().map(Value::String).collect());
-        if set_obj.get("smart_detect_exclude") != Some(&val) {
-            set_obj.insert("smart_detect_exclude".to_string(), val);
-            persist_json_sections(&store);
-        }
-    }
-}
 
 #[cfg(feature = "smart-detect")]
 pub(crate) async fn sync_app_state_detected_domains_to_json(
     state: &AppState,
     updates: &[(String, (Vec<String>, Option<String>, Option<Vec<String>>))],
 ) {
-    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
     if let Ok(mut store) = json_sections_store().write() {
         let mut changed = false;
         for (section_id, (domains, condition_id, condition_domains)) in updates {
@@ -412,7 +375,7 @@ pub(crate) async fn sync_app_state_smart_detect_to_json(
     section_update: Option<(&str, &[String], Option<&str>, Option<&[String]>)>,
     excludes: Option<&[String]>,
 ) {
-    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
     if let Ok(mut store) = json_sections_store().write() {
         let mut changed = false;
         if let Some((section_id, domains, condition_id, condition_domains)) = section_update {
@@ -4134,6 +4097,7 @@ async fn try_fast_ui_and_settings(
             if let Some(patch_str) = rest.first()
                 && let Ok(patch) = serde_json::from_str::<Value>(patch_str)
             {
+                let _uci_guard = uci_mutex().lock().await;
                 let merged = write_uci_ui_prefs(&patch);
                 {
                     let mut d = state.data.write().await;
@@ -4160,7 +4124,7 @@ async fn try_fast_ui_and_settings(
                 }
                 let s = serde_json::to_string(&json!({ "success": true, "ui_prefs": merged }))
                     .unwrap_or_else(|_| "{}".to_string());
-                sync_app_state_to_json_and_cache(state, None).await;
+                sync_app_state_to_json_and_cache_uci_locked(state, None).await;
                 return Some((0, format!("{s}\n"), String::new()));
             }
             Some((0, "{\"success\":true}\n".to_string(), String::new()))
@@ -4175,6 +4139,7 @@ async fn try_fast_ui_and_settings(
             Some((0, format!("{s}\n"), String::new()))
         }
         "set_lite_mode" => {
+            let _uci_guard = uci_mutex().lock().await;
             let en = rest
                 .first()
                 .map(|v| v == "1" || v == "true")
@@ -4185,27 +4150,14 @@ async fn try_fast_ui_and_settings(
                 d.settings.lite_mode = en;
                 prev
             };
-            if let Ok(mut store) = json_sections_store().write() {
-                let next_idx = next_section_index(&store);
-                let sec = store.entry("settings".to_string()).or_insert_with(|| {
-                    json!({
-                        ".anonymous": false,
-                        ".type": "settings",
-                        ".name": "settings",
-                        ".index": next_idx
-                    })
-                });
-                if let Some(sec_obj) = sec.as_object_mut() {
-                    sec_obj.insert("lite_mode".to_string(), json!(if en { "1" } else { "0" }));
-                }
-                persist_json_sections(&store);
-            }
             if let Err(e) = state.save().await {
                 let s =
                     serde_json::to_string(&json!({ "success": false, "error": format!("{e:#}") }))
                         .unwrap_or_else(|_| "{\"success\":false}".to_string());
                 return Some((1, format!("{s}\n"), format!("{e:#}\n")));
             }
+            sync_app_state_to_json_and_cache_uci_locked(state, None).await;
+            drop(_uci_guard);
             if old_en != en {
                 let core_clone = Arc::clone(core);
                 tokio::spawn(async move {
@@ -12760,6 +12712,7 @@ async fn execute_cli_part_components(
             if act == "set_language"
                 && let Some(raw_lang) = variant
             {
+                let _uci_guard = uci_mutex().lock().await;
                 let lang = if raw_lang.trim().eq_ignore_ascii_case("en") {
                     "en"
                 } else {
@@ -12770,15 +12723,8 @@ async fn execute_cli_part_components(
                     d.settings.lang = lang.to_string();
                 }
                 let _ = state.save().await;
-                if let Ok(mut store) = json_sections_store().write() {
-                    if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
-                        sec.insert("lang".to_string(), json!(lang));
-                        if sec.contains_key("language") {
-                            sec.insert("language".to_string(), json!(lang));
-                        }
-                    }
-                    persist_json_sections(&store);
-                }
+                sync_app_state_to_json_and_cache_uci_locked(state, None).await;
+                drop(_uci_guard);
                 let job_id = format!("rust-lang-{lang}");
                 let job_payload = json!({
                     "success": true,
@@ -12909,7 +12855,7 @@ async fn execute_cli_part_components(
             let eff_target = resolve_subscription_cli_target(d, target, selector);
             match Box::pin(core.refresh_subscription_source(&eff_target)).await {
                 Ok(cnt) => {
-                    sync_app_state_section_cache(state, None).await;
+                    sync_app_state_section_cache(state).await;
                     json!({
                         "success": true,
                         "job_id": "rust-sub-1",
@@ -12973,7 +12919,7 @@ async fn execute_cli_part_components(
             let work = Box::pin(async move {
                 let done_payload = match core_clone.refresh_subscription_source(&eff_bg).await {
                     Ok(cnt) => {
-                        sync_app_state_section_cache(&state_clone, None).await;
+                        sync_app_state_section_cache(&state_clone).await;
                         json!({
                             "success": true,
                             "job_id": job_id_bg,
@@ -13024,7 +12970,7 @@ async fn execute_cli_part_components(
             match Box::pin(core.refresh_due_subscriptions(eff_target.as_deref())).await {
                 Ok(cnt) => {
                     if cnt > 0 {
-                        sync_app_state_section_cache(state, None).await;
+                        sync_app_state_section_cache(state).await;
                     }
                     json!({
                         "success": true,
@@ -14012,6 +13958,7 @@ async fn execute_cli_part_dns_fuzzer(
             "stopped": true
         }),
         "dns_benchmark_apply" => {
+            let _uci_guard = uci_mutex().lock().await;
             let dtype = rest.first().map(String::as_str).unwrap_or("doh");
             let daddr = rest
                 .get(1)
@@ -14672,7 +14619,7 @@ async fn execute_cli_part_routes_state(
             }
         }
         "watchdog" | "watchdog_start" | "watchdog_stop" => {
-            Box::pin(handle_watchdog_command(method, d, state, core)).await
+            Box::pin(handle_watchdog_command(method, state, core)).await
         }
         "wan_failover_status" => Box::pin(crate::watchdog::wan_failover_status(state)).await,
         "wan_failover_check" => Box::pin(crate::watchdog::wan_failover_check_now(core)).await,
@@ -15759,7 +15706,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        sync_app_state_to_json_and_cache(state, Some(pre_sections)).await;
+        sync_app_state_to_json_and_cache_uci_locked(state, Some(pre_sections)).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -15839,7 +15786,7 @@ pub async fn handle_uci_http_action(
                 .await
                 {
                     Ok(Ok(())) => {
-                        sync_app_state_section_cache(state, None).await;
+                        sync_app_state_section_cache(state).await;
                         if has_empty_sub {
                             let core_clone = Arc::clone(core);
                             tokio::spawn(async move {
@@ -15904,7 +15851,7 @@ async fn handle_service_action_async(
     };
     let payload = match action_res {
         Ok(()) => {
-            sync_app_state_section_cache(state, None).await;
+            sync_app_state_section_cache(state).await;
             json!({
                 "success": true,
                 "job_id": job_id,
@@ -15936,30 +15883,36 @@ async fn handle_service_action_async(
 
 async fn handle_watchdog_command(
     method: &str,
-    d: &crate::store::RouterStoreData,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> Value {
     let enabled = if method == "watchdog_start" || method == "watchdog_stop" {
+        let _uci_guard = uci_mutex().lock().await;
         let target = method == "watchdog_start";
-        let mut candidate = d.clone();
+        let mut candidate = state.data.read().await.clone();
         candidate.settings.enable_watchdog = target;
-        let _ = transaction::commit_transaction(state, candidate).await;
-        if target {
+        let committed = transaction::commit_transaction(state, candidate).await.is_ok();
+        let enabled = if committed {
+            target
+        } else {
+            state.data.read().await.settings.enable_watchdog
+        };
+        if committed && target {
             core.set_manual_stop(false);
         }
+        let _mirror_guard = state.mirror_sync_lock.lock().await;
         if let Ok(mut store) = json_sections_store().write() {
             if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
                 sec.insert(
                     "watchdog_enable".to_string(),
-                    json!(if target { "1" } else { "0" }),
+                    json!(if enabled { "1" } else { "0" }),
                 );
             }
             persist_json_sections(&store);
         }
-        target
+        enabled
     } else {
-        d.settings.enable_watchdog
+        state.data.read().await.settings.enable_watchdog
     };
     let running = enabled && !core.is_manually_stopped();
     json!({
@@ -16313,7 +16266,7 @@ async fn sync_uci_to_rust_store_inner(
                     persist_json_sections(&store);
                 }
             }
-            sync_app_state_section_cache(state, None).await;
+            sync_app_state_section_cache(state).await;
             #[cfg(feature = "tg-bot")]
             if tg_changed {
                 crate::tg_bot::set_runtime_override(None);
@@ -16776,7 +16729,7 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                sync_app_state_to_json_and_cache(state, None).await;
+                sync_app_state_to_json_and_cache_uci_locked(state, None).await;
             }
             let rt_tags = {
                 let d = state.data.read().await;
@@ -18741,11 +18694,39 @@ async fn capture_mirror_sync_snapshot<'a>(
     (mirror_guard, snapshot)
 }
 
+async fn lock_json_mirror_guards<'a>(
+    state: &'a AppState,
+) -> (
+    tokio::sync::MutexGuard<'static, ()>,
+    tokio::sync::MutexGuard<'a, ()>,
+) {
+    let uci_guard = uci_mutex().lock().await;
+    let mirror_guard = state.mirror_sync_lock.lock().await;
+    (uci_guard, mirror_guard)
+}
+
 pub(crate) async fn sync_app_state_to_json_and_cache(
     state: &AppState,
     replacement_sections: Option<Map<String, Value>>,
 ) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
+    let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
+    sync_app_state_to_json_and_cache_with_locks(state, replacement_sections).await;
+}
+
+/// Publish while the caller already holds the UCI transaction lock.
+async fn sync_app_state_to_json_and_cache_uci_locked(
+    state: &AppState,
+    replacement_sections: Option<Map<String, Value>>,
+) {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    sync_app_state_to_json_and_cache_with_locks(state, replacement_sections).await;
+}
+
+async fn sync_app_state_to_json_and_cache_with_locks(
+    state: &AppState,
+    replacement_sections: Option<Map<String, Value>>,
+) {
+    let snapshot = state.data.read().await.clone();
     if let Some(sections) = replacement_sections {
         set_json_sections_snapshot(sections);
     }
@@ -18754,35 +18735,20 @@ pub(crate) async fn sync_app_state_to_json_and_cache(
     sync_telegram_section_to_json(&snapshot.telegram);
 }
 
-pub(crate) async fn sync_app_state_section_cache(
-    state: &AppState,
-    replacement_sections: Option<Map<String, Value>>,
-) {
+async fn sync_app_state_section_cache(state: &AppState) {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
     // Cache generation needs only the config projection; avoid copying UI/runtime-only
     // state such as the device registry, guest-mode data and migration markers.
-    #[cfg(feature = "tg-bot")]
-    let (snapshot, telegram) = {
-        let store = state.data.read().await;
-        (store.core_config_projection(), store.telegram.clone())
-    };
-    #[cfg(not(feature = "tg-bot"))]
     let snapshot = {
         let store = state.data.read().await;
         store.core_config_projection()
     };
-
-    if let Some(sections) = replacement_sections {
-        set_json_sections_snapshot(sections);
-    }
     sync_section_cache(&snapshot);
-    #[cfg(feature = "tg-bot")]
-    sync_telegram_section_to_json(&telegram);
 }
 
 #[cfg(feature = "tg-bot")]
-pub(crate) async fn sync_app_state_telegram_section_to_json(state: &AppState) {
-    let _mirror_guard = state.mirror_sync_lock.lock().await;
+async fn sync_app_state_telegram_section_to_json(state: &AppState) {
+    let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
     // Telegram-only updates need no clone of the much larger RouterStoreData.
     let telegram = state.data.read().await.telegram.clone();
     sync_telegram_section_to_json(&telegram);
@@ -20217,8 +20183,7 @@ mod tests {
         assert!(core.is_manually_stopped());
         assert!(!core.is_watchdog_effectively_running().await);
 
-        let d_snap = state.data.read().await.clone();
-        let wjson = Box::pin(handle_watchdog_command("watchdog", &d_snap, &state, &core)).await;
+        let wjson = Box::pin(handle_watchdog_command("watchdog", &state, &core)).await;
         assert_eq!(wjson["running"], false);
         assert_eq!(wjson["status"], "stopped");
 
@@ -24153,6 +24118,34 @@ tls=TLSv1.3
 mod mirror_sync_snapshot_tests {
     use super::*;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn json_mirror_lock_waits_for_uci_before_taking_state_lock() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-json-mirror-lock-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let held_uci = uci_mutex().lock().await;
+
+        let task_state = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(&task_state).await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !task.is_finished(),
+            "JSON mirror publishers must wait for an active UCI transaction"
+        );
+
+        drop(held_uci);
+        tokio::time::timeout(std::time::Duration::from_secs(2), task)
+            .await
+            .expect("JSON mirror publisher should acquire the UCI gate")
+            .expect("JSON mirror lock task should complete");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[tokio::test]
     async fn mirror_sync_serializes_snapshots_without_holding_store_read_lock() {
