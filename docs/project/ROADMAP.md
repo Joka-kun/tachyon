@@ -184,22 +184,30 @@ No tracked files or dependencies were removed in this continuation. The existing
 9. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
 
 
-## Continuation after mirror-seed regression qualification — 2026-12-05
+## Current continuation — 2026-12-05 07:56 UTC
 
-### Mirror publication regression follow-up
+### Canonical mirror publication stack
 
-The exact-head run on #180 commit `0347ef6e8c1bb9f9d4245b40b9121acc83643128` passed Clippy but failed two unit tests (833 passed, 2 failed):
+- PR #180 latest head: `ba57d518e33cc674d536326e036ee7bf47bb1246`. The previous head failed Clippy because `MirrorSectionsSeed::payload_from_seed` was unused in the parent. The helper is now child-only in #219; it was removed from #180 to keep the parent independently warning-free. Exact-head run `47496477821` is in progress.
+- PR #219 latest head: `d08e902d4d864e540c8a3ea1235b588340e9d0c3`, currently based on earlier #180 head `0347ef6e8c1bb9f9d4245b40b9121acc83643128`. Comparison with current #180 shows 12 commits ahead / 2 behind; rebase only after the parent exact-head qualification is stable. Exact-head run `47496451333` is in progress.
+- #219 is the sole canonical offload candidate. It moves full JSON/UCI/cache publication, pending-seed publication and seed-map snapshot cloning to `spawn_blocking`; keeps the per-`AppState` `mirror_sync_lock` held until the worker completes; releases Store read guards before serialization and filesystem work; and marks a seed published only after successful persistence.
+- Cache-only refresh without a pending seed uses the four-field `section_cache_projection` (sections, outbound sources, outbound groups, balancers). Pending-seed refresh uses the wider mirror projection. A parity test compares the projected cache builders with the full Store builders.
+- The worker helper reports `JoinError` without panicking and returns the worker result. The branch has no second process-global JSON ordering mutex.
+- PR #197's section-cache projection is already incorporated in #219 and #197 is closed as superseded. PRs #217, #221, #222 and #224 are also closed as superseded; PR #223's stale docs branch is closed. Do not revive duplicate publisher implementations.
 
-- `newer_mirror_seed_wins_when_publishers_complete_out_of_order`: the fixture registered a seed whose base map did not match the current in-memory JSON mirror. The fixture now initializes the mirror from the same base map, so the test exercises publication ordering rather than an impossible capture state.
-- `uci_rollback_restores_pre_apply_json_extension_fields`: the pending-seed fallback returned the seed payload even though the in-memory JSON map had already been updated. `capture_json_sections_seed_locked` now returns the actual in-memory map after an attempted publish; a generation is still marked published only after persistence succeeds, so a failed disk write remains retryable.
+### Other active qualification
 
-The fix is in #180 commit `d3981e5b37b5acf1accdcb7d6f418f272df4ec5d`. Exact-head run `47496206042` is in progress. Do not qualify the parent until that run completes successfully.
+| PR | Latest head / run | State and next gate |
+|---|---|---|
+| #216 fixed Huffman cache | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` / `47495667741` | Rust qualification still running after the explicit-match lifetime fix; require Full/Light tests, portability and package checks |
+| #220 CLI LiveTelemetry projection | `1a74d9a33e48ed9fd63dd6e02ef43aac147be82a` / `47496417091` | Clippy fixture initialization fix pushed; exact-head qualification running |
+| #215 mirror seed baseline | `27bb75ee675f0f3d70333b759634e91d79e6b596` | 13 commits ahead / 2 behind current #180; rebase after parent stabilizes |
+| #210 Smart Detect/LKG I/O | `7f165202d1b2887d851102d5be5d52e95076497b` / `47493878165` | Previously passed all four qualification jobs; this does not qualify a later combined tree |
+| #214 bounded DEFLATE extraction | `c7afbad3129a035d0a9cce2455822e1ace39729e` | Keep Draft until exact-head Rust, portability and ARM package qualification complete |
 
 ### Writer-coverage audit
 
-A static audit of `src/ubus_bridge.rs` found multiple JSON mirror mutation paths. The UCI CLI/API paths routed through `handle_uci_call_with_sync` and the pure-Rust UCI CLI have an outer UCI serialization boundary, but fast CLI mutations such as UI preferences, lite mode, language and watchdog settings need explicit review against the per-`AppState` mirror gate. DNS settings paths also need call-path verification.
-
-Keep one documented lock order and one publication-order protocol. Do not add a second process-global JSON lock merely to cover missed writers. Audit every production `persist_json_sections` callsite and classify it as: (a) already inside the canonical transaction/mirror gate, (b) guarded by the UCI entrypoint, or (c) requiring conversion to a state-aware publisher. Add a deterministic interleaving test for every uncovered writer before changing lock structure.
+Keep one documented lock order and one publication-order protocol. Do not add a second process-global JSON lock to compensate for missed writers. Audit every production `persist_json_sections` callsite and classify it as: (a) already inside the canonical transaction/mirror gate, (b) guarded by the UCI entrypoint, or (c) requiring conversion to a state-aware publisher. Add a deterministic interleaving test for every uncovered writer before changing lock structure.
 
 ### Mature DEFLATE alternative
 
@@ -209,13 +217,15 @@ Before accepting the custom DEFLATE implementation in #214/#216, compare it with
 - [`miniz_oxide`](https://docs.rs/miniz_oxide/latest/miniz_oxide/) 0.9.1 exposes a bounded zlib decoder (`decompress_to_vec_zlib_with_limit`).
 - [`flate2::bufread::ZlibDecoder`](https://docs.rs/flate2/latest/flate2/bufread/struct.ZlibDecoder.html) exposes `total_in()`, which can be used to verify exact compressed-stream consumption.
 
-The Qt `qCompress` length prefix can be validated outside the library. Preserve the current maximum-output bound, Adler-32 validation, exact declared-length check and trailing-byte rejection. Benchmark the library and custom decoder on the target ARMv6/ARMv7 hardware, including binary size and peak allocation, before choosing. Do not retain a 400+ line custom parser solely because it can be optimized; do not add a dependency solely because it is mature.
+The Qt `qCompress` length prefix can be validated outside the library. Preserve the current maximum-output bound, Adler-32 validation, exact declared-length check and trailing-byte rejection. Benchmark the library and custom decoder on target ARMv6/ARMv7 hardware, including binary size and peak allocation, before choosing. Do not retain a 400+ line custom parser solely because it can be optimized; do not add a dependency solely because it is mature.
 
 ### Updated execution order
 
-1. Finish exact-head CI for #180 commit `d3981e5`; resolve correctness failures before rebasing dependents.
-2. Complete the direct-writer coverage audit and deterministic tests without introducing a second ordering lock.
-3. Reconcile #197, #215 and #219 against the final #180 parent; they currently reference different/older mirror bases.
-4. Complete #214/#216 qualification, then compare the custom decoder with `flate2`/`miniz_oxide` on target hardware.
+1. Complete exact-head CI for #180 `ba57d51`; resolve any non-format failures before promoting its mirror protocol.
+2. Rebase #219 and #215 onto the final #180 head; complete Full/Light tests, Clippy, portability and package provenance for the resulting exact heads.
+3. Complete #216 and #220 exact-head qualification.
+4. Compare the custom DEFLATE implementation with `flate2`/`miniz_oxide` on target hardware.
 5. Continue same-device p50/p95 latency, CPU, RSS, allocation and lock wait/hold measurements.
 6. Keep cleanup conservative: no tracked-file deletion without consumer, build, packaging and migration-fixture evidence.
+
+No PR was merged, no package was promoted, no install/service restart/deployment occurred, and no tracked file was deleted.
