@@ -15612,11 +15612,17 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
         .ok()
         .and_then(|mut guard| guard.take());
     if let Some((_token, pre_sections, pre_store)) = saved {
+        // The rollback target is the pre-UCI map, but the merge base must be the
+        // map visible now. This reverts only the UCI delta and preserves newer
+        // partial UCI/UI writes that arrived after the original apply.
+        let rollback_seed = capture_json_sections_seed(state)
+            .await
+            .with_sections(pre_sections.into_sections());
         if let Err(error) = transaction::commit_transaction_with_source_and_mirror_seed(
             state,
             pre_store.clone(),
             "save",
-            pre_sections.clone(),
+            rollback_seed,
         )
         .await
         {
