@@ -12604,13 +12604,15 @@ async fn execute_cli_part_components(
             if act == "set_language"
                 && let Some(raw_lang) = variant
             {
+                let _uci_guard = uci_mutex().lock().await;
+                let mirror_guard = state.mirror_sync_lock.lock().await;
                 let lang = if raw_lang.trim().eq_ignore_ascii_case("en") {
                     "en"
                 } else {
                     "ru"
                 };
                 {
-                    let mut d = state.data.write().await;
+                    let mut d = state.data.write_under_mirror_gate().await;
                     d.settings.lang = lang.to_string();
                 }
                 let _ = state.save().await;
@@ -12623,6 +12625,7 @@ async fn execute_cli_part_components(
                     }
                     persist_json_sections(&store);
                 }
+                drop(mirror_guard);
                 let job_id = format!("rust-lang-{lang}");
                 let job_payload = json!({
                     "success": true,
