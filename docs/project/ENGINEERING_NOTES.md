@@ -191,3 +191,25 @@ Three review comments are open on PR #194:
 3. The revision retry loop is unbounded while holding the mirror gate; add a bounded progress policy or a stable fallback so sustained Store writes cannot starve later publishers.
 
 The current #180 parent remains unchanged by these review comments. Do not copy the revision-pinned implementation into #180 until the failed tests, lock order, cancellation semantics and performance trade-offs are resolved together.
+
+
+### REST full replacement and restore invariants — PR #226
+
+- Capture the Store revision before parsing the replacement body or awaiting subscription parsing. The expected revision is an optimistic concurrency token, not a value to refresh after preparation.
+- Build/validate the replacement outside the Store write lock; commit only if the captured revision is still current. A stale request must return HTTP 400 and must not overwrite the concurrent Store write or publish stale JSON/UCI mirrors.
+- A failed restore validation must leave the canonical Store revision/data, JSON section map and serialized UCI representation unchanged. Snapshot-file creation before validation is not permission to mutate the live mirrors.
+- Regression coverage should exercise successful `PUT /api/store`, deterministic stale-write interleaving, and invalid `POST /api/restore` through the route. Compare serialized Store values when the Store type intentionally does not implement `PartialEq`.
+- PR #226 is Draft and still needs rebase onto the final #180 head plus exact-head Full/Light, Clippy, tests and package qualification.
+
+### Direct bounded miniz_oxide candidate — PR #229
+
+- The candidate uses `DecompressorOxide` and `decompress_with_limit` with a caller-owned ring output buffer sized from the zlib CINFO window. Keep the ring buffer power-of-two, at least the advertised window, preserve it unchanged between calls, and wrap the output position only at the buffer boundary.
+- Retain zlib header validation, Adler-32 verification, strict output limit (including a one-byte overflow sentinel), Qt declared-length equality, truncation rejection and trailing-input rejection. Do not disable checksum validation to accommodate a bad test fixture.
+- The `Hello, zlib!` fixture's correct Adler-32 trailer is `0x1b650413`; the former `0x1b650419` value was invalid and correctly rejected by the library.
+- Direct `miniz_oxide` is a candidate, not an accepted replacement. Compare p50/p95 decode time, peak allocation/RSS, release binary size and dependency footprint against the custom #214/#216 path on the same ARM target before choosing one.
+
+### Mirror blocking-offload boundary after #180
+
+- The previous #219 offload branch was closed unmerged. The current #180 publisher still performs its derived JSON/cache work synchronously from async call paths.
+- A future blocking-pool implementation must transfer an `OwnedMutexGuard` into the blocking closure and return it to the async caller only after publication, so cancellation cannot release the per-AppState mirror gate early and generation marking cannot be overtaken.
+- Apply the same ownership rule to pending-seed capture, not only the ordinary full publisher and cache-only path. Keep the gate until `mark_mirror_sections_published` completes. Preserve the corrected seed rebase/deferred-generation semantics already present in the current #180 parent.
