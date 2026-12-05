@@ -12442,7 +12442,6 @@ mod core_mgr_tests {
     }
 }
 
-
 #[cfg(test)]
 mod subscription_memory_update_tests {
     use super::{
