@@ -93,3 +93,19 @@ Repeat this audit after:
 - The exact #119 architecture branch does not contain root `tmp_msg.txt`; the similarly named file remains only on the legacy `main` branch, which is not the active product baseline. Do not remove it from legacy `main` as part of this work.
 - No newly identified unreferenced source, configuration, migration, test or generated asset is safe to delete from the active #119 baseline. No files were removed.
 - Draft PR #229 adds one direct dependency (`miniz_oxide`) and two locked packages (`miniz_oxide`, `adler2`) on an experimental alternative branch. Re-run the dependency and package-footprint audit if that backend is selected; do not count it as part of the current #119 baseline. PR #228's initial non-wrapping prototype is closed and superseded.
+## 2026-12-05 08:29 UTC — exact active-stack re-audit
+
+- Exact tree: PR #231 head `d7de9e1e` (source tree unchanged by the later formatting-only commit).
+- Recursive Git tree: 637 tracked blobs, 98 directories, 29,598,803 bytes; tree response was not truncated.
+- No tracked `.bak`, `.tmp`, `.orig`, `.rej`, swap, log, profile, coverage, Python bytecode or generated build-output paths were found. No file was deleted.
+- Largest tracked source/build files include:
+  - `luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/main.js` — 2,188,676 bytes (generated LuCI output; retain).
+  - `src/config_gen.rs` — 1,481,538 bytes.
+  - `src/ubus_bridge.rs` — 972,477 bytes.
+  - `fe-app-tachyon/src/views/section.ts` — 684,974 bytes.
+  - `src/store.rs` — 664,330 bytes.
+  - `luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/i18n_ru.js` — 626,524 bytes (generated locale output; retain).
+  - `luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/section.js` — 570,059 bytes (generated LuCI output; retain).
+  - `src/diagnostics.rs` — 537,341 bytes.
+  - `src/core_mgr.rs` — 487,487 bytes.
+- The largest files are either canonical source modules or generated packaging inputs. Size is not proof of dead code. No safe deletion candidate was established.
