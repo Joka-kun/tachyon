@@ -18743,7 +18743,7 @@ async fn capture_mirror_sync_snapshot<'a>(
 
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
     let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    if let Some(seed) = state.take_pending_mirror_sections_seed() {
+    if let Some(seed) = state.pending_mirror_sections_seed() {
         let generation = seed.generation;
         sync_from_store_to_json_and_cache_with_existing(&snapshot, seed.into_sections());
         state.mark_mirror_sections_published(generation);
