@@ -7192,7 +7192,7 @@ async fn handle_clash_set_group_proxy(
         .unwrap_or_default();
         return Some((1, format!("{s}\n"), String::new()));
     }
-    let d_snap = state.data.read().await.clone();
+    let d_snap = state.data.read().await.clash_proxy_lookup_projection();
     let proxies_val = core.clash_request("GET", "/proxies", None).await.ok();
     let proxies_map = proxies_val
         .as_ref()
@@ -7486,8 +7486,10 @@ async fn handle_clash_get_proxy_latencies(
             .as_ref()
             .and_then(|v| v.get("proxies"))
             .and_then(Value::as_object);
-        let d_snap = state.data.read().await;
-        let group_tag = resolve_clash_group_for_target(&d_snap, proxies_map, arg);
+        let group_tag = {
+            let store = state.data.read().await;
+            resolve_clash_group_for_target(&store, proxies_map, arg)
+        };
         let encoded_tag = url_encode_component(&group_tag);
         let path = format!(
             "/group/{encoded_tag}/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=5000"
@@ -19566,11 +19568,23 @@ mod tests {
     }
 
     #[test]
-    fn leak_check_main_route_resolver_preserves_store_leaf_fallback() {
+    fn clash_proxy_lookup_projection_preserves_leaf_fallback_without_runtime_state() {
         let store = crate::store::RouterStoreData {
             sections: vec![RoutingSection {
                 id: "Main".to_string(),
-                outbound_source_refs: vec!["links".to_string()],
+                balancer_refs: vec!["main-balancer".to_string()],
+                ..Default::default()
+            }],
+            balancers: vec![crate::store::BalancerConfig {
+                id: "main-balancer".to_string(),
+                enabled: true,
+                outbound_group_levels: vec!["main-group".to_string()],
+                ..Default::default()
+            }],
+            outbound_groups: vec![crate::store::OutboundGroup {
+                id: "main-group".to_string(),
+                enabled: true,
+                source_refs: vec!["links".to_string()],
                 ..Default::default()
             }],
             outbound_sources: vec![OutboundSource {
@@ -19589,10 +19603,34 @@ mod tests {
             "Fallback Node": { "type": "VLESS" }
         });
 
+        let expected = resolve_clash_group_for_target(&store, proxies.as_object(), "Main");
+        assert_eq!(expected, "Fallback Node");
+
+        let projected = store.clash_proxy_lookup_projection();
         assert_eq!(
-            resolve_clash_group_for_target(&store, proxies.as_object(), "Main"),
-            "Fallback Node"
+            resolve_clash_group_for_target(&projected, proxies.as_object(), "Main"),
+            expected
         );
+        assert_eq!(
+            serde_json::to_value(&projected.sections).unwrap(),
+            serde_json::to_value(&store.sections).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.outbound_sources).unwrap(),
+            serde_json::to_value(&store.outbound_sources).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.balancers).unwrap(),
+            serde_json::to_value(&store.balancers).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.outbound_groups).unwrap(),
+            serde_json::to_value(&store.outbound_groups).unwrap()
+        );
+
+        assert!(projected.conditions.is_empty());
+        assert!(projected.device_registry.is_empty());
+        assert!(projected.applied_migrations.is_empty());
     }
 
     #[test]
