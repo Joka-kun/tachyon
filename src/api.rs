@@ -5915,7 +5915,7 @@ mod tests {
             let body = serde_json::to_vec(&candidate).unwrap();
 
             let response =
-        dispatch_test_api_request(&state, &core, "PUT", "/api/store", &body).await;
+                dispatch_test_api_request(&state, &core, "PUT", "/api/store", &body).await;
             assert!(
                 response.starts_with("HTTP/1.1 200 OK"),
                 "unexpected API response: {response}"
@@ -6002,8 +6002,8 @@ mod tests {
             );
             assert_eq!(
                 ubus_bridge::serialize_json_sections_to_uci(
-                &ubus_bridge::get_json_sections_snapshot()
-            ),
+                    &ubus_bridge::get_json_sections_snapshot()
+                ),
                 before_uci,
                 "a rejected replacement must not rewrite the UCI mirror"
             );
@@ -6079,8 +6079,8 @@ mod tests {
             );
             assert_eq!(
                 ubus_bridge::serialize_json_sections_to_uci(
-            &ubus_bridge::get_json_sections_snapshot()
-        ),
+                    &ubus_bridge::get_json_sections_snapshot()
+                ),
                 before_uci,
                 "a rejected restore must not rewrite the UCI mirror"
             );
