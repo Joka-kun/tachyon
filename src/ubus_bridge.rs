@@ -13994,10 +13994,9 @@ async fn execute_cli_part_dns_fuzzer(
         }
         "ticket_export" => Box::pin(crate::snapshots::build_client_transfer_ticket(state)).await,
         "ticket_import" => {
-            let cur_secs = capture_json_sections_seed(state).await;
             let raw_ticket = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::import_client_transfer_ticket(
-                state, cur_secs, raw_ticket,
+                state, raw_ticket,
             ))
             .await
             {
@@ -14718,10 +14717,9 @@ async fn execute_cli_part_routes_state(
             .await
         }
         "snapshot_import" => {
-            let cur_secs = capture_json_sections_seed(state).await;
             match Box::pin(crate::snapshots::snapshot_import(
                 state,
-                cur_secs,
+                None,
                 rest.first().map(String::as_str),
             ))
             .await
@@ -14743,10 +14741,7 @@ async fn execute_cli_part_routes_state(
             }
         }
         "reset_settings" => {
-            let cur_secs = capture_json_sections_seed(state).await;
-            match Box::pin(crate::snapshots::reset_settings_to_defaults(
-                state, cur_secs,
-            ))
+            match Box::pin(crate::snapshots::reset_settings_to_defaults(state))
             .await
             {
                 Ok((resp, default_secs)) => {
@@ -15606,7 +15601,14 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
         .ok()
         .and_then(|mut guard| guard.take());
     if let Some((_token, pre_sections, pre_store)) = saved {
-        if let Err(error) = transaction::commit_transaction(state, pre_store.clone()).await {
+        if let Err(error) = transaction::commit_transaction_with_source_and_mirror_seed(
+            state,
+            pre_store.clone(),
+            "save",
+            pre_sections.clone(),
+        )
+        .await
+        {
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
