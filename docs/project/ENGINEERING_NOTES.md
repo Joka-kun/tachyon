@@ -169,7 +169,7 @@ The transaction planner builds borrowed ID indexes once per planning call. Reuse
 
 PR #180 remains the single canonical state-backed JSON/UCI and section-cache publisher. It captures the audited `mirror_sync_projection()` under a short Store read guard, then releases that guard before serialization, persistence and cache generation. The per-AppState `mirror_sync_lock` remains held across the complete publication operation so a later snapshot cannot overtake an earlier one.
 
-Current PR #180 head is `0c67eeca`; exact-head run 47497056429 has Frontend/Locale and ShellCheck/Packager in progress, with Rust Full/Light and target qualification pending. Keep it Draft until all checks pass.
+Current PR #180 head is `5e8d1a4d`; exact-head run 47497358194 passed all jobs, including ARM64 package qualification. Keep #180 as the canonical parent; evaluate child optimizations without duplicating its per-AppState ordering gate.
 
 PR #226 adds route-level regression coverage on the #180 branch. Request preparation captures the Store revision before deserialization and awaited subscription parsing; commit/response is a separate stage. Tests cover a successful full `PUT /api/store` replacement with matching JSON/UCI publication and a concurrent Store write during preparation that must return HTTP 400 without changing either mirror.
 
@@ -181,9 +181,9 @@ No numeric CPU, RSS or latency improvement is established by moving work to a bl
 
 ## Bounded DEFLATE decoder and backend comparison
 
-PR #214 extracts the custom bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qCompress` decoder into `src/deflate.rs`. It bulk-copies overlapping LZ77 matches and preserves the output cap, Qt qUncompress size-hint semantics (bounded initial capacity, not exact output length), and zlib header/window validation, Adler-32 and malformed/truncated-input checks. Exact-head run 47494954777 passed all four jobs, including ARM64 package qualification.
+PR #214 extracts the custom bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qCompress` decoder into `src/deflate.rs`. It bulk-copies overlapping LZ77 matches, treats Qt's four-byte prefix as a bounded capacity hint (max 64 KiB, not exact output length), recognizes Qt framing at offset four even for nonzero-leading hints, and preserves the independent output cap, zlib window validation, Adler-32 and malformed/truncated-input checks. New exact-head CI is pending; run 47494954777 predates these compatibility fixes.
 
-PR #216 adds fixed-Huffman table reuse with `OnceLock`. Its exact-head run 47495667741 passed Frontend/Locale and Rust Full/Light; ARM64 package qualification is still in progress. Do not claim a speedup before target benchmarking.
+PR #216 adds fixed-Huffman table reuse with `OnceLock` and carries the same Qt size-hint/header-detection correction. Its previous run 47495667741 predates these changes; fresh exact-head Full/Light and ARM64 qualification is pending. Do not claim a speedup before target benchmarking.
 
 Historical PR #228 was the initial non-wrapping `miniz_oxide` prototype and is closed/superseded by #229. It is not an integration candidate: the non-wrapping output buffer bypassed the zlib CINFO-advertised history window. The active adapter uses a caller-sized wrapping ring buffer instead.
 
@@ -233,11 +233,25 @@ Decision: keep #214/#216 as the custom baseline and #229 as a non-mergeable alte
 
 ## Mirror publication review — current qualification
 
-- PR #180 is the canonical mirror-publication parent; its exact-head Full/Light and ARM64 qualification passed.
-- PR #234 is the current no-pending Store-to-JSON baseline rebase child. It merges Store-managed fields into the captured JSON/UCI base while preserving frontend and concurrent extensions. Its persistence error is still ignored; if persistence fails, in-memory state may be correct while disk remains stale. Keep this failure/retry behavior as an explicit review gate.
-- PR #231 is the cancellation-safe offload child stacked on current #234. It moves pending-seed publication and no-pending rebase/persistence into `spawn_blocking`, transfers an `OwnedMutexGuard` into the worker, and returns it with the result so caller cancellation cannot release the gate while publication is still running. Current head `2e531c8f`; exact-head run 47498666882 is in progress after a formatting-only correction.
-- The cancellation-safe pattern and narrow four-field section-cache projection are not production-integrated until #234 and #231 pass exact-head Full/Light, Clippy, parity, portability and package checks.
-- Older candidates #217/#218/#219/#221/#222/#224 and #215 are closed; do not treat their branch heads as active.
+PR #180 is the qualified canonical ordering parent. The remaining work is to choose one of two mutually exclusive child stacks.
+
+### Candidate A: cancellation-safe offload — PRs #231 and #252
+
+PR #231 moves synchronous JSON/UCI and derived-cache publication to `spawn_blocking`, transfers the owned per-AppState mirror gate into the worker, and keeps that gate until publication finishes even if the async caller is cancelled. It also distinguishes ordinary UCI import (preserve unapplied external edits) from detached Store-consistent rollback-baseline capture. Its latest head is `aa16bbfa`; the previous run 47499238295 is not exact-head evidence after the latest commits.
+
+PR #252 is the current revision-pinning child of #231. It holds the Store read guard only through the managed JSON-map merge and persistence, then releases it before the expensive derived section-cache build. The owned mirror gate remains held in the worker. This avoids the stale-snapshot race without a Store-wide mutex or a retry loop, but the read-lock hold through persistence must be measured and persistence failures must be surfaced. Current head `1f8e2772`; run 47499466728 has ShellCheck passed and Frontend/Locale in progress, with Rust/target pending.
+
+### Candidate B: synchronous revision-aware publication — PRs #242 and #244
+
+PR #242 captures a Store revision with the mirror projection and retries if a Store commit races with publication, while keeping derived-cache work outside the Store read lock. PR #244 applies revision checks to memory-only subscription refreshes. This avoids the #231 blocking-pool path but needs exact proof that the revision check and publication boundary cannot still expose a stale snapshot.
+
+### Selection rule
+
+Do not merge both stacks. Compare #231+#252 against #242+#244 on the same target router. Require exact-head race tests, UCI import/rollback parity, cancellation safety, persistence-failure handling, Store lock wait/hold, executor responsiveness, CPU and peak RSS. Prefer the smaller stack if the measured responsiveness gain from offloading is not material.
+
+PR #237 is the cleanly based REST replacement/restore regression suite, replacing closed #226. It tests success parity, stale revision conflict with unchanged JSON/UCI mirrors, and restore failure without mutating canonical state. Its exact-head CI is still pending.
+
+PR #234 and #247 are superseded by #231; #248 is superseded by #252; #226 is superseded by #237. Do not merge those older branches independently.
 
 ## CLI Store snapshot bypasses — PRs #182, #220, #230 and #233
 
