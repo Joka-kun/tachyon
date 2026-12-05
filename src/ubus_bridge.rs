@@ -18598,6 +18598,27 @@ fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
     sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
 }
 
+async fn capture_mirror_publication_snapshot<'a>(
+    state: &'a AppState,
+    replacement_sections: Option<Map<String, Value>>,
+) -> (
+    tokio::sync::MutexGuard<'a, ()>,
+    Map<String, Value>,
+    crate::store::RouterStoreData,
+) {
+    let mirror_guard = state.mirror_sync_lock.lock().await;
+    let existing_sections = replacement_sections.unwrap_or_else(get_json_sections_snapshot);
+    let (new_map, cache_snapshot) = {
+        let current = state.data.read().await;
+        // Merge managed fields from the current committed Store and copy only the
+        // section-cache inputs. No filesystem work occurs while Store is guarded.
+        let new_map = merge_json_sections_for_store(&current, existing_sections);
+        let cache_snapshot = current.section_cache_projection();
+        (new_map, cache_snapshot)
+    };
+    (mirror_guard, new_map, cache_snapshot)
+}
+
 async fn capture_section_cache_snapshot<'a>(
     state: &'a AppState,
 ) -> (
@@ -18615,16 +18636,8 @@ pub(crate) async fn sync_app_state_to_json_and_cache(
     state: &AppState,
     replacement_sections: Option<Map<String, Value>>,
 ) {
-    let _mirror_guard = state.mirror_sync_lock.lock().await;
-    let existing_sections = replacement_sections.unwrap_or_else(get_json_sections_snapshot);
-    let (new_map, cache_snapshot) = {
-        let current = state.data.read().await;
-        // Build the serialized UCI map from the live Store while guarded, but keep
-        // all cache file I/O outside the Store lock.
-        let new_map = merge_json_sections_for_store(&current, existing_sections);
-        let cache_snapshot = current.section_cache_projection();
-        (new_map, cache_snapshot)
-    };
+    let (_mirror_guard, new_map, cache_snapshot) =
+        capture_mirror_publication_snapshot(state, replacement_sections).await;
     set_json_sections_snapshot(new_map);
     sync_section_cache(&cache_snapshot);
 }
@@ -24005,7 +24018,8 @@ mod mirror_sync_snapshot_tests {
             });
         }
         // Simulate a publisher that has captured revision N and is still writing caches.
-        let (first_guard, first_snapshot) = capture_section_cache_snapshot(&state).await;
+        let (first_guard, _first_map, first_snapshot) =
+            capture_mirror_publication_snapshot(&state, None).await;
 
         // A store writer must proceed while the first publisher retains only the mirror lock.
         let writer_state = Arc::clone(&state);
@@ -24024,7 +24038,8 @@ mod mirror_sync_snapshot_tests {
         // A second publisher waits for the first, then captures the latest section state.
         let second_state = Arc::clone(&state);
         let second = tokio::spawn(async move {
-            let (_guard, snapshot) = capture_section_cache_snapshot(&second_state).await;
+            let (_guard, _map, snapshot) =
+                capture_mirror_publication_snapshot(&second_state, None).await;
             snapshot
                 .sections
                 .iter()
