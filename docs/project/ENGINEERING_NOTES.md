@@ -224,3 +224,14 @@ Although PR #234 was closed, its rollback-only no-pending rebase implementation 
 - #230 has now passed all checks including ARM64 package qualification. Keep its child #236 stacked on the exact #230 head.
 - #231 and #237 were created against earlier #180 head `5e8d1a4d`; #231 has since rebased onto #180's current head `a36063fc`, while #237 still needs the same rebase. Do not compare their check results against the older base as final qualification.
 - #180's previous head passed the full matrix; the new test-only path change at `a36063fc` is still being qualified.
+
+
+### Mirror-offload successor — PR #259
+
+PR #259 supersedes #231 and is based on the current #180 head. It keeps the owned gate and revision-pinned retry for the main publisher. Three paths still need proof/fixes:
+
+1. Pending-seed capture must also pin Store revision and seed generation; the current capture helper can clone Store before reading a newer pending seed, then acknowledge that seed against the older snapshot.
+2. Rollback-only no-pending rebase must be tested through an actual failed import/rollback. The current capture-only test does not prove that unapplied UCI edits survive restoration; #234's selected-tag and 12-hour regressions are still relevant.
+3. No-seed persistence failure and retry-limit exhaustion need a retry-pending state or propagated error, otherwise disk and in-memory mirrors can diverge indefinitely.
+
+Do not mark #259 qualified until all three are addressed and exact-head tests/packages pass.
