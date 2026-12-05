@@ -19375,9 +19375,9 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
 /// and does not acquire the Core reload lock, so it cannot invert the UCI/Core lock order.
 pub(crate) fn schedule_app_state_mirror_sync(state: &Arc<AppState>) {
     let state = Arc::clone(state);
-    let _ = tokio::spawn(async move {
+    std::mem::drop(tokio::spawn(async move {
         sync_app_state_to_json_and_cache(&state).await;
-    });
+    }));
 }
 
 /// Publish while the caller already holds the global UCI transaction gate.
