@@ -2745,8 +2745,7 @@ mod tests {
             w.sections.clear();
             w.outbound_sources.clear();
         }
-        let outcome =
-            import_client_transfer_ticket(
+        let outcome = import_client_transfer_ticket(
             &dst_state,
             dst_state.new_mirror_sections_seed(serde_json::Map::new()),
             ticket_uri,
