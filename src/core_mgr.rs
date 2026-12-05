@@ -8472,6 +8472,7 @@ fn apply_subscription_memory_only_updates_plan(
     (attempted_ids, store_changed)
 }
 
+#[cfg(test)]
 fn apply_subscription_memory_only_updates_to_data(
     store: &mut crate::store::RouterStoreData,
     snapshot: &SubscriptionRefreshSnapshot,
