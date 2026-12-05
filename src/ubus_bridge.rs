@@ -24492,9 +24492,12 @@ mod mirror_sync_snapshot_tests {
 
         let uci_guard = uci_mutex().lock().await;
         let publisher_state = Arc::clone(&state);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let publisher = tokio::spawn(async move {
+            let _ = started_tx.send(());
             sync_app_state_to_json_and_cache(&publisher_state).await;
         });
+        started_rx.await.expect("publisher task should start");
         tokio::task::yield_now().await;
         assert!(
             !publisher.is_finished(),
@@ -24523,9 +24526,12 @@ mod mirror_sync_snapshot_tests {
 
         let uci_guard = uci_mutex().lock().await;
         let capture_state = Arc::clone(&state);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let capture = tokio::spawn(async move {
+            let _ = started_tx.send(());
             capture_store_and_json_sections_seed(&capture_state).await
         });
+        started_rx.await.expect("capture task should start");
         tokio::task::yield_now().await;
         assert!(
             !capture.is_finished(),
@@ -24581,13 +24587,18 @@ mod mirror_sync_snapshot_tests {
         let seed = state
             .new_mirror_sections_seed(sections.clone())
             .with_sections(sections);
+        let mirror_guard = state.mirror_sync_lock.lock().await;
         state.register_mirror_sections_seed(seed);
+        drop(mirror_guard);
 
         let uci_guard = uci_mutex().lock().await;
         let refresh_state = Arc::clone(&state);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let refresh = tokio::spawn(async move {
+            let _ = started_tx.send(());
             sync_app_state_section_cache(&refresh_state).await;
         });
+        started_rx.await.expect("refresh task should start");
         tokio::task::yield_now().await;
         assert!(
             !refresh.is_finished(),
