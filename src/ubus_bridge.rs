@@ -18757,23 +18757,29 @@ fn merge_json_value_three_way(
 
 fn merge_mirror_sections_seed(
     seed: &MirrorSectionsSeed,
+    desired: &Map<String, Value>,
     current: &Map<String, Value>,
 ) -> Map<String, Value> {
-    merge_json_object_three_way(seed.base_sections(), &seed, current)
+    merge_json_object_three_way(seed.base_sections(), desired, current)
 }
 
 fn sync_from_store_to_json_and_cache_with_seed(
     store: &crate::store::RouterStoreData,
     seed: Option<&MirrorSectionsSeed>,
+    base_sections: &Map<String, Value>,
 ) -> bool {
     let Ok(mut current) = json_sections_store().write() else {
         return false;
     };
     let existing_sections = match seed {
-        Some(seed) => merge_mirror_sections_seed(seed, &current),
-        None => current.clone(),
+        Some(seed) => (*seed).clone(),
+        None => base_sections.clone(),
     };
-    let new_map = merge_json_sections_for_store(store, existing_sections);
+    let desired = merge_json_sections_for_store(store, existing_sections);
+    let new_map = match seed {
+        Some(seed) => merge_mirror_sections_seed(seed, &desired, &current),
+        None => merge_json_object_three_way(base_sections, &desired, &current),
+    };
     *current = new_map;
     let persisted = persist_json_sections(&current);
     drop(current);
@@ -18809,7 +18815,11 @@ async fn capture_json_sections_seed_locked(
                 &captured_store
             }
         };
-        if sync_from_store_to_json_and_cache_with_seed(store, Some(&seed)) {
+        if sync_from_store_to_json_and_cache_with_seed(
+            store,
+            Some(&seed),
+            seed.base_sections(),
+        ) {
             state.mark_mirror_sections_published(seed.generation);
             return state.new_mirror_sections_seed(get_json_sections_snapshot());
         }
@@ -18830,8 +18840,8 @@ pub(crate) async fn capture_store_and_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
+    let sections = capture_json_sections_seed_locked(state, None).await;
     let store = state.data.read().await.clone();
-    let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
     (store, sections)
 }
 
@@ -18840,28 +18850,43 @@ async fn capture_mirror_sync_snapshot<'a>(
 ) -> (
     tokio::sync::MutexGuard<'a, ()>,
     crate::store::RouterStoreData,
+    Map<String, Value>,
 ) {
     let mirror_guard = state.mirror_sync_lock.lock().await;
+    // Capture the JSON base before Store projection. If a Store writer commits and
+    // its partial mirror update follows, three-way publication can preserve it.
+    let base_sections = if state.pending_mirror_sections_seed().is_none() {
+        get_json_sections_snapshot()
+    } else {
+        Map::new()
+    };
     // Keep the Store read lock only for the ownership copy. Cache work and file I/O
     // run after the guard has been released.
     let snapshot = state.data.read().await.mirror_sync_projection();
-    (mirror_guard, snapshot)
+    (mirror_guard, snapshot, base_sections)
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
+    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
-    if sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref())
-        && let Some(seed) = pending
+    if sync_from_store_to_json_and_cache_with_seed(
+        &snapshot,
+        pending.as_ref(),
+        &base_sections,
+    ) && let Some(seed) = pending
     {
         state.mark_mirror_sections_published(seed.generation);
     }
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
+    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed)) {
+        if sync_from_store_to_json_and_cache_with_seed(
+            &snapshot,
+            Some(&seed),
+            &base_sections,
+        ) {
             state.mark_mirror_sections_published(seed.generation);
         }
     } else {
