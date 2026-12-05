@@ -217,11 +217,11 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
 
-## DEFLATE implementation evaluation — PR #228
+## DEFLATE implementation evaluation — PR #229
 
-PR #228 is a Draft alternative backend stacked on #214. It uses `miniz_oxide 0.9.1`'s low-level bounded streaming API rather than the convenience Vec helper, because exact input consumption is needed to reject trailing bytes. The adapter uses a power-of-two ring buffer sized from zlib CINFO, retains Qt framing and exact declared length, checks Adler-32 through zlib-header parsing, and enforces the application output limit.
+PR #229 is the active Draft alternative backend stacked on the architecture base. It uses `miniz_oxide 0.9.1`'s bounded low-level API with a power-of-two ring buffer sized from zlib CINFO. It retains Qt framing and exact declared length, explicit Adler-32 computation, strict input consumption, trailing-byte rejection and the application output limit.
 
-The implementation reduces the decoder module from 419 to 196 lines but adds one direct dependency and two lock packages (`miniz_oxide`, `adler2`). The ring buffer is additional memory (up to 32 KiB) alongside the output Vec. Exact-head run 47497097068 has Frontend/Locale and ShellCheck passed while Rust Full/Light remains in progress. Do not call it faster or more memory-efficient until the same target router and payload corpus are used to compare decode p50/p95, CPU, peak RSS, allocations and release binary size. Keep it as an alternative to #216, never merge both backends.
+The adapter reduces custom decoder logic but adds two locked packages (`miniz_oxide`, `adler2`) and a per-call ring buffer up to 32 KiB alongside the output Vec. Exact-head run 47498285649 is in progress. PR #228's non-wrapping experiment is closed/superseded. Do not call #229 faster or more memory-efficient until the same target router and payload corpus are used to compare decode p50/p95, CPU, peak RSS, allocations and release binary size. Keep it as an alternative to #216; never merge both backends.
 
 ## Ready-made DEFLATE alternative assessment
 
@@ -233,9 +233,9 @@ Decision: keep #214/#216 as the custom baseline and #228 as a non-mergeable alte
 
 ## Mirror publication review — current qualification
 
-- PR #180 remains the canonical parent candidate, but its current source still does not offload mirror/cache work to a blocking pool. Do not describe the async-worker performance objective as completed.
-- PR #194 provides a revision-pinned publication alternative. It prevents publishing a stale Store revision by holding the Store read guard through JSON merge/persistence, but that moves filesystem latency into the Store-writer critical path. Measure p50/p95/p99 publish duration and Store-writer wait on the target router before accepting this trade-off.
-- PR #194's no-pending baseline path calls `rebase_json_sections_from_store` synchronously from an async capture function; move that merge/persistence to a blocking worker while preserving the mirror gate, or explicitly defer it.
-- PR #194's revision retry loop is unbounded while holding the per-AppState mirror gate. Add a bounded progress policy or a stable fallback path so continuous Store writes cannot starve later publishers.
-- PRs #215, #219 and #222 are closed unmerged; do not treat their old heads as active candidates. The cancellation-safe offload implementation is WIP only and must be integrated with the selected revision-safe publisher before it can be qualified.
+- PR #180 remains the canonical parent candidate and still publishes synchronously.
+- PR #234 is the current no-pending Store-to-JSON baseline rebase candidate. It merges Store-managed fields into the captured JSON/UCI base while preserving frontend and concurrent extensions. Review is open on its ignored `persist_json_sections` result: if persistence fails, in-memory state may be correct while the disk mirror remains stale without a guaranteed retry.
+- PR #231 is the current cancellation-safe offload child, now stacked on #234. It moves both pending-seed publication and no-pending rebase/persistence into `spawn_blocking`. It transfers an `OwnedMutexGuard` into the worker and returns it with the result, so generation marking occurs before gate release; a cancelled caller cannot let a later publisher overtake the in-flight write.
+- The cancellation-safe pattern and narrow four-field section-cache projection are candidates only; they are not production-integrated until #234 and #231 pass exact-head Full/Light, Clippy, parity, portability and package checks.
+- Older candidates #217/#218/#219/#221/#222/#224 and #215 are closed; do not treat their branch heads as active.
 - No numeric performance claim is supported until the same target device and payload corpus are used for baseline and candidate measurements.
