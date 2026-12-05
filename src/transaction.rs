@@ -930,7 +930,8 @@ pub(crate) fn commit_transaction_boxed_in_history_dir_with_mirror_seed<'a>(
         };
 
         if let Some(seed) = mirror_seed {
-            state.register_mirror_sections_seed(seed);
+            let committed_seed = state.reseed_mirror_sections_seed(&seed);
+            state.register_mirror_sections_seed(committed_seed);
         }
         drop(mirror_guard);
 
