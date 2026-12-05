@@ -112,6 +112,25 @@ Blocking `StoreDataLock` read/write helpers exist only under `#[cfg(test)]` and 
 
 Dispatch component CLI commands that do not need persistent `RouterStoreData` before cloning the full store. Keep an explicit classification/test for every command alias that uses this path. Commands that need store data retain the safe snapshot fallback; do not pass an incomplete placeholder store into them.
 
+## CLI route/state LiveTelemetry projection — PR #220 candidate
+
+The route/state CLI path previously cloned all of `LiveTelemetry` after the Store snapshot. That copied throughput history, LAN devices, recent logs, honeypot state, incidents and unrelated health collections for commands that read only a few fields.
+
+The candidate `CliRouteLiveSnapshot` captures the scalar Core/LKG fields used by the handler and selects one read model by command:
+
+- `event_query` / `event_tail`: copy only the requested tail (default 50, bounded to 1–200), preserving original event indices and newest-first order.
+- `event_stats`: capture count, byte estimate and oldest/newest timestamps; do not copy event records.
+- `emergency_status`: capture only the recovery/watchdog event count.
+- `job_list`: copy display fields and the last message, not each job's full logs/result.
+- `job_query`: clone only the matching job and its logs/result.
+- `server_stats` / `server_query` / `server_best`: copy the node-latency map only for these commands.
+- `stability_status` / `stability_report`: precompute event counters and latency aggregates; the full report copies only the ten newest warning/error events and job counts, not the event/job rings.
+
+The Live read guard is released immediately after capture. Keep event IDs/order, default values, duplicate-job lookup behavior, response JSON shape and stability aggregation semantics unchanged. The regression test `cli_route_live_snapshot_captures_only_the_selected_read_model` protects the selected read sets and aggregate parity.
+
+This is a structural copy/allocation reduction, not a measured speedup. Benchmark command latency, allocations, CPU/RSS and lock wait/hold on the same router and representative telemetry volume before making quantitative claims. The candidate remains separate from the inspected parent until exact-head Full/Light qualification passes.
+
+
 ## Config-validation settings projection
 
 `GlobalSettings` has 229 fields. PR #178's source audit identified 79 settings fields read transitively by config validation/compilation. The validation path should use `config_validation_projection()` before moving work to `spawn_blocking`; preserve the full-settings projection only for consumers that demonstrably need it. Keep field-level copy tests and compare validation errors, warnings and compiled output against the full Store in both supported feature configurations.
