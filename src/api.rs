@@ -3421,7 +3421,8 @@ async fn verify_luci_ubus_session(username: &str, password: &str) -> Result<bool
     })
     .to_string();
     let mut cmd = tokio::process::Command::new("ubus");
-    cmd.kill_on_drop(true).args(["call", "session", "login", &payload]);
+    cmd.kill_on_drop(true)
+        .args(["call", "session", "login", &payload]);
     let out = tokio::time::timeout(Duration::from_secs(3), cmd.output())
         .await
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "ubus timed out"))??;
