@@ -15528,7 +15528,7 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let (store_snap, sections) = capture_store_and_json_sections_seed(state).await;
+    let (store_snap, sections) = capture_store_and_json_sections_seed_uci_locked(state).await;
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
         && guard.is_none()
@@ -15551,7 +15551,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
     if let Some((_token, pre_sections, pre_store)) = saved {
         // Rebase the historical baseline against the current post-UCI mirror so
         // rollback restores it with a fresh commit generation.
-        let current_sections = capture_json_sections_seed(state).await;
+        let current_sections = capture_json_sections_seed_uci_locked(state).await;
         let rollback_sections =
             current_sections.with_shared_sections(pre_sections.shared_sections());
         if let Err(error) = transaction::commit_transaction_with_source_and_mirror_seed(
@@ -15565,7 +15565,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        sync_app_state_to_json_and_cache(state).await;
+        sync_app_state_to_json_and_cache_uci_locked(state).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -15712,7 +15712,7 @@ pub async fn handle_uci_http_action(
                 .ok()
                 .and_then(|g| g.as_ref().map(|(t, _, _)| t.clone()))
                 .unwrap_or_else(|| crypto_gen::generate_hex(16));
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) = sync_uci_to_rust_store_inner(state, core, true, true).await {
                 clear_uci_rollback_baseline();
                 return (400, Some(json!({ "error": err })));
             }
@@ -15720,7 +15720,7 @@ pub async fn handle_uci_http_action(
         }
         "apply_unchecked" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store_with_reload(state, core, false).await {
+            if let Err(err) = sync_uci_to_rust_store_inner(state, core, false, true).await {
                 return (400, Some(json!({ "success": false, "error": err })));
             }
             let has_empty_sub = {
@@ -16061,6 +16061,7 @@ pub async fn sync_uci_to_rust_store(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> Result<(), String> {
+    let _uci_guard = uci_mutex().lock().await;
     sync_uci_to_rust_store_inner(state, core, true, true).await
 }
 
@@ -16069,6 +16070,7 @@ pub async fn sync_uci_to_rust_store_with_reload(
     core: &Arc<CoreManager>,
     trigger_reload: bool,
 ) -> Result<(), String> {
+    let _uci_guard = uci_mutex().lock().await;
     sync_uci_to_rust_store_inner(state, core, trigger_reload, true).await
 }
 
@@ -16101,7 +16103,7 @@ async fn sync_uci_to_rust_store_inner(
     log_on_err: bool,
 ) -> Result<(), String> {
     Box::pin(async move {
-        let (mut candidate, sections_seed) = capture_store_and_json_sections_seed(state).await;
+        let (mut candidate, sections_seed) = capture_store_and_json_sections_seed_uci_locked(state).await;
         // MirrorSectionsSeed shares its map through Arc; borrow it instead of cloning
         // the complete JSON/UCI section map into a second owned allocation.
         let current_val = serde_json::to_value(&candidate).ok();
@@ -16218,7 +16220,7 @@ async fn sync_uci_to_rust_store_inner(
                     persist_json_sections(&store);
                 }
             }
-            sync_app_state_section_cache(state).await;
+            sync_app_state_section_cache_uci_locked(state).await;
             #[cfg(feature = "tg-bot")]
             if tg_changed {
                 crate::tg_bot::set_runtime_override(None);
@@ -16681,7 +16683,7 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                sync_app_state_to_json_and_cache(state).await;
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
             }
             let rt_tags = {
                 let d = state.data.read().await;
@@ -16879,7 +16881,7 @@ async fn handle_pure_rust_uci_with_sync(
         "changes" => json!([0, { "changes": {} }]),
         "apply" | "commit" | "confirm" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store(state, core).await {
+            if let Err(err) = sync_uci_to_rust_store_inner(state, core, true, true).await {
                 return json!([5, { "error": err }]);
             }
             json!([0])
