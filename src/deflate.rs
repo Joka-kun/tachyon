@@ -19,7 +19,7 @@ fn is_zlib_cmf_flg(cmf: u8, flg: u8) -> bool {
 }
 
 pub(crate) fn looks_like_zlib_or_qt(data: &[u8]) -> bool {
-    (data.len() >= 2 && is_zlib_cmf_flg(data[0], data[1]))
+    (data.len() >= 8 && is_zlib_cmf_flg(data[0], data[1]))
         || (data.len() >= 12 && is_zlib_cmf_flg(data[4], data[5]))
 }
 
@@ -119,6 +119,18 @@ mod tests {
         0x78, 0x9c, 0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0xd7, 0x51, 0xa8, 0xca, 0xc9, 0x4c, 0x52, 0x04,
         0x00, 0x1b, 0x65, 0x04, 0x13,
     ];
+
+    #[test]
+    fn looks_like_requires_a_complete_minimum_frame() {
+        assert!(!looks_like_zlib_or_qt(&ZLIB_HELLO[..2]));
+        assert!(!looks_like_zlib_or_qt(&ZLIB_HELLO[..7]));
+        assert!(looks_like_zlib_or_qt(ZLIB_HELLO));
+
+        let mut qt = vec![0, 0, 0, 12];
+        qt.extend_from_slice(ZLIB_HELLO);
+        assert!(looks_like_zlib_or_qt(&qt));
+        assert!(!looks_like_zlib_or_qt(&qt[..11]));
+    }
 
     #[test]
     fn zlib_output_limit_is_enforced_at_the_exact_boundary() {
