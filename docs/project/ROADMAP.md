@@ -196,3 +196,30 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 7. Re-audit the exact integrated tree before any tracked-file deletion; no safe deletion candidate exists in the current #119 baseline.
 
 No PR was merged, no package was promoted, no files were deleted, and no Core/router/service/deployment action was performed.
+
+
+## Latest continuation — 2026-12-05 08:08 UTC
+
+### Mirror and JSON publication
+
+- Canonical parent PR #180 is at `5e8d1a4d806d8676f1536fcb8c745790781c0c21`. Exact-head run `47497358194` is active; ShellCheck/Packager passed and Frontend/Locale is still running. The current #180 source still performs mirror/cache work synchronously; it does not yet contain the blocking-pool offload or cancellation-safe owned-gate transfer.
+- PR #194 is the active revision-pinned alternative at `f438056eea9a6006fdf2f81ccd5413fe8b5c1f72`, exact-head run `47497237186` (ShellCheck and Frontend passed; Rust Check/Test/Pure-Rust Audit running). It is based on the old seed-baseline branch at `ba57d518e33cc674d536326e036ee7bf47bb1246`; compared with current #180 it is 30 commits ahead / 8 behind. Rebase only after #180 stabilizes.
+- Review of #194 identified three unresolved design gates: synchronous baseline JSON merge/persistence on a Tokio worker; Store read-lock held across JSON merge/persistence; and an unbounded retry loop while the mirror gate is held. Review comments request blocking-pool execution, target-hardware lock-duration measurements, and bounded progress.
+- PRs #215, #219 and #222 are closed unmerged; #217 and #218 are also closed. Do not revive their competing PRs. A cancellation-safe offload WIP branch exists (`qualification/product-upstream-mirror-seed-cancellation-parent219-r2-20261205`), but it is 12 commits ahead / 8 behind current #180, has no active PR or exact-head qualification, and is not a merge candidate.
+- If the offload work is revived, retain the owned mirror-gate transfer and cancellation regression, then integrate it with the selected revision-safe publisher rather than creating a second publication mechanism.
+
+### Other active qualification
+
+- PR #220 LiveTelemetry projection: head `8a4278121077b029c626a5fa14f5c80c9f7a69ff`; latest run `47497199540` is pending after a later run was cancelled.
+- PR #228 miniz_oxide evaluation: head `e341ad13ee76d0b3561dda7620ee037275d7b6a3`; run `47497097068` has ShellCheck and Frontend passed, Rust qualification running. Keep it non-mergeable until semantic parity and same-device benchmarks are complete.
+- PR #227 documentation refresh: head `2d41b11b1e98578abb71b1e86e9bf231add9c9b2`; docs CI run `47497389353` is queued.
+
+### Next execution order
+
+1. Finish exact-head Full/Light CI, Clippy, tests, portability and package provenance for #180.
+2. Rebase #194 onto the final #180 head; resolve the three review gates before deciding whether its revision-pinned publisher replaces or is folded into the parent.
+3. Decide whether to revive the offload WIP. If so, combine cancellation-safe blocking execution with the selected revision-safe publication path; do not retain #219/#222 as competing PRs.
+4. Run matched same-device CPU, RSS, allocations, p50/p95 latency and Store lock wait/hold benchmarks before claiming performance gains.
+5. Re-audit the exact integrated tree before deleting any tracked files.
+
+No PR was merged, no package was promoted, no files were deleted, and no Core/router/service/deployment action was performed.
