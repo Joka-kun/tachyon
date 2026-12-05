@@ -19141,8 +19141,7 @@ mod tests {
 
     #[cfg(feature = "tg-bot")]
     #[test]
-    fn sync_telegram_section_skips_unchanged_and_roundtrips() {
-        let mut sections = Map::new();
+    fn json_section_merge_roundtrips_telegram_config() {
         let tg = crate::store::TgBotConfig {
             enabled: true,
             bot_token: "12345:secret".to_string(),
@@ -19158,8 +19157,10 @@ mod tests {
             webhook_secret: "wh-sec".to_string(),
             ..Default::default()
         };
+        let mut store = crate::store::RouterStoreData::default();
+        store.telegram = tg.clone();
 
-        assert!(apply_telegram_config_to_sections_map(&mut sections, &tg));
+        let sections = merge_json_sections_for_store(&store, Map::new());
         assert_eq!(sections["telegram"]["enabled"], "1");
         assert_eq!(sections["telegram"]["admin_ids"], "111,-222");
         assert_eq!(sections["telegram"]["poll_interval"], "10");
@@ -19169,15 +19170,9 @@ mod tests {
         assert_eq!(sections["telegram"]["quiet_hours_end"], "06:30");
         assert_eq!(sections["telegram"]["webhook_secret"], "wh-sec");
 
-        // Second sync with identical TgBotConfig must report false (no flash write)
-        assert!(!apply_telegram_config_to_sections_map(&mut sections, &tg));
-
-        // Round-trip back into RouterStoreData
-        let mut store = crate::store::RouterStoreData::default();
-        let imported = store.import_from_json_sections(&sections);
-        assert_eq!(imported, 1);
-        assert!(!store.telegram.bot_direct_fallback);
-        assert_eq!(store.telegram, tg);
+        let mut imported = crate::store::RouterStoreData::default();
+        imported.import_from_json_sections(&sections);
+        assert_eq!(imported.telegram, tg);
     }
 
     #[test]
@@ -19830,13 +19825,13 @@ mod tests {
 
         #[cfg(feature = "tg-bot")]
         {
-            let mut sec_map = Map::new();
-            let tg = crate::store::TgBotConfig {
+            let mut tg_store = crate::store::RouterStoreData::default();
+            tg_store.telegram = crate::store::TgBotConfig {
                 notify_route_alert: false,
                 notify_smart_detect: false,
                 ..Default::default()
             };
-            assert!(apply_telegram_config_to_sections_map(&mut sec_map, &tg));
+            let sec_map = merge_json_sections_for_store(&tg_store, Map::new());
             let tg_sec = sec_map["telegram"]
                 .as_object()
                 .expect("telegram section map");
