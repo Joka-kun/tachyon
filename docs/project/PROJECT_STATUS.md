@@ -135,16 +135,17 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - No new dependencies were introduced by the active optimization branches.
 - Performance improvements remain qualitative until same-device before/after measurements include latency, CPU, RSS, allocations and lock wait/hold.
 
-## Latest qualification snapshot — 2026-12-05 07:46 UTC
+## Latest qualification snapshot — 2026-12-05 07:48 UTC
 
 | PR | Latest head / run | Result | Next gate |
 |---|---|---|---|
 | #180 | `0347ef6e8c1bb9f9d4245b40b9121acc83643128` / `47495609516` | Frontend/Locale and ShellCheck passed; Rust qualification running | Complete exact-head Full/Light tests, portability and package provenance |
 | #197 | `fd642e7f59f0e73c71909dfbeb0ef653aaa13c55` / `47495559556` | Formatting fix pushed; Frontend/Locale and ShellCheck passed; Rust qualification running | Rebase onto final #180 head before integration |
 | #216 | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` / `47495667741` | Lifetime correction pushed; ShellCheck passed; Frontend/Locale running | Complete Full/Light Clippy, tests, portability and package checks |
-| #217 | `2ea842445b7dba247b37719cef7685ad6f119095` / `47495515040` | Frontend/Locale and ShellCheck passed; Rust qualification running; duplicate run `47495661479` cancelled | Reconcile publication gate with #180 before integration |
+| #219 | `a1c8fbc6931d6edc9d5e1483a78c6b978835526d` / `47495737663` | Stacked on exact #180 head; ShellCheck passed; Frontend/Locale running | Full/Light Rust qualification and package provenance |
+| #217 | Closed, unmerged | Superseded by #219 | Do not revive |
 
-PR #217 has an architectural review blocker: its process-global JSON ordering mutex is separate from #180's per-AppState mirror gate, and direct section-cache writers do not participate in the new order lock. A review comment is recorded on #217 (ID `7434365666`). Do not combine the branches until all production JSON/UCI/cache publishers share one ordering protocol and a deterministic interleaving test passes.
+PR #219 is the canonical JSON/UCI/cache offload follow-up. It uses #180's per-AppState mirror gate, holds that gate while awaiting the blocking worker, releases Store read guards before file/cache work, and marks a pending seed published only after worker success. The branch does not contain a second process-global JSON ordering lock.
 
 PR #197 and #215 are based on older #180 commits. The #197 branch is 12 commits ahead / 1 behind the current parent; #215 is 5 ahead / 7 behind. Reconcile these stacks only after #180's exact head is stable.
 
