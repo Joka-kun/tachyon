@@ -23799,6 +23799,16 @@ tls=TLSv1.3
             build_outbound_metadata_and_links_with_prepared(&store, "MainPrep", true, &prepared)
         );
         assert_eq!(
+            build_outbound_metadata_and_links(&store, "MainPrep", true),
+            build_outbound_metadata_and_links_with_prepared(
+                &mirror,
+                "MainPrep",
+                true,
+                &projected_prepared
+            ),
+            "mirror projection must preserve per-section metadata"
+        );
+        assert_eq!(
             build_outbound_metadata_and_links(&store, "_sources", true),
             build_outbound_metadata_and_links_with_prepared(&store, "_sources", true, &prepared)
         );
