@@ -18823,32 +18823,43 @@ fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
 async fn capture_json_sections_seed_locked(
     state: &AppState,
     store: Option<&crate::store::RouterStoreData>,
+    mirror_guard: tokio::sync::OwnedMutexGuard<()>,
 ) -> MirrorSectionsSeed {
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        let captured_store;
-        let store = match store {
-            Some(store) => store,
-            None => {
-                captured_store = state.data.read().await.mirror_sync_projection();
-                &captured_store
-            }
+        let snapshot = match store {
+            Some(store) => store.mirror_sync_projection(),
+            None => state.data.read().await.mirror_sync_projection(),
         };
-        let persisted =
-            sync_from_store_to_json_and_cache_with_seed(store, Some(&seed), seed.base_sections());
-        if persisted {
-            state.mark_mirror_sections_published(seed.generation);
+        let publish_seed = seed.clone();
+        let published_sections = run_mirror_sync_blocking(move || {
+            let published = sync_from_store_to_json_and_cache_with_seed(
+                &snapshot,
+                Some(&publish_seed),
+                publish_seed.base_sections(),
+            );
+            let sections = Arc::new(get_json_sections_snapshot());
+            (published, sections, mirror_guard)
+        })
+        .await;
+        match published_sections {
+            Some((published, sections, mirror_guard)) => {
+                if published {
+                    state.mark_mirror_sections_published(seed.generation);
+                }
+                drop(mirror_guard);
+                return MirrorSectionsSeed::payload_shared(sections);
+            }
+            None => {
+                return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
+            }
         }
-        // The in-memory map is updated before persistence. Even if disk I/O fails,
-        // subsequent transactions must base their merge on that actual current map;
-        // the pending seed remains registered and will be retried by the next publisher.
-        return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
     }
     MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
 }
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
-    let _mirror_guard = state.mirror_sync_lock.lock().await;
-    capture_json_sections_seed_locked(state, None).await
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    capture_json_sections_seed_locked(state, None, mirror_guard).await
 }
 
 /// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
@@ -18857,20 +18868,20 @@ pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectio
 pub(crate) async fn capture_store_and_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
-    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let store = state.data.read().await.clone();
-    let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
+    let sections = capture_json_sections_seed_locked(state, Some(&store), mirror_guard).await;
     (store, sections)
 }
 
-async fn capture_mirror_sync_snapshot<'a>(
-    state: &'a AppState,
+async fn capture_mirror_sync_snapshot(
+    state: &AppState,
 ) -> (
-    tokio::sync::MutexGuard<'a, ()>,
+    tokio::sync::OwnedMutexGuard<()>,
     crate::store::RouterStoreData,
     Map<String, Value>,
 ) {
-    let mirror_guard = state.mirror_sync_lock.lock().await;
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     // Capture the JSON base before Store projection. If a Store writer commits and
     // its partial mirror update follows, three-way publication can preserve it.
     let base_sections = if state.pending_mirror_sections_seed().is_none() {
@@ -18878,30 +18889,69 @@ async fn capture_mirror_sync_snapshot<'a>(
     } else {
         Map::new()
     };
-    // Keep the Store read lock only for the ownership copy. Cache work and file I/O
-    // run after the guard has been released.
+    // The Store read guard is held only while creating the owned projection. The
+    // mirror gate is transferred to the blocking worker before filesystem work begins.
     let snapshot = state.data.read().await.mirror_sync_projection();
     (mirror_guard, snapshot, base_sections)
 }
 
+async fn run_mirror_sync_blocking<F, T>(work: F) -> Option<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => Some(result),
+        Err(error) => {
+            eprintln!("[tachyon] mirror synchronization task failed: {error}");
+            None
+        }
+    }
+}
+
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
+    let (mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
-    if sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
-        && let Some(seed) = pending
+    let pending_generation = pending.as_ref().map(|seed| seed.generation);
+    if let Some((published, mirror_guard)) = run_mirror_sync_blocking(move || {
+        let published =
+            sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections);
+        (published, mirror_guard)
+    })
+    .await
     {
-        state.mark_mirror_sections_published(seed.generation);
+        if published && let Some(generation) = pending_generation {
+            state.mark_mirror_sections_published(generation);
+        }
+        drop(mirror_guard);
     }
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
-    if let Some(seed) = state.pending_mirror_sections_seed() {
-        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), &base_sections) {
-            state.mark_mirror_sections_published(seed.generation);
-        }
+    // Cache-only refreshes need four Store collections, not the wider mirror projection.
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    let pending = state.pending_mirror_sections_seed();
+    let pending_generation = pending.as_ref().map(|seed| seed.generation);
+    let snapshot = if pending.is_some() {
+        state.data.read().await.mirror_sync_projection()
     } else {
-        sync_section_cache(&snapshot);
+        state.data.read().await.section_cache_projection()
+    };
+    if let Some((published, mirror_guard)) = run_mirror_sync_blocking(move || {
+        let published = if let Some(seed) = pending.as_ref() {
+            sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(seed), &Map::new())
+        } else {
+            sync_section_cache(&snapshot);
+            true
+        };
+        (published, mirror_guard)
+    })
+    .await
+    {
+        if published && let Some(generation) = pending_generation {
+            state.mark_mirror_sections_published(generation);
+        }
+        drop(mirror_guard);
     }
 }
 
@@ -23533,7 +23583,7 @@ tls=TLSv1.3
             data: crate::store::StoreDataLock::new(
                 crate::store::RouterStoreData::factory_defaults(),
             ),
-            mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
@@ -23588,7 +23638,7 @@ tls=TLSv1.3
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-status-lkg-{}", std::process::id())),
             data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
-            mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
@@ -23629,7 +23679,7 @@ tls=TLSv1.3
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-engine-status-lkg-{}", std::process::id())),
             data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
-            mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
@@ -24274,6 +24324,46 @@ mod mirror_sync_snapshot_tests {
     use super::*;
     use std::sync::Arc;
 
+    #[tokio::test]
+    async fn mirror_gate_survives_caller_cancellation_while_worker_runs() {
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let guard = Arc::clone(&gate).lock_owned().await;
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        let worker = tokio::spawn(async move {
+            run_mirror_sync_blocking(move || {
+                let _mirror_guard = guard;
+                let _ = started_tx.send(());
+                release_rx.recv().expect("release blocking worker");
+                true
+            })
+            .await
+        });
+
+        started_rx.await.expect("blocking worker should start");
+        worker.abort();
+        let _ = worker.await;
+        assert!(
+            gate.try_lock().is_err(),
+            "caller cancellation must not release the mirror gate while the worker is active"
+        );
+
+        release_tx.send(()).expect("release blocking worker");
+        tokio::time::timeout(std::time::Duration::from_secs(2), gate.lock())
+            .await
+            .expect("mirror gate should be released after worker completion");
+    }
+
+    #[tokio::test]
+    async fn mirror_sync_work_runs_on_blocking_pool() {
+        let runtime_thread = std::thread::current().id();
+        let blocking_thread = run_mirror_sync_blocking(|| std::thread::current().id())
+            .await
+            .expect("blocking worker should complete");
+        assert_ne!(runtime_thread, blocking_thread);
+    }
+
     #[test]
     fn three_way_mirror_merge_preserves_concurrent_partial_json_writes() {
         let base = serde_json::from_value::<Map<String, Value>>(json!({
@@ -24637,6 +24727,161 @@ mod json_mirror_merge_tests {
             merged["settings"]["ui_prefs_json"],
             json!(r#"{"theme":"dark"}"#),
             "frontend-only fields must survive mirror rebasing"
+        );
+    }
+}
+
+
+#[cfg(test)]
+mod section_cache_projection_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn section_cache_projection_matches_full_store_builders() {
+        let store = crate::store::RouterStoreData {
+            outbound_sources: vec![crate::store::OutboundSource {
+                id: "sub_cache_projection".to_string(),
+                enabled: true,
+                name: "Cache Projection Sub".to_string(),
+                source_type: "subscription".to_string(),
+                subscription_urls: vec!["https://example.invalid/cache.txt".to_string()],
+                cached_nodes: vec![crate::store::ParsedProxyNode {
+                    tag: "DE-Cache1".to_string(),
+                    protocol: "vless".to_string(),
+                    server: "203.0.113.60".to_string(),
+                    server_port: 443,
+                    country: "DE".to_string(),
+                    raw_uri: "vless://11111111-2222-4333-8444-555555555555@203.0.113.60:443?encryption=none#DE-Cache1".to_string(),
+                    outbound_json: json!({
+                        "type": "vless",
+                        "tag": "DE-Cache1",
+                        "server": "203.0.113.60",
+                        "server_port": 443,
+                        "uuid": "11111111-2222-4333-8444-555555555555"
+                    }),
+                }],
+                ..Default::default()
+            }],
+            outbound_groups: vec![crate::store::OutboundGroup {
+                id: "group_cache".to_string(),
+                enabled: true,
+                name: "Cache Group".to_string(),
+                primary_refs: vec!["DE-Cache1".to_string()],
+                ..Default::default()
+            }],
+            balancers: vec![crate::store::BalancerConfig {
+                id: "bal_cache".to_string(),
+                enabled: true,
+                name: "Cache Balancer".to_string(),
+                balancer_type: "urltest".to_string(),
+                mode: "least_test".to_string(),
+                ..Default::default()
+            }],
+            sections: vec![crate::store::RoutingSection {
+                id: "CacheMain".to_string(),
+                enabled: true,
+                label: "CacheMain".to_string(),
+                connection_type: "proxy".to_string(),
+                action: "proxy".to_string(),
+                outbound_source_refs: vec!["sub_cache_projection".to_string()],
+                outbound_group_refs: vec!["group_cache".to_string()],
+                balancer_refs: vec!["bal_cache".to_string()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut store = store;
+        store.device_registry.insert(
+            "192.0.2.60".to_string(),
+            crate::store::DeviceMeta {
+                ip: "192.0.2.60".to_string(),
+                custom_name: "must-not-be-copied".to_string(),
+                ..Default::default()
+            },
+        );
+        store
+            .applied_migrations
+            .push("not-a-cache-input".to_string());
+
+        let projection = store.section_cache_projection();
+        assert_eq!(projection.sections.len(), store.sections.len());
+        assert_eq!(
+            projection.outbound_sources.len(),
+            store.outbound_sources.len()
+        );
+        assert_eq!(
+            projection.outbound_groups.len(),
+            store.outbound_groups.len()
+        );
+        assert_eq!(projection.balancers.len(), store.balancers.len());
+        assert!(projection.conditions.is_empty());
+        assert!(projection.servers.is_empty());
+        assert!(projection.profiles.is_empty());
+        assert!(projection.schedules.is_empty());
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+
+        let full_prepared = crate::config_gen::PreparedSources::build(&store);
+        let projected_prepared = crate::config_gen::PreparedSources::build(&projection);
+        assert_eq!(full_prepared.all_built, projected_prepared.all_built);
+        assert_eq!(
+            full_prepared.raw_source_tag_map,
+            projected_prepared.raw_source_tag_map
+        );
+        assert_eq!(
+            full_prepared.raw_group_tag_map,
+            projected_prepared.raw_group_tag_map
+        );
+        assert_eq!(
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &store,
+                &full_prepared
+            ),
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &projection,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links_with_prepared(
+                &store,
+                "CacheMain",
+                true,
+                &full_prepared
+            ),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "CacheMain",
+                true,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links_with_prepared(
+                &store,
+                "_sources",
+                true,
+                &full_prepared
+            ),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "_sources",
+                true,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            read_pure_rust_subscription_metadata_with_prepared(
+                &store,
+                "CacheMain",
+                Some(&full_prepared)
+            ),
+            read_pure_rust_subscription_metadata_with_prepared(
+                &projection,
+                "CacheMain",
+                Some(&projected_prepared)
+            )
         );
     }
 }
