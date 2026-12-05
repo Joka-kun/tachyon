@@ -11912,10 +11912,13 @@ async fn execute_cli_part_early(
                 })
             }
         }
-        "check_inbounds_config" => json!({
-            "success": true,
-            "enabled_count": d.preserved_servers_counts().1,
-        }),
+        "check_inbounds_config" => {
+            let d = d?;
+            json!({
+                "success": true,
+                "enabled_count": d.preserved_servers_counts().1,
+            })
+        },
         "check_inbounds" => {
             let d = d?;
             #[cfg(not(feature = "server-inbounds"))]
@@ -12703,8 +12706,6 @@ async fn execute_cli_engine_commands(
     Some((0, format!("{s}\n"), String::new()))
 }
 
-/// Component CLI branches that read the detached store passed by the dispatcher.
-/// Other branches either use AppState directly or do not need persistent configuration.
 /// Returns whether an early CLI command needs the detached Store snapshot.
 /// `None` means the method belongs to another dispatcher.
 fn cli_early_store_requirement(method: &str) -> Option<bool> {
@@ -12754,6 +12755,8 @@ fn cli_early_store_requirement(method: &str) -> Option<bool> {
     }
 }
 
+/// Component CLI branches that read the detached store passed by the dispatcher.
+/// Other branches either use AppState directly or do not need persistent configuration.
 fn cli_component_requires_store(method: &str) -> bool {
     matches!(
         method,
