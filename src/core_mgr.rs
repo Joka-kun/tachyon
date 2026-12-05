@@ -6000,8 +6000,12 @@ impl CoreManager {
             }
         } else if !updates.is_empty() {
             let mut store = self.state.data.write().await;
-            applied_attempts =
-                apply_subscription_memory_only_updates(&mut store, base_revision, &snapshot, &updates)?;
+            applied_attempts = apply_subscription_memory_only_updates(
+                &mut store,
+                base_revision,
+                &snapshot,
+                &updates,
+            )?;
             if !applied_attempts.is_empty() {
                 drop(store);
                 self.state.bump_generation();
@@ -8415,10 +8419,9 @@ fn apply_subscription_memory_only_updates(
                 .position(|source| {
                     source.id == update.result.id
                         && source.source_type == "subscription"
-                        && snapshot
-                            .sources
-                            .iter()
-                            .any(|original| subscription_request_unchanged(original.as_ref(), source))
+                        && snapshot.sources.iter().any(|original| {
+                            subscription_request_unchanged(original.as_ref(), source)
+                        })
                 })
                 .map(|index| (index, update))
         })
@@ -8503,9 +8506,10 @@ fn build_subscription_refresh_commit_plan(
         let last_error = if has_nodes {
             String::new()
         } else {
-            result.last_fetch_err.clone().unwrap_or_else(|| {
-                "Не удалось загрузить или разобрать узлы подписки".to_string()
-            })
+            result
+                .last_fetch_err
+                .clone()
+                .unwrap_or_else(|| "Не удалось загрузить или разобрать узлы подписки".to_string())
         };
         updates.push(SubscriptionRefreshPlannedUpdate {
             result,
