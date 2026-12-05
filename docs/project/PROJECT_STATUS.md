@@ -24,7 +24,7 @@ Last updated: 2026-12-05 (UTC)
 | #186 — streaming snapshot metadata | `66c45b30` | Run 47452570319: Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, unit tests (including 4 MiB allocation guard), Pure-Rust, MIPS32 and musl passed; ARMv6/ARMv7 release packaging in progress | Draft; code-only src/snapshots.rs; allocation guard <512 KiB per direct/wrapped read |
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: Frontend/Locale and ShellCheck passed; Full/Light format, Clippy, tests (including deep nesting), Pure-Rust, MIPS32 and musl cross-compilation passed; ARMv6/ARMv7 packaging in progress, ARM64 pending | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
-| #178 — config validation settings projection | `69dffbbee` | Run 47453815616: Rust qualification in progress | Draft; 77/229 settings-field projection |
+| #178 — config validation settings projection | `69dffbbee` | Run 47453815616: Rust qualification in progress | Draft; 79/229 settings-field projection |
 | #180 — serialized JSON/UCI mirror publisher | `263fe92f` | Run 47455160103 queued after production cfg(test)-helper correction | Draft; generation-ordered section seeds and per-AppState publication gate; replaces closed #168 and incorporates #174 merge semantics |
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
 | #182 — lazy CLI Store snapshot | `b66889c2` | Run 47450522505: all jobs passed, including ARM64 package qualification | Draft; one-file dispatch optimization |
@@ -67,7 +67,7 @@ The code-only changes in `src/ai_doctor.rs` and `src/crypto_gen.rs` use an expli
 - Subscription refresh/source revision (#153/#157): consolidate overlapping implementations.
 - Panel authentication (#154/#161): consolidate compare-and-apply and save-failure rollback.
 - JSON/UCI mirror publication — PR #180: verify serialized ordering, current-store merge, transaction-success gating and exact-head Full/Light CI.
-- Config-validation settings projection — PR #178: verify all 77 selected settings inputs and compiled output/error parity.
+- Config-validation settings projection — PR #178: verify all 79 selected settings inputs and compiled output/error parity.
 - LAN client read projection — PR #190: verify bypass-set parity and discovery outside the Store read lock.
 - Flow-offload quick-fix projection (#148) and Telegram observer ring (#156): verify lock release, ordering and bounded memory.
 
