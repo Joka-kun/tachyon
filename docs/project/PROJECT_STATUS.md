@@ -25,21 +25,28 @@ Last updated: 2026-12-05 (UTC)
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: all jobs passed, including deep-nesting tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
 | #178 — config validation settings projection | `69dffbbee` | Run 47454133408: all four jobs passed, including Rust Full/Light, tests, Pure-Rust audit and ARM64 package qualification | Draft; 79/229 settings-field projection includes list-download proxy inputs; no numeric speedup claimed |
-| #180 — serialized JSON/UCI mirror publisher | `1815b8ca` | Run 47455309151: ShellCheck passed, Frontend/Locale running, Rust qualification pending | Draft; generation-ordered section seeds and per-AppState publication gate; production path no longer calls the cfg(test)-only adapter |
+| #180 — serialized JSON/UCI mirror publisher | `0347ef6e` | Run [47495609516](https://github.com/Joka-kun/tachyon/actions/runs/47495609516) in progress; Frontend/Locale and ShellCheck/Packager passed, Rust Full/Light checks pending | Draft; latest parent candidate after rustfmt corrections; no merge or deployment |
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
 | #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build; ARM64 pending | Draft; one-file UBUS read-path optimization |
 | #206 — config-plan reference indexes | `eb0235fd` | Run 47493218783 in progress after Clippy lifetime fix | Draft; borrowed source/group/balancer indexes replace repeated linear scans; #199 closed because branch prefix did not trigger CI |
 | #210 — Smart Detect/LKG file I/O outside state locks | `7f165202` | Run 47493878165 in progress after rustfmt-only correction | Draft; dedicated cooldown-load gate; LKG parsing on blocking pool; expiry regression test |
 | #202 — UBUS Clash lookup projection | `f33a4360` | Run 47492389203: all four jobs passed, including Rust Full/Light, tests, Pure-Rust audit and ARM64 package qualification | Draft; four-collection resolver snapshot; no numeric speedup claimed |
 | #204 — async lock lifetime follow-up | `939625bf` | Run 47492485775: Frontend/Locale and ShellCheck passed; Rust qualification in progress | Draft; stacked on #202; no lock held across Core child check or batch probe wait |
-| #205 — REST response lock scope | `02e6d883` | Run 47492965380: ShellCheck passed; Frontend/Locale in progress; Rust/package pending | Draft; independent on #119 parent; rustfmt correction applied; response writes moved outside read-lock scopes |
+| #205 — REST response lock scope | `02e6d883` | Exact-head run [47492965380](https://github.com/Joka-kun/tachyon/actions/runs/47492965380) passed all four jobs; later rerun 47494901589 was cancelled | Draft; response writes moved outside Store/Live read-lock scopes; #217 is stacked on this exact head |
+| #197 — section-cache Store projection | `fd642e7f` | Run [47495559556](https://github.com/Joka-kun/tachyon/actions/runs/47495559556) in progress; base `0beef634` is 85 commits behind current #180 HEAD | Draft; narrow cache-only snapshot to four Store collections; rebase before promotion |
+| #203 — config-plan reference indexes | `9f9844c2` | Exact-head run [47495027498](https://github.com/Joka-kun/tachyon/actions/runs/47495027498) in progress | Draft; borrowed source/group/balancer indexes; duplicate-ID behavior explicitly preserved |
+| #213 — UCI rollback baseline consistency | `5444e985` | Run [47495465865](https://github.com/Joka-kun/tachyon/actions/runs/47495465865) failed Rust formatting; base `3501a90f` is one commit behind current #180 HEAD | Draft; rebase after #180 qualifies, then rerun exact-head CI |
+| #214 — bounded DEFLATE decoder | `c7afbad3` | Exact-head run [47494954777](https://github.com/Joka-kun/tachyon/actions/runs/47494954777) in progress | Draft; isolated bounded RFC 1950/1951/Qt decoder and bulk LZ77 match copy; #216 is stacked |
+| #215 — mirror seed generation follow-up | `9ea6155a` | Run [47495564359](https://github.com/Joka-kun/tachyon/actions/runs/47495564359) in progress; base `3501a90f` is one commit behind current #180 HEAD; GitHub reports not mergeable | Draft; rebase after #180 stabilizes |
+| #216 — fixed Huffman table cache | `aac6fa99` | Exact-head run [47495667741](https://github.com/Joka-kun/tachyon/actions/runs/47495667741) pending; previous head failed with `E0597` | Draft; current source uses explicit dynamic/fixed table selection; not yet qualified |
+| #217 — JSON/cache synchronization projection | `2ea84244` | Exact-head run [47495661479](https://github.com/Joka-kun/tachyon/actions/runs/47495661479) in progress | Draft; stacked on #205; narrow Store projection and `spawn_blocking` path require parity, ordering and failure-path review |
 | #196 — flow-offload compact snapshot | `7872df00` | Run 47454612679 passed all jobs including ARM64 package qualification | Draft; supersedes stale #148 |
 | #200 — source-save revision guard | `b0db9d3a` | Run 47492478293 in progress after rustfmt corrections | Draft; captures Store revision before async proxy-link parsing; adds stale-candidate regression test |
 | #201 — scoped panel-auth writes | `ae6f737d` | Run 47492825974 in progress; Frontend/Locale and ShellCheck passed, Clippy passed, unit tests running | Draft; compares auth-only fields and rolls back on save failure |
 | #198 — subscription refresh conflict guard | `26d87573` | Run 47491986574 failed Clippy because the branch is behind the current mirror parent API | Draft; whole-Store revision check is under review versus source-scoped fingerprint |
 | #193 — mirror seed three-way merge | `bc73d2b8` | Stacked on an older #180 head; 42 commits behind current #180 HEAD `8e4a6aca` | Draft; rebase after #180 stabilizes |
-| #194 — atomic mirror-map publication | `2316717d` | Stacked on an older #180 head; 41 commits behind current #180 HEAD `8e4a6aca` | Draft; coordinate with #193, not an independent merge |
-| #189 — canonical documentation consolidation | `3c024350` | Run 47492770893 in progress after latest status/roadmap updates | Draft; canonical architecture, roadmap and engineering notes |
+| #194 — atomic mirror-map publication | `c681c39f` | Run [47495186013](https://github.com/Joka-kun/tachyon/actions/runs/47495186013) failed Rust compilation on stale mirror-test APIs; base `f6518170` is 106 commits behind current #180 HEAD `0347ef6e` | Draft; rebase and reconcile with the canonical publisher only after #180 stabilizes |
+| #189 — canonical documentation consolidation | `1a3f0b29` | Canonical documentation base; follow-up refreshes #207 and #211 are stacked on it | Draft; keep one canonical `docs/project/` tree |
 
 PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot implementation. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
 
@@ -72,7 +79,7 @@ The 79-field projection is an explicit allow-list from the 229-field `GlobalSett
 
 ### JSON/UCI mirror publisher — PR #180
 
-PR #180 serializes publishers with a per-AppState gate, captures the latest Store snapshot under a short read guard, then builds and writes the mirror after releasing the Store lock. The transaction boundary now reissues replacement-seed generations while holding both mirror and commit gates, so delayed rollback seeds follow actual commit order. Both publishers read a cloned pending seed and mark it published only after the publication helper returns. UCI rollback baseline capture uses `capture_store_and_json_sections_seed` so Store and JSON/UCI sections are captured under one mirror gate. A regression test covers apply → publish → rollback with the original baseline seed. Current exact-head run 47493164101 is queued. The separate direct partial-writer race is still open; #193/#194 remain alternatives until the canonical pending-seed path is proven.
+PR #180 is the canonical mirror-publication candidate. Current head is `0347ef6e`; exact-head run 47495609516 is in progress after a formatting-only correction, with Frontend/Locale and ShellCheck/Packager passed and Rust checks still running. The implementation serializes publishers per AppState, captures committed Store state under a short read guard, reissues seed generations only after successful transactions, retains pending seeds until publication returns, and keeps derived cache/file work outside the Store lock. The direct partial-writer race remains a hard regression gate. Child branches #194/#197/#213/#215 have stale parent SHAs and must be reconciled only after this exact head qualifies.
 
 ### LAN client projection — PR #190
 
@@ -89,6 +96,14 @@ The code-only changes in `src/ai_doctor.rs` and `src/crypto_gen.rs` use an expli
 ### API source-save revision — PR #200
 
 `POST /api/sources/save` now captures the Store revision before asynchronous proxy-link parsing, then stamps the post-parse candidate with that original revision. The transaction engine rejects the candidate if any Store writer committed during parsing. A regression test simulates that interleaving and asserts the concurrent edit survives. Exact-head run 47492174641 is in progress after a formatting-only correction.
+
+### Config-plan indexes, DEFLATE and JSON/cache offload — PRs #203–#217
+
+- **#203:** borrowed source/group/balancer indexes are being qualified on exact head `9f9844c2`; duplicate semantics remain first matching group and any enabled balancer match.
+- **#214/#216:** the bounded RFC 1950/1951/Qt decoder is extracted and overlapping LZ77 matches use bulk copy; fixed Huffman tables are cached. #216's prior `E0597` failure was followed by a new head `aac6fa99`; run 47495667741 is pending. No performance claim until target benchmarks.
+- **#217:** the JSON/cache read model copies only the audited transitive Store fields, releases the Store lock, then offloads synchronous work to `spawn_blocking` while serializing publishers. Review lock order and `JoinError` handling before promotion.
+- **#197:** the four-collection section-cache projection is under exact-head CI, but its base is 85 commits behind #180 and requires rebase.
+- **#213/#215:** rollback/seed follow-ups are based on the previous #180 head; #213's run failed formatting and #215 is currently non-mergeable. Rebase both only after the parent is stable.
 
 ### Panel-auth compare-and-apply — PR #201
 
@@ -117,6 +132,10 @@ The branch moves retry timestamps until after a result is applied and avoids clo
 - Flow-offload quick-fix projection (#148) and Telegram observer ring (#156): verify lock release, ordering and bounded memory.
 
 Do not rebase or merge these candidates until the exact current parent and overlapping call paths have been reviewed.
+
+### Current branch dependency gate — 2026-12-05
+
+The exact parent PR #180 HEAD is `0347ef6e`. PR #194's base is 106 commits behind it; PR #197's base is 85 commits behind it; PR #213 and #215 still target `3501a90f`, one parent commit behind. GitHub's mergeable flag is not a qualification signal. Do not merge or manually combine these stacked candidates until each is rebased, its file-level delta is reviewed against the current parent, and exact-head Full/Light CI plus package provenance pass.
 
 ## Documentation ownership
 
