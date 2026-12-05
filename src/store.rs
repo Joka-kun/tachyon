@@ -4074,7 +4074,9 @@ impl RouterStoreData {
     pub(crate) fn section_cache_projection(&self) -> Self {
         let mut projection = Self::empty_base();
         projection.sections.clone_from(&self.sections);
-        projection.outbound_sources.clone_from(&self.outbound_sources);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
         projection.outbound_groups.clone_from(&self.outbound_groups);
         projection.balancers.clone_from(&self.balancers);
         projection
