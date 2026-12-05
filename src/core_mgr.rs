@@ -8391,7 +8391,7 @@ struct SubscriptionRefreshSnapshot {
 }
 
 fn apply_subscription_memory_only_updates(
-    store: &mut crate::store::RouterStoreData,
+    store: &mut crate::store::StoreDataWriteGuard<'_>,
     snapshot: &SubscriptionRefreshSnapshot,
     updates: &[SubscriptionRefreshPlannedUpdate],
 ) -> (Vec<String>, bool) {
@@ -9124,6 +9124,7 @@ mod core_mgr_tests {
             source_type: "subscription".to_string(),
             subscription_urls: vec!["https://example.org/sub".to_string()],
             subscription_update_interval: "1h".to_string(),
+            subscription_update_enabled: true,
             last_updated_unix: 1_000,
             ..Default::default()
         };
