@@ -16850,4 +16850,28 @@ config section 'discord_tcp'
         assert!(!store.apply_selective_tproxy_default_v1());
         assert!(!store.settings.selective_tproxy);
     }
+
+    #[test]
+    fn borrowed_json_section_serializer_matches_value_wrapper() {
+        let mut store = RouterStoreData::default();
+        store.settings.listen_port = 18080;
+        store.settings.lang = "en".to_string();
+        let existing = serde_json::json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                "ui_prefs_json": r#"{"theme":"dark"}"#,
+                "frontend_extension": "preserve"
+            },
+            "custom_section": {
+                ".type": "custom",
+                "custom_option": "keep"
+            }
+        });
+        let existing_map = existing.as_object().expect("existing section map");
+
+        let borrowed = sync_store_to_json_sections_map(&store, Some(existing_map));
+        let wrapped = sync_store_to_json_sections(&store, Some(&existing));
+        assert_eq!(Value::Object(borrowed), wrapped);
+    }
 }
