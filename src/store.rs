@@ -4120,23 +4120,11 @@ impl RouterStoreData {
         Self::base_with_settings(GlobalSettings::projection_base())
     }
 
-    /// Detached store snapshot used by read-only section views and route tracing.
-    ///
-    /// UI/runtime settings are retained for these consumers, while unrelated
-    /// runtime collections remain empty. Only Telegram's routing-section reference
-    /// is copied; credentials and bot state stay default.
-    // Used by config_gen and diagnostics in default as well as feature builds.
-    // Used only by route-trace parity tests; production adapters use state-based snapshots.
-    #[cfg(test)]
-    pub(crate) fn core_config_projection(&self) -> Self {
-        self.projection_with_settings(self.settings.clone())
-    }
-
     /// Detached store snapshot for config validation and compilation.
     ///
-    /// Copies only the transitive settings inputs used by the compiler and config
-    /// planner. Full settings remain available through `core_config_projection`
-    /// for UI and route-trace consumers.
+    /// Copies only the transitive settings and Store collections used by the
+    /// compiler and config planner. UI and route-trace paths retain their existing
+    /// full-store read model.
     pub(crate) fn config_validation_projection(&self) -> Self {
         self.projection_with_settings(self.settings.config_validation_projection())
     }
