@@ -25309,7 +25309,6 @@ mod json_mirror_merge_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-
     #[tokio::test]
     async fn publisher_after_final_revision_check_waits_for_queued_store_update() {
         let _test_uci_guard = test_uci_snapshot_lock().lock().await;
@@ -25319,9 +25318,7 @@ mod json_mirror_merge_tests {
             crate::crypto_gen::generate_hex(4)
         ));
         std::fs::create_dir_all(&dir).expect("create temp dir");
-        let state = Arc::new(
-            AppState::load_or_create(dir.join("store.json")).expect("load store"),
-        );
+        let state = Arc::new(AppState::load_or_create(dir.join("store.json")).expect("load store"));
         let original_sections = get_json_sections_snapshot();
 
         let (mirror_guard, revision, snapshot, base_sections) =
@@ -25344,7 +25341,10 @@ mod json_mirror_merge_tests {
         .expect("first publication should complete");
         let (published, stable, mirror_guard) = result;
         assert!(published, "initial publication should succeed");
-        assert!(stable, "initial publication should match its Store revision");
+        assert!(
+            stable,
+            "initial publication should match its Store revision"
+        );
 
         let next_port = {
             let mut store = state.data.write().await;
