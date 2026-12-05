@@ -5872,16 +5872,19 @@ mod tests {
         let (mut server_stream, _) = server_result.unwrap();
         let mut client_stream = client_result.unwrap();
 
-        Box::pin(dispatch_api(
-            &mut server_stream,
-            state,
-            core,
-            method,
-            path,
-            "",
-            body,
-            None,
-        ))
+        Box::pin(async {
+            dispatch_api(
+                &mut server_stream,
+                state,
+                core,
+                method,
+                path,
+                "",
+                body,
+                None,
+            )
+            .await
+        })
         .await
         .expect("dispatch test API request");
         server_stream.shutdown().await.unwrap();
