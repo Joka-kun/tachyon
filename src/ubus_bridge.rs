@@ -3933,6 +3933,7 @@ async fn try_fast_ui_and_settings(
             if let Some(patch_str) = rest.first()
                 && let Ok(patch) = serde_json::from_str::<Value>(patch_str)
             {
+                let _uci_guard = uci_mutex().lock().await;
                 let merged = write_uci_ui_prefs(&patch);
                 {
                     let mut d = state.data.write().await;
@@ -3959,7 +3960,7 @@ async fn try_fast_ui_and_settings(
                 }
                 let s = serde_json::to_string(&json!({ "success": true, "ui_prefs": merged }))
                     .unwrap_or_else(|_| "{}".to_string());
-                sync_app_state_to_json_and_cache(state).await;
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
                 return Some((0, format!("{s}\n"), String::new()));
             }
             Some((0, "{\"success\":true}\n".to_string(), String::new()))
@@ -3974,6 +3975,7 @@ async fn try_fast_ui_and_settings(
             Some((0, format!("{s}\n"), String::new()))
         }
         "set_lite_mode" => {
+            let _uci_guard = uci_mutex().lock().await;
             let en = rest
                 .first()
                 .map(|v| v == "1" || v == "true")
@@ -4016,6 +4018,7 @@ async fn try_fast_ui_and_settings(
                 "lite_mode": i32::from(en)
             }))
             .unwrap_or_else(|_| "{}".to_string());
+            sync_app_state_to_json_and_cache_uci_locked(state).await;
             Some((0, format!("{s}\n"), String::new()))
         }
         "get_outbound_metadata" => {
@@ -12559,6 +12562,7 @@ async fn execute_cli_part_components(
             if act == "set_language"
                 && let Some(raw_lang) = variant
             {
+                let _uci_guard = uci_mutex().lock().await;
                 let lang = if raw_lang.trim().eq_ignore_ascii_case("en") {
                     "en"
                 } else {
@@ -12578,6 +12582,7 @@ async fn execute_cli_part_components(
                     }
                     persist_json_sections(&store);
                 }
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
                 let job_id = format!("rust-lang-{lang}");
                 let job_payload = json!({
                     "success": true,
@@ -13824,6 +13829,7 @@ async fn execute_cli_part_dns_fuzzer(
                 "dns_fallback_server": ["77.88.8.8", "9.9.9.9"],
                 "reason": "Минимальная задержка отклика и 0% потерь пакетов при прямой проверке с роутера"
             });
+            let _uci_guard = uci_mutex().lock().await;
             if let Ok(mut store) = json_sections_store().write() {
                 if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
                     sec.insert("dns_type".to_string(), json!(dtype));
@@ -13839,7 +13845,7 @@ async fn execute_cli_part_dns_fuzzer(
                 }
                 persist_json_sections(&store);
             }
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) = sync_uci_to_rust_store_inner(state, core, true, true).await {
                 json!({
                     "success": false,
                     "error": err
@@ -14050,11 +14056,9 @@ async fn execute_cli_part_dns_fuzzer(
                         Err("Внутренняя блокировка хранилища секций".to_string())
                     }
                 };
-                drop(_uci_guard);
-
                 match apply_res {
                     Ok(applied_section) => {
-                        if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+                        if let Err(err) = sync_uci_to_rust_store_inner(state, core, true, true).await {
                             json!({
                                 "success": false,
                                 "error": err
@@ -14467,7 +14471,7 @@ async fn execute_cli_part_routes_state(
             }
         }
         "watchdog" | "watchdog_start" | "watchdog_stop" => {
-            Box::pin(handle_watchdog_command(method, d, state, core)).await
+            Box::pin(handle_watchdog_command(method, state, core)).await
         }
         "wan_failover_status" => Box::pin(crate::watchdog::wan_failover_status(state)).await,
         "wan_failover_check" => Box::pin(crate::watchdog::wan_failover_check_now(core)).await,
@@ -15839,18 +15843,19 @@ async fn handle_service_action_async(
 
 async fn handle_watchdog_command(
     method: &str,
-    d: &crate::store::RouterStoreData,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> Value {
+    let _uci_guard = uci_mutex().lock().await;
     let enabled = if method == "watchdog_start" || method == "watchdog_stop" {
         let target = method == "watchdog_start";
-        let mut candidate = d.clone();
+        let mut candidate = state.data.read().await.clone();
         candidate.settings.enable_watchdog = target;
         let _ = transaction::commit_transaction(state, candidate).await;
         if target {
             core.set_manual_stop(false);
         }
+        let _mirror_guard = state.mirror_sync_lock.lock().await;
         if let Ok(mut store) = json_sections_store().write() {
             if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
                 sec.insert(
@@ -15862,7 +15867,7 @@ async fn handle_watchdog_command(
         }
         target
     } else {
-        d.settings.enable_watchdog
+        state.data.read().await.settings.enable_watchdog
     };
     let running = enabled && !core.is_manually_stopped();
     json!({
@@ -20393,8 +20398,7 @@ mod tests {
         assert!(core.is_manually_stopped());
         assert!(!core.is_watchdog_effectively_running().await);
 
-        let d_snap = state.data.read().await.clone();
-        let wjson = Box::pin(handle_watchdog_command("watchdog", &d_snap, &state, &core)).await;
+        let wjson = Box::pin(handle_watchdog_command("watchdog", &state, &core)).await;
         assert_eq!(wjson["running"], false);
         assert_eq!(wjson["status"], "stopped");
 
