@@ -9322,8 +9322,7 @@ pub async fn build_nodes_status_report(state: &Arc<AppState>, core: &Arc<CoreMan
             live.core_running,
         )
     };
-    let all_built =
-        crate::config_gen::build_all_source_outbounds_from_sources(&outbound_sources);
+    let all_built = crate::config_gen::build_all_source_outbounds_from_sources(&outbound_sources);
     let proxies_map = core
         .clash_request("GET", "/proxies", None)
         .await
