@@ -243,25 +243,36 @@ Decision: keep #214/#216 as the custom baseline and #229 as a non-mergeable alte
 
 ## Mirror publication review — current qualification
 
-PR #180 is the qualified canonical ordering parent. The remaining work is to choose one of two mutually exclusive child stacks.
+PR #180 is the qualified ordering parent, with last fully green exact head `5e8d1a4d`. Current head `a36063fc` is requalifying after a test-only JSON-section path change.
 
-### Candidate A: cancellation-safe offload — PRs #231 and #252
+### Consolidated publisher candidate: PR #257
 
-PR #231 moves synchronous JSON/UCI and derived-cache publication to `spawn_blocking`, transfers the owned per-AppState mirror gate into the worker, and keeps that gate until publication finishes even if the async caller is cancelled. It also distinguishes ordinary UCI import (preserve unapplied external edits) from detached Store-consistent rollback-baseline capture. Its latest head is `aa16bbfa`; the previous run 47499238295 is not exact-head evidence after the latest commits.
+PR #257 is the preferred single mirror candidate. It combines:
+- one per-AppState publication gate transferred as an owned guard into the blocking worker, so caller cancellation cannot let a later publisher overtake an in-flight write;
+- a narrow four-collection projection for cache-only refreshes;
+- blocking-pool JSON/UCI persistence and derived-cache generation;
+- bounded Store-revision retries for normal publication and pending-seed capture;
+- separate semantics for ordinary UCI import (preserve unapplied external edits) and detached rollback-baseline capture.
 
-PR #252 is the current revision-pinning child of #231. It holds the Store read guard only through the managed JSON-map merge and persistence, then releases it before the expensive derived section-cache build. The owned mirror gate remains held in the worker. This avoids the stale-snapshot race without a Store-wide mutex or a retry loop, but the read-lock hold through persistence must be measured and persistence failures must be surfaced. Current head `1f8e2772`; run 47499466728 has ShellCheck passed and Frontend/Locale in progress, with Rust/target pending.
+Current head `1ecb7b4b`, based on current #180 head `a36063fc`; exact-head workflow 47500075885 is queued. This is still a Draft candidate, not an accepted production path.
 
-### Candidate B: synchronous revision-aware publication — PRs #242 and #244
+### Required complementary lock order: PR #253
 
-PR #242 captures a Store revision with the mirror projection and retries if a Store commit races with publication, while keeping derived-cache work outside the Store read lock. PR #244 applies revision checks to memory-only subscription refreshes. This avoids the #231 blocking-pool path but needs exact proof that the revision check and publication boundary cannot still expose a stale snapshot.
+PR #253 defines the lock order **global UCI transaction gate → per-AppState mirror gate**. It serializes JSON/UCI partial writers, public seed captures and full publishers, while preserving a mirror-only cache refresh when there is no pending seed. This closes a different race from the Store-revision retry in #257: a UCI edit must not be overwritten by a publisher that captured an intermediate JSON map before the corresponding Store import.
+
+PR #253 is based on an older #180 head and must be rebased/integrated into #257 before promotion. Verify that both owned guards remain cancellation-safe when work moves to the blocking pool, that no path acquires UCI after mirror, and that cache-only refreshes do not take the global UCI gate unnecessarily.
+
+### Subscription and REST regressions
+
+PR #256 adds a Store-revision guard for memory-only subscription refreshes and avoids empty-result Store clones. It is currently based on superseded #231; rebase it onto #257 or incorporate the guard into the consolidated branch.
+
+PR #237 replaces closed #226 with route-level Store replacement and restore regressions: success parity, deterministic stale-revision HTTP 400 with unchanged JSON/UCI mirrors, and validation-failure rollback. Its current base is older #180 head `5e8d1a4d`; rebase it before final qualification.
+
+PR #231/#234/#242/#244/#247/#248/#252 are superseded or closed alternatives. Do not merge competing publisher implementations.
 
 ### Selection rule
 
-Do not merge both stacks. Compare #231+#252 against #242+#244 on the same target router. Require exact-head race tests, UCI import/rollback parity, cancellation safety, persistence-failure handling, Store lock wait/hold, executor responsiveness, CPU and peak RSS. Prefer the smaller stack if the measured responsiveness gain from offloading is not material.
-
-PR #237 is the cleanly based REST replacement/restore regression suite, replacing closed #226. It tests success parity, stale revision conflict with unchanged JSON/UCI mirrors, and restore failure without mutating canonical state. Its exact-head CI is still pending.
-
-PR #234 and #247 are superseded by #231; #248 is superseded by #252; #226 is superseded by #237. Do not merge those older branches independently.
+Keep one publisher implementation. The intended integration is #257 + #253 + the necessary #256 guard + #237 tests, after rebasing all children to the same current #180 parent. Require exact-head race tests, UCI import/rollback parity, cancellation safety, persistence-failure handling, lock wait/hold, executor responsiveness, CPU and peak RSS. If the combined lock/gate model adds more contention than it removes, prefer the simpler qualified #180 path.
 
 ## CLI Store snapshot bypasses — PRs #182, #220, #230 and #233
 
