@@ -8389,8 +8389,8 @@ struct SubscriptionRefreshSnapshot {
     download_lists_via_proxy_section: String,
 }
 
-fn apply_subscription_memory_only_updates(
-    store: &mut crate::store::StoreDataWriteGuard<'_>,
+fn apply_subscription_memory_only_updates_to_data(
+    store: &mut crate::store::RouterStoreData,
     snapshot: &SubscriptionRefreshSnapshot,
     updates: &[SubscriptionRefreshPlannedUpdate],
 ) -> Vec<String> {
@@ -8457,6 +8457,14 @@ fn apply_subscription_memory_only_updates(
         applied.push(update.result.id.clone());
     }
     applied
+}
+
+fn apply_subscription_memory_only_updates(
+    store: &mut crate::store::StoreDataWriteGuard<'_>,
+    snapshot: &SubscriptionRefreshSnapshot,
+    updates: &[SubscriptionRefreshPlannedUpdate],
+) -> Vec<String> {
+    apply_subscription_memory_only_updates_to_data(store, snapshot, updates)
 }
 
 fn build_subscription_refresh_commit_plan(
@@ -9206,7 +9214,7 @@ mod core_mgr_tests {
             &snapshot,
             vec![SubscriptionFetchResult {
                 id: "sub-main".to_string(),
-                nodes: vec![node],
+                nodes: vec![node.clone()],
                 last_fetch_err: None,
                 updated_src,
             }],
@@ -9300,7 +9308,7 @@ mod core_mgr_tests {
         concurrent_store.outbound_sources[0].sub_last_error = "newer concurrent status".to_string();
 
         let applied =
-            apply_subscription_memory_only_updates(&mut concurrent_store, &snapshot, &plan.updates);
+            apply_subscription_memory_only_updates_to_data(&mut concurrent_store, &snapshot, &plan.updates);
         assert_eq!(applied, vec!["sub-main".to_string()]);
         assert_eq!(concurrent_store.settings.listen_port, 1081);
         assert_eq!(concurrent_store.outbound_sources[0].sub_upload_bytes, 500);
@@ -9318,7 +9326,7 @@ mod core_mgr_tests {
         edited_store.outbound_sources[0].subscription_urls =
             vec!["https://example.net/edited".to_string()];
         let skipped =
-            apply_subscription_memory_only_updates(&mut edited_store, &snapshot, &plan.updates);
+            apply_subscription_memory_only_updates_to_data(&mut edited_store, &snapshot, &plan.updates);
         assert!(skipped.is_empty());
         assert_eq!(
             edited_store.outbound_sources[0].sub_upload_bytes,
@@ -9339,7 +9347,7 @@ mod core_mgr_tests {
         );
         assert!(removed_plan.updates.is_empty());
         assert!(
-            apply_subscription_memory_only_updates(
+            apply_subscription_memory_only_updates_to_data(
                 &mut concurrent_store,
                 &removed_snapshot,
                 &removed_plan.updates,
