@@ -212,3 +212,13 @@ This checkpoint supersedes earlier status entries for PRs #180, #220, #226, #229
 ## 2026-12-05 08:38 UTC — correction to #231 rollback baseline
 
 The current PR #231 head `2ab08ae4a669bafb58c6bec0e382a4032870f9d4` still contains the rollback-only no-pending rebase path inherited from the closed #234 work: `capture_store_and_rebased_json_sections_seed` calls `rebase_json_sections_from_store`, which uses the current JSON mirror as both merge base and current value. That can overwrite unapplied UCI edits to Store-managed fields. The #234 Rust failures demonstrated this for selected-tag rename and 12-hour time format. Do not treat closing #234 as removing this code from #231. Remove this rebase or provide a distinct last-published base/generation before qualifying #231.
+
+
+## 2026-12-05 08:38 UTC — branch movement update
+
+- PR #180 head remains `a36063fcea12627366df3932f1f93a584b39b939`; its previous head `5e8d1a4d` passed the full matrix, while the current test-only path change is being requalified (Rust job in progress).
+- PR #230 exact head `c9d16974866b7d833e51be526ca8eaf0cbc75d72` now has all checks SUCCESS, including the ARM64 package job. It remains Draft and stacked on #220.
+- PR #231 head `2ab08ae4a669bafb58c6bec0e382a4032870f9d4` has been rebased onto current #180 head `a36063fc`; Rust checks are running. It still carries the unsafe rollback-only no-pending rebase described above, and no-seed persistence failure still lacks a guaranteed retry.
+- PR #236 head `427919928e48526a3c5240f4259f6be9b23f3ac8` is based on #230; Rust checks are running after ShellCheck and Frontend/Locale passed.
+- PR #237 head `60b23b069f240e7847cbf8d1dd9578608e92961d` remains based on the previous #180 head `5e8d1a4d`; it must be rebased onto `a36063fc` after #180 stabilizes. Its 2 MiB test stack and formatting corrections are in place; Rust checks are running.
+- PR #229 head `01d0fe0e301306a6010e060c04eb0b73fd1581d4`; the Qt size-hint and empty-frame tests are present. New Frontend/Locale and ShellCheck runs are queued; Rust/package qualification has not started on this head.
