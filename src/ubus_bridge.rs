@@ -18959,16 +18959,18 @@ async fn capture_json_sections_seed_locked(
     state: &AppState,
     store: Option<&crate::store::RouterStoreData>,
 ) -> MirrorSectionsSeed {
+    let captured_store;
+    let store = match store {
+        Some(store) => store,
+        None => {
+            captured_store = state.data.read().await.mirror_sync_projection();
+            &captured_store
+        }
+    };
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        let captured_store;
-        let store = match store {
-            Some(store) => store,
-            None => {
-                captured_store = state.data.read().await.mirror_sync_projection();
-                &captured_store
-            }
-        };
-        if sync_from_store_to_json_and_cache_with_seed(store, Some(&seed), seed.base_sections()) {
+        let persisted =
+            sync_from_store_to_json_and_cache_with_seed(store, Some(&seed), seed.base_sections());
+        if persisted {
             state.mark_mirror_sections_published(seed.generation);
             return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
         }
@@ -24545,7 +24547,8 @@ mod mirror_sync_snapshot_tests {
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
         // Simulate a publisher that has captured revision N and is still writing caches.
-        let (first_guard, first_snapshot, _) = capture_mirror_sync_snapshot(&state).await;
+        let (first_guard, _first_revision, first_snapshot, _) =
+            capture_mirror_sync_snapshot(&state).await;
 
         // A store writer must proceed while the first publisher retains only the mirror lock.
         let writer_state = Arc::clone(&state);
@@ -24559,7 +24562,8 @@ mod mirror_sync_snapshot_tests {
         // A second publisher waits for the first, then captures the latest revision.
         let second_state = Arc::clone(&state);
         let second = tokio::spawn(async move {
-            let (_guard, snapshot, _) = capture_mirror_sync_snapshot(&second_state).await;
+            let (_guard, _revision, snapshot, _) =
+                capture_mirror_sync_snapshot(&second_state).await;
             snapshot.settings.lang
         });
         tokio::task::yield_now().await;
@@ -24680,7 +24684,8 @@ mod mirror_sync_snapshot_tests {
         let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
         let publisher_state = Arc::clone(&state);
         let publisher = tokio::spawn(async move {
-            let (_guard, snapshot, base) = capture_mirror_sync_snapshot(&publisher_state).await;
+            let (_guard, _revision, snapshot, base) =
+                capture_mirror_sync_snapshot(&publisher_state).await;
             captured_tx.send(()).expect("signal captured snapshot");
             resume_rx.await.expect("resume delayed publisher");
             let pending = publisher_state.pending_mirror_sections_seed();
