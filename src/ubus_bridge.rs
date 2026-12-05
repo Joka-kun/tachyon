@@ -11619,8 +11619,6 @@ async fn execute_cli_store_independent_methods(
     }
 }
 
-
-
 /// Route/state commands that use AppState directly and do not need the dispatcher's Store clone.
 async fn execute_cli_store_independent_routes_state_methods(
     method: &str,
@@ -24556,7 +24554,6 @@ tls=TLSv1.3
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-
 
 #[cfg(test)]
 mod cli_route_state_no_store_snapshot_tests {
