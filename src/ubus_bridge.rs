@@ -23985,7 +23985,7 @@ mod mirror_sync_snapshot_tests {
 
 #[cfg(test)]
 mod json_mirror_merge_tests {
-    use super::merge_json_sections_for_store;
+    use super::merge_json_sections_snapshot;
     use serde_json::{Map, Value, json};
 
     #[test]
