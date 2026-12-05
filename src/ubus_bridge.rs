@@ -7055,6 +7055,36 @@ async fn handle_clash_get_connections(
     Some((0, format!("{raw}\n"), String::new()))
 }
 
+async fn persist_clash_group_selection(
+    state: &Arc<AppState>,
+    group: &str,
+    effective_group: &str,
+    proxy: &str,
+) {
+    // The Store mutation and JSON mirror publication are one UCI transaction.
+    // Acquire UCI before Store/mirror so an import cannot capture an intermediate
+    // selection and later overwrite it with an older mirror.
+    let _uci_guard = uci_mutex().lock().await;
+    CoreManager::save_selector_choice(effective_group, proxy);
+    {
+        let mut store = state.data.write().await;
+        let base_id = group
+            .strip_prefix("sel-")
+            .or_else(|| group.strip_suffix("-out"))
+            .unwrap_or(group);
+        if let Some(section) = store.sections.iter_mut().find(|section| {
+            section.id == group
+                || section.id == base_id
+                || format!("sel-{}", section.id) == effective_group
+                || effective_group.starts_with(&format!("bal-{}-", section.id))
+        }) {
+            section.active_selected_tag = proxy.to_string();
+        }
+    }
+    let _ = state.save().await;
+    sync_app_state_to_json_and_cache_uci_locked(state).await;
+}
+
 async fn handle_clash_set_group_proxy(
     rest: &[String],
     state: &Arc<AppState>,
@@ -7145,24 +7175,7 @@ async fn handle_clash_set_group_proxy(
         return Some((1, format!("{s}\n"), String::new()));
     }
     invalidate_clash_proxies_mem_cache();
-    CoreManager::save_selector_choice(&effective_group, proxy);
-    {
-        let mut d = state.data.write().await;
-        let base_id = group
-            .strip_prefix("sel-")
-            .or_else(|| group.strip_suffix("-out"))
-            .unwrap_or(group);
-        if let Some(sec) = d.sections.iter_mut().find(|s| {
-            s.id == group
-                || s.id == base_id
-                || format!("sel-{}", s.id) == effective_group
-                || effective_group.starts_with(&format!("bal-{}-", s.id))
-        }) {
-            sec.active_selected_tag = proxy.to_string();
-        }
-    }
-    let _ = state.save().await;
-    sync_app_state_to_json_and_cache(state).await;
+    persist_clash_group_selection(state, group, &effective_group, proxy).await;
     Some((0, "{\"success\":true}\n".to_string(), String::new()))
 }
 
@@ -15896,23 +15909,26 @@ async fn handle_watchdog_command(
     core: &Arc<CoreManager>,
 ) -> Value {
     let enabled = if method == "watchdog_start" || method == "watchdog_stop" {
+        let _uci_guard = uci_mutex().lock().await;
         let target = method == "watchdog_start";
         let mut candidate = d.clone();
         candidate.settings.enable_watchdog = target;
-        let _ = transaction::commit_transaction(state, candidate).await;
-        if target {
+        let committed = transaction::commit_transaction(state, candidate).await.is_ok();
+        if committed && target {
             core.set_manual_stop(false);
         }
+        let _mirror_guard = state.mirror_sync_lock.lock().await;
+        let enabled = state.data.read().await.settings.enable_watchdog;
         if let Ok(mut store) = json_sections_store().write() {
             if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
                 sec.insert(
                     "watchdog_enable".to_string(),
-                    json!(if target { "1" } else { "0" }),
+                    json!(if enabled { "1" } else { "0" }),
                 );
             }
             persist_json_sections(&store);
         }
-        target
+        enabled
     } else {
         d.settings.enable_watchdog
     };
