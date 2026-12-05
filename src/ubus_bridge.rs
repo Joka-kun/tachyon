@@ -14741,9 +14741,7 @@ async fn execute_cli_part_routes_state(
             }
         }
         "reset_settings" => {
-            match Box::pin(crate::snapshots::reset_settings_to_defaults(state))
-            .await
-            {
+            match Box::pin(crate::snapshots::reset_settings_to_defaults(state)).await {
                 Ok((resp, default_secs)) => {
                     sync_app_state_to_json_and_cache(state, Some(default_secs)).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
