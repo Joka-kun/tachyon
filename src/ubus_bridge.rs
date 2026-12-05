@@ -24306,6 +24306,60 @@ mod mirror_sync_snapshot_tests {
     use super::*;
     use std::sync::Arc;
 
+    struct JsonSectionsRestore(Map<String, Value>);
+
+    impl Drop for JsonSectionsRestore {
+        fn drop(&mut self) {
+            set_json_sections_snapshot(self.0.clone());
+        }
+    }
+
+    #[tokio::test]
+    async fn capture_without_pending_seed_rebases_returned_baseline_without_publishing() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let original_sections = get_json_sections_snapshot();
+        let _restore = JsonSectionsRestore(original_sections);
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-readonly-mirror-baseline-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load store");
+        let initial_store = state.data.read().await.clone();
+        let old_port = initial_store.settings.listen_port;
+        let new_port = old_port.saturating_add(1);
+        let mut base_sections = match crate::store::sync_store_to_json_sections(&initial_store, None) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        base_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("preserve-me"));
+        set_json_sections_snapshot(base_sections);
+
+        state.data.write().await.settings.listen_port = new_port;
+        let captured = capture_json_sections_seed(&state).await;
+
+        assert_eq!(
+            captured["settings"]["listen_port"],
+            json!(new_port.to_string())
+        );
+        assert_eq!(
+            captured["settings"]["ui_prefs_json"],
+            json!("preserve-me")
+        );
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["listen_port"],
+            json!(old_port.to_string()),
+            "baseline capture must not publish the Store rebase before commit"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn no_pending_seed_rebases_store_fields_and_preserves_json_extensions() {
         let mut store = crate::store::RouterStoreData::default();
