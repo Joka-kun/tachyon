@@ -4101,10 +4101,7 @@ async fn try_fast_ui_and_settings(
                 }
                 let s = serde_json::to_string(&json!({ "success": true, "ui_prefs": merged }))
                     .unwrap_or_else(|_| "{}".to_string());
-                {
-                    let d_updated = state.data.read().await;
-                    sync_from_store_to_json_and_cache(&d_updated);
-                }
+                sync_app_state_to_json_and_cache(state, None).await;
                 return Some((0, format!("{s}\n"), String::new()));
             }
             Some((0, "{\"success\":true}\n".to_string(), String::new()))
@@ -7284,8 +7281,7 @@ async fn handle_clash_set_group_proxy(
         }
     }
     let _ = state.save().await;
-    let d_updated = state.data.read().await;
-    sync_from_store_to_json_and_cache(&d_updated);
+    sync_app_state_to_json_and_cache(state, None).await;
     Some((0, "{\"success\":true}\n".to_string(), String::new()))
 }
 
@@ -12386,10 +12382,7 @@ async fn handle_config_import(
             "error": format!("{e:#}"),
         });
     }
-    {
-        let d_now = state.data.read().await;
-        sync_from_store_to_json_and_cache(&d_now);
-    }
+    sync_app_state_to_json_and_cache(state, None).await;
     let mut applied = false;
     if !core.is_manually_stopped() {
         if let Err(e) = Box::pin(core.apply_or_reload()).await {
@@ -12424,16 +12417,10 @@ async fn handle_reload_with_disk_sync(state: &Arc<AppState>, core: &Arc<CoreMana
         }
         reloaded_from_disk = true;
     }
-    {
-        let d_now = state.data.read().await;
-        sync_from_store_to_json_and_cache(&d_now);
-    }
+    sync_app_state_to_json_and_cache(state, None).await;
     match Box::pin(core.apply_or_reload()).await {
         Ok(()) => {
-            {
-                let d_now = state.data.read().await;
-                sync_from_store_to_json_and_cache(&d_now);
-            }
+            sync_app_state_to_json_and_cache(state, None).await;
             let live = state.live.read().await;
             json!({
                 "success": true,
@@ -12863,10 +12850,7 @@ async fn execute_cli_part_components(
             let eff_target = resolve_subscription_cli_target(d, target, selector);
             match Box::pin(core.refresh_subscription_source(&eff_target)).await {
                 Ok(cnt) => {
-                    {
-                        let d_now = state.data.read().await;
-                        sync_section_cache(&d_now);
-                    }
+                    sync_app_state_section_cache(state, None).await;
                     json!({
                         "success": true,
                         "job_id": "rust-sub-1",
@@ -12930,10 +12914,7 @@ async fn execute_cli_part_components(
             let work = Box::pin(async move {
                 let done_payload = match core_clone.refresh_subscription_source(&eff_bg).await {
                     Ok(cnt) => {
-                        {
-                            let d_now = state_clone.data.read().await;
-                            sync_section_cache(&d_now);
-                        }
+                        sync_app_state_section_cache(&state_clone, None).await;
                         json!({
                             "success": true,
                             "job_id": job_id_bg,
@@ -12984,8 +12965,7 @@ async fn execute_cli_part_components(
             match Box::pin(core.refresh_due_subscriptions(eff_target.as_deref())).await {
                 Ok(cnt) => {
                     if cnt > 0 {
-                        let d_now = state.data.read().await;
-                        sync_section_cache(&d_now);
+                        sync_app_state_section_cache(state, None).await;
                     }
                     json!({
                         "success": true,
@@ -13035,10 +13015,7 @@ async fn execute_cli_part_components(
         }
         "start" => match Box::pin(core.start()).await {
             Ok(()) => {
-                {
-                    let d_now = state.data.read().await;
-                    sync_from_store_to_json_and_cache(&d_now);
-                }
+                sync_app_state_to_json_and_cache(state, None).await;
                 json!({ "success": true })
             }
             Err(e) => json!({ "success": false, "error": format!("{e:#}") }),
@@ -14122,11 +14099,7 @@ async fn execute_cli_part_dns_fuzzer(
                     response,
                     new_sections,
                 } => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(new_sections);
-                        sync_section_cache(&cur);
-                    }
+                    sync_app_state_to_json_and_cache(state, Some(new_sections)).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14620,10 +14593,7 @@ async fn execute_cli_part_routes_state(
                     "error": format!("{e:#}")
                 })
             } else {
-                {
-                    let saved = state.data.read().await;
-                    sync_from_store_to_json_and_cache(&saved);
-                }
+                sync_app_state_to_json_and_cache(state, None).await;
                 let core_c = Arc::clone(core);
                 tokio::spawn(async move {
                     let _ = Box::pin(core_c.apply_or_reload()).await;
@@ -14798,11 +14768,7 @@ async fn execute_cli_part_routes_state(
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
                 Ok((prof, restored_secs)) => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(restored_secs);
-                        sync_section_cache(&cur);
-                    }
+                    sync_app_state_to_json_and_cache(state, Some(restored_secs)).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14854,11 +14820,7 @@ async fn execute_cli_part_routes_state(
                     response,
                     new_sections,
                 } => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(new_sections);
-                        sync_section_cache(&cur);
-                    }
+                    sync_app_state_to_json_and_cache(state, Some(new_sections)).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14877,11 +14839,7 @@ async fn execute_cli_part_routes_state(
             .await
             {
                 Ok((resp, default_secs)) => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(default_secs);
-                        sync_section_cache(&cur);
-                    }
+                    sync_app_state_to_json_and_cache(state, Some(default_secs)).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "warn",
@@ -15129,10 +15087,7 @@ async fn execute_cli_part_routes_state(
                 {
                     json!({ "success": false, "ok": false, "error": format!("{e:#}") })
                 } else {
-                    {
-                        let cur = state.data.read().await;
-                        sync_from_store_to_json_and_cache(&cur);
-                    }
+                    sync_app_state_to_json_and_cache(state, None).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     json!({ "success": true, "ok": true })
                 }
@@ -15747,11 +15702,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        {
-            let committed = state.data.read().await;
-            set_json_sections_snapshot(pre_sections);
-            sync_section_cache(&committed);
-        }
+        sync_app_state_to_json_and_cache(state, Some(pre_sections)).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -15831,8 +15782,7 @@ pub async fn handle_uci_http_action(
                 .await
                 {
                     Ok(Ok(())) => {
-                        let d_now = state.data.read().await.clone();
-                        sync_section_cache(&d_now);
+                        sync_app_state_section_cache(state, None).await;
                         if has_empty_sub {
                             let core_clone = Arc::clone(core);
                             tokio::spawn(async move {
@@ -15897,8 +15847,7 @@ async fn handle_service_action_async(
     };
     let payload = match action_res {
         Ok(()) => {
-            let d_now = state.data.read().await.clone();
-            sync_section_cache(&d_now);
+            sync_app_state_section_cache(state, None).await;
             json!({
                 "success": true,
                 "job_id": job_id,
@@ -16307,7 +16256,7 @@ async fn sync_uci_to_rust_store_inner(
                     persist_json_sections(&store);
                 }
             }
-            sync_section_cache(&candidate);
+            sync_app_state_section_cache(state, None).await;
             #[cfg(feature = "tg-bot")]
             if tg_changed {
                 crate::tg_bot::set_runtime_override(None);
@@ -16770,8 +16719,7 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                let d = state.data.read().await;
-                sync_from_store_to_json_and_cache(&d);
+                sync_app_state_to_json_and_cache(state, None).await;
             }
             let rt_tags = {
                 let d = state.data.read().await;
@@ -18721,6 +18669,51 @@ pub fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) 
         set_json_sections_snapshot(new_map);
     }
     sync_section_cache(store);
+}
+
+async fn capture_mirror_sync_snapshot<'a>(
+    state: &'a AppState,
+) -> (
+    tokio::sync::MutexGuard<'a, ()>,
+    crate::store::RouterStoreData,
+) {
+    let mirror_guard = state.mirror_sync_lock.lock().await;
+    // Keep the Store read lock only for the ownership copy. Cache work and file I/O
+    // run after the guard has been released.
+    let snapshot = state.data.read().await.clone();
+    (mirror_guard, snapshot)
+}
+
+pub(crate) async fn sync_app_state_to_json_and_cache(
+    state: &AppState,
+    replacement_sections: Option<Map<String, Value>>,
+) {
+    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
+    if let Some(sections) = replacement_sections {
+        set_json_sections_snapshot(sections);
+    }
+    sync_from_store_to_json_and_cache(&snapshot);
+    #[cfg(feature = "tg-bot")]
+    sync_telegram_section_to_json(&snapshot.telegram);
+}
+
+pub(crate) async fn sync_app_state_section_cache(
+    state: &AppState,
+    replacement_sections: Option<Map<String, Value>>,
+) {
+    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
+    if let Some(sections) = replacement_sections {
+        set_json_sections_snapshot(sections);
+    }
+    sync_section_cache(&snapshot);
+    #[cfg(feature = "tg-bot")]
+    sync_telegram_section_to_json(&snapshot.telegram);
+}
+
+#[cfg(feature = "tg-bot")]
+pub(crate) async fn sync_app_state_telegram_section_to_json(state: &AppState) {
+    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
+    sync_telegram_section_to_json(&snapshot.telegram);
 }
 
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
@@ -23351,6 +23344,7 @@ tls=TLSv1.3
             data: crate::store::StoreDataLock::new(
                 crate::store::RouterStoreData::factory_defaults(),
             ),
+            mirror_sync_lock: tokio::sync::Mutex::new(()),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -23402,6 +23396,7 @@ tls=TLSv1.3
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-status-lkg-{}", std::process::id())),
             data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
+            mirror_sync_lock: tokio::sync::Mutex::new(()),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -23439,6 +23434,7 @@ tls=TLSv1.3
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-engine-status-lkg-{}", std::process::id())),
             data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
+            mirror_sync_lock: tokio::sync::Mutex::new(()),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -24013,6 +24009,57 @@ tls=TLSv1.3
             .expect("sn meta");
         assert_eq!(ps1_meta["nodeCount"], json!(7));
         assert_eq!(sn_meta["nodeCount"], json!(2));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+
+#[cfg(test)]
+mod mirror_sync_snapshot_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn mirror_sync_serializes_snapshots_without_holding_store_read_lock() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-sync-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+
+        // Simulate a publisher that has captured revision N and is still writing caches.
+        let (first_guard, first_snapshot) = capture_mirror_sync_snapshot(&state).await;
+
+        // A store writer must proceed while the first publisher retains only the mirror lock.
+        let writer_state = Arc::clone(&state);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async move {
+            let mut current = writer_state.data.write().await;
+            current.settings.lang = "en".to_string();
+        })
+        .await
+        .expect("mirror publication must not retain the Store read lock");
+
+        // A second publisher waits for the first, then captures the latest revision.
+        let second_state = Arc::clone(&state);
+        let second = tokio::spawn(async move {
+            let (_guard, snapshot) = capture_mirror_sync_snapshot(&second_state).await;
+            snapshot.settings.lang
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !second.is_finished(),
+            "mirror publications must remain serialized"
+        );
+
+        drop(first_guard);
+        let second_lang = tokio::time::timeout(std::time::Duration::from_secs(2), second)
+            .await
+            .expect("second mirror publication should acquire the lock")
+            .expect("snapshot task should complete");
+        assert_eq!(second_lang, "en");
+        assert_ne!(first_snapshot.settings.lang, second_lang);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

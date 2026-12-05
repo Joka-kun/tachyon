@@ -11943,6 +11943,8 @@ pub struct AppState {
     pub path: PathBuf,
     pub lkg_path: PathBuf,
     pub data: StoreDataLock,
+    /// Serializes publication of JSON/UCI mirrors and derived caches for this daemon.
+    pub(crate) mirror_sync_lock: tokio::sync::Mutex<()>,
     pub live: RwLock<LiveTelemetry>,
     /// Session token -> expiry unix timestamp (bounded to `MAX_SESSIONS`).
     pub sessions: RwLock<HashMap<String, i64>>,
@@ -12305,6 +12307,7 @@ impl AppState {
             path,
             lkg_path,
             data: StoreDataLock::new(data),
+            mirror_sync_lock: tokio::sync::Mutex::new(()),
             live: RwLock::new(live),
             sessions: RwLock::new(loaded_sessions),
             session_users: RwLock::new(loaded_users),
