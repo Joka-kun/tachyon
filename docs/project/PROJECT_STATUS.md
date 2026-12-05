@@ -47,6 +47,7 @@ Last updated: 2026-12-05 (UTC)
 | #229 — bounded `miniz_oxide` DEFLATE backend | `70118f51` | Exact-head run 47499150384 in progress after rustfmt and Clippy fixes | Draft alternative to #214/#216; ring buffer enforces zlib CINFO, Qt prefix is a bounded capacity hint, Adler-32 and trailing-input checks retained |
 | #230 — CLI live-only Store bypass | `c9d16974` | Exact-head run 47498258352 in progress; earlier run failed a proxy-cache assertion and is being rechecked | Draft child of #220; event/job reads and mutations run before the full Store snapshot |
 | #231 — cancellation-safe mirror offload | `e05833a0` | Exact-head run 47499238295 in progress; previous attempts failed only rustfmt and formatting was corrected | Draft sibling of #234 on #180; adds blocking-pool publication and separates UCI import from Store-consistent rollback capture |
+| #253 — JSON/UCI writer serialization | `93fd3ac6` | Run 47499821734: ShellCheck passed, Frontend/Locale in progress; Rust/target pending | Draft child of #180; UCI -> mirror lock order for direct writers and public captures; rebase from `5e8d1a4d` after #180 stabilizes at `a36063fc`; does not replace non-UCI Store revision pinning |
 | #233 — early CLI Store bypass | `464c3c82` | Exact-head run 47498800421 in progress after classification and Clippy fixes | Draft child of #182; Store-independent early diagnostics/state commands skip the full Store clone |
 | #234 — Store-to-JSON baseline rebase | `02a98bb5` | Exact-head run 47499259717 in progress | Draft sibling alternative to #231 on #180; read-only Store-managed rebase preserving frontend and concurrent JSON extensions; do not merge both mirror alternatives |
 | #196 — flow-offload compact snapshot | `7872df00` | Run 47454612679 passed all jobs including ARM64 package qualification | Draft; supersedes stale #148 |
@@ -151,3 +152,10 @@ PRs #234, #194 and #241 are closed/superseded. No PR was merged, no package was 
 ### Cleanup
 
 - The active #119 baseline has no root `tmp_msg.txt`. PR #243 to remove the legacy-main copy was closed unmerged; no file was deleted. Its requirement remains captured in diagnostics/tests in PR #103.
+
+
+### JSON/UCI writer serialization — PR #253
+
+PR #253 closes the direct UCI/JSON writer interleaving window with one lock order: global UCI transaction gate, then per-AppState mirror gate. Public captures and full publishers use both; internal `*_uci_locked` helpers are reserved for callers that already own UCI. UI preferences, lite mode, language, DNS recommendation, desync strategy and watchdog updates now retain the UCI gate through their JSON/Store synchronization. Cache-only refreshes without a pending seed remain mirror-only; pending-seed refreshes are serialized as publishers.
+
+Exact head `93fd3ac6` has ShellCheck passed and Frontend/Locale running in 47499821734; Rust/target qualification is pending. The PR is based on the earlier #180 head `5e8d1a4d`; #180 has since advanced to `a36063fc`, so rebase only after that parent stabilizes. This does not replace revision-pinned publication for non-UCI Store commits (#194/#252).
