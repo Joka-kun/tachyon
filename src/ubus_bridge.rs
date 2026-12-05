@@ -16077,6 +16077,8 @@ async fn sync_uci_to_rust_store_inner(
     Box::pin(async move {
         let (mut candidate, sections_seed) =
             capture_store_and_json_sections_seed(state).await;
+        // MirrorSectionsSeed shares its map through Arc; borrow it instead of cloning
+        // the complete JSON/UCI section map into a second owned allocation.
         let current_val = serde_json::to_value(&candidate).ok();
         let prev_active_tags: std::collections::HashMap<String, String> = candidate
             .sections
