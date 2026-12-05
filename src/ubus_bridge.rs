@@ -19062,13 +19062,12 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
-    let projection: fn(
-        &crate::store::RouterStoreData,
-    ) -> crate::store::RouterStoreData = if pending.is_some() {
-        crate::store::RouterStoreData::mirror_sync_projection
-    } else {
-        crate::store::RouterStoreData::section_cache_projection
-    };
+    let projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData =
+        if pending.is_some() {
+            crate::store::RouterStoreData::mirror_sync_projection
+        } else {
+            crate::store::RouterStoreData::section_cache_projection
+        };
     let store = state.data.read().await;
     let revision = store.base_revision;
     let snapshot = projection(&store);
@@ -24593,8 +24592,7 @@ mod mirror_sync_snapshot_tests {
 
         // Without rebasing, the first publication looks like a conflicting
         // concurrent write and incorrectly wins over the newer Store snapshot.
-        let stale_retry =
-            merge_json_object_three_way(&base, &latest_desired, &current_after_stale);
+        let stale_retry = merge_json_object_three_way(&base, &latest_desired, &current_after_stale);
         assert_eq!(stale_retry["settings"]["listen_port"], json!("1001"));
 
         let retry_seed = MirrorSectionsSeed::new(42, base)
@@ -24769,7 +24767,10 @@ mod mirror_sync_snapshot_tests {
             .expect("revision-pinned publisher task")
             .expect("blocking publication should complete");
         assert!(published, "latest mirror write should persist");
-        assert!(stable, "publisher should retry to the latest Store revision");
+        assert!(
+            stable,
+            "publisher should retry to the latest Store revision"
+        );
         assert_eq!(
             get_json_sections_snapshot()["settings"]["listen_port"],
             json!(latest_port.to_string())
