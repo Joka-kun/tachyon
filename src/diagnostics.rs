@@ -3864,7 +3864,7 @@ async fn apply_quick_fix_single(
             }
             let (wan_ok, rtt_ms) =
                 watchdog::probe_wan_health(&watchdog::default_wan_targets()).await;
-            let snap = Box::new(state.data.read().await.clone());
+            let snap = Box::new(state.data.read().await.network_stack_projection());
             if snap.settings.proxy_mode == "tproxy" {
                 let _ = qf_apply_net_stack(&snap).await;
             }
