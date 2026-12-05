@@ -176,6 +176,26 @@ mod tests {
     }
 
     #[test]
+    fn small_advertised_window_wraps_repeated_output_without_losing_history() {
+        use base64::Engine;
+
+        // 4 KiB of repeated bytes, compressed into a tiny stream with distance-1
+        // matches. Advertise the smallest legal zlib window to exercise many wraps.
+        let mut encoded = base64::engine::general_purpose::STANDARD
+            .decode("eJztwQENAAAAwqBs71/KHg4oAAAA4N0A/60QPQ==")
+            .expect("valid repeated-data zlib fixture");
+        encoded[0] = 0x08;
+        encoded[1] = 0x1d; // Valid FCHECK for CINFO=0 (256-byte window).
+
+        let expected = vec![b'A'; 4096];
+        assert_eq!(
+            inflate_zlib_bounded(&encoded, expected.len()).as_deref(),
+            Some(expected.as_slice())
+        );
+        assert!(inflate_zlib_bounded(&encoded, expected.len() - 1).is_none());
+    }
+
+    #[test]
     fn qt_qcompress_length_and_unknown_length_framing_are_supported() {
         let mut exact = vec![0, 0, 0, 12];
         exact.extend_from_slice(ZLIB_HELLO);
