@@ -2266,11 +2266,14 @@ async fn restore_snapshot_reply(
         let d = state.data.read().await;
         is_ru(&d)
     };
+    let base_sections = ubus_bridge::get_json_sections_snapshot();
     match Box::pin(snapshots::snapshot_restore(state, file_arg.trim())).await {
         Ok((prof, restored_secs)) => {
             ubus_bridge::sync_app_state_to_json_and_cache(
                 state,
-                (!restored_secs.is_empty()).then_some(restored_secs),
+                (!restored_secs.is_empty()).then(|| {
+                    ubus_bridge::JsonSectionsUpdate::new(base_sections, restored_secs)
+                }),
             )
             .await;
             notify_bot_wakeup();
@@ -2469,7 +2472,9 @@ async fn import_snapshot_payload_reply(
         } => {
             ubus_bridge::sync_app_state_to_json_and_cache(
                 state,
-                (!new_sections.is_empty()).then_some(new_sections),
+                (!new_sections.is_empty()).then(|| {
+                    ubus_bridge::JsonSectionsUpdate::new(secs, new_sections)
+                }),
             )
             .await;
             notify_bot_wakeup();
