@@ -695,16 +695,20 @@ impl<'de> Deserialize<'de> for SnapshotProfileHeaderEnvelope {
             {
                 let mut direct_fields = Map::new();
                 let mut duplicate_direct_field: Option<String> = None;
+                let mut saw_profile = false;
                 let mut wrapped_profile: Option<SnapshotProfileHeader> = None;
 
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
                         "profile" => {
-                            if let Some(profile) =
-                                map.next_value::<Option<SnapshotProfileHeader>>()?
-                            {
-                                wrapped_profile = Some(profile);
+                            if saw_profile {
+                                let _: Option<SnapshotProfileHeader> = map.next_value()?;
+                                return Err(<M::Error as serde::de::Error>::duplicate_field(
+                                    "profile",
+                                ));
                             }
+                            saw_profile = true;
+                            wrapped_profile = map.next_value::<Option<SnapshotProfileHeader>>()?;
                         }
                         "store_data" | "config_sections" => {
                             if direct_fields.contains_key(&key) {
@@ -2724,6 +2728,34 @@ mod tests {
         assert_eq!(legacy.version, crate::store::TACHYON_VERSION);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_snapshot_profile_header_envelope_rejects_duplicate_profile_keys() {
+        let duplicate_objects =
+            r#"{"profile":{"name":"first"},"profile":{"name":"second"}}"#;
+        let null_then_object = r#"{"profile":null,"profile":{"name":"second"}}"#;
+        let object_then_null = r#"{"profile":{"name":"first"},"profile":null}"#;
+
+        for input in [duplicate_objects, null_then_object, object_then_null] {
+            assert!(
+                serde_json::from_str::<SnapshotProfileHeaderEnvelope>(input).is_err(),
+                "duplicate profile key must be rejected: {input}"
+            );
+        }
+
+        let single_wrapped =
+            r#"{"name":"outer","profile":{"name":"inner"}}"#;
+        match serde_json::from_str::<SnapshotProfileHeaderEnvelope>(single_wrapped)
+            .expect("single wrapped profile")
+        {
+            SnapshotProfileHeaderEnvelope::Wrapped { profile } => {
+                assert_eq!(profile.name, "inner");
+            }
+            SnapshotProfileHeaderEnvelope::Direct(_) => {
+                panic!("single wrapped profile must retain wrapper precedence");
+            }
+        }
     }
 
     #[test]
