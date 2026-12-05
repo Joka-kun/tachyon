@@ -18723,7 +18723,7 @@ pub(crate) async fn sync_app_state_to_json_and_cache(
         sync_from_store_to_json_and_cache_with_existing(&snapshot, seed.into_sections());
         state.mark_mirror_sections_published(generation);
     } else {
-        sync_from_store_to_json_and_cache(&snapshot);
+        sync_from_store_to_json_and_cache_with_existing(&snapshot, get_json_sections_snapshot());
     }
 }
 
