@@ -9322,7 +9322,24 @@ pub async fn build_nodes_status_report(state: &Arc<AppState>, core: &Arc<CoreMan
             live.core_running,
         )
     };
-    let all_built = crate::config_gen::build_all_source_outbounds_from_sources(&outbound_sources);
+    build_nodes_status_report_from_snapshot(
+        &outbound_sources,
+        &events,
+        &recent_logs,
+        core_running,
+        core,
+    )
+    .await
+}
+
+async fn build_nodes_status_report_from_snapshot(
+    outbound_sources: &[crate::store::OutboundSource],
+    events: &[crate::store::EventRecord],
+    recent_logs: &[String],
+    core_running: bool,
+    core: &Arc<CoreManager>,
+) -> Value {
+    let all_built = crate::config_gen::build_all_source_outbounds_from_sources(outbound_sources);
     let proxies_map = core
         .clash_request("GET", "/proxies", None)
         .await
@@ -9572,16 +9589,16 @@ pub async fn build_diag_report(
     core: &Arc<CoreManager>,
     redacted: bool,
 ) -> Value {
-    let (raw_store, config_plan, platform_info) = {
+    let (raw_store, config_plan, platform_info, outbound_sources) = {
         let d = state.data.read().await;
         (
             serde_json::to_value(&*d).unwrap_or_else(|_| json!({})),
             crate::transaction::analyze_config_plan(&d),
             crate::ubus_bridge::build_platform_info_json(&d),
+            d.outbound_sources.clone(),
         )
     };
     let doctor = run_local_doctor_with_core(state, core).await;
-    let nodes_status = build_nodes_status_report(state, core).await;
     let (
         core_running,
         core_pid,
@@ -9602,6 +9619,14 @@ pub async fn build_diag_report(
             live.recent_logs.clone(),
         )
     };
+    let nodes_status = build_nodes_status_report_from_snapshot(
+        &outbound_sources,
+        &events,
+        &recent_logs,
+        core_running,
+        core,
+    )
+    .await;
 
     let mut report = json!({
         "generated_at": unix_now_secs(),
