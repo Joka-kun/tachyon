@@ -1449,8 +1449,6 @@ pub struct GlobalSettings {
 }
 
 impl GlobalSettings {
-    // Snapshot call sites are edition-gated; the helper is intentionally unused in Light builds.
-    #[allow(dead_code)]
     pub(crate) fn projection_base() -> Self {
         Self::build_with_runtime_defaults(false)
     }
@@ -1478,6 +1476,7 @@ impl GlobalSettings {
             desync_addr_quarantine_secs,
             direct_bypass_enabled,
             direct_bypass_port,
+            disable_quic,
             download_lists_via_proxy,
             dns_desync_doh_dot,
             dns_detour_enabled,
@@ -1539,6 +1538,8 @@ impl GlobalSettings {
             proxy_mode,
             routing_strategy,
             rulesets_dir,
+            selective_tproxy,
+            smart_detect,
             source_network_interfaces,
             static_hosts,
             tcp_profile,

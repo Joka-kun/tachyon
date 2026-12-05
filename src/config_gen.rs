@@ -31176,6 +31176,13 @@ AllowedIPs = 0.0.0.0/0
         });
 
         let cfg = compile_core_config(&store).expect("compile core config");
+        let projected_store = store.config_validation_projection();
+        let projected_cfg =
+            compile_core_config(&projected_store).expect("compile projected core config");
+        assert_eq!(
+            projected_cfg, cfg,
+            "validation projection must preserve list-download routing"
+        );
         let expected_vpn_out = resolve_section_outbound_tags(&store)
             .get("vpn")
             .cloned()
