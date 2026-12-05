@@ -24,11 +24,14 @@ Last updated: 2026-12-05 (UTC)
 | #186 — streaming snapshot metadata | `66c45b30` | Run 47452570319: all jobs passed, including Full/Light format, Clippy, 4 MiB allocation tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification | Draft; code-only src/snapshots.rs; allocation guard <512 KiB per direct/wrapped read |
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: all jobs passed, including deep-nesting tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
-| #178 — config validation settings projection | `69dffbbee` | Runs 47453815616/47454133408: Frontend/Locale and ShellCheck passed; Rust tests and target packaging still in progress | Draft; 79/229 settings-field projection includes list-download proxy inputs |
+| #178 — config validation settings projection | `69dffbbee` | Run 47454133408: all four jobs passed, including Rust Full/Light, tests, Pure-Rust audit and ARM64 package qualification | Draft; 79/229 settings-field projection includes list-download proxy inputs; no numeric speedup claimed |
 | #180 — serialized JSON/UCI mirror publisher | `1815b8ca` | Run 47455309151: ShellCheck passed, Frontend/Locale running, Rust qualification pending | Draft; generation-ordered section seeds and per-AppState publication gate; production path no longer calls the cfg(test)-only adapter |
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
 | #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build; ARM64 pending | Draft; one-file UBUS read-path optimization |
 | #206 — config-plan reference indexes | `eb0235fd` | Run 47493218783 in progress after Clippy lifetime fix | Draft; borrowed source/group/balancer indexes replace repeated linear scans; #199 closed because branch prefix did not trigger CI |
+| #202 — UBUS Clash lookup projection | `f33a4360` | Run 47492389203: Frontend/Locale and ShellCheck passed; Rust Check/Test/Pure-Rust Audit in progress | Draft; four-collection resolver snapshot; exact-head rustfmt correction applied |
+| #204 — async lock lifetime follow-up | `939625bf` | Run 47492485775: Frontend/Locale and ShellCheck passed; Rust qualification in progress | Draft; stacked on #202; no lock held across Core child check or batch probe wait |
+| #205 — REST response lock scope | `73514c23` | Run 47492623083: ShellCheck passed; Frontend/Locale in progress; Rust/package pending | Draft; independent on #119 parent; response writes moved outside read-lock scopes |
 | #196 — flow-offload compact snapshot | `7872df00` | Run 47454612679 passed all jobs including ARM64 package qualification | Draft; supersedes stale #148 |
 | #200 — source-save revision guard | `b0db9d3a` | Run 47492478293 in progress after rustfmt corrections | Draft; captures Store revision before async proxy-link parsing; adds stale-candidate regression test |
 | #201 — scoped panel-auth writes | `ae6f737d` | Run 47492825974 in progress; Frontend/Locale and ShellCheck passed, Clippy passed, unit tests running | Draft; compares auth-only fields and rolls back on save failure |
@@ -106,6 +109,9 @@ The branch moves retry timestamps until after a result is applied and avoids clo
 - Config-validation settings projection — PR #178: verify all 79 selected settings inputs and compiled output/error parity.
 - LAN client read projection — PR #190: verify bypass-set parity and discovery outside the Store read lock.
 - Config-plan reference indexes — PR #206: verify duplicate-ID semantics and exact-head Full/Light CI before integration.
+- UBUS Clash lookup and lock scope — PR #202: verify resolver parity through section/balancer/group/source fallback and Full/Light CI.
+- Async lock lifetime — PR #204: verify diagnostic/latency behavior parity and exact-head Full/Light CI; stacked on #202.
+- REST response lock scope — PR #205: verify status/payload parity for subscription, server-share, telemetry, known-good, health and logs routes.
 - Flow-offload quick-fix projection (#148) and Telegram observer ring (#156): verify lock release, ordering and bounded memory.
 
 Do not rebase or merge these candidates until the exact current parent and overlapping call paths have been reviewed.

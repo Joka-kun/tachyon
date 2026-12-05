@@ -39,6 +39,15 @@ Their absence is not a request to recreate or remove similarly named files on an
 - Tests, fixtures, snapshots, migration inputs, API/RPC contracts and compatibility re-exports.
 - Documentation screenshots and README assets that are referenced by the documentation.
 
+## 2026-12-05 exact duplicate-content recheck
+
+- Exact tree inspected: PR #202 source tree based on parent `e3a85107fab63ae4a9b634c5e530ef191bdbb419`; 637 tracked blobs / 29,549,443 bytes.
+- The only duplicate blob groups are:
+  - `fe-app-tachyon/locales/tachyon.pot` and `luci-app-tachyon/po/templates/tachyon.pot`.
+  - `fe-app-tachyon/locales/tachyon.ru.po` and `luci-app-tachyon/po/ru/tachyon.po`.
+- These are active frontend/LuCI locale mirrors, not orphan copies. `.github/workflows/ci.yml` runs `npm run locales:actualize` and explicitly checks the frontend and LuCI PO/POT paths; `fe-app-tachyon/distribute-locales.js` generates the mirrored outputs.
+- No tracked temp/backup/cache/build-output or secret/key path matched the audited patterns. No file or dependency was deleted.
+
 ## Dependency audit boundary
 
 - The manifest has nine direct dependencies: `anyhow`, `base64`, `num-bigint`, `rand`, `serde`, `serde_json`, `sha2`, `tokio` and `x25519-dalek`.
