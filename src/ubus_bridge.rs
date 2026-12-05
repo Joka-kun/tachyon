@@ -15863,7 +15863,9 @@ async fn handle_watchdog_command(
         let target = method == "watchdog_start";
         let mut candidate = state.data.read().await.clone();
         candidate.settings.enable_watchdog = target;
-        let committed = transaction::commit_transaction(state, candidate).await.is_ok();
+        let committed = transaction::commit_transaction(state, candidate)
+            .await
+            .is_ok();
         let enabled = if committed {
             target
         } else {
@@ -18997,7 +18999,7 @@ async fn sync_app_state_section_cache_locked(state: &AppState) {
         }
     } else {
         let store = state.data.read().await;
-    let snapshot = crate::store::RouterStoreData::section_cache_projection(&*store);
+        let snapshot = crate::store::RouterStoreData::section_cache_projection(&*store);
         sync_section_cache(&snapshot);
     }
 }
