@@ -25304,6 +25304,76 @@ mod json_mirror_merge_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
+    #[tokio::test]
+    async fn publisher_after_final_revision_check_waits_for_queued_store_update() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-post-check-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = Arc::new(
+            AppState::load_or_create(dir.join("store.json")).expect("load store"),
+        );
+        let original_sections = get_json_sections_snapshot();
+
+        let (mirror_guard, revision, snapshot, base_sections) =
+            capture_mirror_sync_snapshot(&state).await;
+        let result = publish_mirror_snapshot_revision_pinned(
+            &state,
+            mirror_guard,
+            revision,
+            snapshot,
+            MirrorSnapshotPublishPlan {
+                projection: crate::store::RouterStoreData::mirror_sync_projection,
+                pending: None,
+                base_sections: Arc::new(base_sections),
+                publish: |snapshot, pending, base| {
+                    sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+                },
+            },
+        )
+        .await
+        .expect("first publication should complete");
+        let (published, stable, mirror_guard) = result;
+        assert!(published, "initial publication should succeed");
+        assert!(stable, "initial publication should match its Store revision");
+
+        let next_port = {
+            let mut store = state.data.write().await;
+            store.settings.listen_port = if store.settings.listen_port == 1081 {
+                1082
+            } else {
+                1081
+            };
+            store.settings.listen_port
+        };
+
+        let queued_state = Arc::clone(&state);
+        let queued_publisher = tokio::spawn(async move {
+            sync_app_state_to_json_and_cache(&queued_state).await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            state.mirror_sync_lock.try_lock().is_err(),
+            "the first publisher must retain the gate until its caller releases it"
+        );
+        drop(mirror_guard);
+        queued_publisher
+            .await
+            .expect("queued publisher should complete after the gate is released");
+
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["listen_port"],
+            json!(next_port),
+            "the queued publisher must publish the Store revision committed after the first revision check"
+        );
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }
 
 #[cfg(test)]
