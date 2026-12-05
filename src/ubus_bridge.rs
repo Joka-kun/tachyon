@@ -1539,8 +1539,10 @@ pub async fn handle_ubus_post(
         let fallback = ubus_internal_error_response(&parsed);
         let state = Arc::clone(state);
         let core = Arc::clone(core);
-        return match tokio::spawn(async move { handle_parsed_ubus_post(parsed, &state, &core).await })
-            .await
+        return match tokio::spawn(
+            async move { handle_parsed_ubus_post(parsed, &state, &core).await },
+        )
+        .await
         {
             Ok(response) => response,
             Err(error) => {
@@ -15934,13 +15936,13 @@ pub async fn handle_uci_http_action(
     let core = Arc::clone(core);
     tokio::spawn(async move { handle_uci_http_action_inner(&action, &state, &core).await })
         .await
-    .unwrap_or_else(|error| {
-        eprintln!("[tachyon] detached UCI HTTP action failed: {error}");
-        (
-            500,
-            Some(json!({ "success": false, "error": "UCI action task failed" })),
-        )
-    })
+        .unwrap_or_else(|error| {
+            eprintln!("[tachyon] detached UCI HTTP action failed: {error}");
+            (
+                500,
+                Some(json!({ "success": false, "error": "UCI action task failed" })),
+            )
+        })
 }
 
 async fn handle_uci_http_action_inner(
@@ -25270,7 +25272,7 @@ mod mirror_sync_snapshot_tests {
             capture_mirror_sync_snapshot(&state).await;
         let reader = tokio::time::timeout(std::time::Duration::from_secs(2), state.data.read())
             .await
-        .expect("Store readers must remain available during mirror publication");
+            .expect("Store readers must remain available during mirror publication");
         drop(reader);
 
         // A Store writer must wait until the snapshot has finished publishing.
