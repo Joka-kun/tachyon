@@ -3294,10 +3294,8 @@ pub fn compact_vpn_uri(raw: &str) -> String {
                 format!("{compact_head}#{clean_frag}")
             }
         }
-        None =>ut) != expected_adler {
-        return None;
+        None => trimmed.chars().filter(|c| !c.is_whitespace()).collect(),
     }
-    Some(out)
 }
 
 fn sanitize_amnezia_label(raw: &str) -> String {
