@@ -198,3 +198,13 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 ### Correction — PR #231 still carries the #234 rollback-rebase regression
 
 The current #231 branch still calls `capture_store_and_rebased_json_sections_seed` for UCI rollback capture. Its rebase helper compares the Store-derived map against the same current mirror as both base and current, so it can overwrite unapplied UCI edits. The two failing #234 tests (selected-tag rename and 12-hour format) are directly relevant. #231 must remove this unsafe no-pending rebase or use a true last-published base before qualification; the revision-pinned blocking worker does not resolve this separate semantic issue.
+
+
+## 2026-12-05 08:38 UTC — latest branch movement
+
+- **#180:** current head `a36063fcea12627366df3932f1f93a584b39b939`; Rust qualification is in progress. Previous head `5e8d1a4d` passed the full matrix including ARM package qualification.
+- **#230:** exact head `c9d16974866b7d833e51be526ca8eaf0cbc75d72` — all four checks PASS, including Qualified product ARM64 package. Draft, stacked on #220.
+- **#231:** head `2ab08ae4a669bafb58c6bec0e382a4032870f9d4`, rebased onto current #180; Rust in progress. Still needs removal/redesign of the rollback-only no-pending rebase that overwrites unapplied UCI edits, plus guaranteed retry on no-seed persistence failure.
+- **#236:** head `427919928e48526a3c5240f4259f6be9b23f3ac8`, child of #230; Rust in progress after Frontend and ShellCheck passed.
+- **#237:** head `60b23b069f240e7847cbf8d1dd9578608e92961d`, based on old #180 head; Rust in progress. Rebase onto final #180 head before final qualification.
+- **#229:** head `01d0fe0e301306a6010e060c04eb0b73fd1581d4`; Qt qCompress hint/empty-frame tests present; new Frontend and ShellCheck runs queued, Rust/package pending.
