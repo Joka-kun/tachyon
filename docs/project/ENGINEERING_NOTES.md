@@ -130,6 +130,11 @@ The Live read guard is released immediately after capture. Keep event IDs/order,
 
 This is a structural copy/allocation reduction, not a measured speedup. Benchmark command latency, allocations, CPU/RSS and lock wait/hold on the same router and representative telemetry volume before making quantitative claims. The candidate remains separate from the inspected parent until exact-head Full/Light qualification passes.
 
+### Remaining CLI Store snapshot
+
+The current dispatcher still performs `state.data.read().await.clone()` before component, early and route/state dispatch. PR #220 removes only the later full `LiveTelemetry` clone. The next audit should identify the exact methods that do not read `RouterStoreData` (for example event/job operations) and dispatch those before the Store clone. Do not pass a partial/default `RouterStoreData` to handlers that depend on real configuration; classify command aliases explicitly and preserve the existing response/error contracts. Treat this as a separate follow-up after #220 qualification, because the handler currently shares a large match over both Store-dependent and Store-independent methods.
+
+
 
 ## Config-validation settings projection
 
