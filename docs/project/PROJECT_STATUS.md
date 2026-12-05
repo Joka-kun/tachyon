@@ -29,7 +29,7 @@ Last updated: 2026-12-05 (UTC)
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
 | #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build; ARM64 pending | Draft; one-file UBUS read-path optimization |
 | #206 — config-plan reference indexes | `eb0235fd` | Run 47493218783 in progress after Clippy lifetime fix | Draft; borrowed source/group/balancer indexes replace repeated linear scans; #199 closed because branch prefix did not trigger CI |
-| #210 — Smart Detect/LKG file I/O outside state locks | `72a4c4d9` | Run 47493420845 in progress | Draft; dedicated cooldown-load gate; LKG parsing on blocking pool; expiry regression test |
+| #210 — Smart Detect/LKG file I/O outside state locks | `7f165202` | Run 47493878165 in progress after rustfmt-only correction | Draft; dedicated cooldown-load gate; LKG parsing on blocking pool; expiry regression test |
 | #202 — UBUS Clash lookup projection | `f33a4360` | Run 47492389203: Frontend/Locale and ShellCheck passed; Rust Check/Test/Pure-Rust Audit in progress | Draft; four-collection resolver snapshot; exact-head rustfmt correction applied |
 | #204 — async lock lifetime follow-up | `939625bf` | Run 47492485775: Frontend/Locale and ShellCheck passed; Rust qualification in progress | Draft; stacked on #202; no lock held across Core child check or batch probe wait |
 | #205 — REST response lock scope | `02e6d883` | Run 47492965380: ShellCheck passed; Frontend/Locale in progress; Rust/package pending | Draft; independent on #119 parent; rustfmt correction applied; response writes moved outside read-lock scopes |
