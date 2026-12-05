@@ -134,3 +134,18 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - PO/POT sources, generated Full/Light LuCI assets, package scripts, install/uninstall hooks, fixtures and platform adapters remain protected until a complete consumer/build/package audit proves otherwise.
 - No new dependencies were introduced by the active optimization branches.
 - Performance improvements remain qualitative until same-device before/after measurements include latency, CPU, RSS, allocations and lock wait/hold.
+
+## Latest qualification snapshot — 2026-12-05 07:45 UTC
+
+| PR | Latest head / run | Result | Next gate |
+|---|---|---|---|
+| #180 | `0347ef6e8c1bb9f9d4245b40b9121acc83643128` / `47495609516` | CI in progress; prior head failed only rustfmt and has been corrected | Exact-head Full/Light Rust, tests, portability and package provenance |
+| #197 | `fd642e7f59f0e73c71909dfbeb0ef653aaa13c55` / `47495559556` | Previous run failed only rustfmt; formatting fix pushed, new run in progress | Rebase onto final #180 head before integration |
+| #216 | `f006331ecd923df4e95bff9a51e3ac03d1298e92` / `47495562579` | Previous run failed Rust compilation with E0597; explicit match correction pushed, new run in progress | Full/Light Clippy and tests, then portability/package checks |
+| #217 | `2ea842445b7dba247b37719cef7685ad6f119095` / `47495515040` | Previous run failed only rustfmt; corrected, new run in progress | Reconcile publication gate with #180 before integration |
+
+PR #217 has an architectural review blocker: its process-global JSON ordering mutex is separate from #180's per-AppState mirror gate, and direct section-cache writers do not participate in the new order lock. A review comment is recorded on #217 (ID `7434365666`). Do not combine the branches until all production JSON/UCI/cache publishers share one ordering protocol and a deterministic interleaving test passes.
+
+PR #197 and #215 are based on older #180 commits. The #197 branch is 12 commits ahead / 1 behind the current parent; #215 is 5 ahead / 7 behind. Reconcile these stacks only after #180's exact head is stable.
+
+No PR was merged, no package was promoted, and no install, service restart, router change or deployment was performed. No tracked file or dependency was deleted.
