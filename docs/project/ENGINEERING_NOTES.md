@@ -217,3 +217,10 @@ The four-byte Qt qCompress prefix is an initial output-size hint; the applicatio
 ### Important correction for current PR #231
 
 Although PR #234 was closed, its rollback-only no-pending rebase implementation remains in the current #231 branch. `capture_store_and_rebased_json_sections_seed` still uses the current JSON mirror as both merge base and current input, then chooses Store-derived values for Store-managed fields. That loses unapplied UCI edits before they are imported. The #234 CI failures for selected-tag rename and 12-hour format are concrete evidence. Keep the revision-pinned publication retry, but remove this rollback rebase unless a distinct last-published base/generation is introduced and tested.
+
+
+### 08:38 UTC exact-head dependency update
+
+- #230 has now passed all checks including ARM64 package qualification. Keep its child #236 stacked on the exact #230 head.
+- #231 and #237 were created against earlier #180 head `5e8d1a4d`; #231 has since rebased onto #180's current head `a36063fc`, while #237 still needs the same rebase. Do not compare their check results against the older base as final qualification.
+- #180's previous head passed the full matrix; the new test-only path change at `a36063fc` is still being qualified.
