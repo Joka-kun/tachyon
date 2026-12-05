@@ -18623,7 +18623,6 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     sync_section_cache(&snapshot);
 }
 
-
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
     if message == "timeout" {
         return json!({
