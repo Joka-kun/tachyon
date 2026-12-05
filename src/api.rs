@@ -6020,7 +6020,8 @@ mod tests {
         }))
         .unwrap();
 
-        let response = dispatch_test_api_request(&state, &core, "POST", "/api/restore", &body).await;
+        let response =
+            dispatch_test_api_request(&state, &core, "POST", "/api/restore", &body).await;
         assert!(
             response.starts_with("HTTP/1.1 400 Bad Request"),
             "invalid restore must be rejected: {response}"
