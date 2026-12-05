@@ -11404,13 +11404,229 @@ async fn execute_pure_rust_tachyon_cli(
         return res;
     }
 
-    let live = Box::new(state.live.read().await.clone());
+    let live = {
+        let live = state.live.read().await;
+        Box::new(CliRouteLiveSnapshot::capture(&live, method, rest))
+    };
     execute_cli_part_routes_state_boxed(method, rest, state, core, &d, &live).await
 }
 
 struct CliEarlyLiveSnapshot {
     core_running: bool,
     core_version: String,
+}
+
+#[derive(Default)]
+struct CliEventStats {
+    count: usize,
+    bytes: usize,
+    oldest: Option<i64>,
+    newest: Option<i64>,
+}
+
+struct CliEventView {
+    index: usize,
+    timestamp: i64,
+    level: String,
+    subsystem: String,
+    message: String,
+}
+
+struct CliJobListEntry {
+    id: String,
+    kind: String,
+    status: String,
+    progress_pct: u8,
+    last_message: String,
+    created_at: i64,
+    updated_at: i64,
+}
+
+#[derive(Default)]
+struct CliJobCounts {
+    total: usize,
+    running: usize,
+    failed: usize,
+    cancelled: usize,
+}
+
+#[derive(Default)]
+struct CliNodeLatencySummary {
+    healthy_count: usize,
+    average_ms: u64,
+    best_server: Option<(String, u32)>,
+}
+
+/// Method-specific read model for the CLI route/state handlers.
+///
+/// The previous path cloned all of LiveTelemetry, including throughput history,
+/// LAN devices, logs, honeypot state, incidents and unrelated health collections.
+/// Capture only the bounded data the selected command actually reads.
+#[derive(Default)]
+struct CliRouteLiveSnapshot {
+    core_running: bool,
+    core_pid: Option<u32>,
+    core_version: String,
+    core_uptime_secs: u64,
+    core_rss_bytes: u64,
+    nft_table_active: bool,
+    lkg_observing: bool,
+    lkg_remaining_secs: u64,
+    node_latencies_ms: std::collections::HashMap<String, u32>,
+    node_latency_summary: CliNodeLatencySummary,
+    event_query: Vec<CliEventView>,
+    event_stats: CliEventStats,
+    recovery_attempts: usize,
+    stability_event_counters: (usize, usize, usize, usize, usize),
+    recent_incidents: Vec<CliEventView>,
+    job_list: Vec<CliJobListEntry>,
+    job_query: Option<crate::store::JobRecord>,
+    job_counts: CliJobCounts,
+}
+
+impl CliRouteLiveSnapshot {
+    fn capture(
+        live: &crate::store::LiveTelemetry,
+        method: &str,
+        rest: &[String],
+    ) -> Self {
+        let mut snapshot = Self {
+            core_running: live.core_running,
+            core_pid: live.core_pid,
+            core_version: live.core_version.clone(),
+            core_uptime_secs: live.core_uptime_secs,
+            core_rss_bytes: live.core_rss_bytes,
+            nft_table_active: live.nft_table_active,
+            lkg_observing: live.lkg_observing,
+            lkg_remaining_secs: live.lkg_remaining_secs,
+            ..Self::default()
+        };
+
+        match method {
+            "event_query" | "event_tail" => {
+                let limit = rest
+                    .first()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(50)
+                    .clamp(1, 200);
+                snapshot.event_query = live
+                    .events
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .take(limit)
+                    .map(|(index, event)| CliEventView {
+                        index,
+                        timestamp: event.timestamp,
+                        level: event.level.clone(),
+                        subsystem: event.subsystem.clone(),
+                        message: event.message.clone(),
+                    })
+                    .collect();
+            }
+            "event_stats" => {
+                snapshot.event_stats = CliEventStats {
+                    count: live.events.len(),
+                    bytes: live
+                        .events
+                        .iter()
+                        .map(|event| event.message.len() + event.subsystem.len() + 32)
+                        .sum(),
+                    oldest: live.events.first().map(|event| event.timestamp),
+                    newest: live.events.last().map(|event| event.timestamp),
+                };
+            }
+            "emergency_status" => {
+                snapshot.recovery_attempts = live
+                    .events
+                    .iter()
+                    .filter(|event| {
+                        event.subsystem == "recovery" || event.subsystem == "watchdog"
+                    })
+                    .count();
+            }
+            "job_list" => {
+                snapshot.job_list = live
+                    .jobs
+                    .iter()
+                    .rev()
+                    .map(|job| CliJobListEntry {
+                        id: job.id.clone(),
+                        kind: job.kind.clone(),
+                        status: job.status.clone(),
+                        progress_pct: job.progress_pct,
+                        last_message: job.logs.last().cloned().unwrap_or_default(),
+                        created_at: job.created_at,
+                        updated_at: job.updated_at,
+                    })
+                    .collect();
+            }
+            "job_query" => {
+                let job_id = rest.first().map(String::as_str).unwrap_or("");
+                snapshot.job_query = live.jobs.iter().find(|job| job.id == job_id).cloned();
+            }
+            "server_stats" | "server_query" | "server_best" => {
+                snapshot.node_latencies_ms = live.node_latencies_ms.clone();
+            }
+            "stability_report" | "stability_status" => {
+                snapshot.stability_event_counters =
+                    compute_stability_event_counters(&live.events);
+
+                let mut total_latency_ms = 0u64;
+                for (tag, &latency_ms) in &live.node_latencies_ms {
+                    total_latency_ms += u64::from(latency_ms);
+                    if latency_ms > 0 {
+                        snapshot.node_latency_summary.healthy_count += 1;
+                        if snapshot
+                            .node_latency_summary
+                            .best_server
+                            .as_ref()
+                            .is_none_or(|(_, best_ms)| latency_ms < *best_ms)
+                        {
+                            snapshot.node_latency_summary.best_server =
+                                Some((tag.clone(), latency_ms));
+                        }
+                    }
+                }
+                snapshot.node_latency_summary.average_ms =
+                    if live.node_latencies_ms.is_empty() {
+                        0
+                    } else {
+                        total_latency_ms / live.node_latencies_ms.len() as u64
+                    };
+
+                if method == "stability_report" {
+                    snapshot.recent_incidents = live
+                        .events
+                        .iter()
+                        .rev()
+                        .filter(|event| event.level == "warn" || event.level == "error")
+                        .take(10)
+                        .map(|event| CliEventView {
+                            index: 0,
+                            timestamp: event.timestamp,
+                            level: event.level.clone(),
+                            subsystem: event.subsystem.clone(),
+                            message: event.message.clone(),
+                        })
+                        .collect();
+
+                    for job in &live.jobs {
+                        snapshot.job_counts.total += 1;
+                        match job.status.as_str() {
+                            "running" => snapshot.job_counts.running += 1,
+                            "failed" => snapshot.job_counts.failed += 1,
+                            "cancelled" => snapshot.job_counts.cancelled += 1,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        snapshot
+    }
 }
 
 #[inline(never)]
@@ -11453,7 +11669,7 @@ fn execute_cli_part_routes_state_boxed<'a>(
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
     d: &'a crate::store::RouterStoreData,
-    live: &'a crate::store::LiveTelemetry,
+    live: &'a CliRouteLiveSnapshot,
 ) -> BoxedCliFuture<'a, CliExecOutput> {
     Box::pin(execute_cli_part_routes_state(
         method, rest, state, core, d, live,
@@ -14423,7 +14639,7 @@ async fn execute_cli_part_routes_state(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     d: &crate::store::RouterStoreData,
-    live: &crate::store::LiveTelemetry,
+    live: &CliRouteLiveSnapshot,
 ) -> CliExecOutput {
     let out_val = match method {
         "trace_rules" | "route_explain" => {
@@ -14903,19 +15119,16 @@ async fn execute_cli_part_routes_state(
                 .unwrap_or(50)
                 .clamp(1, 200);
             let mut items: Vec<Value> = live
-                .events
+                .event_query
                 .iter()
-                .enumerate()
-                .rev()
-                .take(limit)
-                .map(|(idx, ev)| {
+                .map(|event| {
                     json!({
-                        "id": format!("evt-{}-{idx}", ev.timestamp),
-                        "ts": ev.timestamp,
-                        "event": format!("{}.{}", ev.subsystem, ev.level),
-                        "severity": ev.level,
-                        "source": ev.subsystem,
-                        "message": ev.message
+                        "id": format!("evt-{}-{}", event.timestamp, event.index),
+                        "ts": event.timestamp,
+                        "event": format!("{}.{}", event.subsystem, event.level),
+                        "severity": event.level,
+                        "source": event.subsystem,
+                        "message": event.message
                     })
                 })
                 .collect();
@@ -14934,14 +15147,10 @@ async fn execute_cli_part_routes_state(
         }
         "event_stats" => {
             let now = crate::store::unix_now_secs();
-            let count = live.events.len();
-            let bytes: usize = live
-                .events
-                .iter()
-                .map(|e| e.message.len() + e.subsystem.len() + 32)
-                .sum();
-            let oldest = live.events.first().map(|e| e.timestamp).unwrap_or(now);
-            let newest = live.events.last().map(|e| e.timestamp).unwrap_or(now);
+            let count = live.event_stats.count;
+            let bytes = live.event_stats.bytes;
+            let oldest = live.event_stats.oldest.unwrap_or(now);
+            let newest = live.event_stats.newest.unwrap_or(now);
             json!({
                 "count": count,
                 "bytes": bytes,
@@ -14971,21 +15180,20 @@ async fn execute_cli_part_routes_state(
         }
         "job_list" => {
             let items: Vec<Value> = live
-                .jobs
+                .job_list
                 .iter()
-                .rev()
-                .map(|j| {
+                .map(|job| {
                     json!({
-                        "id": j.id,
-                        "kind": j.kind,
-                        "action": j.kind,
-                        "phase": j.status,
-                        "status": j.status,
-                        "progress": j.progress_pct,
-                        "message": j.logs.last().map(String::as_str).unwrap_or(""),
-                        "created_at": j.created_at,
-                        "started_at": j.created_at,
-                        "finished_at": j.updated_at
+                        "id": job.id,
+                        "kind": job.kind,
+                        "action": job.kind,
+                        "phase": job.status,
+                        "status": job.status,
+                        "progress": job.progress_pct,
+                        "message": job.last_message,
+                        "created_at": job.created_at,
+                        "started_at": job.created_at,
+                        "finished_at": job.updated_at
                     })
                 })
                 .collect();
@@ -14993,7 +15201,7 @@ async fn execute_cli_part_routes_state(
         }
         "job_query" => {
             let jid = rest.first().map(String::as_str).unwrap_or("");
-            if let Some(j) = live.jobs.iter().find(|x| x.id == jid) {
+            if let Some(j) = live.job_query.as_ref() {
                 json!({
                     "id": j.id,
                     "found": true,
@@ -15171,11 +15379,7 @@ async fn execute_cli_part_routes_state(
             })
         }
         "emergency_status" => {
-            let recovery_attempts = live
-                .events
-                .iter()
-                .filter(|e| e.subsystem == "recovery" || e.subsystem == "watchdog")
-                .count();
+            let recovery_attempts = live.recovery_attempts;
             json!({
                 "active": d.settings.emergency_direct_bypass,
                 "failsafe_active": d.settings.emergency_direct_bypass || !live.core_running,
@@ -15454,7 +15658,7 @@ async fn execute_cli_part_routes_state(
             };
             let daemon_up = sys_info::daemon_uptime_secs();
             let total_srv = d.outbound_sources.len();
-            let healthy_srv = live.node_latencies_ms.values().filter(|&&v| v > 0).count();
+            let healthy_srv = live.node_latency_summary.healthy_count;
             let used_pct = (sys.memory_used_mb * 100)
                 .checked_div(sys.memory_total_mb)
                 .unwrap_or(0) as u32;
@@ -15466,17 +15670,14 @@ async fn execute_cli_part_routes_state(
                 "normal"
             };
             let uptime_pretty = format_uptime_pretty(sys.host_uptime_secs);
-            let avg_lat: u64 = if live.node_latencies_ms.is_empty() {
-                0
-            } else {
-                live.node_latencies_ms
-                    .values()
-                    .map(|&v| u64::from(v))
-                    .sum::<u64>()
-                    / (live.node_latencies_ms.len() as u64)
-            };
-            let (watchdog_restarts, engine_crashes, wan_flaps, dns_failovers, config_rollbacks) =
-                compute_stability_event_counters(&live.events);
+            let avg_lat = live.node_latency_summary.average_ms;
+            let (
+                watchdog_restarts,
+                engine_crashes,
+                wan_flaps,
+                dns_failovers,
+                config_rollbacks,
+            ) = live.stability_event_counters;
             let mut score: i32 = 100;
             let mut penalties: Vec<&str> = Vec::new();
             if !live.core_running {
@@ -15523,14 +15724,13 @@ async fn execute_cli_part_routes_state(
                     sec_counts.insert(sec.id.clone(), json!(cnt));
                 }
                 let best_srv = live
-                    .node_latencies_ms
-                    .iter()
-                    .filter(|&(_, &ms)| ms > 0)
-                    .min_by_key(|&(_, &ms)| ms)
-                    .map(|(tag, &ms)| {
+                    .node_latency_summary
+                    .best_server
+                    .as_ref()
+                    .map(|(tag, latency_ms)| {
                         json!({
                             "tag": tag,
-                            "latency_ms": ms
+                            "latency_ms": latency_ms
                         })
                     });
                 let total_kb = sys.memory_total_mb * 1024;
@@ -15549,21 +15749,18 @@ async fn execute_cli_part_routes_state(
                     })
                     .unwrap_or(((core_fds + daemon_fds) as u64, 65536));
                 let sys_fd_pct = ((sys_fd_alloc * 100) / sys_fd_max.max(1)) as u32;
-                let running_jobs = live.jobs.iter().filter(|j| j.status == "running").count();
-                let failed_jobs = live.jobs.iter().filter(|j| j.status == "failed").count();
-                let cancelled_jobs = live.jobs.iter().filter(|j| j.status == "cancelled").count();
+                let running_jobs = live.job_counts.running;
+                let failed_jobs = live.job_counts.failed;
+                let cancelled_jobs = live.job_counts.cancelled;
                 let recent_incidents: Vec<Value> = live
-                    .events
+                    .recent_incidents
                     .iter()
-                    .rev()
-                    .filter(|e| e.level == "warn" || e.level == "error")
-                    .take(10)
-                    .map(|e| {
+                    .map(|event| {
                         json!({
-                            "ts": e.timestamp,
-                            "severity": e.level,
-                            "subsystem": e.subsystem,
-                            "message": e.message
+                            "ts": event.timestamp,
+                            "severity": event.level,
+                            "subsystem": event.subsystem,
+                            "message": event.message
                         })
                     })
                     .collect();
@@ -15653,7 +15850,7 @@ async fn execute_cli_part_routes_state(
                         }
                     },
                     "jobs": {
-                        "total_jobs": live.jobs.len(),
+                        "total_jobs": live.job_counts.total,
                         "running_jobs": running_jobs,
                         "failed_jobs": failed_jobs,
                         "cancelled_jobs": cancelled_jobs,
@@ -19021,6 +19218,106 @@ async fn run_full_ubus_leak_check(state: &Arc<AppState>, core: &Arc<CoreManager>
 mod tests {
     use super::*;
     use crate::store::{OutboundSource, RoutingSection};
+
+    #[test]
+    fn cli_route_live_snapshot_captures_only_the_selected_read_model() {
+        let mut live = crate::store::LiveTelemetry::default();
+        live.core_running = true;
+        live.core_version = "0.6.9-test".to_string();
+        live.events = vec![
+            crate::store::EventRecord {
+                timestamp: 10,
+                seq: 1,
+                level: "info".to_string(),
+                subsystem: "transaction".to_string(),
+                message: "saved".to_string(),
+            },
+            crate::store::EventRecord {
+                timestamp: 20,
+                seq: 2,
+                level: "error".to_string(),
+                subsystem: "watchdog".to_string(),
+                message: "WAN unreachable".to_string(),
+            },
+        ];
+        live.jobs.push(crate::store::JobRecord {
+            id: "job-1".to_string(),
+            kind: "update".to_string(),
+            status: "failed".to_string(),
+            created_at: 11,
+            updated_at: 22,
+            progress_pct: 100,
+            logs: vec!["completed with an error".to_string()],
+            result: serde_json::json!({"ok": false}),
+        });
+        live.node_latencies_ms.insert("fast".to_string(), 10);
+        live.node_latencies_ms.insert("slow".to_string(), 20);
+        live.node_latencies_ms.insert("untested".to_string(), 0);
+
+        let event_stats = CliRouteLiveSnapshot::capture(&live, "event_stats", &[]);
+        assert_eq!(event_stats.event_stats.count, 2);
+        assert_eq!(event_stats.event_stats.oldest, Some(10));
+        assert_eq!(event_stats.event_stats.newest, Some(20));
+        assert_eq!(event_stats.event_stats.bytes, "saved".len() + "transaction".len() + 32
+            + "WAN unreachable".len() + "watchdog".len() + 32);
+        assert!(event_stats.event_query.is_empty());
+        assert!(event_stats.job_list.is_empty());
+        assert!(event_stats.node_latencies_ms.is_empty());
+
+        let event_tail =
+            CliRouteLiveSnapshot::capture(&live, "event_tail", &["1".to_string()]);
+        assert_eq!(event_tail.event_query.len(), 1);
+        assert_eq!(event_tail.event_query[0].index, 1);
+        assert_eq!(event_tail.event_query[0].timestamp, 20);
+
+        let job_list = CliRouteLiveSnapshot::capture(&live, "job_list", &[]);
+        assert_eq!(job_list.job_list.len(), 1);
+        assert_eq!(job_list.job_list[0].last_message, "completed with an error");
+        assert!(job_list.job_query.is_none());
+        assert!(job_list.event_query.is_empty());
+
+        let job_query =
+            CliRouteLiveSnapshot::capture(&live, "job_query", &["job-1".to_string()]);
+        assert_eq!(
+            job_query.job_query.as_ref().map(|job| job.id.as_str()),
+            Some("job-1")
+        );
+        assert_eq!(
+            job_query
+                .job_query
+                .as_ref()
+                .and_then(|job| job.logs.last())
+                .map(String::as_str),
+            Some("completed with an error")
+        );
+        assert!(job_query.job_list.is_empty());
+
+        let server_stats = CliRouteLiveSnapshot::capture(&live, "server_stats", &[]);
+        assert_eq!(server_stats.node_latencies_ms.len(), 3);
+        assert!(server_stats.job_query.is_none());
+        assert!(server_stats.event_query.is_empty());
+
+        let stability = CliRouteLiveSnapshot::capture(&live, "stability_report", &[]);
+        assert!(stability.node_latencies_ms.is_empty());
+        assert_eq!(stability.node_latency_summary.healthy_count, 2);
+        assert_eq!(stability.node_latency_summary.average_ms, 10);
+        assert_eq!(
+            stability.node_latency_summary.best_server,
+            Some(("fast".to_string(), 10))
+        );
+        assert_eq!(stability.job_counts.total, 1);
+        assert_eq!(stability.job_counts.failed, 1);
+        assert_eq!(stability.recent_incidents.len(), 1);
+        assert_eq!(
+            stability.stability_event_counters,
+            compute_stability_event_counters(&live.events)
+        );
+
+        let emergency =
+            CliRouteLiveSnapshot::capture(&live, "emergency_status", &[]);
+        assert_eq!(emergency.recovery_attempts, 1);
+        assert!(emergency.event_query.is_empty());
+    }
 
     #[tokio::test]
     async fn lightweight_cli_log_handler_uses_only_recent_log_snapshot() {
