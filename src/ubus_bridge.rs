@@ -11321,7 +11321,12 @@ async fn build_ubus_ai_doctor_payload(
     }
 }
 
-async fn execute_cli_lightweight_methods(
+fn cli_json_exec_output(value: Value) -> CliExecOutput {
+    let text = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
+    (0, format!("{text}\n"), String::new())
+}
+
+async fn execute_cli_store_independent_methods(
     method: &str,
     rest: &[String],
     state: &Arc<AppState>,
@@ -11368,6 +11373,156 @@ async fn execute_cli_lightweight_methods(
             }
             Some((0, text, String::new()))
         }
+        "event_query" | "event_tail" => {
+            let live = {
+                let live = state.live.read().await;
+                CliRouteLiveSnapshot::capture(&live, method, rest)
+            };
+            let mut items: Vec<Value> = live
+                .event_query
+                .iter()
+                .map(|event| {
+                    json!({
+                        "id": format!("evt-{}-{}", event.timestamp, event.index),
+                        "ts": event.timestamp,
+                        "event": format!("{}.{}", event.subsystem, event.level),
+                        "severity": event.level,
+                        "source": event.subsystem,
+                        "message": event.message
+                    })
+                })
+                .collect();
+            if items.is_empty() {
+                let now = crate::store::unix_now_secs();
+                items.push(json!({
+                    "id": "evt-0",
+                    "ts": now,
+                    "event": "service.running",
+                    "severity": "info",
+                    "source": "tachyon-core",
+                    "message": format!("tachyon-core {} active", live.core_version)
+                }));
+            }
+            Some(cli_json_exec_output(Value::Array(items)))
+        }
+        "event_stats" => {
+            let live = {
+                let live = state.live.read().await;
+                CliRouteLiveSnapshot::capture(&live, method, rest)
+            };
+            let now = crate::store::unix_now_secs();
+            Some(cli_json_exec_output(json!({
+                "count": live.event_stats.count,
+                "bytes": live.event_stats.bytes,
+                "oldest_ts": live.event_stats.oldest.unwrap_or(now),
+                "newest_ts": live.event_stats.newest.unwrap_or(now)
+            })))
+        }
+        "event_record" => {
+            let now = crate::store::unix_now_secs();
+            let event_name = rest.first().map(String::as_str).unwrap_or("custom.event");
+            let severity = rest.get(2).map(String::as_str).unwrap_or("info");
+            let source = rest.get(3).map(String::as_str).unwrap_or("tachyon");
+            let message = rest.get(4).map(String::as_str).unwrap_or(event_name);
+            state
+                .live
+                .write()
+                .await
+                .push_event(severity, source, message);
+            Some(cli_json_exec_output(json!({
+                "id": format!("evt-{now}"),
+                "ts": now,
+                "event": event_name,
+                "severity": severity,
+                "source": source,
+                "message": message
+            })))
+        }
+        "event_clear" => {
+            state.live.write().await.events.clear();
+            Some(cli_json_exec_output(json!({ "success": true })))
+        }
+        "job_list" => {
+            let live = {
+                let live = state.live.read().await;
+                CliRouteLiveSnapshot::capture(&live, method, rest)
+            };
+            let items: Vec<Value> = live
+                .job_list
+                .iter()
+                .map(|job| {
+                    json!({
+                        "id": job.id,
+                        "kind": job.kind,
+                        "action": job.kind,
+                        "phase": job.status,
+                        "status": job.status,
+                        "progress": job.progress_pct,
+                        "message": job.last_message,
+                        "created_at": job.created_at,
+                        "started_at": job.created_at,
+                        "finished_at": job.updated_at
+                    })
+                })
+                .collect();
+            Some(cli_json_exec_output(Value::Array(items)))
+        }
+        "job_query" => {
+            let job_id = rest.first().map(String::as_str).unwrap_or("");
+            let live = {
+                let live = state.live.read().await;
+                CliRouteLiveSnapshot::capture(&live, method, rest)
+            };
+            let value = if let Some(job) = live.job_query.as_ref() {
+                json!({
+                    "id": job.id,
+                    "found": true,
+                    "kind": job.kind,
+                    "action": job.kind,
+                    "phase": job.status,
+                    "status": job.status,
+                    "progress": job.progress_pct,
+                    "message": job.logs.last().map(String::as_str).unwrap_or("OK"),
+                    "logs": job.logs,
+                    "result": job.result,
+                    "created_at": job.created_at,
+                    "started_at": job.created_at,
+                    "finished_at": job.updated_at
+                })
+            } else {
+                json!({
+                    "id": job_id,
+                    "found": false,
+                    "status": "not_found",
+                    "phase": "not_found",
+                    "progress": 0,
+                    "message": "Job not found",
+                    "error": "Job not found"
+                })
+            };
+            Some(cli_json_exec_output(value))
+        }
+        "job_cancel" | "job_request_cancel" | "job_gc" => {
+            let mut removed = 0usize;
+            {
+                let mut live = state.live.write().await;
+                if method == "job_gc" {
+                    let before = live.jobs.len();
+                    live.jobs.retain(|job| job.status == "running");
+                    removed = before.saturating_sub(live.jobs.len());
+                } else if let Some(job_id) = rest.first().map(String::as_str)
+                    && let Some(job) = live.jobs.iter_mut().find(|job| job.id == job_id)
+                {
+                    job.status = "cancelled".to_string();
+                    job.updated_at = crate::store::unix_now_secs();
+                }
+            }
+            Some(cli_json_exec_output(json!({
+                "ok": true,
+                "requested": true,
+                "removed": removed
+            })))
+        }
         _ => None,
     }
 }
@@ -11378,7 +11533,7 @@ async fn execute_pure_rust_tachyon_cli(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> CliExecOutput {
-    if let Some(res) = execute_cli_lightweight_methods(method, rest, state).await {
+    if let Some(res) = execute_cli_store_independent_methods(method, rest, state).await {
         return res;
     }
     // Resolve commands that do not need store/live state before allocating snapshots.
@@ -15122,139 +15277,6 @@ async fn execute_cli_part_routes_state(
                     "message": format!("{e}")
                 }),
             }
-        }
-        "event_query" | "event_tail" => {
-            let mut items: Vec<Value> = live
-                .event_query
-                .iter()
-                .map(|event| {
-                    json!({
-                        "id": format!("evt-{}-{}", event.timestamp, event.index),
-                        "ts": event.timestamp,
-                        "event": format!("{}.{}", event.subsystem, event.level),
-                        "severity": event.level,
-                        "source": event.subsystem,
-                        "message": event.message
-                    })
-                })
-                .collect();
-            if items.is_empty() {
-                let now = crate::store::unix_now_secs();
-                items.push(json!({
-                    "id": "evt-0",
-                    "ts": now,
-                    "event": "service.running",
-                    "severity": "info",
-                    "source": "tachyon-core",
-                    "message": format!("tachyon-core {} active", live.core_version)
-                }));
-            }
-            Value::Array(items)
-        }
-        "event_stats" => {
-            let now = crate::store::unix_now_secs();
-            let count = live.event_stats.count;
-            let bytes = live.event_stats.bytes;
-            let oldest = live.event_stats.oldest.unwrap_or(now);
-            let newest = live.event_stats.newest.unwrap_or(now);
-            json!({
-                "count": count,
-                "bytes": bytes,
-                "oldest_ts": oldest,
-                "newest_ts": newest
-            })
-        }
-        "event_record" => {
-            let now = crate::store::unix_now_secs();
-            let ev_name = rest.first().map(String::as_str).unwrap_or("custom.event");
-            let sev = rest.get(2).map(String::as_str).unwrap_or("info");
-            let src = rest.get(3).map(String::as_str).unwrap_or("tachyon");
-            let msg = rest.get(4).map(String::as_str).unwrap_or(ev_name);
-            state.live.write().await.push_event(sev, src, msg);
-            json!({
-                "id": format!("evt-{now}"),
-                "ts": now,
-                "event": ev_name,
-                "severity": sev,
-                "source": src,
-                "message": msg
-            })
-        }
-        "event_clear" => {
-            state.live.write().await.events.clear();
-            json!({ "success": true })
-        }
-        "job_list" => {
-            let items: Vec<Value> = live
-                .job_list
-                .iter()
-                .map(|job| {
-                    json!({
-                        "id": job.id,
-                        "kind": job.kind,
-                        "action": job.kind,
-                        "phase": job.status,
-                        "status": job.status,
-                        "progress": job.progress_pct,
-                        "message": job.last_message,
-                        "created_at": job.created_at,
-                        "started_at": job.created_at,
-                        "finished_at": job.updated_at
-                    })
-                })
-                .collect();
-            Value::Array(items)
-        }
-        "job_query" => {
-            let jid = rest.first().map(String::as_str).unwrap_or("");
-            if let Some(j) = live.job_query.as_ref() {
-                json!({
-                    "id": j.id,
-                    "found": true,
-                    "kind": j.kind,
-                    "action": j.kind,
-                    "phase": j.status,
-                    "status": j.status,
-                    "progress": j.progress_pct,
-                    "message": j.logs.last().map(String::as_str).unwrap_or("OK"),
-                    "logs": j.logs,
-                    "result": j.result,
-                    "created_at": j.created_at,
-                    "started_at": j.created_at,
-                    "finished_at": j.updated_at
-                })
-            } else {
-                json!({
-                    "id": jid,
-                    "found": false,
-                    "status": "not_found",
-                    "phase": "not_found",
-                    "progress": 0,
-                    "message": "Job not found",
-                    "error": "Job not found"
-                })
-            }
-        }
-        "job_cancel" | "job_request_cancel" | "job_gc" => {
-            let mut removed = 0usize;
-            {
-                let mut l = state.live.write().await;
-                if method == "job_gc" {
-                    let before = l.jobs.len();
-                    l.jobs.retain(|j| j.status == "running");
-                    removed = before.saturating_sub(l.jobs.len());
-                } else if let Some(jid) = rest.first().map(String::as_str)
-                    && let Some(j) = l.jobs.iter_mut().find(|x| x.id == jid)
-                {
-                    j.status = "cancelled".to_string();
-                    j.updated_at = crate::store::unix_now_secs();
-                }
-            }
-            json!({
-                "ok": true,
-                "requested": true,
-                "removed": removed
-            })
         }
         "known_good" | "known_good_list" => {
             let now = crate::store::unix_now_secs();
@@ -19342,6 +19364,135 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn store_independent_cli_dispatch_does_not_wait_for_store_write_lock() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-cli-no-store-lock-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = Arc::new(AppState::load_or_create(dir.join("store.json")).unwrap());
+        let core = CoreManager::new(Arc::clone(&state));
+        let store_guard = state.data.write().await;
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            execute_pure_rust_tachyon_cli("event_tail", &[], &state, &core),
+        )
+        .await
+        .expect("event_tail must return without acquiring a Store read lock");
+
+        drop(store_guard);
+        assert_eq!(
+            result.0, 0,
+            "event_tail should be handled by the Store-independent fast path"
+        );
+        assert!(
+            result.2.is_empty(),
+            "event_tail should not return an error on the Store-independent fast path"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cli_store_independent_live_commands_preserve_output_and_mutations() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-cli-live-only-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = Arc::new(AppState::load_or_create(dir.join("store.json")).unwrap());
+        {
+            let mut live = state.live.write().await;
+            live.events.clear();
+            live.jobs.clear();
+            live.core_version = "0.6.9-test".to_string();
+            live.jobs.push(crate::store::JobRecord {
+                id: "job-1".to_string(),
+                kind: "update".to_string(),
+                status: "running".to_string(),
+                created_at: 10,
+                updated_at: 11,
+                progress_pct: 25,
+                logs: vec!["started".to_string()],
+                result: json!({"ok": false}),
+            });
+        }
+
+        let recorded = execute_cli_store_independent_methods(
+            "event_record",
+            &[
+                "custom.created".to_string(),
+                "unused".to_string(),
+                "warn".to_string(),
+                "test".to_string(),
+                "created".to_string(),
+            ],
+            &state,
+        )
+        .await
+        .expect("event_record must not require a Store snapshot");
+        let recorded_json: Value = serde_json::from_str(recorded.1.trim()).unwrap();
+        assert_eq!(recorded_json["event"], json!("custom.created"));
+        assert_eq!(recorded_json["severity"], json!("warn"));
+
+        let tail = execute_cli_store_independent_methods("event_tail", &["1".to_string()], &state)
+            .await
+            .expect("event_tail must not require a Store snapshot");
+        let tail_json: Value = serde_json::from_str(tail.1.trim()).unwrap();
+        assert_eq!(tail_json.as_array().unwrap().len(), 1);
+        assert_eq!(tail_json[0]["message"], json!("created"));
+
+        let stats = execute_cli_store_independent_methods("event_stats", &[], &state)
+            .await
+            .expect("event_stats must not require a Store snapshot");
+        let stats_json: Value = serde_json::from_str(stats.1.trim()).unwrap();
+        assert_eq!(stats_json["count"], json!(1));
+
+        let jobs = execute_cli_store_independent_methods("job_list", &[], &state)
+            .await
+            .expect("job_list must not require a Store snapshot");
+        let jobs_json: Value = serde_json::from_str(jobs.1.trim()).unwrap();
+        assert_eq!(jobs_json.as_array().unwrap().len(), 1);
+        assert_eq!(jobs_json[0]["id"], json!("job-1"));
+
+        let job =
+            execute_cli_store_independent_methods("job_query", &["job-1".to_string()], &state)
+                .await
+                .expect("job_query must not require a Store snapshot");
+        let job_json: Value = serde_json::from_str(job.1.trim()).unwrap();
+        assert_eq!(job_json["found"], json!(true));
+        assert_eq!(job_json["logs"][0], json!("started"));
+        assert_eq!(job_json["result"]["ok"], json!(false));
+
+        let cancelled = execute_cli_store_independent_methods(
+            "job_request_cancel",
+            &["job-1".to_string()],
+            &state,
+        )
+        .await
+        .expect("job_request_cancel must not require a Store snapshot");
+        let cancelled_json: Value = serde_json::from_str(cancelled.1.trim()).unwrap();
+        assert_eq!(cancelled_json["requested"], json!(true));
+        assert_eq!(state.live.read().await.jobs[0].status, "cancelled");
+
+        let gc = execute_cli_store_independent_methods("job_gc", &[], &state)
+            .await
+            .expect("job_gc must not require a Store snapshot");
+        let gc_json: Value = serde_json::from_str(gc.1.trim()).unwrap();
+        assert_eq!(gc_json["removed"], json!(1));
+        assert!(state.live.read().await.jobs.is_empty());
+
+        let cleared = execute_cli_store_independent_methods("event_clear", &[], &state)
+            .await
+            .expect("event_clear must not require a Store snapshot");
+        let cleared_json: Value = serde_json::from_str(cleared.1.trim()).unwrap();
+        assert_eq!(cleared_json["success"], json!(true));
+        assert!(state.live.read().await.events.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn lightweight_cli_log_handler_uses_only_recent_log_snapshot() {
         let dir = std::env::temp_dir().join(format!(
             "tachyon-cli-log-snapshot-{}_{}",
@@ -19358,7 +19509,7 @@ mod tests {
             live.recent_logs.push("recent snapshot line".to_string());
         }
 
-        let result = execute_cli_lightweight_methods("check_tachyon_core_logs", &[], &state)
+        let result = execute_cli_store_independent_methods("check_tachyon_core_logs", &[], &state)
             .await
             .expect("lightweight log handler");
         assert_eq!(result.0, 0);
