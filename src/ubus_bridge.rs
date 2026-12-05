@@ -24046,7 +24046,10 @@ mod lan_client_projection_tests {
         let store = crate::store::RouterStoreData {
             conditions: vec![
                 crate::store::TrafficCondition {
-                    exclude_client_ips: vec!["192.168.1.20".to_string(), "192.168.1.20".to_string()],
+                    exclude_client_ips: vec![
+                        "192.168.1.20".to_string(),
+                        "192.168.1.20".to_string(),
+                    ],
                     ..Default::default()
                 },
                 crate::store::TrafficCondition {
