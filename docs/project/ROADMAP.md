@@ -189,7 +189,7 @@ No tracked files or dependencies were removed in this continuation. The existing
 ### Canonical mirror publication stack
 
 - PR #180 latest head: `ba57d518e33cc674d536326e036ee7bf47bb1246`. The previous head failed Clippy because `MirrorSectionsSeed::payload_from_seed` was unused in the parent. The helper is now child-only in #219; it was removed from #180 to keep the parent independently warning-free. Exact-head run `47496477821` is in progress.
-- PR #219 latest head: `d08e902d4d864e540c8a3ea1235b588340e9d0c3`, currently based on earlier #180 head `0347ef6e8c1bb9f9d4245b40b9121acc83643128`. Comparison with current #180 shows 12 commits ahead / 2 behind; rebase only after the parent exact-head qualification is stable. Exact-head run `47496451333` is in progress.
+- PR #219 latest head: `6a5400768710a5c7c818136c51cd95e432037745`, currently based on earlier #180 head `0347ef6e8c1bb9f9d4245b40b9121acc83643128`. Comparison with current #180 shows 12 commits ahead / 2 behind; rebase only after the parent exact-head qualification is stable. Exact-head run `47496525385` is in progress.
 - #219 is the sole canonical offload candidate. It moves full JSON/UCI/cache publication, pending-seed publication and seed-map snapshot cloning to `spawn_blocking`; keeps the per-`AppState` `mirror_sync_lock` held until the worker completes; releases Store read guards before serialization and filesystem work; and marks a seed published only after successful persistence.
 - Cache-only refresh without a pending seed uses the four-field `section_cache_projection` (sections, outbound sources, outbound groups, balancers). Pending-seed refresh uses the wider mirror projection. A parity test compares the projected cache builders with the full Store builders.
 - The worker helper reports `JoinError` without panicking and returns the worker result. The branch has no second process-global JSON ordering mutex.
@@ -201,7 +201,7 @@ No tracked files or dependencies were removed in this continuation. The existing
 |---|---|---|
 | #216 fixed Huffman cache | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` / `47495667741` | Rust qualification still running after the explicit-match lifetime fix; require Full/Light tests, portability and package checks |
 | #220 CLI LiveTelemetry projection | `1a74d9a33e48ed9fd63dd6e02ef43aac147be82a` / `47496417091` | Clippy fixture initialization fix pushed; exact-head qualification running |
-| #215 mirror seed baseline | `27bb75ee675f0f3d70333b759634e91d79e6b596` | 13 commits ahead / 2 behind current #180; rebase after parent stabilizes |
+| #215 mirror seed baseline | `97475e6e6cabdf94eb127ff7efacf41b0996508e` | 13 commits ahead / 2 behind current #180; rebase after parent stabilizes |
 | #210 Smart Detect/LKG I/O | `7f165202d1b2887d851102d5be5d52e95076497b` / `47493878165` | Previously passed all four qualification jobs; this does not qualify a later combined tree |
 | #214 bounded DEFLATE extraction | `c7afbad3129a035d0a9cce2455822e1ace39729e` | Keep Draft until exact-head Rust, portability and ARM package qualification complete |
 
