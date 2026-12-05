@@ -2692,11 +2692,11 @@ mod tests {
         custom.settings.dns_type = "dot".to_string();
         custom.settings.listen_port = 18080;
         let state = AppState::load_or_create(&store_path).expect("state");
-        {
-            let mut w = state.data.blocking_write();
-            *w = custom;
-        }
         rt.block_on(async {
+            {
+                let mut w = state.data.write().await;
+                *w = custom;
+            }
             state.save().await.expect("save custom");
             let resp = reset_settings_to_defaults(&state).await.expect("reset");
             assert_eq!(resp.get("success").and_then(Value::as_bool), Some(true));
