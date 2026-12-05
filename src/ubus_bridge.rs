@@ -11794,10 +11794,7 @@ async fn execute_cli_store_independent_routes_state_methods(
                 {
                     json!({ "success": false, "ok": false, "error": format!("{e:#}") })
                 } else {
-                    {
-                        let cur = state.data.read().await;
-                        sync_from_store_to_json_and_cache(&cur);
-                    }
+                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     json!({ "success": true, "ok": true })
                 }
