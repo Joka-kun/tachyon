@@ -15679,7 +15679,11 @@ mod uci_rollback_revision_tests {
         let original_sections = get_json_sections_snapshot();
         let store_before = state.data.read().await.clone();
         let original_interval = store_before.settings.update_interval.clone();
-        let incoming_interval = if original_interval == "12h" { "6h" } else { "12h" };
+        let incoming_interval = if original_interval == "12h" {
+            "6h"
+        } else {
+            "12h"
+        };
 
         let mut sections = match crate::store::sync_store_to_json_sections(&store_before, None) {
             Value::Object(map) => map,
@@ -18900,8 +18904,7 @@ async fn capture_json_sections_seed_locked(
     // Store-managed fields while preserving frontend-only extension fields.
     let snapshot = state.data.read().await.mirror_sync_projection();
     let base_sections = get_json_sections_snapshot();
-    let rebased =
-        rebase_json_sections_map_from_store(&snapshot, &base_sections, &base_sections);
+    let rebased = rebase_json_sections_map_from_store(&snapshot, &base_sections, &base_sections);
     MirrorSectionsSeed::payload_shared(Arc::new(rebased))
 }
 
