@@ -22,13 +22,21 @@ Use ordinary checked transactions for partial mutations cloned from `state.data`
 
 ## JSON/UCI mirror publication
 
-Publishing a detached clone after releasing the store guard permits this ordering bug: an older commit clones revision N, a newer commit publishes N+1, then the old clone publishes N over the mirror.
+The mirror/cache path uses an owned `RouterStoreData::mirror_sync_projection()`, not a full Store clone. The projection deliberately omits the LAN device registry and other state that neither JSON/UCI serialization nor section-cache generation reads. Capture the source `base_revision` separately because process-local revision metadata is intentionally reset in projections.
 
-State-aware publication should read the current committed store and keep its read guard through synchronous JSON/UCI map and section-cache publication. This prevents a newer store write from interleaving between snapshot selection and mirror publication. Avoid cloning the full store solely to sync the mirror.
+The canonical full-sync order is:
 
-External section maps from restore/import/reset must be published only after the store transaction succeeds and while the committed store is guarded. A failed transaction must leave the existing JSON/UCI mirror untouched.
+1. Acquire the per-AppState `mirror_sync_lock` to serialize full mirror/cache publications.
+2. Capture the compact mirror projection and source `base_revision` under a short Store read guard; release that guard.
+3. Reacquire the Store read guard immediately before JSON publication. If its `base_revision` differs, refresh the projection from that guard and retry.
+4. Publish the managed JSON/UCI map while the matching Store revision is pinned. For ordinary syncs, read the current map and replace it under one global write-lock scope; do not split the read and replacement.
+5. Release the Store and global map locks before per-section cache generation and per-section filesystem I/O. Keep the mirror mutex until cache publication completes.
 
-Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_json_and_cache` callers. Test-only helpers may continue using detached fixtures; production callers should use a current guarded store snapshot.
+This prevents an older detached Store projection from overwriting newer managed values and prevents ordinary map updates from being lost between a detached read and replacement. Explicit `MirrorSectionsSeed` values are generation-ordered replacements; their producers and every partial map writer must be audited to ensure that concurrent updates are either represented by a newer seed or intentionally superseded.
+
+External restore/import/reset maps must be registered only after their Store transaction succeeds. A failed transaction must leave the existing JSON/UCI mirror untouched. The per-AppState mirror mutex orders full publications; the global JSON-section write lock protects map read/merge/replace.
+
+Test-only detached sync helpers may remain behind `#[cfg(test)]`. Production callers should use `sync_app_state_to_json_and_cache` or the cache-only variant. Do not hold the Store read guard through section-cache generation or per-section file I/O.
 
 ## Constrained async stack
 
