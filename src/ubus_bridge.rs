@@ -15559,10 +15559,7 @@ async fn handle_uci_call_with_sync(
     handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
 }
 
-fn stamp_uci_rollback_store_revision(
-    saved: &mut UciRollbackSnapshot,
-    revision: u64,
-) {
+fn stamp_uci_rollback_store_revision(saved: &mut UciRollbackSnapshot, revision: u64) {
     if let Some((_, _, store)) = saved.as_mut() {
         store.base_revision = revision;
     }
@@ -15639,7 +15636,11 @@ mod uci_rollback_revision_tests {
 
         let mut store = crate::store::RouterStoreData::empty_base();
         store.base_revision = 7;
-        let mut saved = Some(("token".to_owned(), MirrorSectionsSeed::new(1, Map::new()), store));
+        let mut saved = Some((
+            "token".to_owned(),
+            MirrorSectionsSeed::new(1, Map::new()),
+            store,
+        ));
 
         stamp_uci_rollback_store_revision(&mut saved, 8);
 
