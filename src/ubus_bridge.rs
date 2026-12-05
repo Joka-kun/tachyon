@@ -18833,11 +18833,15 @@ async fn capture_json_sections_seed_locked(
                 &captured_store
             }
         };
-        if sync_from_store_to_json_and_cache_with_seed(store, Some(&seed), seed.base_sections()) {
+        let persisted =
+            sync_from_store_to_json_and_cache_with_seed(store, Some(&seed), seed.base_sections());
+        if persisted {
             state.mark_mirror_sections_published(seed.generation);
-            return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
         }
-        return MirrorSectionsSeed::payload_from_seed(&seed);
+        // The in-memory map is updated before persistence. Even if disk I/O fails,
+        // subsequent transactions must base their merge on that actual current map;
+        // the pending seed remains registered and will be retried by the next publisher.
+        return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
     }
     MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
 }
@@ -24577,6 +24581,8 @@ mod mirror_sync_snapshot_tests {
         old_settings.insert("ui_prefs_json".to_string(), json!("older"));
         let mut old_sections = Map::new();
         old_sections.insert("settings".to_string(), Value::Object(old_settings));
+        // The seed's base must match the current mirror at capture time.
+        set_json_sections_snapshot(old_sections.clone());
         let older_seed = state.new_mirror_sections_seed(old_sections);
         state.register_mirror_sections_seed(older_seed.clone());
 
