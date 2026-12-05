@@ -3867,7 +3867,7 @@ Static direct-call counts at #119 head `34c6637`:
 
 - The Full unit-test run on #119 head `377f8a4` reached the AI Doctor v4 tool-loop test and aborted with stack overflow under `RUST_MIN_STACK=524288`. Formatting and both Clippy configurations had passed; test compilation also passed.
 - Fix commit `693d4140f87ca9ac110dde23dd5e491ffca542f4` heap-boxes the large `run_ai_doctor_v4_with_endpoint` future at the public `run_ai_doctor_v4` wrapper and direct test call sites (tool-loop, no-key fallback and HTTP-error fallback). This keeps the constrained stack unchanged and moves the large future to the heap.
-- Exact-head run `47448913835` on `e3a8510` completed Frontend/Locale, ShellCheck/Packager and Rust Check/Test/Pure-Rust Audit successfully. The AI Doctor test passed with the 512 KiB stack limit unchanged. Qualified product ARM64 package provenance is still in progress; do not claim complete qualification until it finishes.
+- Exact-head run `47448913835` on `e3a8510` completed all four jobs successfully: Frontend/Locale, ShellCheck/Packager, Rust Check/Test/Pure-Rust Audit, and Qualified product ARM64 package. The AI Doctor test passed with the 512 KiB stack limit unchanged. Parent `e3a8510` is fully CI-qualified.
 
 
 ## 2026-12-05 — mirror publication lock review
@@ -3883,3 +3883,12 @@ Static direct-call counts at #119 head `34c6637`:
 - PR #177 replaces the untagged snapshot-header envelope with a streaming `MapAccess` visitor. A review note requires duplicate `profile` keys (including null/object duplicates) to fail before wrapped-profile precedence is returned.
 - PR #178 narrows the config-validation settings projection. Keep the transitive compiler read-set documented and prevent its copy inventory/test inventory from drifting together.
 - PR #173 was closed after the parent adopted direct future boxing at the production wrapper and three test call sites; the parent exact-head run remains the verification gate.
+
+
+## 2026-12-05 — parent qualification completed
+
+- Exact parent run `47448913835` on `e3a85107fab63ae4a9b634c5e530ef191bdbb419` completed all four jobs successfully, including Full/Light Rust tests, Clippy, Pure-Rust/musl dependency audit, MIPS32 atomic compatibility, musl cross-compilation, ARMv6/ARMv7 package builds and the qualified ARM64 package.
+- Keep the parent Draft until the user authorizes merge; CI qualification is not merge authorization.
+- Current-parent child PRs #181 and #182 have Frontend/ShellCheck PASS and have passed formatting, Clippy, unit tests, service-probe, Pure-Rust and MIPS32 checks; ARMv6/ARMv7 package steps are still running.
+- #177 now rejects duplicate wrapped `profile` keys (including null/object sequences) and adds regression tests; its exact-head run is pending.
+- #178's narrow config-validation settings projection has Frontend/ShellCheck PASS and Rust/Clippy in progress.
