@@ -393,7 +393,8 @@ fn analyze_config_plan_with_compiled(
                 ));
             }
         }
-        if !sec.outbound_group_ref.is_empty() && !group_enabled_by_id.contains_key(sec.outbound_group_ref.as_str())
+        if !sec.outbound_group_ref.is_empty()
+            && !group_enabled_by_id.contains_key(sec.outbound_group_ref.as_str())
         {
             errors.push(format!(
                 "Section '{}' references missing outbound_group '{}'",
@@ -401,7 +402,7 @@ fn analyze_config_plan_with_compiled(
             ));
         }
         for gref in &sec.outbound_group_refs {
-            if !gref.trim().is_empty() && !grp_ids.contains(gref.as_str()) {
+            if !gref.trim().is_empty() && !group_enabled_by_id.contains_key(gref.as_str()) {
                 errors.push(format!(
                     "Section '{}' references missing outbound_group '{}'",
                     sec.id, gref
