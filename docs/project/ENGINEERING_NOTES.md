@@ -75,7 +75,7 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 
 ## Cleanup policy
 
-Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
+Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists. The latest tracked-tree scan covered 637 paths and found no obvious generated, backup, temporary or binary artifacts; retain the canonical Cargo and frontend package lockfiles.
 
 ## Known qualification constraints
 

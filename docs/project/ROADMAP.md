@@ -48,7 +48,7 @@ Last updated: 2026-12-05
 
 - [ ] Recheck generated artifacts, duplicated resources and obsolete compatibility code against build/package manifests.
 - [ ] Remove a file only after proving it is not referenced by source, scripts, packaging, CI, docs, tests or downstream consumers.
-- [x] Audited the current integration tree for obvious temporary/backup/unused file names; no safe deletion candidate was identified in this pass.
+- [x] Audited 637 tracked paths for obvious temporary/backup/build/cache/binary artifacts; no safe deletion candidate was identified. `Cargo.lock` and the frontend `package-lock.json` are retained as canonical lockfiles.
 
 ## Exit criteria
 
