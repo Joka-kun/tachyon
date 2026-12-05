@@ -224,3 +224,29 @@ The #180 review blocker is that `mirror_sync_lock` serializes publishers but not
 
 - No tracked files were deleted. The active #119 tree does not contain root `tmp_msg.txt`; PR #243 was closed unmerged, and the requirement is preserved in PR #103.
 - Historical cleanup evidence is not current-tree proof; repeat the full consumer/build/package audit after integration.
+
+
+## Continuation checkpoint — 2026-12-05 09:12 UTC
+
+### Exact-head workflows passed
+
+| PR | Head | Run | Result |
+|---|---|---:|---|
+| #180 — serialized Store/JSON/UCI mirror ordering | `a36063fc` | 47499619665 | 4/4 jobs passed |
+| #220 — method-specific LiveTelemetry read models | `8a427812` | 47497199540 | 4/4 jobs passed |
+| #230 — live-only CLI commands before Store snapshot | `657e3cf4` | 47500757550 | 4/4 jobs passed |
+| #233 — early CLI dispatch with optional Store snapshot | `c3f4758b` | 47499684050 | 4/4 jobs passed |
+| #260 — job status I/O and duplicate cache-build reduction | `aeedab96` | 47500711029 | 4/4 jobs passed |
+| #229 — bounded miniz_oxide DEFLATE alternative | `01d0fe0e` | 47499970401 | 4/4 jobs passed |
+
+A green workflow qualifies only the exact SHA listed above. No target-device speedup is claimed without matched-device benchmarks.
+
+### Current qualification in progress
+
+- #261 — snapshot metadata commands before Store clone; head `471c6d55`, run 47502645945. Previous run failed only rustfmt; the test fixture was corrected and the exact-head Rust job is running.
+- #263 — remaining state-only routes before Store clone; head `e439f7ce`, run 47502505237. Previous run failed only rustfmt; current exact-head Rust job is running.
+- #262 — terminate timed-out subprocesses; head `b7606275`, run 47503020020. The scope now covers direct timeout-bounded subprocesses across all 33 Rust files under `src/`; an initial formatting-only failure in `src/api.rs` was corrected. ShellCheck passed; current workflow is running.
+- #253 — UCI transaction gate → per-AppState mirror gate; head `9a095b02`, run 47502923511. A missing narrow `section_cache_projection` helper was added after the earlier compile failure. This remains an integration candidate, not a standalone publisher.
+- #257 — cancellation-safe, revision-pinned blocking publisher; head `c5ade943`, run 47502918576. Integrate #253's lock-order invariant before promotion.
+
+PRs #236 and #254 were closed unmerged; #261 and #263 are their active replacement stack. Do not merge either replacement until its exact-head Full/Light tests and package qualification pass.
