@@ -19273,11 +19273,18 @@ mod tests {
         assert!(event_stats.event_query.is_empty());
         assert!(event_stats.job_list.is_empty());
         assert!(event_stats.node_latencies_ms.is_empty());
+        assert!(!event_stats.core_running);
+        assert!(event_stats.core_version.is_empty());
+
+        let event_query = CliRouteLiveSnapshot::capture(&live, "event_query", &[]);
+        assert_eq!(event_query.core_version, "0.6.9-test");
+        assert!(!event_query.core_running);
 
         let event_tail = CliRouteLiveSnapshot::capture(&live, "event_tail", &["1".to_string()]);
         assert_eq!(event_tail.event_query.len(), 1);
         assert_eq!(event_tail.event_query[0].index, 1);
         assert_eq!(event_tail.event_query[0].timestamp, 20);
+        assert!(event_tail.core_version.is_empty());
 
         let job_list = CliRouteLiveSnapshot::capture(&live, "job_list", &[]);
         assert_eq!(job_list.job_list.len(), 1);
