@@ -5831,20 +5831,23 @@ mod tests {
     fn run_api_test_with_large_stack<F, Fut>(test: F)
     where
         F: FnOnce() -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         std::thread::Builder::new()
             .name("api-route-test".to_string())
-            // The daemon runs API futures on the process main thread; use a
-            // 2 MiB worker-sized stack, matching the runtime's normal worker scale
-            // instead of masking stack-heavy route futures with an oversized test thread.
             .stack_size(2 * 1024 * 1024)
             .spawn(move || {
-                let rt = tokio::runtime::Builder::new_current_thread()
+                let rt = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .thread_stack_size(2 * 1024 * 1024)
                     .enable_all()
                     .build()
                     .unwrap();
-                rt.block_on(Box::pin(test()));
+                rt.block_on(async move {
+                    tokio::spawn(test())
+                        .await
+                        .expect("API route test task should complete");
+                });
             })
             .unwrap()
             .join()
