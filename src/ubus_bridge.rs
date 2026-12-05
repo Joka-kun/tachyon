@@ -18658,12 +18658,14 @@ fn apply_telegram_config_to_sections_map(
 
 fn merge_json_sections_for_store(
     store: &crate::store::RouterStoreData,
-    existing_sections: Map<String, Value>,
+    existing_sections: &Map<String, Value>,
 ) -> Map<String, Value> {
-    let existing = Value::Object(existing_sections);
-    let new_map = match crate::store::sync_store_to_json_sections(store, Some(&existing)) {
+    let new_map = match crate::store::sync_store_to_json_sections_with_map(
+        store,
+        Some(existing_sections),
+    ) {
         Value::Object(new_map) => new_map,
-        _ => existing.as_object().cloned().unwrap_or_default(),
+        _ => existing_sections.clone(),
     };
     #[cfg(feature = "tg-bot")]
     let new_map = {
@@ -18674,11 +18676,12 @@ fn merge_json_sections_for_store(
     new_map
 }
 
+#[cfg(test)]
 fn sync_from_store_to_json_and_cache_with_existing(
     store: &crate::store::RouterStoreData,
     existing_sections: Map<String, Value>,
 ) {
-    let new_map = merge_json_sections_for_store(store, existing_sections);
+    let new_map = merge_json_sections_for_store(store, &existing_sections);
     set_json_sections_snapshot(new_map);
     sync_section_cache(store);
 }
@@ -18697,44 +18700,73 @@ pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectio
     state.new_mirror_sections_seed_shared(sections)
 }
 
-async fn capture_mirror_sync_snapshot<'a>(
+async fn capture_mirror_publication_snapshot<'a>(
     state: &'a AppState,
+    replacement_sections: Option<MirrorSectionsSeed>,
+    include_json_mirror: bool,
 ) -> (
     tokio::sync::MutexGuard<'a, ()>,
+    Option<u64>,
+    Option<Map<String, Value>>,
     crate::store::RouterStoreData,
 ) {
+    if let Some(seed) = replacement_sections {
+        state.register_mirror_sections_seed(seed);
+    }
     let mirror_guard = state.mirror_sync_lock.lock().await;
-    // Keep the Store read lock only for the ownership copy. Cache work and file I/O
-    // run after the guard has been released.
-    let snapshot = state.data.read().await.clone();
-    (mirror_guard, snapshot)
+    let pending_seed = state.pending_mirror_sections_seed();
+    let existing_sections = if include_json_mirror || pending_seed.is_some() {
+        Some(
+            pending_seed
+                .as_ref()
+                .map(MirrorSectionsSeed::shared_sections)
+                .unwrap_or_else(|| Arc::new(get_json_sections_snapshot())),
+        )
+    } else {
+        None
+    };
+    let (new_map, cache_snapshot) = {
+        let current = state.data.read().await;
+        // Serialize the UCI map and copy only the four cache inputs under the
+        // Store guard. All JSON/cache filesystem work happens after it is released.
+        let new_map = existing_sections
+            .as_ref()
+            .map(|sections| merge_json_sections_for_store(&current, sections.as_ref()));
+        let cache_snapshot = current.section_cache_projection();
+        (new_map, cache_snapshot)
+    };
+    (
+        mirror_guard,
+        pending_seed.map(|seed| seed.generation),
+        new_map,
+        cache_snapshot,
+    )
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(
     state: &AppState,
     replacement_sections: Option<MirrorSectionsSeed>,
 ) {
-    if let Some(seed) = replacement_sections {
-        state.register_mirror_sections_seed(seed);
+    let (_mirror_guard, generation, new_map, cache_snapshot) =
+        capture_mirror_publication_snapshot(state, replacement_sections, true).await;
+    if let Some(new_map) = new_map {
+        set_json_sections_snapshot(new_map);
     }
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    if let Some(seed) = state.take_pending_mirror_sections_seed() {
-        let generation = seed.generation;
-        sync_from_store_to_json_and_cache_with_existing(&snapshot, seed.into_sections());
+    sync_section_cache(&cache_snapshot);
+    if let Some(generation) = generation {
         state.mark_mirror_sections_published(generation);
-    } else {
-        sync_from_store_to_json_and_cache(&snapshot);
     }
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    if let Some(seed) = state.take_pending_mirror_sections_seed() {
-        let generation = seed.generation;
-        sync_from_store_to_json_and_cache_with_existing(&snapshot, seed.into_sections());
+    let (_mirror_guard, generation, new_map, cache_snapshot) =
+        capture_mirror_publication_snapshot(state, None, false).await;
+    if let Some(new_map) = new_map {
+        set_json_sections_snapshot(new_map);
+    }
+    sync_section_cache(&cache_snapshot);
+    if let Some(generation) = generation {
         state.mark_mirror_sections_published(generation);
-    } else {
-        sync_section_cache(&snapshot);
     }
 }
 
@@ -19281,7 +19313,7 @@ mod tests {
             ..Default::default()
         };
 
-        let sections = merge_json_sections_for_store(&store, Map::new());
+        let sections = merge_json_sections_for_store(&store, &Map::new());
         assert_eq!(sections["telegram"]["enabled"], "1");
         assert_eq!(sections["telegram"]["admin_ids"], "111,-222");
         assert_eq!(sections["telegram"]["poll_interval"], "10");
@@ -24050,23 +24082,44 @@ mod mirror_sync_snapshot_tests {
         ));
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
+        {
+            let mut current = state.data.write().await;
+            current.sections.push(crate::store::RoutingSection {
+                id: "mirror-test".to_string(),
+                label: "initial".to_string(),
+                ..Default::default()
+            });
+        }
         // Simulate a publisher that has captured revision N and is still writing caches.
-        let (first_guard, first_snapshot) = capture_mirror_sync_snapshot(&state).await;
+        let (first_guard, _generation, _map, first_snapshot) =
+            capture_mirror_publication_snapshot(&state, None, true).await;
 
         // A store writer must proceed while the first publisher retains only the mirror lock.
         let writer_state = Arc::clone(&state);
         tokio::time::timeout(std::time::Duration::from_secs(2), async move {
             let mut current = writer_state.data.write().await;
-            current.settings.lang = "en".to_string();
+            current
+                .sections
+                .iter_mut()
+                .find(|section| section.id == "mirror-test")
+                .expect("mirror test section")
+                .label = "latest".to_string();
         })
         .await
         .expect("mirror publication must not retain the Store read lock");
 
-        // A second publisher waits for the first, then captures the latest revision.
+        // A second publisher waits for the first, then captures the latest section state.
         let second_state = Arc::clone(&state);
         let second = tokio::spawn(async move {
-            let (_guard, snapshot) = capture_mirror_sync_snapshot(&second_state).await;
-            snapshot.settings.lang
+            let (_guard, _generation, _map, snapshot) =
+                capture_mirror_publication_snapshot(&second_state, None, true).await;
+            snapshot
+                .sections
+                .iter()
+                .find(|section| section.id == "mirror-test")
+                .expect("mirror test section")
+                .label
+                .clone()
         });
         tokio::task::yield_now().await;
         assert!(
@@ -24075,12 +24128,20 @@ mod mirror_sync_snapshot_tests {
         );
 
         drop(first_guard);
-        let second_lang = tokio::time::timeout(std::time::Duration::from_secs(2), second)
+        let second_label = tokio::time::timeout(std::time::Duration::from_secs(2), second)
             .await
             .expect("second mirror publication should acquire the lock")
             .expect("snapshot task should complete");
-        assert_eq!(second_lang, "en");
-        assert_ne!(first_snapshot.settings.lang, second_lang);
+        assert_eq!(second_label, "latest");
+        assert_eq!(
+            first_snapshot
+                .sections
+                .iter()
+                .find(|section| section.id == "mirror-test")
+                .expect("captured mirror test section")
+                .label,
+            "initial"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -24150,7 +24211,7 @@ mod json_mirror_merge_tests {
         let mut existing = Map::new();
         existing.insert("settings".to_string(), Value::Object(settings));
 
-        let merged = merge_json_sections_for_store(&current, existing);
+        let merged = merge_json_sections_for_store(&current, &existing);
         assert_eq!(merged["settings"]["listen_port"], json!("18081"));
         assert_eq!(
             merged["settings"]["ui_prefs_json"],
