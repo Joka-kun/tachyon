@@ -786,8 +786,8 @@ pub(crate) async fn apply_detected_domains_batch(
         return Ok(0);
     }
     let mut candidate = state.data.read().await.clone();
-    let sync_list = stage_detected_domains_batch(&mut candidate, items)?;
-    if sync_list.is_empty() {
+    let changed_sections = stage_detected_domains_batch(&mut candidate, items)?;
+    if changed_sections == 0 {
         return Ok(0);
     }
 
@@ -801,7 +801,7 @@ pub(crate) async fn apply_detected_domains_batch(
             &format!("Перезагрузка ядра после smart_detect не выполнена: {err:#}"),
         );
     }
-    Ok(sync_list.len())
+    Ok(changed_sections)
 }
 
 async fn apply_detected_domain_to_section(
