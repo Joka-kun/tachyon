@@ -15863,8 +15863,13 @@ async fn handle_watchdog_command(
         let target = method == "watchdog_start";
         let mut candidate = state.data.read().await.clone();
         candidate.settings.enable_watchdog = target;
-        let _ = transaction::commit_transaction(state, candidate).await;
-        if target {
+        let committed = transaction::commit_transaction(state, candidate).await.is_ok();
+        let enabled = if committed {
+            target
+        } else {
+            state.data.read().await.settings.enable_watchdog
+        };
+        if committed && target {
             core.set_manual_stop(false);
         }
         let _mirror_guard = state.mirror_sync_lock.lock().await;
@@ -15872,12 +15877,12 @@ async fn handle_watchdog_command(
             if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
                 sec.insert(
                     "watchdog_enable".to_string(),
-                    json!(if target { "1" } else { "0" }),
+                    json!(if enabled { "1" } else { "0" }),
                 );
             }
             persist_json_sections(&store);
         }
-        target
+        enabled
     } else {
         state.data.read().await.settings.enable_watchdog
     };
