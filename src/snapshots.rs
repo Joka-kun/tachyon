@@ -2553,11 +2553,16 @@ mod tests {
         assert!(code.starts_with("tachyon://rs2/routes/"));
 
         // Inspect transfer code
-        let inspect =
-            match Box::pin(snapshot_import(&state, None, Some(&format!("code-inspect:{code}")))).await {
-                ImportOutcome::ResponseOnly(v) => v,
-                ImportOutcome::AppliedState { response, .. } => response,
-            };
+        let inspect = match Box::pin(snapshot_import(
+            &state,
+            None,
+            Some(&format!("code-inspect:{code}")),
+        ))
+        .await
+        {
+            ImportOutcome::ResponseOnly(v) => v,
+            ImportOutcome::AppliedState { response, .. } => response,
+        };
         assert_eq!(inspect.get("success").and_then(Value::as_bool), Some(true));
         assert_eq!(inspect.get("scope").and_then(Value::as_str), Some("routes"));
 
@@ -2590,9 +2595,12 @@ mod tests {
         let mut assembled = String::new();
         let mut offset = 0usize;
         loop {
-            let chunk_res =
-                Box::pin(snapshot_export(&state, &sections, Some(&format!("read-chunk:{offset}:512"))))
-                    .await;
+            let chunk_res = Box::pin(snapshot_export(
+                &state,
+                &sections,
+                Some(&format!("read-chunk:{offset}:512")),
+            ))
+            .await;
             let piece = chunk_res.get("chunk").and_then(Value::as_str).unwrap_or("");
             assembled.push_str(piece);
             offset += piece.encode_utf16().count();
