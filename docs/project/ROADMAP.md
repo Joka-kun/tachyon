@@ -26,7 +26,7 @@ The source repository and exact branch commits are authoritative. Documentation,
 - Repository: Joka-kun/tachyon; upstream: Dushnilin/tachyon.
 - Active architecture parent: PR #119, branch `qualification/product-upstream-architecture-stack-20261204`.
 - Current parent HEAD: `e3a85107fab63ae4a9b634c5e530ef191bdbb419`. PR #119 remains Draft and unmerged.
-- Latest exact-head CI run observed: [47448913835](https://github.com/Joka-kun/tachyon/actions/runs/47448913835). Frontend/Locale and ShellCheck/Packager passed; the Rust job passed its unit-test step and continued through cross-target/package qualification at the last check. This run alone can qualify this exact parent HEAD.
+- Latest exact-head CI run observed: [47448913835](https://github.com/Joka-kun/tachyon/actions/runs/47448913835) completed successfully, including Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy and tests, Pure-Rust audit, MIPS32 compatibility, musl cross-compilation, ARMv6/ARMv7 release builds and qualified ARM64 package artifact upload. This run qualifies only parent HEAD e3a8510.
 - Earlier run [47447294930](https://github.com/Joka-kun/tachyon/actions/runs/47447294930) exposed an AI Doctor tool-loop stack overflow after Clippy and test compilation passed. The current parent heap-boxes the provider future at production and test entry points; the latest run is checking that correction.
 - Earlier run [47446435514](https://github.com/Joka-kun/tachyon/actions/runs/47446435514) exposed missing blocking Store helpers in synchronous test fixtures. The parent now retains those helpers only under `#[cfg(test)]`.
 - The Rust application is a Rust 2024 single-binary executable with default Full and optional Light configurations.
@@ -50,9 +50,8 @@ The source repository and exact branch commits are authoritative. Documentation,
 
 | PR | Area | Current scope | Qualification / dependency |
 |---|---|---|---|
-| #159 | Lazy Store snapshot in component CLI dispatch | Dispatch component commands that do not need RouterStoreData before cloning the full store; preserve snapshot fallback for commands that do need it | Based on current parent; exact-head CI run 47449338940 was still running at last check |
-| #160 | Snapshot-list metadata fast path | Parse native snapshot metadata without materializing large store/config payloads; retain compatibility parser | Clippy nested-if correction committed; branch still needs reconciliation with the latest parent |
-| #177 | Streaming snapshot-header envelope | Follow-up to #160: replace untagged enum buffering with a streaming MapAccess visitor while preserving direct and wrapped profiles | Stacked on #160; prior exact-head test run failed in the shared AI Doctor stack test; latest source revision requires a fresh run |
+| #159 | Lazy Store snapshot in component CLI dispatch | Dispatch component commands that do not need RouterStoreData before cloning the full store; preserve snapshot fallback for commands that do need it | Exact-head CI run [47449338940](https://github.com/Joka-kun/tachyon/actions/runs/47449338940) completed successfully, including ARM package qualification |
+| #160 | Snapshot-list metadata fast path with streaming envelope | Parse native snapshot metadata without materializing large store/config payloads; use a streaming MapAccess visitor for direct and wrapped profiles; retain legacy compatibility parser | Clippy correction and streaming follow-up are consolidated in the current branch; exact-head CI is running |
 | #170 | Test-only Store lock accessor visibility | Keep blocking_read/write behind cfg(test) and narrow to pub(crate) | Parent tests passed; this branch's exact-head run reported an AI Doctor stack overflow and needs rebase/retest |
 | #183 | Iterative JSON redaction | Use an explicit work stack for in-place redaction and redact AI Doctor's owned context without a second full-tree copy | Stacked on #119; exact-head CI and the AI Doctor test must confirm the change |
 | #148 | Flow-offload quick-fix projection | Capture a narrow FlowOffloadGuardSnapshot and release Store locks before probes, filesystem and nftables work | Rebase on the qualified parent; verify projection parity and lock release |
@@ -77,7 +76,7 @@ All candidates remain isolated. A green run on an older base is historical evide
 ### P1 — Reconcile independent optimizations
 
 - [ ] Reconcile #159 on the current parent; verify every component command alias and the store-required classification.
-- [ ] Qualify #160, then #177 on top of it. Verify direct, wrapped and legacy snapshot compatibility.
+- [ ] Qualify #160 with the streaming envelope. Verify direct, wrapped and legacy snapshot compatibility.
 - [ ] Qualify #183 and determine whether iterative in-place redaction resolves the AI Doctor stack failure; do not claim causality before the exact test passes.
 - [ ] Rebase #170 after parent and redaction qualification; keep the production StoreDataLock interface async-only.
 - [ ] Build one canonical subscription/auth candidate from #153/#154/#157/#161, preserving source-revision guards and compare-and-apply semantics.
@@ -110,7 +109,7 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 |---|---|---|
 | 2026-12-05 | Reassessed the architecture parent from source, manifests, build scripts and exact-head CI. | Parent remains Draft; current exact-head qualification is pending. |
 | 2026-12-05 | Restored the Store lock helpers for tests and narrowed their visibility. | Parent uses cfg(test); isolated PR #170 further narrows to pub(crate). |
-| 2026-12-05 | Reworked snapshot metadata parsing to avoid Serde untagged Content buffering. | PR #177 is stacked on #160; exact-head test qualification remains pending. |
+| 2026-12-05 | Consolidated the streaming snapshot-header visitor into the metadata fast-path branch after confirming untagged Content buffering. | PR #160 now carries both changes; duplicate PR #177 is superseded and closed. |
 | 2026-12-05 | Reworked owned AI Doctor context redaction to use iterative in-place traversal. | PR #183 is stacked on #119; the AI Doctor stack test must confirm the fix. |
 | 2026-12-05 | Consolidated the architecture map and canonical engineering-document structure. | PR #184 replaces the superseded duplicate documentation layout from PR #150. |
 | 2026-12-05 | Audited obvious temporary/backup file candidates. | No safe deletion candidate found; no file deleted. |
