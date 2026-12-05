@@ -140,7 +140,7 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 | PR | Latest head / run | Result | Next gate |
 |---|---|---|---|
 | #180 mirror publication | `ba57d518e33cc674d536326e036ee7bf47bb1246` / `47496477821` | Parent-only unused seed helper removed; exact-head CI running | Full/Light Rust, tests, portability and package provenance |
-| #219 JSON/UCI/cache offload | `6a5400768710a5c7c818136c51cd95e432037745` / `47496525385` | Canonical child candidate; exact-head CI running | Rebase onto final #180 head, then qualify |
+| #219 JSON/UCI/cache offload | `16cbdb665debfef5e1903858ca9f84620efffc39` / `47496649146` | Canonical child candidate; exact-head CI running | Rebase onto final #180 head, then qualify |
 | #216 fixed Huffman cache | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` / `47495667741` | Lifetime fix pushed; CI running | Full/Light tests, portability and package checks |
 | #220 CLI LiveTelemetry projection | `1a74d9a33e48ed9fd63dd6e02ef43aac147be82a` / `47496417091` | Clippy fixture fix pushed; CI running | Full/Light tests and package qualification |
 | #215 mirror seed baseline | `97475e6e6cabdf94eb127ff7efacf41b0996508e` | 13 ahead / 2 behind current #180 | Rebase after parent stabilizes |
