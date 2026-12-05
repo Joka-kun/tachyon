@@ -15688,7 +15688,7 @@ mod uci_rollback_revision_tests {
             .and_then(Value::as_object_mut)
             .expect("settings section")
             .insert("ui_prefs_json".to_string(), json!("after-uci"));
-        let applied_seed = baseline_seed.with_sections(applied_map);
+        let applied_seed = baseline_seed.clone().with_sections(applied_map);
         transaction::commit_transaction_with_source_and_mirror_seed(
             &state,
             applied_store,
