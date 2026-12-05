@@ -12010,7 +12010,10 @@ impl AppState {
             .wrapping_add(1)
     }
 
-    pub(crate) fn new_mirror_sections_seed(&self, sections: Map<String, Value>) -> MirrorSectionsSeed {
+    pub(crate) fn new_mirror_sections_seed(
+        &self,
+        sections: Map<String, Value>,
+    ) -> MirrorSectionsSeed {
         MirrorSectionsSeed::new(self.next_mirror_sections_generation(), sections)
     }
 
