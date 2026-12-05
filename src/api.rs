@@ -2529,7 +2529,8 @@ async fn dispatch_api(
                 if !config_sections.is_empty() {
                     candidate.import_from_json_sections(&config_sections);
                 }
-                let replacement_sections = (!config_sections.is_empty()).then(|| restore_seed.with_sections(config_sections));
+                let replacement_sections = (!config_sections.is_empty())
+                    .then(|| restore_seed.with_sections(config_sections));
                 return match commit_and_sync_replacement(
                     state,
                     candidate,
