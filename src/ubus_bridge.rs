@@ -19466,7 +19466,7 @@ mod tests {
             ..Default::default()
         };
 
-        let sections = merge_json_sections_for_store(&store, Map::new());
+        let sections = merge_json_sections_for_store(&store, &Map::new());
         assert_eq!(sections["telegram"]["enabled"], "1");
         assert_eq!(sections["telegram"]["admin_ids"], "111,-222");
         assert_eq!(sections["telegram"]["poll_interval"], "10");
@@ -20139,7 +20139,7 @@ mod tests {
                 },
                 ..Default::default()
             };
-            let sec_map = merge_json_sections_for_store(&tg_store, Map::new());
+            let sec_map = merge_json_sections_for_store(&tg_store, &Map::new());
             let tg_sec = sec_map["telegram"]
                 .as_object()
                 .expect("telegram section map");
@@ -24550,7 +24550,7 @@ mod json_mirror_merge_tests {
         let mut existing = Map::new();
         existing.insert("settings".to_string(), Value::Object(settings));
 
-        let merged = merge_json_sections_for_store(&current, existing);
+        let merged = merge_json_sections_for_store(&current, &existing);
         assert_eq!(merged["settings"]["listen_port"], json!("18081"));
         assert_eq!(
             merged["settings"]["ui_prefs_json"],
