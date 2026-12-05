@@ -52,6 +52,13 @@
 | [15 — Готовые сценарии](docs/ru/15-examples-scenarios.md) | Пошаговые конфигурации для Light-роутеров, Full-шлюзов, Entware, Outbound Desync и политик по устройствам |
 | [16 — Справочник протоколов и форматов](docs/ru/16-protocols-reference.md) | Полная матрица протоколов `tachyon-core`, транспортов, шифров, наборов `.trs`/`.srs` и форматов подписок |
 
+### Для разработчиков и сопровождающих
+
+- [Архитектура проекта](docs/project/ARCHITECTURE.md)
+- [Дорожная карта](docs/project/ROADMAP.md)
+- [Текущий статус и CI](docs/project/PROJECT_STATUS.md)
+- [Технические контракты и инженерные заметки](docs/project/ENGINEERING_NOTES.md)
+
 ---
 
 <p align="center">
