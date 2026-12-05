@@ -6213,8 +6213,6 @@ static METADATA_JSON_CACHE: OnceLock<
     RwLock<std::collections::HashMap<MetadataCacheKey, Arc<str>>>,
 > = OnceLock::new();
 
-#[cfg(test)]
-
 fn metadata_section_cache_mtime_ns(section: &str) -> u64 {
     let cache_dir = crate::store::runtime_state_dir().join("section-cache");
     let target = if section.is_empty() || section == "all" || section == "_sources" {
