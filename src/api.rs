@@ -5114,7 +5114,7 @@ mod tests {
         let error =
             transaction::commit_transaction_boxed(&state, Box::new(candidate), "api_source_save")
                 .await
-        .expect_err("stale source-save candidate must conflict");
+                .expect_err("stale source-save candidate must conflict");
         assert!(error.to_string().contains("Transaction conflict"));
         assert_eq!(
             state.data.read().await.settings.admin_user,
