@@ -2165,7 +2165,16 @@ pub async fn build_client_transfer_ticket(state: &AppState) -> Value {
     // Capture only ticket inputs. Cloning RouterStoreData here also copies cached
     // subscription nodes, parental state, Telegram credentials and device metadata
     // that are not part of the transfer payload.
-    let (sources, sections, conditions, tg_router_name, server_subscription_title, dns_upstream, fakeip, listen_port) = {
+    let (
+        sources,
+        sections,
+        conditions,
+        tg_router_name,
+        server_subscription_title,
+        dns_upstream,
+        fakeip,
+        listen_port,
+    ) = {
         let store = state.data.read().await;
         let sources = store
             .outbound_sources
@@ -2771,6 +2780,10 @@ mod tests {
         store.settings.admin_user = "router-admin".to_string();
         store.settings.admin_pass_salt = "private-salt".to_string();
         store.settings.session_secret = "private-session-secret".to_string();
+        store.sections.push(crate::store::RoutingSection {
+            id: "route-1".to_string(),
+            ..Default::default()
+        });
         store.device_registry.insert(
             "192.0.2.10".to_string(),
             crate::store::DeviceMeta::default(),
@@ -2782,6 +2795,8 @@ mod tests {
         assert!(projected.settings.admin_user.is_empty());
         assert!(projected.settings.admin_pass_salt.is_empty());
         assert!(projected.settings.session_secret.is_empty());
+        assert_eq!(projected.sections.len(), 1);
+        assert_eq!(projected.sections[0].id, "route-1");
         assert!(projected.device_registry.is_empty());
         assert!(projected.applied_migrations.is_empty());
     }
