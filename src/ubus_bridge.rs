@@ -26088,8 +26088,6 @@ mod section_cache_projection_tests {
 #[cfg(test)]
 mod uci_cancellation_safety_tests {
     use super::*;
-    use serde_json::{Map, Value, json};
-    use std::sync::Arc;
     use std::time::Duration;
 
     struct RestoreSections(Map<String, Value>);
