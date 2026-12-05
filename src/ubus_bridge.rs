@@ -18894,7 +18894,14 @@ pub(crate) async fn capture_store_and_json_sections_seed(
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
     let store = state.data.read().await.clone();
-    let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
+    // UCI may already have written managed values into the JSON mirror before
+    // this import begins. Preserve that input; rebasing from the older Store here
+    // would overwrite the very UCI changes this transaction is meant to ingest.
+    let sections = if state.pending_mirror_sections_seed().is_some() {
+        capture_json_sections_seed_locked(state, Some(&store)).await
+    } else {
+        MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
+    };
     (store, sections)
 }
 
@@ -24354,6 +24361,44 @@ mod mirror_sync_snapshot_tests {
         );
         assert_eq!(rebased["settings"]["concurrent_extension"], json!("keep"));
         assert_eq!(rebased["LateSection"]["custom_option"], json!("keep"));
+    }
+
+    #[tokio::test]
+    async fn store_and_json_seed_capture_preserves_external_uci_managed_values() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-seed-capture-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        let incoming_sections = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                "update_interval": "12h"
+            }
+        }))
+        .expect("incoming UCI sections");
+        set_json_sections_snapshot(incoming_sections.clone());
+
+        let (store, seed) = capture_store_and_json_sections_seed(&state).await;
+
+        assert_eq!(store.settings.update_interval, "3h");
+        assert_eq!(
+            seed["settings"]["update_interval"],
+            json!("12h"),
+            "UCI input must not be overwritten by the pre-import Store snapshot"
+        );
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["update_interval"],
+            json!("12h"),
+            "capturing an import seed must not rewrite the JSON mirror"
+        );
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
