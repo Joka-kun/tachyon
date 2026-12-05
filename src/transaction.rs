@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use crate::config_gen;
 use crate::crypto_gen;
 use crate::store::{
-    AppState, RouterStoreData, cidrs_overlap, parse_ipv4_cidr, parse_ipv6_cidr, unix_now_secs,
+    AppState, MirrorSectionsSeed, RouterStoreData, cidrs_overlap, parse_ipv4_cidr,
+    parse_ipv6_cidr, unix_now_secs,
 };
 
 pub const LKG_OBSERVATION_WINDOW_SECS: u64 = 180;
@@ -795,6 +796,21 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
 ) -> std::pin::Pin<
     Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
 > {
+    commit_transaction_boxed_in_history_dir_with_mirror_seed(
+        state, candidate, source, hist_dir, None,
+    )
+}
+
+#[inline(never)]
+pub(crate) fn commit_transaction_boxed_in_history_dir_with_mirror_seed<'a>(
+    state: &'a Arc<AppState>,
+    candidate: Box<RouterStoreData>,
+    source: &'a str,
+    hist_dir: Option<std::path::PathBuf>,
+    mirror_seed: Option<MirrorSectionsSeed>,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
+> {
     Box::pin(async move {
         let _commit_guard = commit_lock().lock().await;
         let expected_revision = candidate.base_revision;
@@ -829,6 +845,15 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
         })
         .await
         .map_err(|e| anyhow::anyhow!("Transaction compile task failed: {e}"))??;
+
+        // A replacement seed is registered while the mirror gate is held and
+        // before the commit gate is released. Readers therefore cannot capture a
+        // post-commit Store with a pre-commit section mirror.
+        let mirror_guard = if mirror_seed.is_some() {
+            Some(state.mirror_sync_lock.lock().await)
+        } else {
+            None
+        };
 
         // Keep the data lock through persistence, rollback and history. No other
         // in-process writer may interleave with publication of these two files.
@@ -900,6 +925,11 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
                 None
             }
         };
+
+        if let Some(seed) = mirror_seed {
+            state.register_mirror_sections_seed(seed);
+        }
+        drop(mirror_guard);
 
         // Phase 6-8: ACTIVATE & COMMIT (start LKG 180s observation window unless auto_rollback)
         {
@@ -993,6 +1023,44 @@ pub async fn commit_transaction_replacement(
 ) -> anyhow::Result<ConfigPlanReport> {
     commit_transaction_boxed_replacement(state, Box::new(candidate), expected_revision, source)
         .await
+}
+
+/// Commit an external replacement and publish its section seed atomically with respect
+/// to mirror captures. The seed becomes visible before another transaction can commit.
+pub async fn commit_transaction_replacement_with_mirror_seed(
+    state: &Arc<AppState>,
+    mut candidate: RouterStoreData,
+    expected_revision: u64,
+    source: &str,
+    mirror_seed: MirrorSectionsSeed,
+) -> anyhow::Result<ConfigPlanReport> {
+    candidate.base_revision = expected_revision;
+    commit_transaction_boxed_in_history_dir_with_mirror_seed(
+        state,
+        Box::new(candidate),
+        source,
+        None,
+        Some(mirror_seed),
+    )
+    .await
+}
+
+/// Commit a normal candidate and publish its section seed atomically with respect to
+/// mirror captures. The candidate must carry the revision from its Store snapshot.
+pub async fn commit_transaction_with_source_and_mirror_seed(
+    state: &Arc<AppState>,
+    candidate: RouterStoreData,
+    source: &str,
+    mirror_seed: MirrorSectionsSeed,
+) -> anyhow::Result<ConfigPlanReport> {
+    commit_transaction_boxed_in_history_dir_with_mirror_seed(
+        state,
+        Box::new(candidate),
+        source,
+        None,
+        Some(mirror_seed),
+    )
+    .await
 }
 
 /// Execute an 8-phase atomic configuration transaction with LIFO rollback on failure,
