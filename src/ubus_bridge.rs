@@ -11885,8 +11885,8 @@ async fn execute_cli_part_early(
                 })
             } else {
                 let mut summary = NftTableSummary::default();
-                // Async process I/O keeps the Tokio worker responsive, and kill_on_drop
-                // ensures the child does not outlive the three-second timeout.
+                // The command is already Tokio-backed; kill_on_drop ensures a timed-out
+                // request does not leave the nft child running in the background.
                 let mut nft_command = tokio::process::Command::new("nft");
                 nft_command
                     .kill_on_drop(true)
