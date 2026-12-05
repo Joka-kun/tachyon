@@ -86,3 +86,11 @@ Repeat this audit after:
 - package builder or install/uninstall changes;
 - removal of a dependency or platform adapter;
 - any proposed deletion of generated assets, tests, fixtures or migration files.
+
+
+## Latest integration-aware cleanup note — 2026-12-05 08:42 UTC
+
+- The active #119 baseline does not contain root `tmp_msg.txt`. PR #243 to remove the legacy-main copy was closed unmerged; no file was deleted. Its actionable latency-failure-reason requirement remains captured in diagnostics/tests in PR #103.
+- The previous recursive audit was measured on #231 head `d7de9e1e`, before consolidated mirror PR #257 and the latest CLI snapshot branches. Treat its 637-blob / 29,598,803-byte inventory as historical, not current-tree proof.
+- No safe deletion is authorized from the present evidence. Re-run the exact-tree, generator, Full/Light, packaging and downstream-consumer audit after #257/#253/#256/#237 and the CLI stacks are reconciled.
+- Do not use `git clean`, broad recursive deletion, reset, index repair or backup relocation as a cleanup shortcut. No Core, router, service, mini-PC or deployment files are in scope.
