@@ -1532,6 +1532,92 @@ pub async fn handle_ubus_post(
         });
     };
 
+    if ubus_request_requires_cancellation_safe_mutation(&parsed) {
+        // Keep mutating requests alive if the HTTP caller disconnects after the
+        // JSON/UCI map changes but before the matching Store import completes.
+        let fallback = ubus_internal_error_response(&parsed);
+        let state = Arc::clone(state);
+        let core = Arc::clone(core);
+        return match tokio::spawn(
+            async move { handle_parsed_ubus_post(parsed, &state, &core).await },
+        )
+        .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                eprintln!("[tachyon] detached mutating UBUS task failed: {error}");
+                fallback
+            }
+        };
+    }
+
+    handle_parsed_ubus_post(parsed, state, core).await
+}
+}
+
+fn ubus_item_requires_cancellation_safe_mutation(item: &Value) -> bool {
+    if item.get("method").and_then(Value::as_str) != Some("call") {
+        return false;
+    }
+    let Some(params) = item.get("params").and_then(Value::as_array) else {
+        return false;
+    };
+    let object = params.get(1).and_then(Value::as_str).unwrap_or("");
+    let method = params.get(2).and_then(Value::as_str).unwrap_or("");
+    match object {
+        "uci" => !matches!(method, "get" | "changes"),
+        // file.exec is async and can run UCI or Tachyon CLI mutations. Keep
+        // the request alive until the command and resulting mirror sync finish.
+        "file" => method == "exec",
+        _ => false,
+    }
+}
+
+fn ubus_request_requires_cancellation_safe_mutation(parsed: &Value) -> bool {
+    match parsed {
+        Value::Array(items) => items
+            .iter()
+            .any(ubus_item_requires_cancellation_safe_mutation),
+        Value::Object(_) => ubus_item_requires_cancellation_safe_mutation(parsed),
+        _ => false,
+    }
+}
+
+fn ubus_internal_error_response(parsed: &Value) -> Value {
+    let response_for_id = |id: Value| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32603, "message": "Internal error" }
+        })
+    };
+    match parsed {
+        Value::Array(items) => {
+            let responses: Vec<Value> = items
+                .iter()
+                .filter_map(|item| item.get("id").cloned())
+                .map(response_for_id)
+                .collect();
+            if responses.is_empty() {
+                Value::Null
+            } else {
+                Value::Array(responses)
+            }
+        }
+        Value::Object(item) => item
+            .get("id")
+            .cloned()
+            .map(response_for_id)
+            .unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
+async fn handle_parsed_ubus_post(
+    parsed: Value,
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> Value {
     let is_mutating_ubus_rpc = |item: &Value| -> bool {
         let Some(params) = item.get("params").and_then(Value::as_array) else {
             return false;
@@ -25079,6 +25165,44 @@ mod uci_cancellation_safety_tests {
         let mut sections = Map::new();
         sections.insert("settings".to_string(), Value::Object(settings));
         sections
+    }
+
+    #[test]
+    fn mutating_file_exec_is_detached_with_uci_and_tachyon_commands() {
+        let file_exec = |command: &str| {
+            json!({
+                "method": "call",
+                "params": [
+                    "00000000000000000000000000000000",
+                    "file",
+                    "exec",
+                    { "command": command, "params": ["clash", "set_group_proxy"] }
+                ]
+            })
+        };
+        let uci_set = json!({
+            "method": "call",
+            "params": [
+                "00000000000000000000000000000000",
+                "uci",
+                "set",
+                { "config": "tachyon", "section": "settings", "values": { "tun_mtu": "1380" } }
+            ]
+        });
+        let uci_get = json!({
+            "method": "call",
+            "params": [
+                "00000000000000000000000000000000",
+                "uci",
+                "get",
+                { "config": "tachyon", "section": "settings" }
+            ]
+        });
+
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec("uci")));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec("tachyon")));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&uci_set));
+        assert!(!ubus_item_requires_cancellation_safe_mutation(&uci_get));
     }
 
     async fn wait_for_uci_gate_release() {
