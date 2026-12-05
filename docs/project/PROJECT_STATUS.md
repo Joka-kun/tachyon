@@ -213,3 +213,12 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - #229 supersedes closed #228. It uses `miniz_oxide 0.9.1`, a bounded CINFO-sized ring buffer and explicit Adler-32 computation (head `2f57d7f1`, run 47498285649 in progress). Benchmarking is still required; no performance winner is established.
 - #214 and #216 have passed their exact-head CI runs. #220 and #226 remain under qualification.
 - No PR merged, no deployment, no package promotion and no file deletion.
+
+
+## 2026-12-05 08:26 UTC — latest review gates
+
+- #231 is the current combined mirror offload candidate, head `2e531c0e`, based on #180 `5e8d1a4d`; exact-head run 47498553350 is pending. It includes the no-pending baseline rebase and owned-gate cancellation safety, but still needs revision-pinned recapture/retry inside the blocking worker and explicit persistence-failure handling.
+- #234 is a separate baseline-rebase fallback, head `266fc8d2`, run 47498359700 in progress. The same persistence failure issue is under review; avoid merging duplicate copies of the helper.
+- #194 is closed; port only its revision-before/after invariant, not its implementation.
+- #229 is the active bounded `miniz_oxide` evaluation; the Qt size prefix is a capacity hint per Qt source, and the application output limit remains authoritative. Empty qCompress frames are intentionally rejected at the VPN-payload boundary and need a test.
+- #214/#216 exact-head CI passed. #220/#226 remain under qualification. No merge, package promotion, deployment or file deletion has occurred.
