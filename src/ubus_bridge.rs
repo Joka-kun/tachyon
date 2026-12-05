@@ -1532,6 +1532,95 @@ pub async fn handle_ubus_post(
         });
     };
 
+    if ubus_request_requires_cancellation_safe_uci(&parsed) {
+        // Detach mutating UCI requests from the HTTP caller. If the client
+        // disconnects after JSON mutation but before Store import, the task
+        // continues while retaining the UCI gate through the complete import.
+        let fallback = ubus_internal_error_response(&parsed);
+        let state = Arc::clone(state);
+        let core = Arc::clone(core);
+        return match tokio::spawn(async move {
+            handle_parsed_ubus_post(parsed, &state, &core).await
+        })
+        .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                eprintln!("[tachyon] detached UCI ubus task failed: {error}");
+                fallback
+            }
+        };
+    }
+
+    handle_parsed_ubus_post(parsed, state, core).await
+}
+
+fn ubus_item_requires_cancellation_safe_uci(item: &Value) -> bool {
+    if item.get("method").and_then(Value::as_str) != Some("call") {
+        return false;
+    }
+    let Some(params) = item.get("params").and_then(Value::as_array) else {
+        return false;
+    };
+    let object = params.get(1).and_then(Value::as_str).unwrap_or("");
+    let method = params.get(2).and_then(Value::as_str).unwrap_or("");
+    match object {
+        "uci" => !matches!(method, "get" | "changes"),
+        "file" if method == "exec" => {
+            let command = params
+                .get(3)
+                .and_then(|args| args.get("command"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            matches!(command, "uci" | "/sbin/uci" | "/bin/uci")
+        }
+        _ => false,
+    }
+}
+
+fn ubus_request_requires_cancellation_safe_uci(parsed: &Value) -> bool {
+    match parsed {
+        Value::Array(items) => items.iter().any(ubus_item_requires_cancellation_safe_uci),
+        Value::Object(_) => ubus_item_requires_cancellation_safe_uci(parsed),
+        _ => false,
+    }
+}
+
+fn ubus_internal_error_response(parsed: &Value) -> Value {
+    let response_for_id = |id: Value| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32603, "message": "Internal error" }
+        })
+    };
+    match parsed {
+        Value::Array(items) => {
+            let responses: Vec<Value> = items
+                .iter()
+                .filter_map(|item| item.get("id").cloned())
+                .map(response_for_id)
+                .collect();
+            if responses.is_empty() {
+                Value::Null
+            } else {
+                Value::Array(responses)
+            }
+        }
+        Value::Object(item) => item
+            .get("id")
+            .cloned()
+            .map(response_for_id)
+            .unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
+async fn handle_parsed_ubus_post(
+    parsed: Value,
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> Value {
     let is_mutating_ubus_rpc = |item: &Value| -> bool {
         let Some(params) = item.get("params").and_then(Value::as_array) else {
             return false;
@@ -15842,6 +15931,27 @@ pub async fn handle_uci_http_action(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> (u16, Option<Value>) {
+    let action = action.to_string();
+    let state = Arc::clone(state);
+    let core = Arc::clone(core);
+    tokio::spawn(async move {
+        handle_uci_http_action_inner(&action, &state, &core).await
+    })
+    .await
+    .unwrap_or_else(|error| {
+        eprintln!("[tachyon] detached UCI HTTP action failed: {error}");
+        (
+            500,
+            Some(json!({ "success": false, "error": "UCI action task failed" })),
+        )
+    })
+}
+
+async fn handle_uci_http_action_inner(
+    action: &str,
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> (u16, Option<Value>) {
     let guard = uci_mutex().lock().await;
     match action {
         "apply_rollback" => {
@@ -15884,7 +15994,7 @@ pub async fn handle_uci_http_action(
                 .await
                 {
                     Ok(Ok(())) => {
-                        sync_app_state_section_cache_uci_locked(state).await;
+                        sync_app_state_section_cache(state).await;
                         if has_empty_sub {
                             let core_clone = Arc::clone(core);
                             tokio::spawn(async move {
