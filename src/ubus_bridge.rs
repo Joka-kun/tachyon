@@ -19017,14 +19017,21 @@ async fn capture_json_sections_seed_locked(
             },
         )
         .await;
-        if let Some((published, stable, _mirror_guard)) = result
-            && published
-            && stable
-        {
-            state.mark_mirror_sections_published(seed.generation);
+        match result {
+            Some((true, true, mirror_guard)) => {
+                state.mark_mirror_sections_published(seed.generation);
+                let sections = Arc::new(get_json_sections_snapshot());
+                drop(mirror_guard);
+                return MirrorSectionsSeed::payload_shared(sections);
+            }
+            Some((_, _, mirror_guard)) => {
+                drop(mirror_guard);
+            }
+            None => {}
         }
-        // Return the actual current map, including any concurrent partial writes.
-        return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
+        // If publication failed or remained unstable, do not hand an older live
+        // mirror to UCI import. The pending seed is the committed replacement payload.
+        return MirrorSectionsSeed::payload_shared(seed.shared_sections());
     }
 
     // Ordinary UCI import must read the mirror exactly as it stands: it may
