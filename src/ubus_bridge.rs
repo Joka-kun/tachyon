@@ -4350,7 +4350,7 @@ async fn try_fast_core_and_crypto(
             let val =
                 build_lan_clients_payload(sys_info::discover_lan_devices(), &bypassed_ips);
             let s = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
-            Some((0, format!("{s}\\n"), String::new()))
+            Some((0, format!("{s}\n"), String::new()))
         }
         "show_config" => {
             let want_raw = rest.iter().any(|a| a == "raw" || a == "--raw");
