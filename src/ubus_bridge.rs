@@ -2572,8 +2572,7 @@ async fn execute_pure_rust_uci_cli(
             if let Ok(store) = json_sections_store().read() {
                 persist_json_sections(&store);
             }
-            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
-            {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
                 return (1, String::new(), format!("{err}\n"));
             }
             (0, String::new(), String::new())
@@ -13849,8 +13848,7 @@ async fn execute_cli_part_dns_fuzzer(
                 }
                 persist_json_sections(&store);
             }
-            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
-            {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
                 json!({
                     "success": false,
                     "error": err
@@ -15724,8 +15722,7 @@ pub async fn handle_uci_http_action(
                 .ok()
                 .and_then(|g| g.as_ref().map(|(t, _, _)| t.clone()))
                 .unwrap_or_else(|| crypto_gen::generate_hex(16));
-            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
-            {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
                 clear_uci_rollback_baseline();
                 return (400, Some(json!({ "error": err })));
             }
@@ -16909,8 +16906,7 @@ async fn handle_pure_rust_uci_with_sync(
         "changes" => json!([0, { "changes": {} }]),
         "apply" | "commit" | "confirm" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
-            {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
                 return json!([5, { "error": err }]);
             }
             json!([0])
