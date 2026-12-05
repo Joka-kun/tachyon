@@ -5713,7 +5713,7 @@ mod tests {
     fn test_dns_block_stats_endpoint_requires_auth_and_filters_period() {
         std::thread::Builder::new()
             .name("api-dns-stats-test".to_string())
-            .stack_size(8 * 1024 * 1024)
+            .stack_size(2 * 1024 * 1024)
             .spawn(|| {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -5836,9 +5836,9 @@ mod tests {
         std::thread::Builder::new()
             .name("api-route-test".to_string())
             // The daemon runs API futures on the process main thread; use a
-            // production-like Linux main-thread stack instead of the smaller
-            // default test-thread stack.
-            .stack_size(8 * 1024 * 1024)
+            // 2 MiB worker-sized stack, matching the runtime's normal worker scale
+            // instead of masking stack-heavy route futures with an oversized test thread.
+            .stack_size(2 * 1024 * 1024)
             .spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -6278,7 +6278,7 @@ mod tests {
     fn test_panel_auth_blocks_lan_without_session_allows_ipc_and_switches_modes() {
         std::thread::Builder::new()
             .name("api-panel-auth-test".to_string())
-            .stack_size(8 * 1024 * 1024)
+            .stack_size(2 * 1024 * 1024)
             .spawn(|| {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
