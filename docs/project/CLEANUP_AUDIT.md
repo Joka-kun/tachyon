@@ -53,6 +53,8 @@ Their absence is not a request to recreate or remove similarly named files on an
 - The manifest has nine direct dependencies: `anyhow`, `base64`, `num-bigint`, `rand`, `serde`, `serde_json`, `sha2`, `tokio` and `x25519-dalek`.
 - Cargo.lock has 56 package records. It contains two locked `syn` versions (2.0.119 and 3.0.10). This is a transitive version split, not proof that either dependency is unused.
 - Do not remove a dependency based on package-name duplication alone. Inspect `cargo tree -i`, feature-specific dependency paths, Full/Light builds and the Pure-Rust audit before proposing a removal.
+- A source-aware scan of all 28 top-level Rust source files found at least one use for each of the nine direct dependencies. Examples: `num-bigint` is used by `config_gen.rs` for big-endian elliptic-curve scalar/field arithmetic; `x25519-dalek` is used by `crypto_gen.rs` and diagnostics; `base64`, `sha2`, `rand` and the async/serialization crates have multiple production call sites.
+- This source scan is not a substitute for `cargo tree -i`, feature-specific dependency-path review or Full/Light builds. Those checks remain pending; no direct dependency removal is justified by the current evidence.
 - No dependency was removed by this audit.
 
 ## Source-size policy
