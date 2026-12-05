@@ -3879,7 +3879,7 @@ Static direct-call counts at #119 head `34c6637`:
 
 - PR #181 is the current-parent replay of the node-status source projection. The older #169 branch failed compilation because three UBUS call sites still passed `&RouterStoreData`; #181 updates all three.
 - PR #182 is the current-parent replay of the CLI lazy Store snapshot. The older #167/#159 branches are closed; keep the classification regression test and four-command Store-dependent allowlist.
-- PR #186 is the current-parent combined snapshot metadata candidate. It replaces the untagged snapshot-header envelope with a streaming `MapAccess` visitor and rejects duplicate `profile` keys before wrapped-profile precedence; the branch contains only the intended `src/snapshots.rs` delta. Its first Rust run found only two rustfmt line-wrap differences; those are corrected in head `341515d`, with a fresh exact-head run pending.
+- PR #186 is the current-parent combined snapshot metadata candidate. It replaces the untagged snapshot-header envelope with a streaming `MapAccess` visitor and rejects duplicate `profile` keys before wrapped-profile precedence; the branch contains only the intended `src/snapshots.rs` delta. Its first Rust run found only two rustfmt line-wrap differences; those are corrected in head `341515d`. The new exact-head run `47452351044` has ShellCheck and Frontend PASS, with Rust Check/Test/Pure-Rust Audit in progress.
 - PR #178 narrows the config-validation settings projection. Keep the transitive compiler read-set documented and prevent its copy inventory/test inventory from drifting together.
 - PR #173 was closed after the parent adopted direct future boxing at the production wrapper and three test call sites; the parent exact-head run remains the verification gate.
 
