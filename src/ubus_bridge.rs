@@ -24501,9 +24501,10 @@ mod mirror_sync_snapshot_tests {
         // already reflects its desired payload. Otherwise unchanged fields appear
         // to be concurrent deletions during the three-way merge.
         set_json_sections_snapshot(sections.clone());
-        let seed = state
+        let payload = state
             .new_mirror_sections_seed(Map::new())
             .with_sections(sections);
+        let seed = state.reseed_mirror_sections_seed(&payload);
         state.register_mirror_sections_seed(seed);
 
         {
