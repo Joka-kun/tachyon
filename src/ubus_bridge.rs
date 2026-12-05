@@ -1571,7 +1571,9 @@ pub async fn handle_ubus_post(
                             });
                         if !is_explicit_uci_apply_or_revert {
                             let _guard = uci_mutex().lock().await;
-                            let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
+                            let _ =
+                                sync_uci_to_rust_store_inner_uci_locked(state, core, false, false)
+                                    .await;
                         }
                         pending_tachyon_uci_sync = false;
                     }
@@ -1584,7 +1586,9 @@ pub async fn handle_ubus_post(
                 }
                 if pending_tachyon_uci_sync {
                     let _guard = uci_mutex().lock().await;
-                    let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
+                    let _ =
+                                sync_uci_to_rust_store_inner_uci_locked(state, core, false, false)
+                                    .await;
                 }
                 return Value::Array(out);
             }
@@ -2570,7 +2574,8 @@ async fn execute_pure_rust_uci_cli(
             if let Ok(store) = json_sections_store().read() {
                 persist_json_sections(&store);
             }
-            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+{
                 return (1, String::new(), format!("{err}\n"));
             }
             (0, String::new(), String::new())
@@ -13846,7 +13851,8 @@ async fn execute_cli_part_dns_fuzzer(
                 }
                 persist_json_sections(&store);
             }
-            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+{
                 json!({
                     "success": false,
                     "error": err
@@ -14059,7 +14065,9 @@ async fn execute_cli_part_dns_fuzzer(
                 };
                 match apply_res {
                     Ok(applied_section) => {
-                        if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
+                        if let Err(err) =
+                            sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+                        {
                             json!({
                                 "success": false,
                                 "error": err
@@ -15718,7 +15726,8 @@ pub async fn handle_uci_http_action(
                 .ok()
                 .and_then(|g| g.as_ref().map(|(t, _, _)| t.clone()))
                 .unwrap_or_else(|| crypto_gen::generate_hex(16));
-            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+{
                 clear_uci_rollback_baseline();
                 return (400, Some(json!({ "error": err })));
             }
@@ -15726,7 +15735,9 @@ pub async fn handle_uci_http_action(
         }
         "apply_unchecked" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, false, true).await {
+            if let Err(err) =
+                sync_uci_to_rust_store_inner_uci_locked(state, core, false, true).await
+            {
                 return (400, Some(json!({ "success": false, "error": err })));
             }
             let has_empty_sub = {
@@ -16121,7 +16132,8 @@ async fn sync_uci_to_rust_store_inner_uci_locked(
     log_on_err: bool,
 ) -> Result<(), String> {
     Box::pin(async move {
-        let (mut candidate, sections_seed) = capture_store_and_json_sections_seed_uci_locked(state).await;
+        let (mut candidate, sections_seed) =
+            capture_store_and_json_sections_seed_uci_locked(state).await;
         // MirrorSectionsSeed shares its map through Arc; borrow it instead of cloning
         // the complete JSON/UCI section map into a second owned allocation.
         let current_val = serde_json::to_value(&candidate).ok();
@@ -16899,7 +16911,8 @@ async fn handle_pure_rust_uci_with_sync(
         "changes" => json!([0, { "changes": {} }]),
         "apply" | "commit" | "confirm" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+{
                 return json!([5, { "error": err }]);
             }
             json!([0])
@@ -18973,7 +18986,8 @@ async fn sync_app_state_section_cache_uci_locked(state: &AppState) {
 async fn sync_app_state_section_cache_locked(state: &AppState) {
     if let Some(seed) = state.pending_mirror_sections_seed() {
         let snapshot = state.data.read().await.mirror_sync_projection();
-        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), seed.base_sections()) {
+        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), seed.base_sections())
+        {
             state.mark_mirror_sections_published(seed.generation);
         }
     } else {
