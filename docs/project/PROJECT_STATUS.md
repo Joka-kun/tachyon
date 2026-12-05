@@ -29,9 +29,10 @@ Last updated: 2026-12-05 (UTC)
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
 | #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build; ARM64 pending | Draft; one-file UBUS read-path optimization |
 | #206 — config-plan reference indexes | `eb0235fd` | Run 47493218783 in progress after Clippy lifetime fix | Draft; borrowed source/group/balancer indexes replace repeated linear scans; #199 closed because branch prefix did not trigger CI |
+| #210 — Smart Detect/LKG file I/O outside state locks | `72a4c4d9` | Run 47493420845 in progress | Draft; dedicated cooldown-load gate; LKG parsing on blocking pool; expiry regression test |
 | #202 — UBUS Clash lookup projection | `f33a4360` | Run 47492389203: Frontend/Locale and ShellCheck passed; Rust Check/Test/Pure-Rust Audit in progress | Draft; four-collection resolver snapshot; exact-head rustfmt correction applied |
 | #204 — async lock lifetime follow-up | `939625bf` | Run 47492485775: Frontend/Locale and ShellCheck passed; Rust qualification in progress | Draft; stacked on #202; no lock held across Core child check or batch probe wait |
-| #205 — REST response lock scope | `73514c23` | Run 47492623083: ShellCheck passed; Frontend/Locale in progress; Rust/package pending | Draft; independent on #119 parent; response writes moved outside read-lock scopes |
+| #205 — REST response lock scope | `02e6d883` | Run 47492965380: ShellCheck passed; Frontend/Locale in progress; Rust/package pending | Draft; independent on #119 parent; rustfmt correction applied; response writes moved outside read-lock scopes |
 | #196 — flow-offload compact snapshot | `7872df00` | Run 47454612679 passed all jobs including ARM64 package qualification | Draft; supersedes stale #148 |
 | #200 — source-save revision guard | `b0db9d3a` | Run 47492478293 in progress after rustfmt corrections | Draft; captures Store revision before async proxy-link parsing; adds stale-candidate regression test |
 | #201 — scoped panel-auth writes | `ae6f737d` | Run 47492825974 in progress; Frontend/Locale and ShellCheck passed, Clippy passed, unit tests running | Draft; compares auth-only fields and rolls back on save failure |
@@ -112,6 +113,7 @@ The branch moves retry timestamps until after a result is applied and avoids clo
 - UBUS Clash lookup and lock scope — PR #202: verify resolver parity through section/balancer/group/source fallback and Full/Light CI.
 - Async lock lifetime — PR #204: verify diagnostic/latency behavior parity and exact-head Full/Light CI; stacked on #202.
 - REST response lock scope — PR #205: verify status/payload parity for subscription, server-share, telemetry, known-good, health and logs routes.
+- Smart Detect/LKG file I/O — PR #210: verify cooldown load-once behavior on missing/corrupt files, expiry filtering, LKG error presentation and exact-head Full/Light CI.
 - Flow-offload quick-fix projection (#148) and Telegram observer ring (#156): verify lock release, ordering and bounded memory.
 
 Do not rebase or merge these candidates until the exact current parent and overlapping call paths have been reviewed.
