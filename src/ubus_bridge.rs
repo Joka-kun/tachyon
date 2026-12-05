@@ -225,6 +225,7 @@ pub fn get_json_sections_snapshot() -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 fn set_json_sections_snapshot(map: Map<String, Value>) {
     if let Ok(mut store) = json_sections_store().write() {
         *store = map;
@@ -18695,6 +18696,100 @@ fn merge_json_sections_for_store(
     new_map
 }
 
+/// Apply only the changes made by a delayed replacement to the latest JSON/UCI map.
+/// Current values win on same-field conflicts; unrelated concurrent additions survive.
+fn merge_json_map_delta(
+    base: &Map<String, Value>,
+    replacement: &Map<String, Value>,
+    current: &Map<String, Value>,
+) -> Map<String, Value> {
+    let keys: std::collections::BTreeSet<&str> = base
+        .keys()
+        .chain(replacement.keys())
+        .chain(current.keys())
+        .map(String::as_str)
+        .collect();
+    let mut merged = Map::new();
+    for key in keys {
+        if let Some(value) =
+            merge_json_value_delta(base.get(key), replacement.get(key), current.get(key))
+        {
+            merged.insert(key.to_string(), value);
+        }
+    }
+    merged
+}
+
+fn merge_json_value_delta(
+    base: Option<&Value>,
+    replacement: Option<&Value>,
+    current: Option<&Value>,
+) -> Option<Value> {
+    if replacement == base {
+        return current.cloned();
+    }
+    if current == base || current == replacement {
+        return replacement.cloned();
+    }
+
+    let base_object = base.and_then(Value::as_object);
+    let replacement_object = replacement.and_then(Value::as_object);
+    let Some(current_object) = current.and_then(Value::as_object) else {
+        return current.cloned();
+    };
+    let can_merge_objects = match (base, replacement) {
+        (None, Some(Value::Object(_))) => true,
+        (Some(Value::Object(_)), Some(Value::Object(_)) | None) => true,
+        _ => false,
+    };
+    if !can_merge_objects {
+        return current.cloned();
+    }
+
+    let empty = Map::new();
+    let merged = merge_json_map_delta(
+        base_object.unwrap_or(&empty),
+        replacement_object.unwrap_or(&empty),
+        current_object,
+    );
+    if merged.is_empty() && replacement.is_none() && base.is_some() {
+        None
+    } else {
+        Some(Value::Object(merged))
+    }
+}
+
+/// Caller holds json_sections_store's write lock. Keeping read/merge/replace in one
+/// critical section prevents partial UCI/UI writers from being lost by a full sync.
+fn merge_json_sections_snapshot(
+    store: &crate::store::RouterStoreData,
+    current_sections: &mut Map<String, Value>,
+    seed: Option<&crate::store::MirrorSectionsSeed>,
+) {
+    let existing_sections = match seed {
+        Some(seed) => merge_json_map_delta(
+            seed.base_sections(),
+            seed.sections(),
+            current_sections,
+        ),
+        None => current_sections.clone(),
+    };
+    *current_sections = merge_json_sections_for_store(store, existing_sections);
+}
+
+fn publish_json_sections_snapshot(
+    store: &crate::store::RouterStoreData,
+    seed: Option<&crate::store::MirrorSectionsSeed>,
+) -> bool {
+    let Ok(mut current_sections) = json_sections_store().write() else {
+        return false;
+    };
+    merge_json_sections_snapshot(store, &mut current_sections, seed);
+    persist_json_sections(&current_sections);
+    true
+}
+
+#[cfg(test)]
 fn sync_from_store_to_json_and_cache_with_existing(
     store: &crate::store::RouterStoreData,
     existing_sections: Map<String, Value>,
@@ -18709,15 +18804,24 @@ fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
     sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
 }
 
-fn capture_json_sections_seed_locked(state: &AppState) -> MirrorSectionsSeed {
-    let sections = state
+fn capture_json_sections_seed_locked(state: &AppState) -> crate::store::MirrorSectionsSeed {
+    let current_sections = get_json_sections_snapshot();
+    let effective_sections = state
         .pending_mirror_sections_seed()
-        .map(|seed| seed.shared_sections())
-        .unwrap_or_else(|| Arc::new(get_json_sections_snapshot()));
-    state.new_mirror_sections_seed_shared(sections)
+        .map(|seed| {
+            merge_json_map_delta(
+                seed.base_sections(),
+                seed.sections(),
+                &current_sections,
+            )
+        })
+        .unwrap_or(current_sections);
+    state.new_mirror_sections_seed_shared(Arc::new(effective_sections))
 }
 
-pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
+pub(crate) async fn capture_json_sections_seed(
+    state: &AppState,
+) -> crate::store::MirrorSectionsSeed {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
     capture_json_sections_seed_locked(state)
 }
@@ -18727,7 +18831,7 @@ pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectio
 /// a replacement commit and produce a mixed-revision candidate.
 pub(crate) async fn capture_store_and_json_sections_seed(
     state: &AppState,
-) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
+) -> (crate::store::RouterStoreData, crate::store::MirrorSectionsSeed) {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
     let store = state.data.read().await.clone();
     let sections = capture_json_sections_seed_locked(state);
@@ -18738,33 +18842,88 @@ async fn capture_mirror_sync_snapshot<'a>(
     state: &'a AppState,
 ) -> (
     tokio::sync::MutexGuard<'a, ()>,
+    u64,
     crate::store::RouterStoreData,
 ) {
     let mirror_guard = state.mirror_sync_lock.lock().await;
-    // Keep the Store read lock only for the ownership copy. Cache work and file I/O
-    // run after the guard has been released.
-    let snapshot = state.data.read().await.mirror_sync_projection();
-    (mirror_guard, snapshot)
+    let store = state.data.read().await;
+    let revision = state.data.revision();
+    let snapshot = store.mirror_sync_projection();
+    drop(store);
+    (mirror_guard, revision, snapshot)
 }
 
-pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    if let Some(seed) = state.take_pending_mirror_sections_seed() {
-        let generation = seed.generation;
-        sync_from_store_to_json_and_cache_with_existing(&snapshot, seed.into_sections());
-        state.mark_mirror_sections_published(generation);
-    } else {
-        sync_from_store_to_json_and_cache_with_existing(&snapshot, get_json_sections_snapshot());
+/// Recheck the Store revision immediately before publishing managed JSON fields.
+/// The read guard stays held only through the small map merge/persist operation;
+/// section-cache generation and per-section file I/O happen after it is released.
+async fn publish_mirror_snapshot(
+    state: &AppState,
+    mut revision: u64,
+    mut snapshot: crate::store::RouterStoreData,
+    seed: Option<&crate::store::MirrorSectionsSeed>,
+) -> (crate::store::RouterStoreData, bool) {
+    loop {
+        let committed = state.data.read().await;
+        let current_revision = state.data.revision();
+        if current_revision != revision {
+            revision = current_revision;
+            snapshot = committed.mirror_sync_projection();
+            drop(committed);
+            continue;
+        }
+
+        let published = publish_json_sections_snapshot(&committed, seed);
+        drop(committed);
+        return (snapshot, published);
     }
 }
 
+async fn refresh_mirror_projection(
+    state: &AppState,
+    mut revision: u64,
+    mut snapshot: crate::store::RouterStoreData,
+) -> crate::store::RouterStoreData {
+    loop {
+        let committed = state.data.read().await;
+        let current_revision = state.data.revision();
+        if current_revision != revision {
+            revision = current_revision;
+            snapshot = committed.mirror_sync_projection();
+            drop(committed);
+            continue;
+        }
+        return snapshot;
+    }
+}
+
+pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
+    let (_mirror_guard, revision, snapshot) = capture_mirror_sync_snapshot(state).await;
+    let seed = state.take_pending_mirror_sections_seed();
+    let (snapshot, published) =
+        publish_mirror_snapshot(state, revision, snapshot, seed.as_ref()).await;
+    if let Some(seed) = seed {
+        if published {
+            state.mark_mirror_sections_published(seed.generation);
+        } else {
+            state.register_mirror_sections_seed(seed);
+        }
+    }
+    sync_section_cache(&snapshot);
+}
+
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
+    let (_mirror_guard, revision, snapshot) = capture_mirror_sync_snapshot(state).await;
     if let Some(seed) = state.take_pending_mirror_sections_seed() {
-        let generation = seed.generation;
-        sync_from_store_to_json_and_cache_with_existing(&snapshot, seed.into_sections());
-        state.mark_mirror_sections_published(generation);
+        let (snapshot, published) =
+            publish_mirror_snapshot(state, revision, snapshot, Some(&seed)).await;
+        if published {
+            state.mark_mirror_sections_published(seed.generation);
+        } else {
+            state.register_mirror_sections_seed(seed);
+        }
+        sync_section_cache(&snapshot);
     } else {
+        let snapshot = refresh_mirror_projection(state, revision, snapshot).await;
         sync_section_cache(&snapshot);
     }
 }
