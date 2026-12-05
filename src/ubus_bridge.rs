@@ -25976,3 +25976,101 @@ mod section_cache_projection_tests {
         );
     }
 }
+
+
+#[cfg(test)]
+mod mirror_publisher_cancellation_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn aborted_async_publisher_keeps_both_serialization_gates_until_worker_finishes() {
+        let _test_lock = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-cancel-safe-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = Arc::new(AppState::load_or_create(dir.join("store.json")).unwrap());
+
+        // Preserve the production lock order: UCI gate first, then mirror gate.
+        let uci_guard = uci_mutex().lock().await;
+        let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+        let revision = state.data.revision();
+        let snapshot = {
+            let store = state.data.read().await;
+            store.mirror_sync_projection()
+        };
+        let base_sections = Arc::new(get_json_sections_snapshot());
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let publish = move |_snapshot: &crate::store::RouterStoreData,
+                            _pending: Option<&MirrorSectionsSeed>,
+                            _base: &Map<String, Value>| {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+            true
+        };
+        let worker_state = Arc::clone(&state);
+        let publisher = tokio::spawn(async move {
+            publish_mirror_snapshot_revision_pinned(
+                &worker_state,
+                Some(uci_guard),
+                mirror_guard,
+                revision,
+                snapshot,
+                MirrorSnapshotPublishPlan {
+                    projection: crate::store::RouterStoreData::mirror_sync_projection,
+                    pending: None,
+                    base_sections,
+                    publish,
+                },
+            )
+            .await
+        });
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), started_rx)
+            .await
+            .expect("blocking publisher should start")
+            .expect("blocking publisher start signal");
+
+        // Dropping the async caller detaches spawn_blocking; the worker must
+        // continue owning both gates until its publication closure completes.
+        publisher.abort();
+        let _ = publisher.await;
+
+        let (uci_acquired_tx, uci_acquired_rx) = tokio::sync::oneshot::channel();
+        let uci_waiter = tokio::spawn(async move {
+            let _guard = uci_mutex().lock().await;
+            let _ = uci_acquired_tx.send(());
+        });
+        let mirror_state = Arc::clone(&state);
+        let (mirror_acquired_tx, mirror_acquired_rx) = tokio::sync::oneshot::channel();
+        let mirror_waiter = tokio::spawn(async move {
+            let _guard = Arc::clone(&mirror_state.mirror_sync_lock).lock_owned().await;
+            let _ = mirror_acquired_tx.send(());
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            uci_acquired_rx.try_recv().is_err(),
+            "UCI gate was released when the async caller was cancelled"
+        );
+        assert!(
+            mirror_acquired_rx.try_recv().is_err(),
+            "mirror gate was released while the blocking worker was still running"
+        );
+
+        release_tx.send(()).expect("release blocking publisher");
+        tokio::time::timeout(std::time::Duration::from_secs(2), uci_acquired_rx)
+            .await
+            .expect("UCI gate should be released after worker completion")
+            .expect("UCI gate waiter");
+        tokio::time::timeout(std::time::Duration::from_secs(2), mirror_acquired_rx)
+            .await
+            .expect("mirror gate should be released after worker completion")
+            .expect("mirror gate waiter");
+        uci_waiter.await.expect("UCI waiter task");
+        mirror_waiter.await.expect("mirror waiter task");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
