@@ -22581,8 +22581,9 @@ tls=TLSv1.3
             "source_ip": "192.168.1.50"
         })
         .to_string();
+        let args = ["trace_rules".to_string(), payload];
         let (code, stdout, stderr) =
-            execute_tachyon_cli(&["trace_rules".to_string(), payload], &state, &core).await;
+            Box::pin(execute_tachyon_cli(&args, &state, &core)).await;
         assert_eq!(code, 0, "stderr={stderr}");
         let parsed: Value = serde_json::from_str(stdout.trim()).expect("valid json");
         assert_eq!(parsed["ok"], true);
@@ -24912,7 +24913,7 @@ mod mirror_revision_pin_tests {
         let published = get_json_sections_snapshot();
         assert_eq!(
             published["settings"]["listen_port"],
-            serde_json::json!(expected_port),
+            serde_json::json!(expected_port.to_string()),
             "the publisher must retry with the latest Store revision"
         );
 
