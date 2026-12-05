@@ -14712,7 +14712,7 @@ async fn execute_cli_part_routes_state(
             let cur_secs = get_json_sections_snapshot();
             Box::pin(crate::snapshots::snapshot_export(
                 state,
-                cur_secs,
+                &cur_secs,
                 rest.first().map(String::as_str),
             ))
             .await
@@ -23369,6 +23369,9 @@ tls=TLSv1.3
                 crate::store::RouterStoreData::factory_defaults(),
             ),
             mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
+            mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
+            pending_mirror_sections_seed: std::sync::Mutex::new(None),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -23421,6 +23424,9 @@ tls=TLSv1.3
                 .join(format!("tachyon-status-lkg-{}", std::process::id())),
             data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
             mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
+            mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
+            pending_mirror_sections_seed: std::sync::Mutex::new(None),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -23459,6 +23465,9 @@ tls=TLSv1.3
                 .join(format!("tachyon-engine-status-lkg-{}", std::process::id())),
             data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
             mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
+            mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
+            pending_mirror_sections_seed: std::sync::Mutex::new(None),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
