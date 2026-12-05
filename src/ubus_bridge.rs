@@ -19382,9 +19382,13 @@ mod tests {
         .expect("event_tail must return without acquiring a Store read lock");
 
         drop(store_guard);
-        assert!(
-            result.is_some(),
+        assert_eq!(
+            result.0, 0,
             "event_tail should be handled by the Store-independent fast path"
+        );
+        assert!(
+            result.2.is_empty(),
+            "event_tail should not return an error on the Store-independent fast path"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
