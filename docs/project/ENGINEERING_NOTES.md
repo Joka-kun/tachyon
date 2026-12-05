@@ -181,7 +181,7 @@ No numeric CPU, RSS or latency improvement is established by moving work to a bl
 
 ## Bounded DEFLATE decoder and backend comparison
 
-PR #214 extracts the custom bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qCompress` decoder into `src/deflate.rs`. It bulk-copies overlapping LZ77 matches and preserves the output cap, exact Qt length, zlib header/window validation, Adler-32 and malformed/truncated-input checks. Exact-head run 47494954777 passed all four jobs, including ARM64 package qualification.
+PR #214 extracts the custom bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qCompress` decoder into `src/deflate.rs`. It bulk-copies overlapping LZ77 matches and preserves the output cap, Qt qUncompress size-hint semantics (bounded initial capacity, not exact output length), and zlib header/window validation, Adler-32 and malformed/truncated-input checks. Exact-head run 47494954777 passed all four jobs, including ARM64 package qualification.
 
 PR #216 adds fixed-Huffman table reuse with `OnceLock`. Its exact-head run 47495667741 passed Frontend/Locale and Rust Full/Light; ARM64 package qualification is still in progress. Do not claim a speedup before target benchmarking.
 
@@ -227,7 +227,7 @@ The adapter adds two locked packages (`miniz_oxide`, `adler2`) and a per-call ri
 
 The miniz_oxide alternative is no longer only a paper assessment: Draft PR #229 implements a bounded streaming adapter and tests output limits, trailing bytes, bad Adler-32, Qt framing and size-hint semantics, advertised-window enforcement and repeated ring-buffer wraps. It uses `miniz_oxide 0.9.1` with default features disabled; the only additional locked packages are `miniz_oxide` and `adler2`.
 
-The high-level `decompress_to_vec_zlib_with_limit` helper alone is insufficient because it does not expose exact input consumption. The low-level streaming API does, and the caller-sized ring buffer preserves the zlib CINFO window. The adapter therefore keeps the important semantics of the existing decoder rather than substituting a one-shot decompressor blindly.
+The high-level `decompress_to_vec_zlib_with_limit` helper alone is insufficient because it does not expose exact input consumption. Qt's official `qUncompress` contract treats the four-byte big-endian expected-size field as an initial output-buffer hint, not an exact output-length assertion; the adapter must clamp this hint and keep the application output cap independent. The low-level streaming API does, and the caller-sized ring buffer preserves the zlib CINFO window. The adapter therefore keeps the important semantics of the existing decoder rather than substituting a one-shot decompressor blindly.
 
 Decision: keep #214/#216 as the custom baseline and #229 as a non-mergeable alternative until #229 passes Full/Light, Clippy, portability and ARM64 package checks. Then compare binary size, p50/p95 decode latency, CPU and peak RSS on the same target router and payload corpus. No performance winner is established yet.
 
