@@ -135,18 +135,20 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - No new dependencies were introduced by the active optimization branches.
 - Performance improvements remain qualitative until same-device before/after measurements include latency, CPU, RSS, allocations and lock wait/hold.
 
-## Latest qualification snapshot — 2026-12-05 07:56 UTC
+## Latest qualification snapshot — 2026-12-05 08:10 UTC
 
 | PR | Latest head / run | Result | Next gate |
 |---|---|---|---|
-| #180 mirror publication | `ba57d518e33cc674d536326e036ee7bf47bb1246` / `47496477821` | Parent-only unused seed helper removed; exact-head CI running | Full/Light Rust, tests, portability and package provenance |
-| #219 JSON/UCI/cache offload | `16cbdb665debfef5e1903858ca9f84620efffc39` / `47496649146` | Canonical child candidate; exact-head CI running | Rebase onto final #180 head, then qualify |
-| #216 fixed Huffman cache | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` / `47495667741` | Lifetime fix pushed; CI running | Full/Light tests, portability and package checks |
-| #220 CLI LiveTelemetry projection | `1a74d9a33e48ed9fd63dd6e02ef43aac147be82a` / `47496417091` | Clippy fixture fix pushed; CI running | Full/Light tests and package qualification |
-| #215 mirror seed baseline | `97475e6e6cabdf94eb127ff7efacf41b0996508e` | 13 ahead / 2 behind current #180 | Rebase after parent stabilizes |
+| #180 mirror publication | `5e8d1a4d806d8676f1536fcb8c745790781c0c21` / `47497358194` | Frontend/Locale and ShellCheck/Packager passed; Rust Check/Test/Pure-Rust Audit pending | Complete exact-head Rust qualification; keep Draft |
+| #194 revision-pinned publication | `acc9fb0689a8fd200cffe3ba8898e575a4efe5ec` / latest run `47497599858` | ShellCheck passed; Frontend in progress; Rust re-run pending after compile fixes | Rebase from closed #215 branch onto current #180, then exact-head Full/Light tests and interleaving tests |
+| #208 UCI writer serialization | `247cd533d75191f6ac3ec7d996420b85990a9e36` | Based on closed #168; 8 ahead / 127 behind #180; CI cancelled | Do not merge as-is; port and audit the UCI → mirror lock order into the canonical stack |
+| #214 bounded DEFLATE extraction | `c7afbad3129a035d0a9cce2455822e1ace39729e` / `47494954777` | Exact-head qualification passed 4/4 jobs | Keep Draft pending review and target-device performance evidence |
+| #216 fixed-Huffman cache / bulk-copy | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` / `47495667741` | Exact-head qualification passed 4/4 jobs, including ARM64 package | Keep Draft pending review and same-device benchmark |
 
-PR #197 is closed as superseded because its four-field section-cache projection and parity test are now in #219. PRs #217, #221, #222 and #224 are closed as duplicate publisher implementations; PR #223 is closed as stale documentation. #219 is the only active JSON/UCI/cache offload candidate and uses the per-AppState mirror gate, not a second global ordering lock.
+PR #219 (blocking mirror/cache offload) is closed unmerged; no `spawn_blocking` mirror implementation has been accepted into #180. PR #197 (narrow cache projection), #215 (seed baseline), #217, #221, #222 and #224 (offload variants) are also closed unmerged. PR #193 and #168 are closed. PR #211/#223 are closed documentation follow-ups; #207 is the canonical documentation branch.
 
-PR #210's recorded exact-head run `47493878165` passed all four jobs. This does not qualify a later combined tree. #214/#216 remain Draft pending exact-head target qualification.
+The #194 revision-pin candidate is not yet qualified and remains stacked on a closed parent branch. The #208 UCI lock-order proposal is also stale. Do not treat either as landed or merge them independently: reconcile revision pinning, UCI serialization and the per-AppState mirror gate into one tested protocol.
+
+PR #210's historical exact-head run `47493878165` passed all four jobs. This does not qualify a later combined tree. A passing run qualifies only its exact commit.
 
 No PR was merged, no package was promoted, and no install, service restart, router change or deployment was performed. No tracked file or dependency was deleted.
