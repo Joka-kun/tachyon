@@ -18820,6 +18820,20 @@ fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
     sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
 }
 
+fn rebase_json_sections_from_store(
+    store: &crate::store::RouterStoreData,
+    base_sections: &Map<String, Value>,
+) -> Map<String, Value> {
+    let Ok(mut current) = json_sections_store().write() else {
+        return base_sections.clone();
+    };
+    let desired = merge_json_sections_for_store(store, base_sections);
+    let rebased = merge_json_object_three_way(base_sections, &desired, &current);
+    *current = rebased.clone();
+    let _ = persist_json_sections(&current);
+    rebased
+}
+
 async fn capture_json_sections_seed_locked(
     state: &AppState,
     store: Option<&crate::store::RouterStoreData>,
@@ -18843,7 +18857,19 @@ async fn capture_json_sections_seed_locked(
         // the pending seed remains registered and will be retried by the next publisher.
         return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
     }
-    MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
+    // Rebuild Store-managed JSON/UCI fields from the exact Store snapshot
+    // paired with this seed, without rebuilding the derived section cache.
+    let captured_store;
+    let store = match store {
+        Some(store) => store,
+        None => {
+            captured_store = state.data.read().await.mirror_sync_projection();
+            &captured_store
+        }
+    };
+    let base_sections = get_json_sections_snapshot();
+    let rebased = rebase_json_sections_from_store(store, &base_sections);
+    MirrorSectionsSeed::payload_shared(Arc::new(rebased))
 }
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
@@ -24583,7 +24609,8 @@ mod mirror_sync_snapshot_tests {
         old_sections.insert("settings".to_string(), Value::Object(old_settings));
         // The seed's base must match the current mirror at capture time.
         set_json_sections_snapshot(old_sections.clone());
-        let older_seed = state.new_mirror_sections_seed(old_sections);
+        let older_payload = state.new_mirror_sections_seed(old_sections);
+        let older_seed = state.reseed_mirror_sections_seed(&older_payload);
         state.register_mirror_sections_seed(older_seed.clone());
 
         // A later operation must build on the pending seed even before its publisher runs.
