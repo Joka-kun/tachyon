@@ -11527,8 +11527,6 @@ async fn execute_cli_store_independent_methods(
     }
 }
 
-
-
 /// Route/state commands that operate through AppState or LiveTelemetry directly.
 /// Keep them ahead of the detached RouterStoreData clone in the CLI dispatcher.
 async fn execute_cli_store_independent_routes_state_methods(
@@ -24483,7 +24481,6 @@ tls=TLSv1.3
     }
 }
 
-
 #[cfg(test)]
 mod cli_store_independent_route_state_tests {
     use super::*;
@@ -24556,14 +24553,10 @@ mod cli_store_independent_route_state_tests {
         let status_json: Value = serde_json::from_str(status.1.trim()).unwrap();
         assert_eq!(status_json["has_known_good"], json!(false));
 
-        let snapshots = execute_cli_store_independent_routes_state_methods(
-            "snapshot_list",
-            &[],
-            &state,
-            &core,
-        )
-        .await
-        .expect("snapshot_list must not require a Store snapshot");
+        let snapshots =
+            execute_cli_store_independent_routes_state_methods("snapshot_list", &[], &state, &core)
+                .await
+                .expect("snapshot_list must not require a Store snapshot");
         let _: Value = serde_json::from_str(snapshots.1.trim()).unwrap();
 
         let restore = execute_cli_store_independent_routes_state_methods(
