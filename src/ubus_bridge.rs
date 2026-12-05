@@ -11326,6 +11326,14 @@ fn cli_json_exec_output(value: Value) -> CliExecOutput {
     (0, format!("{text}\n"), String::new())
 }
 
+/// Rebuild section caches from a detached config projection. Keep the Store read
+/// lock limited to projection creation; cache generation and filesystem writes run
+/// after the guard has been released.
+async fn sync_section_cache_from_state(state: &AppState) {
+    let projection = state.data.read().await.core_config_projection();
+    sync_section_cache(&projection);
+}
+
 async fn execute_cli_store_independent_methods(
     method: &str,
     rest: &[String],
@@ -11697,7 +11705,7 @@ async fn execute_cli_store_independent_routes_state_methods(
             match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
                 Ok((prof, restored_secs)) => {
                     set_json_sections_snapshot(restored_secs);
-                    sync_app_state_to_json_and_cache(state).await;
+                    sync_section_cache_from_state(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -11746,7 +11754,7 @@ async fn execute_cli_store_independent_routes_state_methods(
                     new_sections,
                 } => {
                     set_json_sections_snapshot(new_sections);
-                    sync_app_state_to_json_and_cache(state).await;
+                    sync_section_cache_from_state(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -11766,7 +11774,7 @@ async fn execute_cli_store_independent_routes_state_methods(
             {
                 Ok((resp, default_secs)) => {
                     set_json_sections_snapshot(default_secs);
-                    sync_app_state_to_json_and_cache(state).await;
+                    sync_section_cache_from_state(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "warn",
@@ -13537,10 +13545,7 @@ async fn execute_cli_part_components(
             let eff_target = resolve_subscription_cli_target(d, target, selector);
             match Box::pin(core.refresh_subscription_source(&eff_target)).await {
                 Ok(cnt) => {
-                    {
-                        let d_now = state.data.read().await;
-                        sync_section_cache(&d_now);
-                    }
+                    sync_section_cache_from_state(state).await;
                     json!({
                         "success": true,
                         "job_id": "rust-sub-1",
@@ -13604,10 +13609,7 @@ async fn execute_cli_part_components(
             let work = Box::pin(async move {
                 let done_payload = match core_clone.refresh_subscription_source(&eff_bg).await {
                     Ok(cnt) => {
-                        {
-                            let d_now = state_clone.data.read().await;
-                            sync_section_cache(&d_now);
-                        }
+                        sync_section_cache_from_state(&state_clone).await;
                         json!({
                             "success": true,
                             "job_id": job_id_bg,
@@ -14796,11 +14798,8 @@ async fn execute_cli_part_dns_fuzzer(
                     response,
                     new_sections,
                 } => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(new_sections);
-                        sync_section_cache(&cur);
-                    }
+                    set_json_sections_snapshot(new_sections);
+                    sync_section_cache_from_state(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -16014,11 +16013,8 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        {
-            let committed = state.data.read().await;
-            set_json_sections_snapshot(pre_sections);
-            sync_section_cache(&committed);
-        }
+        set_json_sections_snapshot(pre_sections);
+        sync_section_cache_from_state(state).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -16098,8 +16094,7 @@ pub async fn handle_uci_http_action(
                 .await
                 {
                     Ok(Ok(())) => {
-                        let d_now = state.data.read().await.clone();
-                        sync_section_cache(&d_now);
+                        sync_section_cache_from_state(state).await;
                         if has_empty_sub {
                             let core_clone = Arc::clone(core);
                             tokio::spawn(async move {
@@ -16164,8 +16159,7 @@ async fn handle_service_action_async(
     };
     let payload = match action_res {
         Ok(()) => {
-            let d_now = state.data.read().await.clone();
-            sync_section_cache(&d_now);
+            sync_section_cache_from_state(state).await;
             json!({
                 "success": true,
                 "job_id": job_id,
