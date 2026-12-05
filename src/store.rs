@@ -12024,6 +12024,16 @@ impl MirrorSectionsSeed {
         }
     }
 
+    /// Rebase a retry seed on the mirror state produced by its previous publication
+    /// attempt, retaining the original committed generation.
+    pub(crate) fn with_current_baseline(self, current: Arc<Map<String, Value>>) -> Self {
+        Self {
+            generation: self.generation,
+            base_sections: Arc::clone(&current),
+            sections: current,
+        }
+    }
+
     pub fn shared_sections(&self) -> Arc<Map<String, Value>> {
         Arc::clone(&self.sections)
     }
