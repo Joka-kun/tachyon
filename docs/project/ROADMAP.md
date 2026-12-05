@@ -21,7 +21,7 @@ Last updated: 2026-12-05
 - [x] Add an explicit replacement transaction API for imports, snapshots, LKG, history and reset operations; require the revision to be captured before loading or parsing the replacement.
 - [x] Migrate UBUS import, LKG restore, snapshot restore/reset, diagnostics rollback and CoreManager rollback to explicit replacement semantics.
 - [x] Migrate REST `/api/store`, `/api/wizard/apply` and `/api/restore` to capture and pass the expected revision.
-- [x] Publish restored JSON/UCI sections only after a successful transaction; keep publication within the committed-store read-lock scope.
+- [x] Publish restored JSON/UCI sections only after successful commit; recheck the Store revision immediately before publication and refresh the owned mirror projection if a newer commit won the race.
 - [x] Remove avoidable full-store clones from REST mirror synchronization and use the current committed snapshot for UBUS/CoreManager synchronization.
 - [ ] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
 - [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
@@ -55,3 +55,12 @@ Last updated: 2026-12-05
 5. Exact-head CI and package provenance checks pass on the final integrated tree.
 6. Same-device benchmarks demonstrate any claimed CPU/RAM/allocation improvement.
 7. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
+
+## 2026-12-05 — revision-pinned mirror publication
+
+- Parent: PR #180, branch `qualification/product-upstream-mirror-sync-order-lock-r2-20261205`, observed parent HEAD `5d1583bbed75f52923a766aaf196a29e1f16f121`.
+- Follow-up branch: `qualification/product-upstream-mirror-store-revision-recheck-20261205`.
+- The mirror snapshot uses `RouterStoreData::mirror_sync_projection()` rather than cloning the full store. It captures the source `base_revision` separately because projections intentionally reset process-local revision metadata.
+- Before publishing, the code reacquires a Store read guard. If the revision changed after the initial projection, it refreshes the projection and retries.
+- Ordinary mirror syncs merge against the latest JSON-section map while holding the global write lock. Explicit `MirrorSectionsSeed` values remain generation-ordered replacements; all seed producers and partial map writers still require interleaving audit.
+- Store and global map locks are released before per-section cache generation and its filesystem I/O. Exact-head CI is pending; no performance gain is claimed until measured.
