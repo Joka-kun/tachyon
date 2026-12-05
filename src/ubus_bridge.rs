@@ -16130,8 +16130,21 @@ async fn sync_uci_to_rust_store_inner(
                     && !s.subscription_urls.is_empty()
                     && s.cached_nodes.is_empty()
             });
+            let updated_active_tags: Vec<(String, String)> = candidate
+                .sections
+                .iter()
+                .filter_map(|sec| {
+                    let next_sel = sec.active_selected_tag.trim();
+                    let prev_sel = prev_active_tags
+                        .get(&sec.id)
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    (!next_sel.is_empty() && next_sel != prev_sel)
+                        .then(|| (sec.id.clone(), next_sel.to_string()))
+                })
+                .collect();
             let base_revision = candidate.base_revision;
-            if let Err(e) = transaction::commit_transaction(state, candidate.clone()).await {
+            if let Err(e) = transaction::commit_transaction(state, candidate).await {
                 let msg = format!("{e:#}");
                 if log_on_err {
                     eprintln!("[tachyon] sync_uci_to_rust_store failed: {msg}");
@@ -16145,30 +16158,21 @@ async fn sync_uci_to_rust_store_inner(
                 return Err(msg);
             }
             // Rebase only if this is still the exact revision produced by this UCI commit.
-            // If another writer interleaved before this check, leave the rollback candidate stale.
+            // Also require the rollback snapshot to match the pre-commit revision.
             if let Some(revision) =
                 expected_uci_post_commit_revision(base_revision, state.data.revision())
             {
                 refresh_uci_rollback_baseline_revision(base_revision, revision);
             }
-            let mut updated_active_tags: Vec<(&str, &str)> = Vec::new();
-            for sec in &candidate.sections {
-                let next_sel = sec.active_selected_tag.trim();
-                let prev_sel = prev_active_tags
-                    .get(&sec.id)
-                    .map(String::as_str)
-                    .unwrap_or("");
-                if !next_sel.is_empty() && next_sel != prev_sel {
-                    CoreManager::save_selector_choice(&format!("sel-{}", sec.id), next_sel);
-                    updated_active_tags.push((sec.id.as_str(), next_sel));
-                }
+            for (sec_id, next_sel) in &updated_active_tags {
+                CoreManager::save_selector_choice(&format!("sel-{sec_id}"), next_sel);
             }
             if !updated_active_tags.is_empty()
                 && let Ok(mut store) = json_sections_store().write()
             {
                 let mut dirty = false;
                 for (sec_id, next_sel) in updated_active_tags {
-                    if let Some(sec_obj) = store.get_mut(sec_id).and_then(Value::as_object_mut) {
+                    if let Some(sec_obj) = store.get_mut(&sec_id).and_then(Value::as_object_mut) {
                         let already_matches = sec_obj
                             .get("active_selected_tag")
                             .and_then(Value::as_str)
