@@ -18840,115 +18840,176 @@ fn rebase_json_sections_from_store(
     rebase_json_sections_map_from_store(store, base_sections, &current)
 }
 
-async fn capture_json_sections_seed_locked(
-    state: &AppState,
-    mirror_guard: tokio::sync::OwnedMutexGuard<()>,
-    store: Option<&crate::store::RouterStoreData>,
-    rebase_store_managed_fields: bool,
-) -> MirrorSectionsSeed {
+async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        let snapshot = match store {
-            Some(store) => store.mirror_sync_projection(),
-            None => state.data.read().await.mirror_sync_projection(),
-        };
+        let data = state.data.clone();
+        let runtime = tokio::runtime::Handle::current();
         let publish_seed = seed.clone();
-        let published_sections = run_mirror_sync_blocking(move || {
-            // The blocking worker owns the publication gate. If this caller is
-            // cancelled, no later publisher can overtake the in-flight write.
-            let published = sync_from_store_to_json_and_cache_with_seed(
-                &snapshot,
-                Some(&publish_seed),
-                publish_seed.base_sections(),
+        let result = run_mirror_sync_blocking(move || {
+            let (_snapshot, published, attempts) = run_revision_pinned_store_loop(
+                &data,
+                &runtime,
+                |store| store.mirror_sync_projection(),
+                |snapshot| {
+                    sync_from_store_to_json_and_cache_with_seed(
+                        snapshot,
+                        Some(&publish_seed),
+                        publish_seed.base_sections(),
+                    )
+                },
             );
-            // Publication updates the in-memory map before disk persistence. Return
-            // that actual map even on I/O failure so newer partial writes are not lost.
             let sections = Arc::new(get_json_sections_snapshot());
-            (published, sections, mirror_guard)
+            (published, sections, attempts, mirror_guard)
         })
         .await;
-        if let Some((published, sections, _mirror_guard)) = published_sections {
+        if let Some((published, sections, attempts, _mirror_guard)) = result {
+            if attempts > 1 {
+                eprintln!("[tachyon] mirror seed publication retried {attempts} times after Store revision changes");
+            }
             if published {
                 state.mark_mirror_sections_published(seed.generation);
             }
             return MirrorSectionsSeed::payload_shared(sections);
         }
-        // A panicked blocking task may have changed the in-memory map before failing.
-        // Never fall back to the stale seed when the current map can be read.
         return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
     }
-    // Ordinary UCI import must read the mirror exactly as it stands: it may
-    // contain external edits that have not yet been committed to Store.
-    if !rebase_store_managed_fields {
-        let sections = Arc::new(get_json_sections_snapshot());
-        drop(mirror_guard);
-        return MirrorSectionsSeed::payload_shared(sections);
-    }
 
-    // Rollback capture needs a detached baseline whose Store-managed fields match
-    // the captured Store revision. Keep the live UCI mirror untouched.
-    let snapshot = match store {
-        Some(store) => store.mirror_sync_projection(),
-        None => state.data.read().await.mirror_sync_projection(),
-    };
-    let base_sections = get_json_sections_snapshot();
-    let rebased = run_mirror_sync_blocking(move || {
-        let sections = rebase_json_sections_from_store(&snapshot, &base_sections);
-        (sections, mirror_guard)
-    })
-    .await;
-    if let Some((sections, _mirror_guard)) = rebased {
-        return MirrorSectionsSeed::payload_shared(Arc::new(sections));
-    }
-    MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
+    let sections = Arc::new(get_json_sections_snapshot());
+    drop(mirror_guard);
+    MirrorSectionsSeed::payload_shared(sections)
 }
 
-pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
-    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
-    capture_json_sections_seed_locked(state, mirror_guard, None, false).await
-}
-
-/// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
-/// Seeded transactions take the same gate before committing, so the pair cannot straddle
-/// a replacement commit and produce a mixed-revision candidate.
+/// Capture Store and JSON/UCI under the same short Store read lock. The JSON map
+/// is intentionally not rebased here: it may contain unapplied UCI edits to import.
 pub(crate) async fn capture_store_and_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
-    let store = state.data.read().await.clone();
-    let sections = capture_json_sections_seed_locked(state, mirror_guard, Some(&store), false).await;
-    (store, sections)
+    if let Some(seed) = state.pending_mirror_sections_seed() {
+        let data = state.data.clone();
+        let runtime = tokio::runtime::Handle::current();
+        let publish_seed = seed.clone();
+        let result = run_mirror_sync_blocking(move || {
+            let mut sections = Arc::new(Map::new());
+            let (captured, published, attempts) = run_revision_pinned_store_loop(
+                &data,
+                &runtime,
+                |store| (store.clone(), store.mirror_sync_projection()),
+                |captured| {
+                    let published = sync_from_store_to_json_and_cache_with_seed(
+                        &captured.1,
+                        Some(&publish_seed),
+                        publish_seed.base_sections(),
+                    );
+                    sections = Arc::new(get_json_sections_snapshot());
+                    published
+                },
+            );
+            (captured.0, sections, published, attempts, mirror_guard)
+        })
+        .await;
+        if let Some((store, sections, published, attempts, _mirror_guard)) = result {
+            if attempts > 1 {
+                eprintln!("[tachyon] paired Store/JSON capture retried {attempts} times after Store revision changes");
+            }
+            if published {
+                state.mark_mirror_sections_published(seed.generation);
+            }
+            return (store, MirrorSectionsSeed::payload_shared(sections));
+        }
+
+        let store = state.data.read().await.clone();
+        let sections = Arc::new(get_json_sections_snapshot());
+        return (store, MirrorSectionsSeed::payload_shared(sections));
+    }
+
+    let store_guard = state.data.read().await;
+    let store = store_guard.clone();
+    let sections = Arc::new(get_json_sections_snapshot());
+    drop(store_guard);
+    drop(mirror_guard);
+    (store, MirrorSectionsSeed::payload_shared(sections))
 }
 
 /// Capture a detached Store-consistent JSON baseline for UCI rollback only.
-/// Unlike normal UCI import, this must not overwrite the live mirror's unapplied edits.
+/// Unlike ordinary UCI import, this may rebase Store-managed fields, but never
+/// mutates the live JSON/UCI mirror.
 pub(crate) async fn capture_store_and_rebased_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    let pending = state.pending_mirror_sections_seed();
+    let pending_generation = pending.as_ref().map(|seed| seed.generation);
+    let data = state.data.clone();
+    let runtime = tokio::runtime::Handle::current();
+    let result = run_mirror_sync_blocking(move || {
+        let mut sections = Arc::new(Map::new());
+        let (captured, published, attempts) = run_revision_pinned_store_loop(
+            &data,
+            &runtime,
+            |store| {
+                (
+                    store.clone(),
+                    store.mirror_sync_projection(),
+                    get_json_sections_snapshot(),
+                )
+            },
+            |captured| {
+                let persisted = if let Some(seed) = pending.as_ref() {
+                    sync_from_store_to_json_and_cache_with_seed(
+                        &captured.1,
+                        Some(seed),
+                        seed.base_sections(),
+                    )
+                } else {
+                    true
+                };
+                let base_sections = if pending.is_some() {
+                    get_json_sections_snapshot()
+                } else {
+                    captured.2.clone()
+                };
+                sections = Arc::new(rebase_json_sections_from_store(
+                    &captured.1,
+                    &base_sections,
+                ));
+                persisted
+            },
+        );
+        (captured.0, sections, published, attempts, mirror_guard)
+    })
+    .await;
+    if let Some((store, sections, published, attempts, _mirror_guard)) = result {
+        if attempts > 1 {
+            eprintln!("[tachyon] rollback baseline capture retried {attempts} times after Store revision changes");
+        }
+        if published && let Some(generation) = pending_generation {
+            state.mark_mirror_sections_published(generation);
+        }
+        return (store, MirrorSectionsSeed::payload_shared(sections));
+    }
+
     let store = state.data.read().await.clone();
-    let sections = capture_json_sections_seed_locked(state, mirror_guard, Some(&store), true).await;
-    (store, sections)
+    let sections = Arc::new(get_json_sections_snapshot());
+    (store, MirrorSectionsSeed::payload_shared(sections))
 }
 
-async fn capture_mirror_sync_snapshot(
+async fn capture_mirror_sync_context(
     state: &AppState,
 ) -> (
     tokio::sync::OwnedMutexGuard<()>,
-    crate::store::RouterStoreData,
     Map<String, Value>,
 ) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
-    // Capture the JSON base before Store projection. If a Store writer commits and
-    // its partial mirror update follows, three-way publication can preserve it.
+    // Capture the JSON base before Store projection. Three-way publication preserves
+    // partial JSON updates that arrive while the detached Store projection is built.
     let base_sections = if state.pending_mirror_sections_seed().is_none() {
         get_json_sections_snapshot()
     } else {
         Map::new()
     };
-    // Copy only the owned fields needed by mirror serialization. Release the Store
-    // read guard before serialization, cache generation and filesystem publication.
-    let snapshot = state.data.read().await.mirror_sync_projection();
-    (mirror_guard, snapshot, base_sections)
+    (mirror_guard, base_sections)
 }
 
 async fn run_mirror_sync_blocking<F, T>(work: F) -> Option<T>
@@ -18965,18 +19026,65 @@ where
     }
 }
 
+/// Run capture/publish without holding the Store read lock across serialization,
+/// filesystem writes or cache generation. The final short read lock closes the race
+/// where a writer has mutated Store but has not yet advanced the atomic revision.
+fn run_revision_pinned_store_loop<T, Capture, Publish>(
+    data: &crate::store::StoreDataLock,
+    runtime: &tokio::runtime::Handle,
+    mut capture: Capture,
+    mut publish: Publish,
+) -> (T, bool, usize)
+where
+    Capture: FnMut(&crate::store::RouterStoreData) -> T,
+    Publish: FnMut(&T) -> bool,
+{
+    let mut attempts = 0usize;
+    loop {
+        let (revision, snapshot) = {
+            let store = runtime.block_on(data.read());
+            let revision = store.base_revision;
+            let snapshot = capture(&store);
+            (revision, snapshot)
+        };
+
+        let published = publish(&snapshot);
+        attempts += 1;
+
+        let stable = runtime.block_on(async {
+            let _store = data.read().await;
+            data.revision() == revision
+        });
+        if stable {
+            return (snapshot, published, attempts);
+        }
+
+        std::thread::yield_now();
+    }
+}
+
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    let (mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
+    let (mirror_guard, base_sections) = capture_mirror_sync_context(state).await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
+    let data = state.data.clone();
+    let runtime = tokio::runtime::Handle::current();
     let result = run_mirror_sync_blocking(move || {
-        let published = sync_from_store_to_json_and_cache_with_seed(
-            &snapshot,
-            pending.as_ref(),
-            &base_sections,
+        let (_snapshot, published, attempts) = run_revision_pinned_store_loop(
+            &data,
+            &runtime,
+            |store| store.mirror_sync_projection(),
+            |snapshot| {
+                sync_from_store_to_json_and_cache_with_seed(
+                    snapshot,
+                    pending.as_ref(),
+                    &base_sections,
+                )
+            },
         );
-        // Return the guard with the result so the generation is marked published
-        // before another publisher can acquire the gate.
+        if attempts > 1 {
+            eprintln!("[tachyon] mirror publication retried {attempts} times after Store revision changes");
+        }
         (published, mirror_guard)
     })
     .await;
@@ -18991,18 +19099,35 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
-    let snapshot = if pending.is_some() {
-        state.data.read().await.mirror_sync_projection()
-    } else {
-        state.data.read().await.section_cache_projection()
-    };
+    let data = state.data.clone();
+    let runtime = tokio::runtime::Handle::current();
     let result = run_mirror_sync_blocking(move || {
-        let published = if let Some(seed) = pending.as_ref() {
-            sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(seed), &Map::new())
-        } else {
-            sync_section_cache(&snapshot);
-            true
-        };
+        let (_snapshot, published, attempts) = run_revision_pinned_store_loop(
+            &data,
+            &runtime,
+            |store| {
+                if pending.is_some() {
+                    store.mirror_sync_projection()
+                } else {
+                    store.section_cache_projection()
+                }
+            },
+            |snapshot| {
+                if let Some(seed) = pending.as_ref() {
+                    sync_from_store_to_json_and_cache_with_seed(
+                        snapshot,
+                        Some(seed),
+                        &Map::new(),
+                    )
+                } else {
+                    sync_section_cache(snapshot);
+                    true
+                }
+            },
+        );
+        if attempts > 1 {
+            eprintln!("[tachyon] section cache publication retried {attempts} times after Store revision changes");
+        }
         (published, mirror_guard)
     })
     .await;
@@ -24574,7 +24699,8 @@ mod mirror_sync_snapshot_tests {
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
         // Simulate a publisher that has captured revision N and is still writing caches.
-        let (first_guard, first_snapshot, _) = capture_mirror_sync_snapshot(&state).await;
+        let (first_guard, _) = capture_mirror_sync_context(&state).await;
+        let first_snapshot = state.data.read().await.mirror_sync_projection();
 
         // A store writer must proceed while the first publisher retains only the mirror lock.
         let writer_state = Arc::clone(&state);
@@ -24588,8 +24714,8 @@ mod mirror_sync_snapshot_tests {
         // A second publisher waits for the first, then captures the latest revision.
         let second_state = Arc::clone(&state);
         let second = tokio::spawn(async move {
-            let (_guard, snapshot, _) = capture_mirror_sync_snapshot(&second_state).await;
-            snapshot.settings.lang
+            let (_guard, _) = capture_mirror_sync_context(&second_state).await;
+            second_state.data.read().await.settings.lang.clone()
         });
         tokio::task::yield_now().await;
         assert!(
@@ -24770,7 +24896,8 @@ mod mirror_sync_snapshot_tests {
         let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
         let publisher_state = Arc::clone(&state);
         let publisher = tokio::spawn(async move {
-            let (_guard, snapshot, base) = capture_mirror_sync_snapshot(&publisher_state).await;
+            let (_guard, base) = capture_mirror_sync_context(&publisher_state).await;
+            let snapshot = publisher_state.data.read().await.mirror_sync_projection();
             captured_tx.send(()).expect("signal captured snapshot");
             resume_rx.await.expect("resume delayed publisher");
             let pending = publisher_state.pending_mirror_sections_seed();
@@ -25058,5 +25185,71 @@ mod section_cache_projection_tests {
                 Some(&projected_prepared)
             )
         );
+    }
+}
+
+#[cfg(test)]
+mod mirror_revision_pin_tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    #[tokio::test]
+    async fn mirror_publisher_retries_when_store_changes_during_blocking_publish() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-revision-retry-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let initial_port = state.data.read().await.settings.listen_port;
+        let expected_port = if initial_port == u16::MAX {
+            1
+        } else {
+            initial_port + 1
+        };
+
+        let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+        let data = state.data.clone();
+        let runtime = tokio::runtime::Handle::current();
+        let data_for_writer = data.clone();
+        let runtime_for_writer = runtime.clone();
+        let observed = Arc::new(StdMutex::new(Vec::new()));
+        let observed_in_worker = Arc::clone(&observed);
+
+        let (_final_snapshot, published, attempts, _mirror_guard) =
+            run_mirror_sync_blocking(move || {
+                let mut first_attempt = true;
+                let result = run_revision_pinned_store_loop(
+                    &data,
+                    &runtime,
+                    |store| store.mirror_sync_projection(),
+                    |snapshot| {
+                        observed_in_worker
+                            .lock()
+                            .expect("observed snapshots lock")
+                            .push(snapshot.settings.listen_port);
+                        if first_attempt {
+                            first_attempt = false;
+                            runtime_for_writer.block_on(async {
+                                let mut store = data_for_writer.write().await;
+                                store.settings.listen_port = expected_port;
+                            });
+                        }
+                        true
+                    },
+                );
+                (result.0, result.1, result.2, mirror_guard)
+            })
+            .await
+            .expect("blocking revision-pinned publisher should complete");
+
+        assert!(published);
+        assert!(attempts >= 2, "a concurrent Store commit must trigger a retry");
+        let observed = observed.lock().expect("observed snapshots lock");
+        assert_eq!(observed.first(), Some(&initial_port));
+        assert_eq!(observed.last(), Some(&expected_port));
+        assert_eq!(_final_snapshot.settings.listen_port, expected_port);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -11883,9 +11883,10 @@ pub(crate) fn persist_web_sessions_in(
 /// Versioned lock for the canonical store. Every mutable guard advances the in-memory
 /// revision while still holding the write lock, so direct writers cannot bypass transaction
 /// freshness checks.
+#[derive(Clone)]
 pub struct StoreDataLock {
-    inner: RwLock<RouterStoreData>,
-    revision: PortableAtomicU64,
+    inner: Arc<RwLock<RouterStoreData>>,
+    revision: Arc<PortableAtomicU64>,
 }
 
 pub struct StoreDataReadGuard<'a> {
@@ -11941,8 +11942,8 @@ impl StoreDataLock {
         const INITIAL_REVISION: u64 = 1;
         data.base_revision = INITIAL_REVISION;
         Self {
-            inner: RwLock::new(data),
-            revision: PortableAtomicU64::new(INITIAL_REVISION),
+            inner: Arc::new(RwLock::new(data)),
+            revision: Arc::new(PortableAtomicU64::new(INITIAL_REVISION)),
         }
     }
 
@@ -11955,7 +11956,7 @@ impl StoreDataLock {
     pub async fn write(&self) -> StoreDataWriteGuard<'_> {
         StoreDataWriteGuard {
             guard: self.inner.write().await,
-            revision: &self.revision,
+            revision: self.revision.as_ref(),
             mutated: false,
         }
     }
@@ -11972,7 +11973,7 @@ impl StoreDataLock {
     pub fn blocking_write(&self) -> StoreDataWriteGuard<'_> {
         StoreDataWriteGuard {
             guard: self.inner.blocking_write(),
-            revision: &self.revision,
+            revision: self.revision.as_ref(),
             mutated: false,
         }
     }
@@ -16881,5 +16882,22 @@ config section 'discord_tcp'
         let borrowed = sync_store_to_json_sections_map(&store, Some(existing_map));
         let wrapped = sync_store_to_json_sections(&store, Some(&existing));
         assert_eq!(Value::Object(borrowed), wrapped);
+    }
+}
+
+#[cfg(test)]
+mod store_data_lock_handle_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cloned_handles_share_store_and_revision() {
+        let data = StoreDataLock::new(RouterStoreData::default());
+        let cloned = data.clone();
+        let initial_revision = data.revision();
+
+        cloned.write().await.settings.listen_port = 18082;
+
+        assert_eq!(data.revision(), initial_revision + 1);
+        assert_eq!(data.read().await.settings.listen_port, 18082);
     }
 }
