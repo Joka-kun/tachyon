@@ -260,3 +260,21 @@ PRs #236 and #254 were closed unmerged; #261 and #263 are their active replaceme
 - **#260:** exact-head run 47500711029 passed all four jobs. Do not merge it independently of its #233 base.
 
 No numerical speedup is claimed. No merge, package promotion, install, service restart, router change or deployment was performed.
+
+
+## Continuation checkpoint — 2026-12-05 (latest observed exact heads)
+
+| Workstream | Exact head / run | State |
+|---|---|---|
+| #257 consolidated mirror publisher | `c5f114f64194ef9864476625c57fb641167caab3` / `47505825134` | ShellCheck passed; Frontend/Locale running; Rust and ARM package stages pending |
+| #237 REST replacement/restore regressions | `a2687cbee39c3be9f804adfcc7c91730c5e848c8` / `47505591219` | ShellCheck and Frontend passed; Rust running |
+| #271 CLI server-fleet projection | `50fc2021af5e4d359c45dbe680cd0fb7267cee27` / `47505783100` | ShellCheck and Frontend passed; Rust running after a test-fixture parity correction |
+| #273 network-stack input projection | `3d33199f21a647263e74209abf2ba2c94ed7c787` / `47505236389` | ShellCheck and Frontend passed; Rust running |
+| #274 diagnostics network-stack projection | `1e529b5146c17828e7f9c1a3d9fe4547b6f926f5` / `47505853390` | ShellCheck passed; Frontend running after rustfmt correction |
+| #267 snapshot/profile export projection | `4c0adc42b4ef3ddbd9bb203f9770a8678d5f730c` / `47503447292` | All four jobs passed |
+| #272 allocation-light query parsing | `b7c54924cd735de554bb2d688a5e6704d043c23b` / `47503621164` | All four jobs passed |
+| #229 bounded miniz_oxide decoder | `01d0fe0e301306a6010e060c04eb0b73fd1581d4` / `47499970401` | All four jobs passed; target benchmark pending |
+
+#253's UCI lock-order implementation has been ported into #257; do not merge #253 independently. #237 still targets the older #180 parent and must be rebased onto the final #257 stack. #273 and #274 overlap in the Store projection and diagnostics/UBUS call sites; reconcile them into one projection before integration rather than merging both independently.
+
+The latest #257 review also identified two CoreManager selector writes that need a lock-order-safe post-reload publication design. #257 remains Draft and is not qualified for merge.
