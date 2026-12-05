@@ -11995,7 +11995,7 @@ pub struct AppState {
     pub data: StoreDataLock,
     /// Serializes publication of JSON/UCI mirrors and derived caches for this daemon.
     pub(crate) mirror_sync_lock: tokio::sync::Mutex<()>,
-    /// Monotonic order assigned when a replacement JSON/UCI section seed is captured.
+    /// Monotonic order assigned after a replacement transaction commits.
     pub(crate) mirror_sections_generation: PortableAtomicU64,
     /// Highest replacement seed already published to the JSON/UCI mirror.
     pub(crate) mirror_published_sections_generation: PortableAtomicU64,
