@@ -180,17 +180,13 @@ The custom bounded decoder is existing functionality extracted into `src/deflate
 - No PR merge, package promotion, install, service restart, live-router modification or deployment is authorized by this work.
 
 
-### PR #194 review follow-up — 2026-12-05 08:16 UTC
+### PR #194 review follow-up — 2026-12-05 08:24 UTC
 
-The exact-head run `47497599858` failed in the Rust test job after the compile fixes in `acc9fb0`. Reported failures include the mirror retry/order tests, seed capture gate test, a MASQUE rename persistence test, and a stack overflow in `trace_rules_json_dispatch_uses_two_mode_analyzer`. Treat this as a failed qualification, not a transient success.
-
-Three review comments are open on PR #194:
-
-1. The no-pending-seed baseline path calls `rebase_json_sections_from_store` synchronously from an async function; its JSON merge and persistence should not block a Tokio worker.
-2. The revision-pinned publisher holds the Store read guard through JSON merge/persistence. This is a correctness trade-off that blocks Store writers on filesystem latency; measure p50/p95/p99 lock hold and writer wait on target hardware. If retained, move the closure to a blocking worker with an owned read guard.
-3. The revision retry loop is unbounded while holding the mirror gate; add a bounded progress policy or a stable fallback so sustained Store writes cannot starve later publishers.
-
-The current #180 parent remains unchanged by these review comments. Do not copy the revision-pinned implementation into #180 until the failed tests, lock order, cancellation semantics and performance trade-offs are resolved together.
+- Previous exact-head run `47497599858` failed during Rust qualification, including a stack overflow in `trace_rules_json_dispatch_uses_two_mode_analyzer` and mirror/seed tests that were not fully reported before process abort. A test-only writable temp path was added in `e6354b7`; latest head is `aa0cde01ff16fed7f3968b61c325b982b9a016fc`, run `47498623438` is in progress.
+- Correction: `rebase_json_sections_from_store` is a pure in-memory merge; it does not call `persist_json_sections`. The earlier review wording that described disk I/O in this helper was incorrect and is superseded.
+- Correction: the current revision-pinned publisher no longer holds the Store read guard through JSON persistence. It uses a revision recheck/retry loop. The earlier Store-lock-duration comment applied to a previous revision and is superseded.
+- Remaining gates: the retry loop is still unbounded while holding the per-AppState mirror gate; JSON merge/persistence and cache projection still run synchronously on the Tokio worker. If moved to `spawn_blocking`, transfer an owned mirror gate into the worker so cancellation cannot release ordering while publication continues.
+- PR #180 exact head `5e8d1a4d806d8676f1536fcb8c745790781c0c21` passed all four required CI jobs, but review found that ordinary Store writes can commit after snapshot capture because they do not all take the mirror gate. The publisher does not recheck the Store revision before releasing the gate. Do not merge #180 until revision recheck or complete writer participation in the gate is implemented and tested.
 
 
 ### REST full replacement and restore invariants — PR #226
