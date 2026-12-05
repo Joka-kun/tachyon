@@ -18572,15 +18572,40 @@ async fn handle_probe_outbound_url_batch(
     })
 }
 
+#[cfg(feature = "tg-bot")]
+fn normalize_telegram_uci_section(
+    sections: &mut Map<String, Value>,
+    telegram: &crate::store::TgBotConfig,
+) {
+    let Some(section) = sections.get_mut("telegram").and_then(Value::as_object_mut) else {
+        return;
+    };
+    // Preserve the established UCI CSV representation; generic serde projection
+    // serializes Vec<i64> as a JSON array, which changes the on-disk contract.
+    let admin_ids = telegram
+        .admin_ids
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    section.insert("admin_ids".to_string(), Value::String(admin_ids));
+    for legacy_key in ["allowed_chat_ids", "admin_id", "polling_interval"] {
+        section.remove(legacy_key);
+    }
+}
+
 fn merge_json_sections_for_store(
     store: &crate::store::RouterStoreData,
     existing_sections: Map<String, Value>,
 ) -> Map<String, Value> {
     let existing = Value::Object(existing_sections);
-    match crate::store::sync_store_to_json_sections(store, Some(&existing)) {
+    let mut new_map = match crate::store::sync_store_to_json_sections(store, Some(&existing)) {
         Value::Object(new_map) => new_map,
         _ => existing.as_object().cloned().unwrap_or_default(),
-    }
+    };
+    #[cfg(feature = "tg-bot")]
+    normalize_telegram_uci_section(&mut new_map, &store.telegram);
+    new_map
 }
 
 fn sync_from_store_to_json_and_cache_with_existing(
