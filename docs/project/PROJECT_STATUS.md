@@ -175,3 +175,13 @@ The earlier #180 test failure was a fixture mismatch: the pending seed was creat
 PR #215 and the earlier mirror offload PR #219 were closed unmerged. PR #222/#224 and alternate offload branches were also closed; no blocking-pool mirror publisher is currently accepted. PR #226 is still based on the older #180 head and must be rebased before merge consideration.
 
 No PR was merged, no package was promoted, no install/service/router/deployment action was performed, and no tracked files or dependencies were deleted.
+
+
+## 2026-12-05 08:22 UTC — latest qualification update
+
+- **PR #180 — PASS at exact head `5e8d1a4d806d8676f1536fcb8c745790781c0c21`.** Frontend/Locale, ShellCheck/Packager, Rust Check/Test/Pure-Rust Audit and Qualified product ARM64 package all completed successfully. The Rust job passed formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomic check and target checks; ARMv6/ARMv7 release packaging completed. Keep Draft for review; do not infer merge/deployment approval.
+- **PR #226 — PENDING**, head `3141b5be287ff5ab0a2d96a5c21280c6eaa76476`, workflow `47498689469`. Contains REST full replacement success, stale revision conflict, and failed restore validation mirror-preservation regressions. Rebase onto final #180 head after this run; current PR base is stale.
+- **PR #229 — PENDING**, latest observed head `d203ca4fc462c6b264b26d77a1215c6015dd7661`. The invalid Adler-32 fixture and formatting issues are fixed; full Rust and package checks still required.
+- **PR #230 — IN PROGRESS**, head `c9d16974866b7d833e51be526ca8eaf0cbc75d72`. ShellCheck and Frontend/Locale pass; Rust qualification still running after the stale helper test reference was corrected.
+- No merges, package promotion, install, service changes, router changes or deployment actions were performed. No tracked files or dependencies were deleted.
+
