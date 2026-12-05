@@ -453,9 +453,12 @@ async fn run_quick_fix_reply(
         return render_fix_menu(ru);
     }
 
+    let revision_before = state.data.revision();
     let res = Box::pin(diagnostics::apply_quick_fix(state, core, fix_id)).await;
     if res.is_ok() {
-        ubus_bridge::sync_app_state_telegram_section_to_json(state).await;
+        if state.data.revision() != revision_before {
+            ubus_bridge::sync_app_state_to_json_and_cache(state, None).await;
+        }
         notify_bot_wakeup();
     }
     let text = match res {
