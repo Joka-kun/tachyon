@@ -123,6 +123,16 @@ Dispatch component CLI commands that do not need persistent `RouterStoreData` be
 
 The transaction planner builds borrowed ID indexes once per planning call. Reuse the outbound-source map for both reference-existence checks and later source lookup instead of allocating a second ID set. For outbound groups, preserve the current first-match behavior when duplicate IDs exist; for balancers, preserve the current any-enabled-match behavior. These semantics are deliberately different and have regression coverage. The index build is O(n) and reference checks are average O(1); do not claim a numeric speedup without same-device measurements.
 
+## Async lock lifetime and read-path projections
+
+- PR #202 narrows the Clash group resolver snapshot to exactly `sections`, `outbound_sources`, `balancers` and `outbound_groups`. The transitive read set is `resolve_clash_group_for_target` -> `collect_store_section_leaf_tags` -> `collect_section_sources_with_owner` -> `config_gen::build_all_source_outbounds`; the final helper consumes `outbound_sources`.
+- Preserve the existing snapshot-before-Core-GET timing in `handle_clash_set_group_proxy`; do not move the snapshot after the network request without a separate consistency analysis. The projection is detached and read-only; the canonical Store remains the source of truth.
+- PR #202 also scopes the `handle_clash_get_proxy_latencies` group resolver read guard so it is dropped before Core's delay request.
+- PR #204 reads the Live core-running flag and releases that guard before awaiting `CoreManager::has_spawned_child`; it also awaits each JoinSet probe result without holding the LiveTelemetry write lock, then takes a short write guard to publish the result.
+- PR #205 materializes owned REST response values while Store/Live state is guarded and releases the guard before writing to the client socket. The existing mirror-sync call remains unchanged and is not included in this lock-lifetime claim.
+- Treat data-lock-across-await or data-lock-across-I/O as a correctness and latency hazard. Distinguish shared-state data locks from operation-serialization mutexes that intentionally span an operation: Core `reload_lock`, subscription `sub_refresh_lock`, AdGuard `update_lock`, `DNSMASQ_INIT_LOCK` and Fuzzer `start_gate` require explicit ordering/idempotency rationale and race tests.
+- These source changes reduce copied state or lock hold duration structurally. Do not claim a numeric speedup until same-device before/after measurements include lock wait/hold, p50/p95 latency, CPU, RSS and allocations.
+
 ## Cleanup policy
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
@@ -141,3 +151,81 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot PR. The architecture/roadmap content from PR #150 has been consolidated into this canonical documentation tree through PR #189; PR #150 is closed.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
+
+## Mirror publication concurrency — current review, 2026-12-05
+
+The current #180 branch is the parent candidate, but its per-`AppState` `mirror_sync_lock` alone does not close every publication race. Do not equate the presence of a mirror gate with complete writer serialization.
+
+- **Revision pinning:** PR #194 adds a revision-pinned publisher. A detached Store snapshot must not publish managed JSON fields after a newer Store revision has committed. Recheck the revision under a Store read guard; recapture/retry if it changed. Hold that guard through JSON-map merge and persistence only, then release it before section-cache generation. PR #194 is still based on closed #215 and must be rebased and requalified.
+- **UCI writers:** PR #208 proposes the lock order UCI transaction mutex → per-AppState mirror gate, with a UCI-already-held helper for call sites already inside a UCI transaction. Its branch is based on closed #168 and is too far behind to merge. Port the behavior, not the stale branch, after #194 is reconciled.
+- **Required lock order:** UCI transaction mutex → per-AppState mirror gate → Store read/write lock → JSON sections write lock. Cache-only publication takes the mirror gate and a narrow Store projection; it must not acquire the UCI mutex or mutate JSON sections. Audit every production `persist_json_sections` writer and add an interleaving test for every uncovered path.
+- **Persistence failure:** the in-memory JSON map may already have changed before disk persistence fails. A seed capture must return the actual current in-memory map and leave the pending seed unacknowledged for retry. Never return an older pre-publication seed as if it represented current state.
+- **No second global gate:** do not add `JSON_SYNC_ORDER_LOCK` / `JSON_SYNC_LOCK` to compensate for missed writers. Fix writer coverage and use the single documented order.
+
+### Blocking offload status
+
+PR #219 and its duplicate variants #217/#221/#222/#224 were closed unmerged. The cancellation-safe `OwnedMutexGuard` pattern and `spawn_blocking` publisher are experiments only; neither is in #180. The narrow four-field `section_cache_projection` from closed #197 is also not accepted in the parent. Do not claim these optimizations are implemented.
+
+If blocking offload is reopened, the gate must be owned by the worker (or returned with its result) so cancellation of the awaiting async task cannot release publication ordering while the blocking task is still running. Mark a pending generation published only after successful persistence and before releasing the gate. Keep Store data guards out of serialization and filesystem work.
+
+### DEFLATE build-versus-adopt
+
+The custom bounded decoder is existing functionality extracted into `src/deflate.rs`, not wholly new code. #214/#216 pass exact-head CI, including ARM64 package qualification. `flate2` with its explicit `miniz_oxide` backend is a viable pure-Rust alternative; `bufread::ZlibDecoder` plus `Read::take(limit + 1)` and checking `into_inner()` after EOF can preserve output bounds and trailing-byte rejection. It is not accepted yet: the current lockfile has no compression crate, and no same-device ARMv6/ARMv7 latency, allocation or binary-size comparison has been run. Retain the custom decoder until that evidence exists.
+
+### Qualification and deployment boundary
+
+- PR #180 exact-head Rust qualification remains pending.
+- PR #194 and #208 are candidates, not accepted changes.
+- PR #214/#216 are CI-qualified at their exact heads but remain Draft pending review and target-device benchmarks.
+- No PR merge, package promotion, install, service restart, live-router modification or deployment is authorized by this work.
+
+
+### PR #194 review follow-up — 2026-12-05 08:24 UTC
+
+- Previous exact-head run `47497599858` failed during Rust qualification, including a stack overflow in `trace_rules_json_dispatch_uses_two_mode_analyzer` and mirror/seed tests that were not fully reported before process abort. A test-only writable temp path was added in `e6354b7`; latest head is `aa0cde01ff16fed7f3968b61c325b982b9a016fc`, run `47498623438` is in progress.
+- Correction: `rebase_json_sections_from_store` is a pure in-memory merge; it does not call `persist_json_sections`. The earlier review wording that described disk I/O in this helper was incorrect and is superseded.
+- Correction: the current revision-pinned publisher no longer holds the Store read guard through JSON persistence. It uses a revision recheck/retry loop. The earlier Store-lock-duration comment applied to a previous revision and is superseded.
+- Remaining gates: the retry loop is still unbounded while holding the per-AppState mirror gate; JSON merge/persistence and cache projection still run synchronously on the Tokio worker. If moved to `spawn_blocking`, transfer an owned mirror gate into the worker so cancellation cannot release ordering while publication continues.
+- PR #180 exact head `5e8d1a4d806d8676f1536fcb8c745790781c0c21` passed all four required CI jobs, but review found that ordinary Store writes can commit after snapshot capture because they do not all take the mirror gate. The publisher does not recheck the Store revision before releasing the gate. Do not merge #180 until revision recheck or complete writer participation in the gate is implemented and tested.
+
+
+### REST full replacement and restore invariants — PR #226
+
+- Capture the Store revision before parsing the replacement body or awaiting subscription parsing. The expected revision is an optimistic concurrency token, not a value to refresh after preparation.
+- Build/validate the replacement outside the Store write lock; commit only if the captured revision is still current. A stale request must return HTTP 400 and must not overwrite the concurrent Store write or publish stale JSON/UCI mirrors.
+- A failed restore validation must leave the canonical Store revision/data, JSON section map and serialized UCI representation unchanged. Snapshot-file creation before validation is not permission to mutate the live mirrors.
+- Regression coverage should exercise successful `PUT /api/store`, deterministic stale-write interleaving, and invalid `POST /api/restore` through the route. Compare serialized Store values when the Store type intentionally does not implement `PartialEq`.
+- PR #226 is Draft and still needs rebase onto the final #180 head plus exact-head Full/Light, Clippy, tests and package qualification.
+
+### Direct bounded miniz_oxide candidate — PR #229
+
+- The candidate uses `DecompressorOxide` and `decompress_with_limit` with a caller-owned ring output buffer sized from the zlib CINFO window. Keep the ring buffer power-of-two, at least the advertised window, preserve it unchanged between calls, and wrap the output position only at the buffer boundary.
+- Retain zlib header validation, Adler-32 verification, strict output limit (including a one-byte overflow sentinel), Qt declared-length equality, truncation rejection and trailing-input rejection. Do not disable checksum validation to accommodate a bad test fixture.
+- The `Hello, zlib!` fixture's correct Adler-32 trailer is `0x1b650413`; the former `0x1b650419` value was invalid and correctly rejected by the library.
+- Direct `miniz_oxide` is a candidate, not an accepted replacement. Compare p50/p95 decode time, peak allocation/RSS, release binary size and dependency footprint against the custom #214/#216 path on the same ARM target before choosing one.
+
+### Mirror blocking-offload boundary after #180
+
+- The previous #219 offload branch was closed unmerged. The current #180 publisher still performs its derived JSON/cache work synchronously from async call paths.
+- A future blocking-pool implementation must transfer an `OwnedMutexGuard` into the blocking closure and return it to the async caller only after publication, so cancellation cannot release the per-AppState mirror gate early and generation marking cannot be overtaken.
+- Apply the same ownership rule to pending-seed capture, not only the ordinary full publisher and cache-only path. Keep the gate until `mark_mirror_sections_published` completes. Preserve the corrected seed rebase/deferred-generation semantics already present in the current #180 parent.
+
+
+## Repository cleanup audit — 2026-12-05
+
+A tracked-tree scan of the current #180 branch found 637 blobs and no obvious transient build/cache artifacts (`target/`, `node_modules/`, `dist/`, `__pycache__/`, `.pyc`, `.tmp`, `.bak`, editor swap files or OS metadata).
+
+Two byte-identical locale pairs are intentional distribution outputs, not safe deletion candidates:
+- `fe-app-tachyon/locales/tachyon.pot` is the canonical source copied by `fe-app-tachyon/distribute-locales.js` to `luci-app-tachyon/po/templates/tachyon.pot`.
+- `fe-app-tachyon/locales/tachyon.ru.po` is copied to `luci-app-tachyon/po/ru/tachyon.po`.
+
+The 2.19 MB `luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/main.js` is a tracked runtime UI bundle; removing it without changing the packaging/build contract would break the LuCI application. Keep it until the build pipeline proves it is regenerated and included in every package.
+
+No tracked files were deleted. The locale mirror parity guard already exists in `fe-app-tachyon/locales-utils.node-check.js` and is included in the frontend `ci` script; retain this check as a required guard rather than adding a duplicate workflow.
+
+
+### Exact-head qualification checkpoint — PR #180
+
+- At head `5e8d1a4d806d8676f1536fcb8c745790781c0c21`, all required CI checks passed, including ARMv6/ARMv7 package construction and the qualified ARM64 package job.
+- The seed-gate regression fixture must use the same captured JSON section map for the seed base and current mirror when asserting a replacement against the current mirror. An empty base with a non-empty current map exercises a different three-way merge (concurrent addition/deletion) and invalidates the intended gate test.
+- This is technical qualification only. Keep the PR Draft pending review; do not merge, promote or deploy without the separate approval step.
