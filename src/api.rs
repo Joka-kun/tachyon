@@ -855,6 +855,25 @@ async fn prepare_store_replacement(
     })
 }
 
+#[inline(never)]
+async fn handle_store_replacement(
+    stream: &mut TcpStream,
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    body: &[u8],
+) -> anyhow::Result<()> {
+    let prepared = match Box::pin(prepare_store_replacement(state, core, body)).await {
+        Ok(prepared) => prepared,
+        Err(StoreReplacementPrepareError::InvalidSchema) => {
+            return send_json(stream, 400, &json!({"error": "invalid store schema"})).await;
+        }
+        Err(StoreReplacementPrepareError::InvalidProxyLinks(err)) => {
+            return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
+        }
+    };
+    Box::pin(finish_store_replacement(stream, state, core, prepared)).await
+}
+
 async fn finish_store_replacement(
     stream: &mut TcpStream,
     state: &Arc<AppState>,
@@ -1193,16 +1212,7 @@ async fn dispatch_api(
             }
         }
         ("PUT", "/api/store") | ("POST", "/api/wizard/apply") => {
-            let prepared = match prepare_store_replacement(state, core, body).await {
-                Ok(prepared) => prepared,
-                Err(StoreReplacementPrepareError::InvalidSchema) => {
-                    return send_json(stream, 400, &json!({"error": "invalid store schema"})).await;
-                }
-                Err(StoreReplacementPrepareError::InvalidProxyLinks(err)) => {
-                    return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
-                }
-            };
-            finish_store_replacement(stream, state, core, prepared).await
+            Box::pin(handle_store_replacement(stream, state, core, body)).await
         }
         ("POST", "/api/settings/save") | ("POST", "/api/agent/v1/config/set") => {
             let Ok(val) = serde_json::from_slice::<Value>(body) else {
