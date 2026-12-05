@@ -775,7 +775,7 @@ async fn commit_and_sync_replacement(
     candidate: RouterStoreData,
     expected_revision: u64,
     source: &str,
-    replacement_sections: Option<serde_json::Map<String, Value>>,
+    replacement_sections: Option<crate::store::MirrorSectionsSeed>,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
     let plan =
         transaction::commit_transaction_replacement(state, candidate, expected_revision, source)
