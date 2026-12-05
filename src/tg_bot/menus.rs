@@ -888,7 +888,7 @@ fn format_reload_warn(warn: Option<String>) -> String {
 
 async fn sync_tg_store_json_and_cache(state: &AppState) {
     if std::env::var_os("TACHYON_DATA_DIR").is_some() || cfg!(not(test)) {
-        crate::ubus_bridge::sync_app_state_to_json_and_cache(state, None).await;
+        crate::ubus_bridge::sync_app_state_to_json_and_cache(state).await;
     }
 }
 
