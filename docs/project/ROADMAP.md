@@ -17,7 +17,7 @@ Last updated: 2026-12-05
 
 ## P0 — qualify the parent-first architecture
 
-1. **Qualify parent PR #119 first.** Freeze one exact parent SHA while its Full/Light Rust, Clippy, unit-test, portability and package matrix runs. Do not push into the parent while that matrix is active; a new commit requires a new exact-head run.
+1. **Parent PR #119 is qualified at `e3a85107`.** Exact-head run `47448913835` passed all four jobs, including Rust/Pure-Rust, cross-target and ARM64 package checks. Keep the parent Draft; do not merge without explicit authorization.
 2. **Rebase child PRs individually.** After the parent qualifies, refresh each child against that exact SHA. Parent or sibling CI never qualifies a child. Review the actual diff after rebase and preserve one implementation per concern.
 3. **Resolve correctness-sensitive children before promotion:**
    - #168 — mirror publication ordering and lock-scope change; prove there is no stale/out-of-order JSON/UCI publication.
@@ -27,7 +27,7 @@ Last updated: 2026-12-05
 
    #168 and #174 are complementary: the mirror lock must serialize publishers, while imported section maps must be rebased onto the current committed Store inside the publication path. Add an interleaving test proving an older imported map cannot overwrite newer committed fields.
 4. **Qualify performance children independently:**
-   - #182 — lazy component-CLI Store snapshot (current-parent replay).
+   - #182 — lazy component-CLI Store snapshot (current-parent replay; all four exact-head jobs pass, Draft pending review).
    - #148 — fw4 flow-offload settings projection.
    - #186 — combined snapshot-listing metadata fast path and streaming envelope; preserve native/wrapped/legacy parsing, skip large payloads, and reject duplicate `profile` keys.
 - #178 — narrow config-validation settings projection; keep the config_gen transitive read-set explicit and verify full/projected output parity.
@@ -44,9 +44,9 @@ Last updated: 2026-12-05
 - **Already implemented in #119:** UBUS config validation uses `core_config_projection()` and reuses the planner's compiled Core config instead of cloning the full Store and compiling twice.
 - **Already implemented in #119:** Route Explain uses the shared snapshot path in API, AI Doctor and UBUS adapters; MCP uses the corresponding state-based helper. Do not create another projection implementation for these callsites.
 - **Already implemented in #119:** AI Doctor v4 heap-pins its large analysis future at the public wrapper and constrained-stack test callsites. Keep the 512 KiB test stack limit; do not hide stack regressions by increasing it.
-- **Pending in #181:** `build_nodes_status_report` needs only `outbound_sources`; replace its full `RouterStoreData` clone with a source-slice snapshot while preserving tag collision handling, visibility, event/log matching, redaction and JSON output.
-- **Pending in #186:** qualify the combined metadata-only snapshot fast path and streaming envelope against native, wrapped and legacy fixtures, large payloads and duplicate profile-key cases.
-- **Pending in #178:** use a narrower settings projection for config validation; keep the compiler's transitive field list explicit and prove projected/full output and diagnostics parity.
+- **Qualified in #181:** `build_nodes_status_report` now uses only an owned `outbound_sources` snapshot. All four exact-head jobs pass; preserve tag collision handling, visibility, event/log matching, redaction and JSON output. Keep Draft pending review.
+- **Pending in #186:** qualify the combined metadata-only snapshot fast path and streaming envelope against native, wrapped and legacy fixtures, large payloads and duplicate profile-key cases. The bounded-allocation regression asserts under 512 KiB for two 4 MiB ignored payloads; latest head `66c45b3` has ShellCheck PASS, Frontend running and Rust/package checks pending.
+- **Pending in #178:** use a narrower settings projection for config validation; keep the compiler's transitive field list explicit and prove projected/full output and diagnostics parity. Default-build `core_config_projection` gating was corrected in head `b817966`; Frontend/ShellCheck pass and Rust checks are running.
 - Keep the observer's notification policy separate from its data snapshot. Preserve notification ordering, category parity and quiet-hours behavior while reducing lock duration and duplicate work.
 - Avoid full-store JSON serialization for optimistic concurrency when the process-local revision already provides the required conflict check.
 - Split large modules only along cohesive ownership boundaries with explicit dependencies and characterization/golden tests. File length alone is not a reason to split.
