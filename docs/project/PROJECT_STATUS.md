@@ -180,3 +180,16 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - No PR was merged; no package was promoted; no install, service restart, Core/router modification or deployment was performed.
 - No file was deleted. The cleanup audit remains tied to its exact #119 baseline and found no safe deletion candidate.
 - Next: finish #180, then #222; rebase #215 after the parent stabilizes; rerun #216; qualify #214/#216 together; reconcile #217 as an alternative rather than a second publisher.
+
+
+## 2026-12-05 08:36 UTC — current exact-head status (supersedes older snapshots above)
+
+- **PR #180:** current head `a36063fcea12627366df3932f1f93a584b39b939`. Previous exact head `5e8d1a4d806d8676f1536fcb8c745790781c0c21` passed Frontend/Locale, ShellCheck/Packager, Rust formatting, Clippy, tests, Pure-Rust audit and ARM package qualification. Current head adds a test-only process-local JSON-section path; exact-head requalification is running. Keep Draft.
+- **PR #237:** canonical API regression branch, head `60b23b069f240e7847cbf8d1dd9578608e92961d`, based on previous #180 head `5e8d1a4d`. Covers successful full PUT, deterministic stale conflict and failed restore preserving Store/JSON/UCI. Dedicated test stack is 2 MiB. Formatting corrections are in; current exact-head checks are pending. Rebase onto the final #180 head after it stabilizes.
+- **PR #226:** closed as stale-base duplicate, superseded by #237.
+- **PR #231:** mirror offload candidate, head `2ab08ae4a669bafb58c6bec0e382a4032870f9d4`, based on previous #180 head. Uses an owned mirror gate transferred into `spawn_blocking` and revision-pinned retries. Remaining gate: no-seed persistence failure/retry handling is not yet explicit. Rebase after #180 stabilizes.
+- **PR #234:** closed; its rollback-baseline rebase overwrote unapplied UCI edits because it merged Store-managed values against the same current mirror as both base and current.
+- **PR #229:** direct bounded `miniz_oxide 0.9.1` candidate, head `c702853f50eef43e22dda45fc71bdfdaabf9bece4`. ShellCheck passed, Frontend/Locale running; Rust/package qualification pending. qCompress size-hint semantics and empty-frame policy now have explicit tests.
+- **PR #230:** live-only CLI queries before Store cloning, head `c9d16974866b7d833e51be526ca8eaf0cbc75d72`. Frontend/Locale, ShellCheck, Rust tests and Pure-Rust audit passed; ARM64 package job running.
+- **PR #236:** snapshot metadata CLI follow-up, head `427919928e48526a3c5240f4259f6be9b23f3ac8`. Frontend/Locale and ShellCheck passed; Rust qualification running after formatting correction.
+- No merge, package promotion, install, service/router change, deployment or tracked-file deletion occurred.
