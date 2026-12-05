@@ -2527,9 +2527,8 @@ async fn dispatch_api(
         }
         ("POST", "/api/restore") => {
             let base_revision = state.data.revision();
-            let restore_seed = state.new_mirror_sections_seed(serde_json::Map::new());
-            let cur_secs = ubus_bridge::get_json_sections_snapshot();
-            let _ = snapshots::snapshot_save(state, &cur_secs, "pre-restore").await;
+            let restore_seed = ubus_bridge::capture_json_sections_seed(state).await;
+            let _ = snapshots::snapshot_save(state, &restore_seed, "pre-restore").await;
 
             if let Ok(prof) = serde_json::from_slice::<snapshots::TachyonProfileV1>(body)
                 && prof.format == snapshots::PROFILE_FORMAT
