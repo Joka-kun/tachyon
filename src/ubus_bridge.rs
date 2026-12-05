@@ -18927,8 +18927,7 @@ pub(crate) async fn capture_store_and_rebased_json_sections_seed(
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let store = state.data.read().await.clone();
-    let sections =
-        capture_json_sections_seed_locked(state, mirror_guard, Some(&store), true).await;
+    let sections = capture_json_sections_seed_locked(state, mirror_guard, Some(&store), true).await;
     (store, sections)
 }
 
