@@ -380,7 +380,7 @@ async fn execute_readonly_tool(
     name: &str,
     args: &Value,
 ) -> (Value, String) {
-    let raw = match name {
+    let mut raw = match name {
         "get_core_health" => match core.get_core_health().await {
             Ok(v) => v,
             Err(e) => {
@@ -472,7 +472,8 @@ async fn execute_readonly_tool(
         other => json!({ "error": format!("Неизвестный инструмент read-only: {other}") }),
     };
 
-    let redacted = crypto_gen::redact_json_value(&raw);
+    crypto_gen::redact_json_value_in_place(&mut raw);
+    let redacted = raw;
     let summary = match name {
         "get_core_health" => format!(
             "outbounds: {}, dns_servers: {}",
@@ -725,16 +726,17 @@ async fn run_openai_compat_loop(
                     .pointer("/function/arguments")
                     .and_then(Value::as_str)
                     .unwrap_or("{}");
-                let parsed_args =
+                let mut parsed_args =
                     serde_json::from_str::<Value>(raw_args).unwrap_or_else(|_| json!({}));
                 let t0 = Instant::now();
                 let (result, summary) =
                     execute_readonly_tool(state, core, tool_name, &parsed_args).await;
                 let dur_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(0);
+                crypto_gen::redact_json_value_in_place(&mut parsed_args);
                 tool_trace.push(json!({
                     "step": step + 1,
                     "tool": tool_name,
-                    "arguments": crypto_gen::redact_json_value(&parsed_args),
+                    "arguments": parsed_args,
                     "duration_ms": dur_ms,
                     "summary": summary,
                 }));
@@ -893,14 +895,15 @@ async fn run_anthropic_loop(
             for tu in tool_uses {
                 let id = tu.get("id").and_then(Value::as_str).unwrap_or("tu_0");
                 let name = tu.get("name").and_then(Value::as_str).unwrap_or("");
-                let args = tu.get("input").cloned().unwrap_or_else(|| json!({}));
+                let mut args = tu.get("input").cloned().unwrap_or_else(|| json!({}));
                 let t0 = Instant::now();
                 let (res, summary) = execute_readonly_tool(state, core, name, &args).await;
                 let dur_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(0);
+                crypto_gen::redact_json_value_in_place(&mut args);
                 tool_trace.push(json!({
                     "step": step + 1,
                     "tool": name,
-                    "arguments": crypto_gen::redact_json_value(&args),
+                    "arguments": args,
                     "duration_ms": dur_ms,
                     "summary": summary,
                 }));
@@ -1000,14 +1003,15 @@ async fn run_gemini_loop(
             for fc_part in fn_calls {
                 let fc = &fc_part["functionCall"];
                 let name = fc.get("name").and_then(Value::as_str).unwrap_or("");
-                let args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
+                let mut args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
                 let t0 = Instant::now();
                 let (res, summary) = execute_readonly_tool(state, core, name, &args).await;
                 let dur_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(0);
+                crypto_gen::redact_json_value_in_place(&mut args);
                 tool_trace.push(json!({
                     "step": step + 1,
                     "tool": name,
-                    "arguments": crypto_gen::redact_json_value(&args),
+                    "arguments": args,
                     "duration_ms": dur_ms,
                     "summary": summary,
                 }));
@@ -1123,7 +1127,7 @@ pub async fn run_ai_doctor_v4_with_endpoint(
         .filter_map(|i| serde_json::to_value(i).ok())
         .collect();
 
-    let redacted_context = crypto_gen::redact_json_value(&json!({
+    let mut redacted_context = json!({
         "platform_info": {
             "platform": sys.platform,
             "is_entware": crate::platform::is_entware(),
@@ -1161,7 +1165,8 @@ pub async fn run_ai_doctor_v4_with_endpoint(
         },
         "rag_hits": rag_hits,
         "recent_incidents": similar_incidents,
-    }));
+    });
+    crypto_gen::redact_json_value_in_place(&mut redacted_context);
 
     let mut tool_trace: Vec<Value> = Vec::new();
     let mut llm_error: Option<String> = None;
