@@ -193,3 +193,8 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - **PR #230:** live-only CLI queries before Store cloning, head `c9d16974866b7d833e51be526ca8eaf0cbc75d72`. Frontend/Locale, ShellCheck, Rust tests and Pure-Rust audit passed; ARM64 package job running.
 - **PR #236:** snapshot metadata CLI follow-up, head `427919928e48526a3c5240f4259f6be9b23f3ac8`. Frontend/Locale and ShellCheck passed; Rust qualification running after formatting correction.
 - No merge, package promotion, install, service/router change, deployment or tracked-file deletion occurred.
+
+
+### Correction — PR #231 still carries the #234 rollback-rebase regression
+
+The current #231 branch still calls `capture_store_and_rebased_json_sections_seed` for UCI rollback capture. Its rebase helper compares the Store-derived map against the same current mirror as both base and current, so it can overwrite unapplied UCI edits. The two failing #234 tests (selected-tag rename and 12-hour format) are directly relevant. #231 must remove this unsafe no-pending rebase or use a true last-published base before qualification; the revision-pinned blocking worker does not resolve this separate semantic issue.
