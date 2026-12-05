@@ -11386,6 +11386,22 @@ async fn execute_pure_rust_tachyon_cli(
         return res;
     }
 
+    // Early commands that only read Core/live state must not clone the full Store.
+    if cli_early_store_requirement(method) == CliEarlyStoreRequirement::Independent {
+        let early_live = {
+            let live = state.live.read().await;
+            CliEarlyLiveSnapshot {
+                core_running: live.core_running,
+                core_version: live.core_version.clone(),
+            }
+        };
+        if let Some(res) =
+            execute_cli_part_early_boxed(method, rest, state, core, None, &early_live).await
+        {
+            return res;
+        }
+    }
+
     // Component commands that do not depend on the detached store run before the full snapshot.
     if !cli_component_requires_store(method)
         && let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, None).await
@@ -11407,7 +11423,7 @@ async fn execute_pure_rust_tachyon_cli(
         }
     };
     if let Some(res) =
-        execute_cli_part_early_boxed(method, rest, state, core, &d, &early_live).await
+        execute_cli_part_early_boxed(method, rest, state, core, Some(&d), &early_live).await
     {
         return res;
     }
@@ -11427,7 +11443,7 @@ fn execute_cli_part_early_boxed<'a>(
     rest: &'a [String],
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
-    d: &'a crate::store::RouterStoreData,
+    d: Option<&'a crate::store::RouterStoreData>,
     live: &'a CliEarlyLiveSnapshot,
 ) -> BoxedCliFuture<'a, Option<CliExecOutput>> {
     Box::pin(execute_cli_part_early(method, rest, state, core, d, live))
@@ -11604,21 +11620,46 @@ async fn read_syslog_tachyon_lines() -> String {
     }
 }
 
+fn read_cli_status_json_sync(path: &Path) -> Option<Value> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<Value>(&raw).ok()
+}
+
+async fn read_cli_status_json(path: PathBuf) -> Option<Value> {
+    tokio::task::spawn_blocking(move || read_cli_status_json_sync(&path))
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn cleanup_finished_cli_status(path: PathBuf) {
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Some(value) = read_cli_status_json_sync(&path)
+            && value.get("running").and_then(Value::as_bool) != Some(true)
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    })
+    .await;
+}
+
 async fn execute_cli_part_early(
     method: &str,
     rest: &[String],
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
-    d: &crate::store::RouterStoreData,
+    d: Option<&crate::store::RouterStoreData>,
     live: &CliEarlyLiveSnapshot,
 ) -> Option<CliExecOutput> {
     match method {
         "check_proxy" => {
+            let d = d?;
             let (code, text) =
                 Box::pin(diagnostics::run_proxy_check_cli(d, live.core_running)).await;
             return Some((code, text, String::new()));
         }
         "global_check" => {
+            let d = d?;
             let masked = rest.first().map(String::as_str) == Some("masked");
             let sys = sys_info::collect_host_info();
             let doc = Box::pin(diagnostics::run_local_doctor_with_core(state, core)).await;
@@ -11669,6 +11710,7 @@ async fn execute_cli_part_early(
 
     let out_val = match method {
         "check_sing_box" | "check_tachyon_core" | "check_core" => {
+            let d = d?;
             let wan6_cache = tokio::task::spawn_blocking(crate::store::probe_wan6_runtime_state)
                 .await
                 .unwrap_or_default();
@@ -11678,6 +11720,7 @@ async fn execute_cli_part_early(
             build_core_health_check_payload(d, live.core_running, &live.core_version, ipv6_active)
         }
         "check_dns" | "check_dns_available" => {
+            let d = d?;
             let dns_srv = d
                 .settings
                 .dns_servers
@@ -11768,6 +11811,7 @@ async fn execute_cli_part_early(
             payload
         }
         "check_fakeip" => {
+            let d = d?;
             let f4 = d.settings.fakeip_inet4_range.clone();
             let f6 = d.settings.fakeip_inet6_range.clone();
             let (_lan_v6, wan_v6, _) =
@@ -11792,6 +11836,7 @@ async fn execute_cli_part_early(
             })
         }
         "check_nft" | "check_nft_rules" => {
+            let d = d?;
             let table_active = net_stack::check_nft_table_active().await;
             let use_iptables =
                 crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables;
@@ -11890,14 +11935,16 @@ async fn execute_cli_part_early(
                 })
             }
         }
-        "check_inbounds_config" => json!({
-            "success": true,
-            "enabled_count": d.preserved_servers_counts().1,
-        }),
+        "check_inbounds_config" => {
+            let d = d?;
+            json!({
+                "success": true,
+                "enabled_count": d.preserved_servers_counts().1,
+            })
+        }
         "check_inbounds" => {
             #[cfg(not(feature = "server-inbounds"))]
             {
-                let _ = d;
                 json!({
                     "success": true,
                     "enabled_count": 0,
@@ -11907,6 +11954,7 @@ async fn execute_cli_part_early(
             }
             #[cfg(feature = "server-inbounds")]
             {
+                let d = d?;
                 let d_clone = Box::new(d.clone());
                 tokio::task::spawn_blocking(move || build_check_inbounds_result(&d_clone))
                     .await
@@ -11924,6 +11972,7 @@ async fn execute_cli_part_early(
             "not_applicable": 1,
         }),
         "get_wdtt_status" => {
+            let d = d?;
             let active = d
                 .outbound_sources
                 .iter()
@@ -11936,6 +11985,7 @@ async fn execute_cli_part_early(
             })
         }
         "get_olcrtc_status" => {
+            let d = d?;
             let active = d
                 .outbound_sources
                 .iter()
@@ -11948,6 +11998,7 @@ async fn execute_cli_part_early(
             })
         }
         "get_fptn_status" => {
+            let d = d?;
             let active = d
                 .outbound_sources
                 .iter()
@@ -11963,6 +12014,7 @@ async fn execute_cli_part_early(
             })
         }
         "get_tailscale_peers" | "get_tailscale_status" => {
+            let d = d?;
             let ts = Box::pin(core.get_tailscale_status()).await;
             let enabled = net_stack::is_tailscale_enabled(d);
             json!({
@@ -11989,6 +12041,7 @@ async fn execute_cli_part_early(
             ]
         }),
         "engine_plan" => {
+            let d = d?;
             let plan = transaction::analyze_config_plan(d);
             json!({
                 "success": true,
@@ -12021,17 +12074,14 @@ async fn execute_cli_part_early(
         }
         "service_action_status" => {
             let job_id = rest.first().map(String::as_str).unwrap_or("");
-            let mut found: Option<Value> = None;
-            if is_safe_sub_job_id(job_id) {
+            let found = if is_safe_sub_job_id(job_id) {
                 let job_path = crate::store::runtime_state_dir()
                     .join("service-jobs")
                     .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(v) = serde_json::from_str::<Value>(&raw)
-                {
-                    found = Some(v);
-                }
-            }
+                read_cli_status_json(job_path).await
+            } else {
+                None
+            };
             found.unwrap_or_else(|| {
                 json!({
                     "success": false,
@@ -12046,6 +12096,7 @@ async fn execute_cli_part_early(
             })
         }
         "latency_test_async" | "latency_test_start" => {
+            let d = d?;
             let ltype = rest.first().map(String::as_str).unwrap_or("group");
             let section = rest.get(1).map(String::as_str).unwrap_or("Main");
             let raw_tag = rest.get(2).map(String::as_str).unwrap_or("");
@@ -12271,17 +12322,14 @@ async fn execute_cli_part_early(
         }
         "latency_test_status" => {
             let job_id = rest.first().map(String::as_str).unwrap_or("rust-lat-Main");
-            let mut found: Option<Value> = None;
-            if is_safe_sub_job_id(job_id) {
+            let found = if is_safe_sub_job_id(job_id) {
                 let job_path = crate::store::runtime_state_dir()
                     .join("latency-jobs")
                     .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(v) = serde_json::from_str::<Value>(&raw)
-                {
-                    found = Some(v);
-                }
-            }
+                read_cli_status_json(job_path).await
+            } else {
+                None
+            };
             found.unwrap_or_else(|| {
                 json!({
                     "success": false,
@@ -12303,12 +12351,7 @@ async fn execute_cli_part_early(
                 let job_path = crate::store::runtime_state_dir()
                     .join("subscription-jobs")
                     .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(val) = serde_json::from_str::<Value>(&raw)
-                    && val.get("running").and_then(Value::as_bool) != Some(true)
-                {
-                    let _ = std::fs::remove_file(&job_path);
-                }
+                cleanup_finished_cli_status(job_path).await;
             }
             json!({
                 "success": true
@@ -12673,6 +12716,60 @@ async fn execute_cli_engine_commands(
     Some((0, format!("{s}\n"), String::new()))
 }
 
+/// Returns whether an early CLI command needs the detached Store snapshot.
+/// `None` means the method belongs to another dispatcher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CliEarlyStoreRequirement {
+    NeedsStore,
+    Independent,
+    NotHandled,
+}
+
+/// Classify commands handled by the early CLI dispatcher.
+/// Commands routed through engine/component dispatchers are explicitly NotHandled.
+fn cli_early_store_requirement(method: &str) -> CliEarlyStoreRequirement {
+    match method {
+        "check_proxy"
+        | "global_check"
+        | "check_sing_box"
+        | "check_tachyon_core"
+        | "check_core"
+        | "check_dns"
+        | "check_dns_available"
+        | "check_fakeip"
+        | "check_nft"
+        | "check_nft_rules"
+        | "check_inbounds_config"
+        | "get_wdtt_status"
+        | "get_olcrtc_status"
+        | "get_fptn_status"
+        | "get_tailscale_peers"
+        | "get_tailscale_status"
+        | "engine_plan"
+        | "latency_test_async"
+        | "latency_test_start" => CliEarlyStoreRequirement::NeedsStore,
+        #[cfg(feature = "server-inbounds")]
+        "check_inbounds" => CliEarlyStoreRequirement::NeedsStore,
+        #[cfg(not(feature = "server-inbounds"))]
+        "check_inbounds" => CliEarlyStoreRequirement::Independent,
+        "check_zapret_runtime"
+        | "check_zapret2_runtime"
+        | "check_byedpi_runtime"
+        | "get_zapret_status"
+        | "get_zapret2_status"
+        | "get_byedpi_status"
+        | "get_engine_info"
+        | "engine_info"
+        | "set_engine"
+        | "service_action_async"
+        | "service_action_start"
+        | "service_action_status"
+        | "latency_test_status"
+        | "ui_action_ack"
+        | "component_action_ack" => CliEarlyStoreRequirement::Independent,
+        _ => CliEarlyStoreRequirement::NotHandled,
+    }
+}
 /// Component CLI branches that read the detached store passed by the dispatcher.
 /// Other branches either use AppState directly or do not need persistent configuration.
 fn cli_component_requires_store(method: &str) -> bool {
@@ -24094,5 +24191,150 @@ mod cli_component_store_snapshot_tests {
                 "{method} should be dispatched before cloning the store"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod cli_early_store_snapshot_tests {
+    use super::{CliEarlyStoreRequirement, cli_early_store_requirement};
+
+    #[test]
+    fn early_commands_are_classified_by_detached_store_requirements() {
+        for method in [
+            "check_proxy",
+            "global_check",
+            "check_sing_box",
+            "check_tachyon_core",
+            "check_core",
+            "check_dns",
+            "check_dns_available",
+            "check_fakeip",
+            "check_nft",
+            "check_nft_rules",
+            "check_inbounds_config",
+            "get_wdtt_status",
+            "get_olcrtc_status",
+            "get_fptn_status",
+            "get_tailscale_peers",
+            "get_tailscale_status",
+            "engine_plan",
+            "latency_test_async",
+            "latency_test_start",
+        ] {
+            assert_eq!(
+                cli_early_store_requirement(method),
+                CliEarlyStoreRequirement::NeedsStore,
+                "{method} must retain the Store snapshot"
+            );
+        }
+
+        for method in [
+            "check_zapret_runtime",
+            "check_zapret2_runtime",
+            "check_byedpi_runtime",
+            "get_zapret_status",
+            "get_zapret2_status",
+            "get_byedpi_status",
+            "get_engine_info",
+            "engine_info",
+            "set_engine",
+            "service_action_async",
+            "service_action_start",
+            "service_action_status",
+            "latency_test_status",
+            "ui_action_ack",
+            "component_action_ack",
+        ] {
+            assert_eq!(
+                cli_early_store_requirement(method),
+                CliEarlyStoreRequirement::Independent,
+                "{method} should run before cloning the Store"
+            );
+        }
+
+        #[cfg(feature = "server-inbounds")]
+        assert_eq!(
+            cli_early_store_requirement("check_inbounds"),
+            CliEarlyStoreRequirement::NeedsStore,
+            "check_inbounds reads the Store when server-inbounds is enabled"
+        );
+        #[cfg(not(feature = "server-inbounds"))]
+        assert_eq!(
+            cli_early_store_requirement("check_inbounds"),
+            CliEarlyStoreRequirement::Independent,
+            "check_inbounds is a static response without server-inbounds"
+        );
+
+        for method in [
+            "engine_status",
+            "engine_apply",
+            "engine_reload",
+            "config_validate",
+            "diagnose_json",
+            "config_import",
+            "job_list",
+            "subscription_update",
+            "component_action",
+            "unknown",
+        ] {
+            assert_eq!(
+                cli_early_store_requirement(method),
+                CliEarlyStoreRequirement::NotHandled,
+                "{method} belongs to another dispatcher"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod cli_status_file_io_tests {
+    use super::{cleanup_finished_cli_status, read_cli_status_json};
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn temp_status_path(kind: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "tachyon-cli-{kind}-{}-{}.json",
+            std::process::id(),
+            crate::store::unix_now_u64()
+        ))
+    }
+
+    #[tokio::test]
+    async fn status_json_is_read_and_parsed() {
+        let path = temp_status_path("status");
+        std::fs::write(&path, r#"{"status":"completed","progress":3}"#)
+            .expect("write temporary status fixture");
+
+        let value = read_cli_status_json(path.clone())
+            .await
+            .expect("status JSON should be parsed");
+        assert_eq!(value, json!({"status": "completed", "progress": 3}));
+        std::fs::remove_file(path).expect("remove temporary status fixture");
+    }
+
+    #[tokio::test]
+    async fn status_json_returns_none_for_missing_or_invalid_files() {
+        let missing = temp_status_path("missing");
+        assert!(read_cli_status_json(missing).await.is_none());
+
+        let invalid = temp_status_path("invalid");
+        std::fs::write(&invalid, "{not-json").expect("write invalid fixture");
+        assert!(read_cli_status_json(invalid.clone()).await.is_none());
+        std::fs::remove_file(invalid).expect("remove invalid fixture");
+    }
+
+    #[tokio::test]
+    async fn acknowledgement_removes_finished_jobs_but_keeps_running_jobs() {
+        let finished = temp_status_path("finished");
+        std::fs::write(&finished, r#"{"running":false}"#).expect("write finished job");
+        cleanup_finished_cli_status(finished.clone()).await;
+        assert!(!finished.exists());
+
+        let running = temp_status_path("running");
+        std::fs::write(&running, r#"{"running":true}"#).expect("write running job");
+        cleanup_finished_cli_status(running.clone()).await;
+        assert!(running.exists());
+        std::fs::remove_file(running).expect("remove running fixture");
     }
 }
