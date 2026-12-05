@@ -1051,7 +1051,7 @@ pub async fn snapshot_diff(
 pub async fn snapshot_restore(
     state: &std::sync::Arc<AppState>,
     file_arg: &str,
-) -> anyhow::Result<(TachyonProfileV1, MirrorSectionsSeed)> {
+) -> anyhow::Result<TachyonProfileV1> {
     let dir = snapshots_dir(state);
     let path = resolve_snapshot_path(&dir, file_arg)
         .ok_or_else(|| anyhow::anyhow!("Снапшот '{file_arg}' не найден"))?;
@@ -1071,11 +1071,11 @@ pub async fn snapshot_restore(
         prof.store_data.clone(),
         base_revision,
         "snapshot",
-        sections.clone(),
+        sections,
     )
     .await?;
     restore_certs(state, &prof.certs);
-    Ok((prof, sections))
+    Ok(prof)
 }
 
 /// Escape non-ASCII chars as `\uXXXX` so UTF-8 byte offsets and JS UTF-16 `.length` match 1:1
@@ -1624,7 +1624,6 @@ pub enum ImportOutcome {
     ResponseOnly(Value),
     AppliedState {
         response: Value,
-        new_sections: MirrorSectionsSeed,
     },
 }
 
@@ -1776,7 +1775,7 @@ pub async fn snapshot_import(
             state,
             next_store,
             "import",
-            new_sections.clone(),
+            new_sections,
         )
         .await
         {
@@ -1794,7 +1793,6 @@ pub async fn snapshot_import(
                 "scope": prof.scope,
                 "counts": prof.counts
             }),
-            new_sections,
         };
     }
 
@@ -1896,7 +1894,7 @@ pub async fn snapshot_import(
 
 pub async fn reset_settings_to_defaults(
     state: &std::sync::Arc<AppState>,
-) -> anyhow::Result<(Value, MirrorSectionsSeed)> {
+) -> anyhow::Result<Value> {
     let base_revision = state.data.revision();
     let current_sections = crate::ubus_bridge::capture_json_sections_seed(state).await;
     let backup = snapshot_save(state, &current_sections, "pre-reset").await;
@@ -1913,7 +1911,7 @@ pub async fn reset_settings_to_defaults(
         default_store,
         base_revision,
         "reset",
-        default_sections.clone(),
+        default_sections,
     )
     .await?;
 
@@ -1922,7 +1920,7 @@ pub async fn reset_settings_to_defaults(
         "backup_file": backup_file,
         "message": "Настройки сброшены к заводским значениям"
     });
-    Ok((resp, default_sections))
+    Ok(resp)
 }
 
 // ---------------------------------------------------------------------------
@@ -2422,7 +2420,7 @@ pub async fn import_client_transfer_ticket(
         state,
         next_store,
         "ticket_import",
-        new_sections.clone(),
+        new_sections,
     )
     .await
     {
@@ -2438,7 +2436,6 @@ pub async fn import_client_transfer_ticket(
             "added_subscriptions": added_subs,
             "added_nodes": added_nodes,
         }),
-        new_sections,
     }
 }
 
@@ -2532,7 +2529,7 @@ mod tests {
         assert!(!diff_txt.contains("rotated-secret-value"));
 
         // Restore and verify dns_type rolled back
-        let (_prof, _restored_sec) = snapshot_restore(&state, &newest_file)
+        let _prof = snapshot_restore(&state, &newest_file)
             .await
             .expect("restore ok");
         assert_eq!(state.data.read().await.settings.dns_type, "doh");
@@ -2585,11 +2582,12 @@ mod tests {
         )
         .await
         {
-            ImportOutcome::AppliedState {
-                response,
-                new_sections,
-            } => {
+            ImportOutcome::AppliedState { response } => {
                 assert_eq!(response.get("success").and_then(Value::as_bool), Some(true));
+                let new_sections = state
+                    .pending_mirror_sections_seed()
+                    .expect("committed import seed")
+                    .into_sections();
                 assert!(new_sections.contains_key("Existing"));
                 assert!(new_sections.contains_key("Gaming"));
             }
@@ -2673,7 +2671,7 @@ mod tests {
         }
         rt.block_on(async {
             state.save().await.expect("save custom");
-            let (resp, _default_secs) = reset_settings_to_defaults(&state).await.expect("reset");
+            let resp = reset_settings_to_defaults(&state).await.expect("reset");
             assert_eq!(resp.get("success").and_then(Value::as_bool), Some(true));
             let after = state.data.read().await;
             let expected = RouterStoreData::factory_defaults();
