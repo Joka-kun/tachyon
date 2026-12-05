@@ -774,14 +774,14 @@ async fn commit_and_sync_replacement(
     source: &str,
     replacement_sections: Option<crate::store::MirrorSectionsSeed>,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
-    let plan = match replacement_sections.as_ref() {
+    let plan = match replacement_sections {
         Some(seed) => {
             transaction::commit_transaction_replacement_with_mirror_seed(
                 state,
                 candidate,
                 expected_revision,
                 source,
-                seed.clone(),
+                seed,
             )
             .await?
         }
@@ -2607,7 +2607,7 @@ async fn dispatch_api(
             let val = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
             let file_arg = val.get("file").and_then(Value::as_str).unwrap_or("");
             match snapshots::snapshot_restore(state, file_arg).await {
-                Ok((prof, restored_secs)) => {
+                Ok(prof) => {
                     ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = core.apply_or_reload().await;
                     send_json(
@@ -2658,10 +2658,7 @@ async fn dispatch_api(
                 .and_then(Value::as_str);
             match snapshots::snapshot_import(state, None, spec).await {
                 snapshots::ImportOutcome::ResponseOnly(v) => send_json(stream, 200, &v).await,
-                snapshots::ImportOutcome::AppliedState {
-                    response,
-                    new_sections,
-                } => {
+                snapshots::ImportOutcome::AppliedState { response } => {
                     ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &response).await
@@ -2681,10 +2678,7 @@ async fn dispatch_api(
                 .unwrap_or("");
             match snapshots::import_client_transfer_ticket(state, raw_ticket).await {
                 snapshots::ImportOutcome::ResponseOnly(v) => send_json(stream, 200, &v).await,
-                snapshots::ImportOutcome::AppliedState {
-                    response,
-                    new_sections,
-                } => {
+                snapshots::ImportOutcome::AppliedState { response } => {
                     ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &response).await
@@ -2739,7 +2733,7 @@ async fn dispatch_api(
         }
         ("POST", "/api/settings/reset") => {
             match snapshots::reset_settings_to_defaults(state).await {
-                Ok((resp, default_secs)) => {
+                Ok(resp) => {
                     ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &resp).await
