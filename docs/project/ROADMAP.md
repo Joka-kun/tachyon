@@ -228,3 +228,12 @@ The mirror stack has since consolidated further; this section supersedes the ear
 - PR #229 miniz_oxide decoder: head `01d0fe0e301306a6010e060c04eb0b73fd1581d4`, run [47499970401](https://github.com/Joka-kun/tachyon/actions/runs/47499970401); ShellCheck and Frontend passed, Rust Check/Test/Pure-Rust Audit queued.
 - PR #230 live-only CLI fast path: head `a96df4eadff0808a122690d0f27b75cc4cf1f88f`, run [47500140213](https://github.com/Joka-kun/tachyon/actions/runs/47500140213); ShellCheck passed, Frontend/Locale in progress. PR #220 parent has passed.
 - PR #243 cleanup was closed without merge; `tmp_msg.txt` remains tracked. No files were deleted.
+
+
+## Latest continuation — 2026-12-05 08:44 UTC
+
+- PR #253 current head is `a9fc71ff`. Run [47500595253](https://github.com/Joka-kun/tachyon/actions/runs/47500595253) has Frontend/Locale and ShellCheck/Packager in progress; Rust/target qualification has not started on this head. Keep #253 Draft.
+- PR #253 remains based on the earlier #180 head `5e8d1a4d`; the #180 parent has advanced to `a36063fc`. Rebase/port after the parent stabilizes. Its lock-order changes must be integrated with the cancellation-safe, revision-pinned publisher in #257 before promotion; the focused branch alone does not prove cancellation safety for an interrupted UCI mutation.
+- PR #257 is the current consolidated mirror candidate on head `1ecb7b4b`, based on the latest #180 line. Run [47500075885](https://github.com/Joka-kun/tachyon/actions/runs/47500075885): ShellCheck passed; Frontend/Locale queued; Rust and ARM64 qualification pending. A newer run was cancelled after another branch update, so qualify the exact current head.
+- Earlier offload branches #231/#252 and alternative #259 are closed/superseded; do not revive their stale bases. Keep #194's non-UCI Store revision invariant represented in #257.
+- PR #220 remains fully qualified, including ARM64 package provenance. No tracked files were deleted.
