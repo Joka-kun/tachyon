@@ -3491,10 +3491,7 @@ impl CoreManager {
         )
         .await?;
 
-        {
-            let committed = self.state.data.read().await;
-            crate::ubus_bridge::sync_from_store_to_json_and_cache(&committed);
-        }
+        crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
 
         let rb_rev_id = {
             let mut live = self.state.live.write().await;
@@ -6036,10 +6033,7 @@ impl CoreManager {
                 );
                 return Err(e);
             }
-            {
-                let committed = self.state.data.read().await;
-                crate::ubus_bridge::sync_from_store_to_json_and_cache(&committed);
-            }
+            crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
             if core_reload_needed
                 && !self.is_manually_stopped()
                 && let Err(err) = boxed_fut(|| self.apply_or_reload()).await
@@ -6070,9 +6064,9 @@ impl CoreManager {
                     src.sub_preferred_user_agent = pref_ua;
                 }
             }
-            crate::ubus_bridge::sync_from_store_to_json_and_cache(&d);
             drop(d);
             self.state.bump_generation();
+            crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
         }
         Ok(updated_sources)
     }
@@ -8947,6 +8941,7 @@ mod core_mgr_tests {
 
     #[tokio::test]
     async fn refresh_subscription_source_parses_single_node_local_file() {
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
             "tachyon_sub_local_file_{}_{}",
             std::process::id(),

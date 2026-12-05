@@ -21,6 +21,17 @@ Last updated: 2026-12-05
 - Reordered snapshot/import/reset mirror publication so the JSON/UCI map and derived section cache are updated while the committed store is guarded.
 - Preserved stable IP-based Telegram device callback identity and fail-closed behavior.
 
+## Mirror publication follow-up — PR #180
+
+- PR: [#180 — serialize mirror publication outside Store locks](https://github.com/Joka-kun/tachyon/pull/180), Draft, stacked on PR #119.
+- Branch: `qualification/product-upstream-mirror-sync-order-lock-r2-20261205`.
+- Seeded transactions register replacement JSON/UCI maps while holding the mirror gate; generation is reissued at commit time, so an older delayed publisher cannot supersede a later committed seed.
+- Mirror publication clones only the fields needed by JSON/UCI and section caches, then releases the Store read guard before filesystem and cache work.
+- Profile/ticket imports and UCI synchronization capture the Store and extension-field seed under the same mirror gate.
+- UCI rollback baselines are captured atomically and are rebased only when their original Store revision matches the exact pre-commit revision.
+- Removed redundant mirror-seed return values and caller-side re-registration; ticket import no longer creates a replacement seed for a partial Store mutation.
+- Added regression coverage for atomic Store/seed capture and stale UCI rollback baselines. Exact-head CI is pending; no passing result is claimed for this follow-up yet.
+
 ## Latest integration CI blocker — AI Doctor stack
 
 - Parent PR #119 workflow run `47447294930` passed Frontend CI, ShellCheck/packager checks, Full/Light Clippy and Full/Light test compilation.
