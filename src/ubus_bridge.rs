@@ -24219,7 +24219,6 @@ mod json_mirror_merge_tests {
     }
 }
 
-
 #[cfg(test)]
 mod section_cache_projection_tests {
     use super::*;
@@ -24288,12 +24287,20 @@ mod section_cache_projection_tests {
                 ..Default::default()
             },
         );
-        store.applied_migrations.push("not-a-cache-input".to_string());
+        store
+            .applied_migrations
+            .push("not-a-cache-input".to_string());
 
         let projection = store.section_cache_projection();
         assert_eq!(projection.sections.len(), store.sections.len());
-        assert_eq!(projection.outbound_sources.len(), store.outbound_sources.len());
-        assert_eq!(projection.outbound_groups.len(), store.outbound_groups.len());
+        assert_eq!(
+            projection.outbound_sources.len(),
+            store.outbound_sources.len()
+        );
+        assert_eq!(
+            projection.outbound_groups.len(),
+            store.outbound_groups.len()
+        );
         assert_eq!(projection.balancers.len(), store.balancers.len());
         assert!(projection.conditions.is_empty());
         assert!(projection.servers.is_empty());
