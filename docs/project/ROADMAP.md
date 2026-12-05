@@ -198,3 +198,21 @@ The current lockfile has 56 packages and contains neither `flate2` nor `miniz_ox
 - Keep #214/#216 Draft until review and target-device benchmarks are complete.
 - Revisit `flate2` only with a reproducible target-hardware comparison.
 - Continue conservative cleanup: no filename-only deletion and no broad cleanup/reset commands.
+
+
+## 2026-12-05 08:18 UTC — API, CLI and DEFLATE continuation
+
+- PR #180 — current head `5e8d1a4d806d8676f1536fcb8c745790781c0c21`. Frontend/Locale and ShellCheck/Packager passed. In the Rust job, formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32 atomic check and musl target checks passed; ARMv6/ARMv7 release packaging was still running. This exact head is not yet fully qualified until packaging completes.
+- PR #226 — Draft API replacement/restore regression tests, head `50a88de3b57881770899ab7eadbc1e43d984dbd5`, run `47498185830` pending. Coverage includes successful PUT replacement, deterministic stale-revision conflict with unchanged JSON/UCI mirrors, and invalid POST restore preserving Store and mirrors. The branch is still based on the older #180 head `ba57d518`; rebase onto the final #180 head before final qualification. The test helper now uses a 2 MiB stack rather than the initial 8 MiB workaround.
+- PR #229 — Draft direct `miniz_oxide 0.9.1` bounded inflater candidate, head `2f57d7f17a4e534d87e5010bbd94e15f8febba25`. Frontend/Locale and ShellCheck/Packager passed on the preceding exact head; Rust formatting was corrected on the current head. The initial Rust tests exposed an invalid Adler-32 fixture for `Hello, zlib!`; the fixture was corrected from `0x1b650419` to `0x1b650413`. Full exact-head qualification remains pending.
+- PR #230 — Draft child of #220 removing the unconditional Store snapshot for live-only CLI queries, current head `c9d16974866b7d833e51be526ca8eaf0cbc75d72`. ShellCheck/Packager passed; Frontend/Locale was running. A stale test reference to the renamed Store-independent dispatcher was corrected; Rust qualification remains pending.
+- PR #220 remains the parent candidate for method-specific LiveTelemetry projections. PR #230 is the follow-up that moves those Store-independent methods ahead of the full Store snapshot.
+- The previous mirror-offload child #219 and seed baseline #215 were closed unmerged. No `spawn_blocking` mirror publisher has been accepted into #180. Revisit this only after the current #180 seed semantics are stable; any new implementation must transfer an owned mirror gate into the blocking worker and retain it through generation marking, including the pending-seed path.
+
+### Next execution order
+
+1. Complete exact-head ARMv6/ARMv7 package qualification for #180.
+2. Rebase #226 onto the final #180 head, then run Full/Light formatting, Clippy, tests, pure-Rust audits and package qualification.
+3. Complete exact-head Full/Light and package qualification for #229; compare direct `miniz_oxide` with the qualified custom decoder on the same target hardware before choosing one. Do not merge both implementations.
+4. Complete exact-head Full/Light and package qualification for #230; retain #220/#230 as a stacked CLI optimization.
+5. Keep all candidates Draft until exact-head checks pass. No merge, package promotion or deployment is implied by a green subset of checks.
