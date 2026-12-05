@@ -11485,11 +11485,7 @@ struct CliRouteLiveSnapshot {
 }
 
 impl CliRouteLiveSnapshot {
-    fn capture(
-        live: &crate::store::LiveTelemetry,
-        method: &str,
-        rest: &[String],
-    ) -> Self {
+    fn capture(live: &crate::store::LiveTelemetry, method: &str, rest: &[String]) -> Self {
         let mut snapshot = Self {
             core_running: live.core_running,
             core_pid: live.core_pid,
@@ -11540,9 +11536,7 @@ impl CliRouteLiveSnapshot {
                 snapshot.recovery_attempts = live
                     .events
                     .iter()
-                    .filter(|event| {
-                        event.subsystem == "recovery" || event.subsystem == "watchdog"
-                    })
+                    .filter(|event| event.subsystem == "recovery" || event.subsystem == "watchdog")
                     .count();
             }
             "job_list" => {
@@ -11569,8 +11563,7 @@ impl CliRouteLiveSnapshot {
                 snapshot.node_latencies_ms = live.node_latencies_ms.clone();
             }
             "stability_report" | "stability_status" => {
-                snapshot.stability_event_counters =
-                    compute_stability_event_counters(&live.events);
+                snapshot.stability_event_counters = compute_stability_event_counters(&live.events);
 
                 let mut total_latency_ms = 0u64;
                 for (tag, &latency_ms) in &live.node_latencies_ms {
@@ -11588,12 +11581,11 @@ impl CliRouteLiveSnapshot {
                         }
                     }
                 }
-                snapshot.node_latency_summary.average_ms =
-                    if live.node_latencies_ms.is_empty() {
-                        0
-                    } else {
-                        total_latency_ms / live.node_latencies_ms.len() as u64
-                    };
+                snapshot.node_latency_summary.average_ms = if live.node_latencies_ms.is_empty() {
+                    0
+                } else {
+                    total_latency_ms / live.node_latencies_ms.len() as u64
+                };
 
                 if method == "stability_report" {
                     snapshot.recent_incidents = live
@@ -15666,13 +15658,8 @@ async fn execute_cli_part_routes_state(
             };
             let uptime_pretty = format_uptime_pretty(sys.host_uptime_secs);
             let avg_lat = live.node_latency_summary.average_ms;
-            let (
-                watchdog_restarts,
-                engine_crashes,
-                wan_flaps,
-                dns_failovers,
-                config_rollbacks,
-            ) = live.stability_event_counters;
+            let (watchdog_restarts, engine_crashes, wan_flaps, dns_failovers, config_rollbacks) =
+                live.stability_event_counters;
             let mut score: i32 = 100;
             let mut penalties: Vec<&str> = Vec::new();
             if !live.core_running {
@@ -15718,16 +15705,16 @@ async fn execute_cli_part_routes_state(
                     let cnt = collect_section_sources_with_owner(d, &sec.id).len();
                     sec_counts.insert(sec.id.clone(), json!(cnt));
                 }
-                let best_srv = live
-                    .node_latency_summary
-                    .best_server
-                    .as_ref()
-                    .map(|(tag, latency_ms)| {
-                        json!({
-                            "tag": tag,
-                            "latency_ms": latency_ms
-                        })
-                    });
+                let best_srv =
+                    live.node_latency_summary
+                        .best_server
+                        .as_ref()
+                        .map(|(tag, latency_ms)| {
+                            json!({
+                                "tag": tag,
+                                "latency_ms": latency_ms
+                            })
+                        });
                 let total_kb = sys.memory_total_mb * 1024;
                 let used_kb = sys.memory_used_mb * 1024;
                 let free_kb = total_kb.saturating_sub(used_kb);
@@ -19253,14 +19240,20 @@ mod tests {
         assert_eq!(event_stats.event_stats.count, 2);
         assert_eq!(event_stats.event_stats.oldest, Some(10));
         assert_eq!(event_stats.event_stats.newest, Some(20));
-        assert_eq!(event_stats.event_stats.bytes, "saved".len() + "transaction".len() + 32
-            + "WAN unreachable".len() + "watchdog".len() + 32);
+        assert_eq!(
+            event_stats.event_stats.bytes,
+            "saved".len()
+                + "transaction".len()
+                + 32
+                + "WAN unreachable".len()
+                + "watchdog".len()
+                + 32
+        );
         assert!(event_stats.event_query.is_empty());
         assert!(event_stats.job_list.is_empty());
         assert!(event_stats.node_latencies_ms.is_empty());
 
-        let event_tail =
-            CliRouteLiveSnapshot::capture(&live, "event_tail", &["1".to_string()]);
+        let event_tail = CliRouteLiveSnapshot::capture(&live, "event_tail", &["1".to_string()]);
         assert_eq!(event_tail.event_query.len(), 1);
         assert_eq!(event_tail.event_query[0].index, 1);
         assert_eq!(event_tail.event_query[0].timestamp, 20);
@@ -19271,8 +19264,7 @@ mod tests {
         assert!(job_list.job_query.is_none());
         assert!(job_list.event_query.is_empty());
 
-        let job_query =
-            CliRouteLiveSnapshot::capture(&live, "job_query", &["job-1".to_string()]);
+        let job_query = CliRouteLiveSnapshot::capture(&live, "job_query", &["job-1".to_string()]);
         assert_eq!(
             job_query.job_query.as_ref().map(|job| job.id.as_str()),
             Some("job-1")
@@ -19308,8 +19300,7 @@ mod tests {
             compute_stability_event_counters(&live.events)
         );
 
-        let emergency =
-            CliRouteLiveSnapshot::capture(&live, "emergency_status", &[]);
+        let emergency = CliRouteLiveSnapshot::capture(&live, "emergency_status", &[]);
         assert_eq!(emergency.recovery_attempts, 1);
         assert!(emergency.event_query.is_empty());
     }
