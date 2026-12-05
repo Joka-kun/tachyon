@@ -18749,8 +18749,10 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     if let Some(seed) = state.pending_mirror_sections_seed() {
         let generation = seed.generation;
         let snapshot = state.data.read().await.mirror_sync_projection();
-        sync_from_store_to_json_and_cache_with_existing(&snapshot, seed.into_sections());
-        state.mark_mirror_sections_published(generation);
+        let empty_base = Map::new();
+        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), &empty_base) {
+            state.mark_mirror_sections_published(generation);
+        }
     } else {
         let snapshot = state.data.read().await.section_cache_projection();
         sync_section_cache(&snapshot);
