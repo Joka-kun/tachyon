@@ -150,3 +150,28 @@ PR #219 is the canonical JSON/UCI/cache offload follow-up. It uses #180's per-Ap
 PR #197 and #215 are based on older #180 commits. The #197 branch is 12 commits ahead / 1 behind the current parent; #215 is 5 ahead / 7 behind. Reconcile these stacks only after #180's exact head is stable.
 
 No PR was merged, no package was promoted, and no install, service restart, router change or deployment was performed. No tracked file or dependency was deleted.
+
+
+## Latest continuation — 2026-12-05 (mirror-seed regression)
+
+| PR | Exact head | Latest run | Current evidence |
+|---|---|---|---|
+| #180 mirror publication | `d3981e5b37b5acf1accdcb7d6f418f272df4ec5d` | `47496206042` | In progress; previous head passed Clippy but had 2 failing mirror/rollback tests, now fixed in this head |
+| #197 section-cache projection | `1aa9a1885dd1a5b24c00fdef023c61759443fdfa` | `47496220957` | In progress; based on the separate mirror-map atomic-publication branch, review ancestry before integration |
+| #203 config-plan indexes | `9f9844c25d637b057679d9edbae1ba1580ba5593` | `47495027498` | In progress |
+| #214 bounded DEFLATE extraction | `c7afbad3129a035d0a9cce2455822e1ace39729e` | `47494954777` | In progress; ARMv6/ARMv7 package qualification is part of the gate |
+| #215 mirror seed baseline | `27bb75ee675f0f3d70333b759634e91d79e6b596` | `47496178586` | In progress; based on an older #180 head, rebase after parent stabilizes |
+| #216 fixed Huffman cache | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` | `47495667741` | In progress; child of #214 |
+| #219 JSON/UCI/cache offload | `89613767bf784798ae17c514b1ff540f9897287c` | `47496347385` | Run cancelled after branch update; based on an older #180 head, rerun after rebase |
+
+Previously qualified exact heads: #204, #205 and #210 passed their latest recorded Rust/CI runs. Their passing status does not qualify later changes or a combined tree.
+
+### Regression details
+
+The #180 run on `0347ef6` passed Clippy, then failed two unit tests: the out-of-order seed fixture had a base/current-map mismatch, and rollback captured a stale seed payload after an in-memory mirror update. Commit `d3981e5` corrects both paths; run `47496206042` is the required exact-head verification.
+
+### Architecture review
+
+The custom DEFLATE decoder in #214 is a substantial maintenance surface. A pure-Rust mature alternative exists: `flate2` with its `miniz_oxide` backend, or `miniz_oxide` directly with bounded zlib output. Preserve qCompress length checks, checksum validation, output caps and trailing-input rejection. No dependency change is approved until target-device performance and binary-size comparisons are measured.
+
+No tracked files or dependencies were deleted in this continuation. No package was promoted, no install/service restart occurred, and no router or live Tachyon Core was changed.

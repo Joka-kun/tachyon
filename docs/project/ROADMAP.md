@@ -182,3 +182,40 @@ No tracked files or dependencies were removed in this continuation. The existing
 7. Every new component or abstraction removes more complexity than it adds.
 8. No tracked file is removed without a complete consumer/build/package audit.
 9. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
+
+
+## Continuation after mirror-seed regression qualification — 2026-12-05
+
+### Mirror publication regression follow-up
+
+The exact-head run on #180 commit `0347ef6e8c1bb9f9d4245b40b9121acc83643128` passed Clippy but failed two unit tests (833 passed, 2 failed):
+
+- `newer_mirror_seed_wins_when_publishers_complete_out_of_order`: the fixture registered a seed whose base map did not match the current in-memory JSON mirror. The fixture now initializes the mirror from the same base map, so the test exercises publication ordering rather than an impossible capture state.
+- `uci_rollback_restores_pre_apply_json_extension_fields`: the pending-seed fallback returned the seed payload even though the in-memory JSON map had already been updated. `capture_json_sections_seed_locked` now returns the actual in-memory map after an attempted publish; a generation is still marked published only after persistence succeeds, so a failed disk write remains retryable.
+
+The fix is in #180 commit `d3981e5b37b5acf1accdcb7d6f418f272df4ec5d`. Exact-head run `47496206042` is in progress. Do not qualify the parent until that run completes successfully.
+
+### Writer-coverage audit
+
+A static audit of `src/ubus_bridge.rs` found multiple JSON mirror mutation paths. The UCI CLI/API paths routed through `handle_uci_call_with_sync` and the pure-Rust UCI CLI have an outer UCI serialization boundary, but fast CLI mutations such as UI preferences, lite mode, language and watchdog settings need explicit review against the per-`AppState` mirror gate. DNS settings paths also need call-path verification.
+
+Keep one documented lock order and one publication-order protocol. Do not add a second process-global JSON lock merely to cover missed writers. Audit every production `persist_json_sections` callsite and classify it as: (a) already inside the canonical transaction/mirror gate, (b) guarded by the UCI entrypoint, or (c) requiring conversion to a state-aware publisher. Add a deterministic interleaving test for every uncovered writer before changing lock structure.
+
+### Mature DEFLATE alternative
+
+Before accepting the custom DEFLATE implementation in #214/#216, compare it with mature Rust implementations:
+
+- [`flate2`](https://docs.rs/flate2/latest/flate2/) 1.1.11 defaults to a pure-Rust `miniz_oxide` backend and does not require a C compiler.
+- [`miniz_oxide`](https://docs.rs/miniz_oxide/latest/miniz_oxide/) 0.9.1 exposes a bounded zlib decoder (`decompress_to_vec_zlib_with_limit`).
+- [`flate2::bufread::ZlibDecoder`](https://docs.rs/flate2/latest/flate2/bufread/struct.ZlibDecoder.html) exposes `total_in()`, which can be used to verify exact compressed-stream consumption.
+
+The Qt `qCompress` length prefix can be validated outside the library. Preserve the current maximum-output bound, Adler-32 validation, exact declared-length check and trailing-byte rejection. Benchmark the library and custom decoder on the target ARMv6/ARMv7 hardware, including binary size and peak allocation, before choosing. Do not retain a 400+ line custom parser solely because it can be optimized; do not add a dependency solely because it is mature.
+
+### Updated execution order
+
+1. Finish exact-head CI for #180 commit `d3981e5`; resolve correctness failures before rebasing dependents.
+2. Complete the direct-writer coverage audit and deterministic tests without introducing a second ordering lock.
+3. Reconcile #197, #215 and #219 against the final #180 parent; they currently reference different/older mirror bases.
+4. Complete #214/#216 qualification, then compare the custom decoder with `flate2`/`miniz_oxide` on target hardware.
+5. Continue same-device p50/p95 latency, CPU, RSS, allocation and lock wait/hold measurements.
+6. Keep cleanup conservative: no tracked-file deletion without consumer, build, packaging and migration-fixture evidence.
