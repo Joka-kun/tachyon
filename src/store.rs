@@ -12427,11 +12427,12 @@ mod tests {
             source_type: "fptn".to_string(),
             ..Default::default()
         });
-        store.device_registry.insert(
-            "192.0.2.10".to_string(),
-            DeviceMeta::default(),
-        );
-        store.applied_migrations.push("ui-only-migration".to_string());
+        store
+            .device_registry
+            .insert("192.0.2.10".to_string(), DeviceMeta::default());
+        store
+            .applied_migrations
+            .push("ui-only-migration".to_string());
 
         let projection = store.network_stack_projection();
 
@@ -12445,15 +12446,13 @@ mod tests {
         assert!(projection.outbound_groups.is_empty());
         assert!(projection.schedules.is_empty());
 
-        let full_nft =
-            crate::net_stack::compile_nftables_ruleset_with_wan6(&store, false, &[]);
+        let full_nft = crate::net_stack::compile_nftables_ruleset_with_wan6(&store, false, &[]);
         let projected_nft =
             crate::net_stack::compile_nftables_ruleset_with_wan6(&projection, false, &[]);
         assert_eq!(projected_nft, full_nft);
 
         let full_iptables = crate::net_stack_iptables::compile_iptables_preview(&store);
-        let projected_iptables =
-            crate::net_stack_iptables::compile_iptables_preview(&projection);
+        let projected_iptables = crate::net_stack_iptables::compile_iptables_preview(&projection);
         assert_eq!(projected_iptables, full_iptables);
     }
 
