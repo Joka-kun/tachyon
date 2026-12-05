@@ -81,8 +81,7 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
             &mut window,
             window_pos,
             out_max,
-            TINFL_FLAG_PARSE_ZLIB_HEADER
-                | TINFL_FLAG_COMPUTE_ADLER32,
+            TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_COMPUTE_ADLER32,
         );
 
         if in_consumed > input.len() || out_consumed > out_max {
