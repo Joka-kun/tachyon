@@ -4050,6 +4050,23 @@ impl RouterStoreData {
         projection
     }
 
+    /// Owned inputs consumed by section-cache generation.
+    ///
+    /// The cache builders read only sections, outbound sources, balancers and
+    /// outbound groups (including the transitive PreparedSources inputs). Keep
+    /// unrelated Store collections out of this snapshot to reduce publication
+    /// allocations and peak memory.
+    pub(crate) fn section_cache_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.sections.clone_from(&self.sections);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.balancers.clone_from(&self.balancers);
+        projection.outbound_groups.clone_from(&self.outbound_groups);
+        projection
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
