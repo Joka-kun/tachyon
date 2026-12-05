@@ -71,8 +71,10 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
         let output_room = window.len().checked_sub(window_pos)?;
         // Permit one sentinel byte so an output exactly at the limit can still
         // consume the zlib trailer; reject as soon as that extra byte is emitted.
-        let output_budget = out_limit.checked_sub(output.len())?.saturating_add(1);
-        let out_max = output_room.min(output_budget);
+        // Let the decoder consume the zlib trailer after reaching the exact
+        // output limit. Any additional decompressed byte is rejected below;
+        // the ring buffer bounds temporary overrun to at most one window.
+        let out_max = output_room;
         let (status, in_consumed, out_consumed) = decompress_with_limit(
             &mut decompressor,
             input,
