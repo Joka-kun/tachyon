@@ -71,7 +71,7 @@ Component commands that do not need RouterStoreData are dispatched before clonin
 
 The route/state CLI path previously cloned the entire LiveTelemetry after the Store snapshot, even when a command needed only a few scalar fields or one small read model. PR #220 captures Core/LKG scalars and selects data by command: bounded event tail, event/job aggregates, display-only job summaries, one selected job, server latency map only for server commands, and stability aggregates plus at most ten recent incidents. The Live read guard is released before the handler runs. A regression test checks method-specific capture and aggregate parity. Exact-head run 47496417091 is in progress after a Clippy correction; output parity and Full/Light CI remain required.
 
-**Remaining work:** this PR does not remove the earlier full `RouterStoreData` clone. `execute_pure_rust_tachyon_cli` still clones Store data before component/early/route-state dispatch. Audit which commands can be dispatched from Live/state-only inputs and move only those ahead of the Store snapshot; keep full Store data for commands that genuinely need it.
+**Remaining work:** this PR does not remove the earlier full `RouterStoreData` clone. `execute_pure_rust_tachyon_cli` still clones Store data before component/early/route-state dispatch. PR #182 already demonstrates the preferred pattern: a method classifier plus `Option<&RouterStoreData>`, with exact-head run 47450522505 passing. Reuse that boundary for verified route/state commands (event/job, snapshot, known-good read/restore/clear, domain resolution, host-list update and WAN failover status/check); keep Store-dependent and mixed commands on the full snapshot path.
 
 ### Snapshot listing — PR #186
 
