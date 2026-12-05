@@ -222,3 +222,28 @@ No PR was merged, no package was promoted, no files were deleted, and no Core/ro
 - #229's current decoder uses a CINFO-sized wrapping history window, a bounded output sentinel, Adler-32 validation and strict trailing-input rejection. Its latest head adds an explicit empty Qt qCompress-frame regression. The run on its preceding head is queued; require a new exact-head Full/Light and target run.
 - #230 keeps event/job commands ahead of the full Store clone. Its current Rust job is in progress. Add/retain a dispatcher-level test proving a Store-independent command returns while the Store write lock is held.
 - Cleanup re-audit on #231's source tree found 637 tracked blobs, 98 directories and no temporary/backup/build-output candidates. No file deletion is justified.
+
+
+## Latest continuation — 2026-12-05 08:32 UTC
+
+### Mirror publication stack
+
+- PR #180 remains the canonical parent at `5e8d1a4d806d8676f1536fcb8c745790781c0c21`; exact-head run [47497358194](https://github.com/Joka-kun/tachyon/actions/runs/47497358194) passed Frontend/Locale, ShellCheck, Rust Check/Test/Pure-Rust Audit and ARM64 package qualification.
+- PR #231 is the current direct child of #180 at `aa16bbfa57992ca95df10a45520113d7b3ec6169`. It now combines owned-gate blocking publication with Store-revision checks, two bounded retries, no-pending rollback-only rebase, observational normal UCI import, persistence-failure baseline preservation and the four-collection cache projection. It adds a deterministic paused-worker/unseeded-writer regression. Exact-head run [47499540170](https://github.com/Joka-kun/tachyon/actions/runs/47499540170) is queued; do not promote before Full/Light, Clippy, tests, Pure-Rust and ARM64 checks pass.
+- PR #242 remains a separate revision-pinned experiment at `aeb5b1d98efd1d3735dc92318aaed7aa28c7b4df`, run [47499178922](https://github.com/Joka-kun/tachyon/actions/runs/47499178922) in progress. It still runs synchronous mirror work on Tokio workers and has an unbounded retry loop; review requires the bounded blocking/owned-gate design already ported into #231. Close #242 as superseded after #231 qualifies.
+- PRs #234, #194 and #241 are closed/superseded. Do not revive their duplicate implementations.
+- The separate cleanup PR #243 was closed without merge. No tracked file was deleted; `tmp_msg.txt` remains in the repository until a deliberate cleanup decision.
+
+### Other active optimization tracks
+
+- PR #229 is the active bounded `miniz_oxide 0.9.1` decoder alternative at `57429be3b63b9dc81159c102ccd227fb902f8ce4`; exact-head run [47499336329](https://github.com/Joka-kun/tachyon/actions/runs/47499336329) is in progress. Tests now cover 256-byte-window wrapping, exact output limits, invalid checksums/trailing data, Qt size hints and empty payload rejection. No backend winner is established; require matched-device CPU, throughput, peak RSS, allocations and binary-size comparison.
+- PR #220 LiveTelemetry projection passed exact-head run [47497199540](https://github.com/Joka-kun/tachyon/actions/runs/47497199540). PR #230, which moves live-only CLI commands before the full Store snapshot, remains under qualification at head `c9d16974866b7d833e51be526ca8eaf0cbc75d72`.
+- No performance percentage is claimed without same-device baseline/candidate measurements. No package was promoted and no Core/router/service/deployment action was performed.
+
+### Next execution order
+
+1. Qualify #231 exact head; fix any compile, test, Clippy or portability failures before changing the parent stack.
+2. Once #231 is green, close #242 as superseded and retain one canonical mirror publisher.
+3. Qualify #229 against #214/#216 using matched target hardware and representative compressed payloads; do not merge both decoder backends.
+4. Qualify #230 and preserve exact CLI output parity.
+5. Keep cleanup conservative: #243 was closed, and no tracked files were removed.
