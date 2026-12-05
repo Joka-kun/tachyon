@@ -18781,14 +18781,12 @@ fn merge_mirror_sections_seed(
     merge_json_object_three_way(seed.base_sections(), desired, current)
 }
 
-fn sync_from_store_to_json_and_cache_with_seed(
+fn publish_store_to_json_sections_with_seed(
     store: &crate::store::RouterStoreData,
     seed: Option<&MirrorSectionsSeed>,
     base_sections: &Map<String, Value>,
-) -> bool {
-    let Ok(mut current) = json_sections_store().write() else {
-        return false;
-    };
+) -> Option<bool> {
+    let mut current = json_sections_store().write().ok()?;
     let desired = match seed {
         Some(seed) => merge_json_sections_for_store(store, seed),
         None => merge_json_sections_for_store(store, base_sections),
@@ -18798,8 +18796,17 @@ fn sync_from_store_to_json_and_cache_with_seed(
         None => merge_json_object_three_way(base_sections, &desired, &current),
     };
     *current = new_map;
-    let persisted = persist_json_sections(&current);
-    drop(current);
+    Some(persist_json_sections(&current))
+}
+
+fn sync_from_store_to_json_and_cache_with_seed(
+    store: &crate::store::RouterStoreData,
+    seed: Option<&MirrorSectionsSeed>,
+    base_sections: &Map<String, Value>,
+) -> bool {
+    let Some(persisted) = publish_store_to_json_sections_with_seed(store, seed, base_sections) else {
+        return false;
+    };
     sync_section_cache(store);
     persisted
 }
@@ -18841,73 +18848,62 @@ fn rebase_json_sections_from_store(
     rebased
 }
 
-async fn capture_json_sections_seed_locked(
-    state: &AppState,
+async fn capture_json_sections_seed_locked<'a>(
+    state: &'a AppState,
     mirror_guard: tokio::sync::OwnedMutexGuard<()>,
-    store: Option<&crate::store::RouterStoreData>,
+    store: crate::store::StoreDataReadGuard<'a>,
 ) -> MirrorSectionsSeed {
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        let snapshot = match store {
-            Some(store) => store.mirror_sync_projection(),
-            None => state.data.read().await.mirror_sync_projection(),
-        };
-        let publish_seed = seed.clone();
-        let published_sections = run_mirror_sync_blocking(move || {
-            // The blocking worker owns the publication gate. If this caller is
-            // cancelled, no later publisher can overtake the in-flight write.
-            let published = sync_from_store_to_json_and_cache_with_seed(
-                &snapshot,
-                Some(&publish_seed),
-                publish_seed.base_sections(),
-            );
-            // Publication updates the in-memory map before disk persistence. Return
-            // that actual map even on I/O failure so newer partial writes are not lost.
-            let sections = Arc::new(get_json_sections_snapshot());
-            (published, sections, mirror_guard)
-        })
-        .await;
-        if let Some((published, sections, _mirror_guard)) = published_sections {
-            if published {
+        let snapshot = store.mirror_sync_projection();
+        // Pin the Store read revision through the JSON map update and persistence.
+        // Only the expensive derived-cache generation is moved to the blocking pool.
+        let published = publish_store_to_json_sections_with_seed(
+            &store,
+            Some(&seed),
+            seed.base_sections(),
+        );
+        let sections = Arc::new(get_json_sections_snapshot());
+        drop(store);
+
+        if let Some(persisted) = published {
+            let cache_result = run_mirror_sync_blocking(move || {
+                sync_section_cache(&snapshot);
+                mirror_guard
+            })
+            .await;
+            if persisted && cache_result.is_some() {
                 state.mark_mirror_sections_published(seed.generation);
             }
-            return MirrorSectionsSeed::payload_shared(sections);
+        } else {
+            drop(mirror_guard);
         }
-        // A panicked blocking task may have changed the in-memory map before failing.
-        // Never fall back to the stale seed when the current map can be read.
-        return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
+        return MirrorSectionsSeed::payload_shared(sections);
     }
-    // Store is canonical for managed fields. Rebase it into the JSON/UCI
-    // mirror even when no replacement seed is pending. Keep disk work off Tokio.
-    let snapshot = match store {
-        Some(store) => store.mirror_sync_projection(),
-        None => state.data.read().await.mirror_sync_projection(),
-    };
+
+    // Pair the full Store snapshot with the JSON extension map under the same
+    // read revision. Rebase and persist before releasing the Store guard.
     let base_sections = get_json_sections_snapshot();
-    let rebased = run_mirror_sync_blocking(move || {
-        let sections = rebase_json_sections_from_store(&snapshot, &base_sections);
-        (sections, mirror_guard)
-    })
-    .await;
-    if let Some((sections, _mirror_guard)) = rebased {
-        return MirrorSectionsSeed::payload_shared(Arc::new(sections));
-    }
-    MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
+    let rebased = rebase_json_sections_from_store(&store, &base_sections);
+    drop(store);
+    drop(mirror_guard);
+    MirrorSectionsSeed::payload_shared(Arc::new(rebased))
 }
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
-    capture_json_sections_seed_locked(state, mirror_guard, None).await
+    let store = state.data.read().await;
+    capture_json_sections_seed_locked(state, mirror_guard, store).await
 }
 
 /// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
-/// Seeded transactions take the same gate before committing, so the pair cannot straddle
-/// a replacement commit and produce a mixed-revision candidate.
+/// The Store read guard pins the exact revision until its JSON mirror has been persisted.
 pub(crate) async fn capture_store_and_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
-    let store = state.data.read().await.clone();
-    let sections = capture_json_sections_seed_locked(state, mirror_guard, Some(&store)).await;
+    let store_guard = state.data.read().await;
+    let store = store_guard.clone();
+    let sections = capture_json_sections_seed_locked(state, mirror_guard, store_guard).await;
     (store, sections)
 }
 
@@ -18947,21 +18943,36 @@ where
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    let (mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
-    let result = run_mirror_sync_blocking(move || {
-        let published = sync_from_store_to_json_and_cache_with_seed(
-            &snapshot,
-            pending.as_ref(),
-            &base_sections,
-        );
-        // Return the guard with the result so the generation is marked published
-        // before another publisher can acquire the gate.
-        (published, mirror_guard)
-    })
-    .await;
-    if let Some((true, _mirror_guard)) = result
+    let base_sections = if pending.is_none() {
+        get_json_sections_snapshot()
+    } else {
+        Map::new()
+    };
+
+    // Publish the managed JSON map while holding the exact Store read revision.
+    // The much heavier derived-cache build runs after releasing the Store lock.
+    let store = state.data.read().await;
+    let snapshot = store.mirror_sync_projection();
+    let published =
+        publish_store_to_json_sections_with_seed(&store, pending.as_ref(), &base_sections);
+    drop(store);
+
+    let cache_result = if published.is_some() {
+        run_mirror_sync_blocking(move || {
+            sync_section_cache(&snapshot);
+            mirror_guard
+        })
+        .await
+    } else {
+        drop(mirror_guard);
+        None
+    };
+
+    if published == Some(true)
+        && cache_result.is_some()
         && let Some(generation) = pending_generation
     {
         state.mark_mirror_sections_published(generation);
@@ -18972,22 +18983,33 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
+
+    let store = state.data.read().await;
     let snapshot = if pending.is_some() {
-        state.data.read().await.mirror_sync_projection()
+        store.mirror_sync_projection()
     } else {
-        state.data.read().await.section_cache_projection()
+        store.section_cache_projection()
     };
-    let result = run_mirror_sync_blocking(move || {
-        let published = if let Some(seed) = pending.as_ref() {
-            sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(seed), &Map::new())
-        } else {
+    let published = if let Some(seed) = pending.as_ref() {
+        publish_store_to_json_sections_with_seed(&store, Some(seed), seed.base_sections())
+    } else {
+        None
+    };
+    drop(store);
+
+    let cache_result = if pending.is_none() || published.is_some() {
+        run_mirror_sync_blocking(move || {
             sync_section_cache(&snapshot);
-            true
-        };
-        (published, mirror_guard)
-    })
-    .await;
-    if let Some((true, _mirror_guard)) = result
+            mirror_guard
+        })
+        .await
+    } else {
+        drop(mirror_guard);
+        None
+    };
+
+    if published == Some(true)
+        && cache_result.is_some()
         && let Some(generation) = pending_generation
     {
         state.mark_mirror_sections_published(generation);
