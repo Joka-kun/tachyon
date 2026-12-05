@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::crypto_gen;
-use crate::store::{AppState, MirrorSectionsSeed, RouterStoreData, unix_now_secs};
+use crate::store::{AppState, RouterStoreData, unix_now_secs};
 use crate::transaction;
 
 pub const PROFILE_FORMAT: &str = "tachyon-profile-v1";
@@ -1051,8 +1051,7 @@ pub async fn snapshot_diff(
 pub async fn snapshot_restore(
     state: &std::sync::Arc<AppState>,
     file_arg: &str,
-) -> anyhow::Result<(TachyonProfileV1, MirrorSectionsSeed)> {
-    let mirror_generation = state.next_mirror_sections_generation();
+) -> anyhow::Result<(TachyonProfileV1, Map<String, Value>)> {
     let dir = snapshots_dir(state);
     let path = resolve_snapshot_path(&dir, file_arg)
         .ok_or_else(|| anyhow::anyhow!("Снапшот '{file_arg}' не найден"))?;
@@ -1072,8 +1071,7 @@ pub async fn snapshot_restore(
     restore_certs(state, &prof.certs);
     // The publication layer rebases these extension fields against the current store.
     // Avoid cloning and serializing the full store after the transaction.
-    let sections = MirrorSectionsSeed::new(mirror_generation, prof.config_sections.clone());
-    state.register_mirror_sections_seed(sections.clone());
+    let sections = prof.config_sections.clone();
     Ok((prof, sections))
 }
 
@@ -1623,7 +1621,7 @@ pub enum ImportOutcome {
     ResponseOnly(Value),
     AppliedState {
         response: Value,
-        new_sections: MirrorSectionsSeed,
+        new_sections: Map<String, Value>,
     },
 }
 
@@ -1650,7 +1648,7 @@ where
 
 pub async fn snapshot_import(
     state: &std::sync::Arc<AppState>,
-    current_sections: MirrorSectionsSeed,
+    current_sections: &Map<String, Value>,
     arg: Option<&str>,
 ) -> ImportOutcome {
     let raw_arg = arg.unwrap_or("/tmp/tachyon-snapshot-import.json").trim();
@@ -1755,11 +1753,11 @@ pub async fn snapshot_import(
         };
 
         // Save automatic pre-transfer snapshot first
-        let _ = snapshot_save(state, &current_sections, "pre-transfer").await;
+        let _ = snapshot_save(state, current_sections, "pre-transfer").await;
 
         let current_store = state.data.read().await.clone();
         let (mut next_store, next_sections) =
-            apply_profile_to_state_data(&current_store, &current_sections, &prof, mode);
+            apply_profile_to_state_data(&current_store, current_sections, &prof, mode);
         next_store.base_revision = current_store.base_revision;
         if let Ok(mut guard) = import_buffer().lock() {
             guard.clear();
@@ -1776,8 +1774,6 @@ pub async fn snapshot_import(
         }
 
         restore_certs(state, &prof.certs);
-        let new_sections = current_sections.with_sections(next_sections);
-        state.register_mirror_sections_seed(new_sections.clone());
         return ImportOutcome::AppliedState {
             response: json!({
                 "success": true,
@@ -1785,7 +1781,7 @@ pub async fn snapshot_import(
                 "scope": prof.scope,
                 "counts": prof.counts
             }),
-            new_sections,
+            new_sections: next_sections,
         };
     }
 
@@ -1887,9 +1883,9 @@ pub async fn snapshot_import(
 
 pub async fn reset_settings_to_defaults(
     state: &std::sync::Arc<AppState>,
-    current_sections: MirrorSectionsSeed,
-) -> anyhow::Result<(Value, MirrorSectionsSeed)> {
-    let backup = snapshot_save(state, &current_sections, "pre-reset").await;
+    current_sections: &Map<String, Value>,
+) -> anyhow::Result<(Value, Map<String, Value>)> {
+    let backup = snapshot_save(state, current_sections, "pre-reset").await;
     let backup_file = backup
         .get("file")
         .and_then(Value::as_str)
@@ -1903,8 +1899,7 @@ pub async fn reset_settings_to_defaults(
 
     // No extension fields are carried through a factory reset. The caller rebuilds
     // managed fields from the current committed store while publishing.
-    let default_sections = current_sections.with_sections(Map::new());
-    state.register_mirror_sections_seed(default_sections.clone());
+    let default_sections = Map::new();
 
     let resp = json!({
         "success": true,
@@ -2301,7 +2296,7 @@ pub async fn build_client_transfer_ticket(state: &AppState) -> Value {
 
 pub async fn import_client_transfer_ticket(
     state: &std::sync::Arc<AppState>,
-    current_sections: MirrorSectionsSeed,
+    current_sections: &Map<String, Value>,
     raw_ticket: &str,
 ) -> ImportOutcome {
     let ticket = match decode_client_transfer_ticket(raw_ticket) {
@@ -2415,10 +2410,9 @@ pub async fn import_client_transfer_ticket(
         }));
     }
 
-    // Reuse the captured section snapshot; the mirror publisher rebases it against
-    // the latest committed store and rejects it if a newer seed has already won.
-    let new_sections = current_sections;
-    state.register_mirror_sections_seed(new_sections.clone());
+    // The caller rebases this merge seed against the current store under its read guard.
+    // Avoid a second full-store clone and an early serialization that could become stale.
+    let new_sections = current_sections.clone();
 
     ImportOutcome::AppliedState {
         response: json!({
@@ -2554,7 +2548,7 @@ mod tests {
 
         // Inspect transfer code
         let inspect =
-            match snapshot_import(&state, state.new_mirror_sections_seed(Map::new()), Some(&format!("code-inspect:{code}")) ).await
+            match snapshot_import(&state, &Map::new(), Some(&format!("code-inspect:{code}"))).await
             {
                 ImportOutcome::ResponseOnly(v) => v,
                 ImportOutcome::AppliedState { response, .. } => response,
@@ -2570,7 +2564,7 @@ mod tests {
         );
         match snapshot_import(
             &state,
-            state.new_mirror_sections_seed(target_sections),
+            &target_sections,
             Some(&format!("code-apply:merge:{code}")),
         )
         .await
@@ -2668,7 +2662,7 @@ mod tests {
                     Value::Object(m) => m,
                     _ => Map::new(),
                 };
-            let (resp, _default_secs) = reset_settings_to_defaults(&state, state.new_mirror_sections_seed(cur_secs))
+            let (resp, _default_secs) = reset_settings_to_defaults(&state, &cur_secs)
                 .await
                 .expect("reset");
             assert_eq!(resp.get("success").and_then(Value::as_bool), Some(true));

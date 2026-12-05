@@ -756,7 +756,7 @@ async fn handle_conn(
 
 async fn sync_committed_store_to_json(
     state: &Arc<AppState>,
-    replacement_sections: Option<serde_json::Map<String, Value>>,
+    replacement_sections: Option<ubus_bridge::JsonSectionsUpdate>,
 ) {
     ubus_bridge::sync_app_state_to_json_and_cache(state, replacement_sections).await;
 }
@@ -775,7 +775,7 @@ async fn commit_and_sync_replacement(
     candidate: RouterStoreData,
     expected_revision: u64,
     source: &str,
-    replacement_sections: Option<serde_json::Map<String, Value>>,
+    replacement_sections: Option<ubus_bridge::JsonSectionsUpdate>,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
     let plan =
         transaction::commit_transaction_replacement(state, candidate, expected_revision, source)
@@ -2528,7 +2528,9 @@ async fn dispatch_api(
                 if !config_sections.is_empty() {
                     candidate.import_from_json_sections(&config_sections);
                 }
-                let replacement_sections = (!config_sections.is_empty()).then_some(config_sections);
+                let replacement_sections = (!config_sections.is_empty()).then(|| {
+                    ubus_bridge::JsonSectionsUpdate::new(cur_secs.clone(), config_sections)
+                });
                 return match commit_and_sync_replacement(
                     state,
                     candidate,
@@ -2594,9 +2596,13 @@ async fn dispatch_api(
         ("POST", "/api/snapshots/restore") => {
             let val = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
             let file_arg = val.get("file").and_then(Value::as_str).unwrap_or("");
+            let base_sections = ubus_bridge::get_json_sections_snapshot();
             match snapshots::snapshot_restore(state, file_arg).await {
                 Ok((prof, restored_secs)) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state, Some(restored_secs)).await;
+                    ubus_bridge::sync_app_state_to_json_and_cache(
+                        state,
+                        Some(ubus_bridge::JsonSectionsUpdate::new(base_sections, restored_secs)),
+                    ).await;
                     let _ = core.apply_or_reload().await;
                     send_json(
                         stream,
@@ -2651,7 +2657,10 @@ async fn dispatch_api(
                     response,
                     new_sections,
                 } => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state, Some(new_sections)).await;
+                    ubus_bridge::sync_app_state_to_json_and_cache(
+                        state,
+                        Some(ubus_bridge::JsonSectionsUpdate::new(cur_secs, new_sections)),
+                    ).await;
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &response).await
                 }
@@ -2675,7 +2684,7 @@ async fn dispatch_api(
                     response,
                     new_sections,
                 } => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state, Some(new_sections)).await;
+                    ubus_bridge::sync_app_state_to_json_and_cache(state, None).await;
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &response).await
                 }
@@ -2731,7 +2740,10 @@ async fn dispatch_api(
             let cur_secs = ubus_bridge::get_json_sections_snapshot();
             match snapshots::reset_settings_to_defaults(state, &cur_secs).await {
                 Ok((resp, default_secs)) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state, Some(default_secs)).await;
+                    ubus_bridge::sync_app_state_to_json_and_cache(
+                        state,
+                        Some(ubus_bridge::JsonSectionsUpdate::new(cur_secs, default_secs)),
+                    ).await;
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &resp).await
                 }

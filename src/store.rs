@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::crypto_gen;
@@ -11939,56 +11939,12 @@ impl StoreDataLock {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct MirrorSectionsSeed {
-    pub generation: u64,
-    sections: Arc<Map<String, Value>>,
-}
-
-impl MirrorSectionsSeed {
-    pub fn new(generation: u64, sections: Map<String, Value>) -> Self {
-        Self {
-            generation,
-            sections: Arc::new(sections),
-        }
-    }
-
-    pub fn with_sections(self, sections: Map<String, Value>) -> Self {
-        Self {
-            generation: self.generation,
-            sections: Arc::new(sections),
-        }
-    }
-
-    pub fn shared_sections(&self) -> Arc<Map<String, Value>> {
-        Arc::clone(&self.sections)
-    }
-
-    pub fn into_sections(self) -> Map<String, Value> {
-        Arc::try_unwrap(self.sections).unwrap_or_else(|sections| (*sections).clone())
-    }
-}
-
-impl Deref for MirrorSectionsSeed {
-    type Target = Map<String, Value>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.sections
-    }
-}
-
 pub struct AppState {
     pub path: PathBuf,
     pub lkg_path: PathBuf,
     pub data: StoreDataLock,
     /// Serializes publication of JSON/UCI mirrors and derived caches for this daemon.
     pub(crate) mirror_sync_lock: tokio::sync::Mutex<()>,
-    /// Monotonic order assigned when a replacement JSON/UCI section seed is captured.
-    pub(crate) mirror_sections_generation: PortableAtomicU64,
-    /// Highest replacement seed already published to the JSON/UCI mirror.
-    pub(crate) mirror_published_sections_generation: PortableAtomicU64,
-    /// Latest committed replacement waiting for serialized mirror publication.
-    pub(crate) pending_mirror_sections_seed: std::sync::Mutex<Option<MirrorSectionsSeed>>,
     pub live: RwLock<LiveTelemetry>,
     /// Session token -> expiry unix timestamp (bounded to `MAX_SESSIONS`).
     pub sessions: RwLock<HashMap<String, i64>>,
@@ -12004,91 +11960,6 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub(crate) fn next_mirror_sections_generation(&self) -> u64 {
-        self.mirror_sections_generation
-            .fetch_add(1, Ordering::AcqRel)
-            .wrapping_add(1)
-    }
-
-    pub(crate) fn new_mirror_sections_seed(&self, sections: Map<String, Value>) -> MirrorSectionsSeed {
-        MirrorSectionsSeed::new(self.next_mirror_sections_generation(), sections)
-    }
-
-    pub(crate) fn new_mirror_sections_seed_shared(
-        &self,
-        sections: Arc<Map<String, Value>>,
-    ) -> MirrorSectionsSeed {
-        MirrorSectionsSeed {
-            generation: self.next_mirror_sections_generation(),
-            sections,
-        }
-    }
-
-    pub(crate) fn register_mirror_sections_seed(&self, seed: MirrorSectionsSeed) {
-        if seed.generation
-            <= self
-                .mirror_published_sections_generation
-                .load(Ordering::Acquire)
-        {
-            return;
-        }
-
-        if let Ok(mut pending) = self.pending_mirror_sections_seed.lock() {
-            let published = self
-                .mirror_published_sections_generation
-                .load(Ordering::Acquire);
-            if seed.generation <= published {
-                return;
-            }
-            if pending
-                .as_ref()
-                .is_none_or(|current| current.generation < seed.generation)
-            {
-                *pending = Some(seed);
-            }
-        }
-    }
-
-    pub(crate) fn pending_mirror_sections_seed(&self) -> Option<MirrorSectionsSeed> {
-        let published = self
-            .mirror_published_sections_generation
-            .load(Ordering::Acquire);
-        self.pending_mirror_sections_seed
-            .lock()
-            .ok()?
-            .as_ref()
-            .filter(|seed| seed.generation > published)
-            .cloned()
-    }
-
-    pub(crate) fn take_pending_mirror_sections_seed(&self) -> Option<MirrorSectionsSeed> {
-        let mut pending = self.pending_mirror_sections_seed.lock().ok()?;
-        let published = self
-            .mirror_published_sections_generation
-            .load(Ordering::Acquire);
-        if pending
-            .as_ref()
-            .is_some_and(|seed| seed.generation > published)
-        {
-            pending.take()
-        } else {
-            *pending = None;
-            None
-        }
-    }
-
-    pub(crate) fn mark_mirror_sections_published(&self, generation: u64) {
-        self.mirror_published_sections_generation
-            .store(generation, Ordering::Release);
-        if let Ok(mut pending) = self.pending_mirror_sections_seed.lock()
-            && pending
-                .as_ref()
-                .is_some_and(|seed| seed.generation <= generation)
-        {
-            *pending = None;
-        }
-    }
-
     pub fn store_generation(&self) -> u64 {
         self.store_generation.load(Ordering::Acquire)
     }
@@ -12437,9 +12308,6 @@ impl AppState {
             lkg_path,
             data: StoreDataLock::new(data),
             mirror_sync_lock: tokio::sync::Mutex::new(()),
-            mirror_sections_generation: PortableAtomicU64::new(0),
-            mirror_published_sections_generation: PortableAtomicU64::new(0),
-            pending_mirror_sections_seed: std::sync::Mutex::new(None),
             live: RwLock::new(live),
             sessions: RwLock::new(loaded_sessions),
             session_users: RwLock::new(loaded_users),

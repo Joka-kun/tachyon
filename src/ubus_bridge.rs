@@ -14002,11 +14002,8 @@ async fn execute_cli_part_dns_fuzzer(
             .await
             {
                 crate::snapshots::ImportOutcome::ResponseOnly(v) => v,
-                crate::snapshots::ImportOutcome::AppliedState {
-                    response,
-                    new_sections,
-                } => {
-                    sync_app_state_to_json_and_cache(state, Some(new_sections)).await;
+                crate::snapshots::ImportOutcome::AppliedState { response, .. } => {
+                    sync_app_state_to_json_and_cache(state, None).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14677,9 +14674,13 @@ async fn execute_cli_part_routes_state(
         }
         "snapshot_restore" => {
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
+            let base_sections = get_json_sections_snapshot();
             match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
                 Ok((prof, restored_secs)) => {
-                    sync_app_state_to_json_and_cache(state, Some(restored_secs)).await;
+                    sync_app_state_to_json_and_cache(
+                        state,
+                        Some(JsonSectionsUpdate::new(base_sections, restored_secs)),
+                    ).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14731,7 +14732,10 @@ async fn execute_cli_part_routes_state(
                     response,
                     new_sections,
                 } => {
-                    sync_app_state_to_json_and_cache(state, Some(new_sections)).await;
+                    sync_app_state_to_json_and_cache(
+                        state,
+                        Some(JsonSectionsUpdate::new(cur_secs, new_sections)),
+                    ).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14750,7 +14754,10 @@ async fn execute_cli_part_routes_state(
             .await
             {
                 Ok((resp, default_secs)) => {
-                    sync_app_state_to_json_and_cache(state, Some(default_secs)).await;
+                    sync_app_state_to_json_and_cache(
+                        state,
+                        Some(JsonSectionsUpdate::new(cur_secs, default_secs)),
+                    ).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "warn",
@@ -15609,11 +15616,15 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
         .ok()
         .and_then(|mut guard| guard.take());
     if let Some((_token, pre_sections, pre_store)) = saved {
+        let current_sections = get_json_sections_snapshot();
         if let Err(error) = transaction::commit_transaction(state, pre_store.clone()).await {
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        sync_app_state_to_json_and_cache(state, Some(pre_sections)).await;
+        sync_app_state_to_json_and_cache(
+            state,
+            Some(JsonSectionsUpdate::new(current_sections, pre_sections)),
+        ).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -18572,119 +18583,121 @@ async fn handle_probe_outbound_url_batch(
     })
 }
 
-#[cfg(feature = "tg-bot")]
-fn apply_telegram_config_to_sections_map(
-    store: &mut Map<String, Value>,
-    tg: &crate::store::TgBotConfig,
-) -> bool {
-    let next_idx = next_section_index(store);
-    let existed = store.contains_key("telegram");
-    let entry = store.entry("telegram".to_string()).or_insert_with(|| {
-        json!({
-            ".anonymous": false,
-            ".type": "telegram",
-            ".name": "telegram",
-            ".index": next_idx
-        })
-    });
-    let Some(sec) = entry.as_object_mut() else {
-        return false;
-    };
-    let mut changed = !existed;
-    if sec.get(".type").and_then(Value::as_str) != Some("telegram") {
-        sec.insert(".type".to_string(), json!("telegram"));
-        changed = true;
-    }
-    if sec.get(".name").and_then(Value::as_str) != Some("telegram") {
-        sec.insert(".name".to_string(), json!("telegram"));
-        changed = true;
-    }
-    if sec.get(".anonymous").and_then(Value::as_bool) != Some(false) {
-        sec.insert(".anonymous".to_string(), json!(false));
-        changed = true;
-    }
-
-    let admins_csv = tg
-        .admin_ids
-        .iter()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    let b = |v: bool| if v { "1" } else { "0" };
-    let poll_str = tg.poll_interval.to_string();
-    let pairs: [(&str, &str); 26] = [
-        ("enabled", b(tg.enabled)),
-        ("bot_token", tg.bot_token.as_str()),
-        ("admin_ids", admins_csv.as_str()),
-        ("router_name", tg.router_name.as_str()),
-        ("poll_interval", poll_str.as_str()),
-        ("bot_proxy_section", tg.bot_proxy_section.as_str()),
-        ("bot_direct_fallback", b(tg.bot_direct_fallback)),
-        ("language", tg.language.as_str()),
-        ("notify_crash", b(tg.notify_crash)),
-        ("notify_restart", b(tg.notify_restart)),
-        ("notify_server_switch", b(tg.notify_server_switch)),
-        ("notify_subscription", b(tg.notify_subscription)),
-        ("notify_dns_leak", b(tg.notify_dns_leak)),
-        ("notify_cert", b(tg.notify_cert)),
-        ("notify_auto_update", b(tg.notify_auto_update)),
-        ("notify_honeypot", b(tg.notify_honeypot)),
-        ("notify_parental", b(tg.notify_parental)),
-        ("notify_smart_detect", b(tg.notify_smart_detect)),
-        ("notify_failover", b(tg.notify_failover)),
-        ("notify_wan", b(tg.notify_wan)),
-        ("notify_update_available", b(tg.notify_update_available)),
-        ("notify_route_alert", b(tg.notify_route_alert)),
-        ("quiet_hours_enabled", b(tg.quiet_hours_enabled)),
-        ("quiet_hours_start", tg.quiet_hours_start.as_str()),
-        ("quiet_hours_end", tg.quiet_hours_end.as_str()),
-        ("webhook_secret", tg.webhook_secret.as_str()),
-    ];
-    for (key, value) in pairs {
-        let new_value = Value::String(value.to_string());
-        if sec.get(key) != Some(&new_value) {
-            sec.insert(key.to_string(), new_value);
-            changed = true;
-        }
-    }
-    for legacy_key in ["allowed_chat_ids", "admin_id", "polling_interval"] {
-        if sec.remove(legacy_key).is_some() {
-            changed = true;
-        }
-    }
-    changed
-}
-
 fn merge_json_sections_for_store(
     store: &crate::store::RouterStoreData,
     existing_sections: Map<String, Value>,
 ) -> Map<String, Value> {
     let existing = Value::Object(existing_sections);
-    let new_map = match crate::store::sync_store_to_json_sections(store, Some(&existing)) {
+    match crate::store::sync_store_to_json_sections(store, Some(&existing)) {
         Value::Object(new_map) => new_map,
         _ => existing.as_object().cloned().unwrap_or_default(),
-    };
-    #[cfg(feature = "tg-bot")]
-    let new_map = {
-        let mut new_map = new_map;
-        apply_telegram_config_to_sections_map(&mut new_map, &store.telegram);
-        new_map
-    };
-    new_map
+    }
 }
 
-fn sync_from_store_to_json_and_cache_with_existing(
+/// A section-map replacement carries the map observed when the operation began.
+/// The publisher applies only that operation's delta to the latest map, so a delayed
+/// restore/import/reset cannot overwrite newer frontend-only or extension fields.
+pub(crate) struct JsonSectionsUpdate {
+    base: Map<String, Value>,
+    replacement: Map<String, Value>,
+}
+
+impl JsonSectionsUpdate {
+    pub(crate) fn new(
+        base: Map<String, Value>,
+        replacement: Map<String, Value>,
+    ) -> Self {
+        Self { base, replacement }
+    }
+}
+
+fn merge_json_map_delta(
+    base: &Map<String, Value>,
+    replacement: &Map<String, Value>,
+    current: &Map<String, Value>,
+) -> Map<String, Value> {
+    let keys: std::collections::BTreeSet<&str> = base
+        .keys()
+        .chain(replacement.keys())
+        .chain(current.keys())
+        .map(String::as_str)
+        .collect();
+    let mut merged = Map::new();
+    for key in keys {
+        if let Some(value) = merge_json_value_delta(
+            base.get(key),
+            replacement.get(key),
+            current.get(key),
+        ) {
+            merged.insert(key.to_string(), value);
+        }
+    }
+    merged
+}
+
+fn merge_json_value_delta(
+    base: Option<&Value>,
+    replacement: Option<&Value>,
+    current: Option<&Value>,
+) -> Option<Value> {
+    if replacement == base {
+        return current.cloned();
+    }
+    if current == base || current == replacement {
+        return replacement.cloned();
+    }
+
+    let base_object = base.and_then(Value::as_object);
+    let replacement_object = replacement.and_then(Value::as_object);
+    let Some(current_object) = current.and_then(Value::as_object) else {
+        return current.cloned();
+    };
+    let can_merge_objects = match (base, replacement) {
+        (None, Some(Value::Object(_))) => true,
+        (Some(Value::Object(_)), Some(Value::Object(_)) | None) => true,
+        _ => false,
+    };
+    if !can_merge_objects {
+        return current.cloned();
+    }
+
+    let empty = Map::new();
+    let merged = merge_json_map_delta(
+        base_object.unwrap_or(&empty),
+        replacement_object.unwrap_or(&empty),
+        current_object,
+    );
+    if merged.is_empty() && replacement.is_none() && base.is_some() {
+        None
+    } else {
+        Some(Value::Object(merged))
+    }
+}
+
+fn sync_from_store_to_json_and_cache_with_update(
     store: &crate::store::RouterStoreData,
-    existing_sections: Map<String, Value>,
+    update: Option<JsonSectionsUpdate>,
 ) {
-    let new_map = merge_json_sections_for_store(store, existing_sections);
-    set_json_sections_snapshot(new_map);
+    if let Ok(mut current_sections) = json_sections_store().write() {
+        let existing_sections = match update {
+            Some(update) => merge_json_map_delta(
+                &update.base,
+                &update.replacement,
+                &current_sections,
+            ),
+            None => current_sections.clone(),
+        };
+        let new_map = merge_json_sections_for_store(store, existing_sections);
+        *current_sections = new_map;
+        persist_json_sections(&current_sections);
+    }
+    // Cache generation and filesystem publication run after the Store guard is dropped.
     sync_section_cache(store);
 }
 
 #[cfg(test)]
 fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
-    sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
+    sync_from_store_to_json_and_cache_with_update(store, None);
 }
 
 async fn capture_mirror_sync_snapshot<'a>(
@@ -18702,11 +18715,10 @@ async fn capture_mirror_sync_snapshot<'a>(
 
 pub(crate) async fn sync_app_state_to_json_and_cache(
     state: &AppState,
-    replacement_sections: Option<Map<String, Value>>,
+    replacement_sections: Option<JsonSectionsUpdate>,
 ) {
     let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    let existing_sections = replacement_sections.unwrap_or_else(get_json_sections_snapshot);
-    sync_from_store_to_json_and_cache_with_existing(&snapshot, existing_sections);
+    sync_from_store_to_json_and_cache_with_update(&snapshot, replacement_sections);
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
@@ -19233,7 +19245,6 @@ mod tests {
         assert_eq!(store["mod_dpi_sec"]["desync_mode"], "tlsrec");
     }
 
-    #[cfg(feature = "tg-bot")]
     #[cfg(feature = "tg-bot")]
     #[test]
     fn json_section_merge_roundtrips_telegram_config() {
@@ -24087,6 +24098,80 @@ mod json_mirror_merge_tests {
             merged["settings"]["ui_prefs_json"],
             json!(r#"{"theme":"dark"}"#),
             "frontend-only fields must survive mirror rebasing"
+        );
+    }
+}
+
+
+#[cfg(test)]
+mod stale_json_sections_seed_tests {
+    use super::merge_json_map_delta;
+    use serde_json::{Map, Value, json};
+
+    fn object(value: Value) -> Map<String, Value> {
+        value.as_object().expect("test value is an object").clone()
+    }
+
+    #[test]
+    fn delayed_seed_preserves_newer_unrelated_extension_fields() {
+        let base = object(json!({
+            "settings": {
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "custom_note": "base"
+            }
+        }));
+        let older = object(json!({
+            "settings": {
+                "ui_prefs_json": r#"{"theme":"dark"}"#,
+                "custom_note": "base"
+            }
+        }));
+        let newer = object(json!({
+            "settings": {
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "custom_note": "newer",
+                "plugin_extension": "kept"
+            }
+        }));
+
+        let after_newer = merge_json_map_delta(&base, &newer, &base);
+        let final_map = merge_json_map_delta(&base, &older, &after_newer);
+        assert_eq!(final_map["settings"]["ui_prefs_json"], json!(r#"{"theme":"dark"}"#));
+        assert_eq!(final_map["settings"]["custom_note"], json!("newer"));
+        assert_eq!(final_map["settings"]["plugin_extension"], json!("kept"));
+    }
+
+    #[test]
+    fn delayed_seed_cannot_overwrite_newer_conflicts_or_resurrect_deleted_fields() {
+        let base = object(json!({
+            "settings": {
+                "ui_prefs_json": "light",
+                "remove_if_unchanged": "old",
+                "newer_field": "before"
+            }
+        }));
+        let older = object(json!({
+            "settings": {
+                "ui_prefs_json": "dark",
+                "newer_field": "before"
+            }
+        }));
+        let newer = object(json!({
+            "settings": {
+                "ui_prefs_json": "blue",
+                "newer_field": "after",
+                "later_extension": "added"
+            }
+        }));
+
+        let after_newer = merge_json_map_delta(&base, &newer, &base);
+        let final_map = merge_json_map_delta(&base, &older, &after_newer);
+        assert_eq!(final_map["settings"]["ui_prefs_json"], json!("blue"));
+        assert_eq!(final_map["settings"]["newer_field"], json!("after"));
+        assert_eq!(final_map["settings"]["later_extension"], json!("added"));
+        assert!(
+            final_map["settings"].get("remove_if_unchanged").is_none(),
+            "unchanged fields intentionally removed by the older seed should stay removed"
         );
     }
 }
