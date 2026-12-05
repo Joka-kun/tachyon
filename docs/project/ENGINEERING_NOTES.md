@@ -66,3 +66,13 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Do not merge competing DEFLATE implementations together; choose one only after target-device latency, throughput, memory and package measurements.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
+
+
+## Network-stack read projections
+
+OpenWrt/Entware watchdog and quick-fix paths should not clone the full `RouterStoreData` when they only compile firewall, DNS and network-stack inputs. `network_stack_projection()` copies settings, sections, conditions, outbound sources, servers, profiles and guest-mode state; it deliberately excludes balancers, outbound groups, schedules, Telegram, device metadata and migration history.
+
+- Use this projection only for the network-stack compilers and consumers whose field reads are covered by the parity tests.
+- Keep full Store snapshots for code paths that inspect any excluded collection.
+- Regression checks compare compiled nftables, TUN guard and dnsmasq outputs between the full Store and the projection, and verify excluded UI/runtime state is not copied.
+- Treat this as a reduction in copied state, not a measured latency claim; benchmark on the target router before quantifying performance.
