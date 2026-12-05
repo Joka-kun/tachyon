@@ -25617,7 +25617,9 @@ mod mirror_sync_snapshot_tests {
         state.register_mirror_sections_seed(seed);
 
         {
-            let mut store = state.data.write().await;
+            // This test already owns the shared mirror gate; use the explicit
+            // under-gate writer instead of recursively acquiring it.
+            let mut store = state.data.write_under_mirror_gate().await;
             store.settings.listen_port = 18082;
         }
 
