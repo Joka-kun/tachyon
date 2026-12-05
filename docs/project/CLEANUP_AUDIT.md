@@ -94,3 +94,11 @@ Repeat this audit after:
 - The previous recursive audit was measured on #231 head `d7de9e1e`, before consolidated mirror PR #257 and the latest CLI snapshot branches. Treat its 637-blob / 29,598,803-byte inventory as historical, not current-tree proof.
 - No safe deletion is authorized from the present evidence. Re-run the exact-tree, generator, Full/Light, packaging and downstream-consumer audit after #257/#253/#256/#237 and the CLI stacks are reconciled.
 - Do not use `git clean`, broad recursive deletion, reset, index repair or backup relocation as a cleanup shortcut. No Core, router, service, mini-PC or deployment files are in scope.
+
+
+## Source-aware dependency recheck — 2026-12-05
+
+- Scanned all 28 top-level Rust modules against the nine direct Cargo dependencies; each dependency has at least one production source use.
+- `num-bigint` is used by `config_gen.rs` for elliptic-curve scalar/field arithmetic; `x25519-dalek` is used by crypto and diagnostics paths.
+- The two locked `syn` versions are not removable duplicates: `curve25519-dalek-derive`, `zerocopy-derive` and `zeroize_derive` use `syn 2.0.119`, while `serde_derive` and `tokio-macros` use `syn 3.0.10`.
+- No direct dependency was removed and no safe version unification is established. Complete `cargo tree -i`, feature-specific dependency-path review and Full/Light verification before proposing any dependency removal.
