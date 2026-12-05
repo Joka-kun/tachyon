@@ -18805,7 +18805,8 @@ fn sync_from_store_to_json_and_cache_with_seed(
     seed: Option<&MirrorSectionsSeed>,
     base_sections: &Map<String, Value>,
 ) -> bool {
-    let Some(persisted) = publish_store_to_json_sections_with_seed(store, seed, base_sections) else {
+    let Some(persisted) = publish_store_to_json_sections_with_seed(store, seed, base_sections)
+    else {
         return false;
     };
     sync_section_cache(store);
@@ -18858,11 +18859,8 @@ async fn capture_json_sections_seed_locked<'a>(
         let snapshot = store.mirror_sync_projection();
         // Pin the Store read revision through the JSON map update and persistence.
         // Only the expensive derived-cache generation is moved to the blocking pool.
-        let published = publish_store_to_json_sections_with_seed(
-            &store,
-            Some(&seed),
-            seed.base_sections(),
-        );
+        let published =
+            publish_store_to_json_sections_with_seed(&store, Some(&seed), seed.base_sections());
         let sections = Arc::new(get_json_sections_snapshot());
         drop(store);
 
@@ -24430,10 +24428,7 @@ mod mirror_sync_snapshot_tests {
             rebased["settings"]["frontend_extension"],
             json!("updated-by-ui")
         );
-        assert_eq!(
-            rebased["settings"]["concurrent_extension"],
-            json!("keep")
-        );
+        assert_eq!(rebased["settings"]["concurrent_extension"], json!("keep"));
         assert_eq!(rebased["LateSection"]["custom_option"], json!("keep"));
     }
 
