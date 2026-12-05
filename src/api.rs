@@ -5913,7 +5913,8 @@ mod tests {
                 crate::crypto_gen::generate_hex(4)
             ));
             let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-            let _json_sections_restore = JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
+            let _json_sections_restore =
+                JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
             ubus_bridge::set_json_sections_snapshot(serde_json::Map::new());
 
             let core = CoreManager::new(Arc::clone(&state));
@@ -5963,7 +5964,8 @@ mod tests {
                 crate::crypto_gen::generate_hex(4)
             ));
             let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-            let _json_sections_restore = JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
+            let _json_sections_restore =
+                JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
 
             let mut baseline_settings = serde_json::Map::new();
             baseline_settings.insert(".type".to_string(), json!("settings"));
@@ -6029,7 +6031,8 @@ mod tests {
                 crate::crypto_gen::generate_hex(4)
             ));
             let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-            let _json_sections_restore = JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
+            let _json_sections_restore =
+                JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
 
             let mut baseline_settings = serde_json::Map::new();
             baseline_settings.insert(".type".to_string(), json!("settings"));
