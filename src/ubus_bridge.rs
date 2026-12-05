@@ -18862,7 +18862,7 @@ fn sync_from_store_to_json_and_cache_with_seed(
         return false;
     };
     let existing_sections = match seed {
-        Some(seed) => (*seed).clone(),
+        Some(seed) => (**seed).clone(),
         None => base_sections.clone(),
     };
     let desired = merge_json_sections_for_store(store, existing_sections);
@@ -24569,7 +24569,7 @@ mod mirror_sync_snapshot_tests {
         // A later operation must build on the pending seed even before its publisher runs.
         let captured = capture_json_sections_seed(&state).await;
         assert_eq!(captured["settings"]["ui_prefs_json"], json!("older"));
-        let mut newer_sections = (*captured).clone();
+        let mut newer_sections = (**captured).clone();
         newer_sections
             .get_mut("settings")
             .and_then(Value::as_object_mut)
