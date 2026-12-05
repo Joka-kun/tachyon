@@ -185,3 +185,13 @@ No PR was merged, no package was promoted, no install/service/router/deployment 
 - **PR #230 — IN PROGRESS**, head `c9d16974866b7d833e51be526ca8eaf0cbc75d72`. ShellCheck and Frontend/Locale pass; Rust qualification still running after the stale helper test reference was corrected.
 - No merges, package promotion, install, service changes, router changes or deployment actions were performed. No tracked files or dependencies were deleted.
 
+
+
+## Latest mirror qualification checkpoint — 2026-12-05 08:24 UTC
+
+| PR | Exact head / run | Result | Decision |
+|---|---|---|---|
+| #180 | `5e8d1a4d806d8676f1536fcb8c745790781c0c21` / `47497358194` | All four required CI jobs passed | Technically qualified, but hold merge for Store-revision race review |
+| #194 | `aa0cde01ff16fed7f3968b61c325b982b9a016fc` / `47498623438` | ShellCheck and Frontend passed; Rust Check/Test running | Draft; retry loop unbounded and async-worker blocking work remains |
+
+The #180 review blocker is that `mirror_sync_lock` serializes publishers but not every ordinary Store writer. The #194 revision recheck is the current alternative, but it is not qualified yet. PR #215/#219/#222 remain closed unmerged. No package was deployed, no files were deleted, and no PR was merged.
