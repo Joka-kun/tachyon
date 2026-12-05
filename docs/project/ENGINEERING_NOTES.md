@@ -3879,8 +3879,8 @@ Static direct-call counts at #119 head `34c6637`:
 
 - PR #181 is the current-parent replay of the node-status source projection. The older #169 branch failed compilation because three UBUS call sites still passed `&RouterStoreData`; #181 updates all three.
 - PR #182 is the current-parent replay of the CLI lazy Store snapshot. The older #167/#159 branches are closed; keep the classification regression test and four-command Store-dependent allowlist.
-- PR #186 is the current-parent combined snapshot metadata candidate. It replaces the untagged snapshot-header envelope with a streaming `MapAccess` visitor and rejects duplicate `profile` keys before wrapped-profile precedence; the branch contains only the intended `src/snapshots.rs` delta. Its first Rust run found only two rustfmt line-wrap differences; those are corrected in head `341515d`. The new exact-head run `47452351044` has ShellCheck and Frontend PASS, with Rust Check/Test/Pure-Rust Audit in progress.
-- PR #178 narrows the config-validation settings projection. Keep the transitive compiler read-set documented and prevent its copy inventory/test inventory from drifting together.
+- PR #186 is the current-parent combined snapshot metadata candidate. It replaces the untagged snapshot-header envelope with a streaming `MapAccess` visitor, rejects duplicate `profile` keys before wrapper precedence, and adds a bounded-allocation test for two 4 MiB ignored payloads (<512 KiB allocation threshold). The first Rust run found two rustfmt line-wrap differences; those were corrected, then the allocation test was added. Latest head `66c45b3` has ShellCheck PASS and Frontend running; Rust/package checks are pending.
+- PR #178 narrows the config-validation settings projection. The default-build compile error was fixed by restoring unconditional `core_config_projection` in head `b817966`; Frontend/ShellCheck pass and Rust Check/Test/Pure-Rust Audit is running. Keep the transitive compiler read-set documented and prevent its copy inventory/test inventory from drifting together.
 - PR #173 was closed after the parent adopted direct future boxing at the production wrapper and three test call sites; the parent exact-head run remains the verification gate.
 
 
@@ -3888,6 +3888,6 @@ Static direct-call counts at #119 head `34c6637`:
 
 - Exact parent run `47448913835` on `e3a85107fab63ae4a9b634c5e530ef191bdbb419` completed all four jobs successfully, including Full/Light Rust tests, Clippy, Pure-Rust/musl dependency audit, MIPS32 atomic compatibility, musl cross-compilation, ARMv6/ARMv7 package builds and the qualified ARM64 package.
 - Keep the parent Draft until the user authorizes merge; CI qualification is not merge authorization.
-- Current-parent child PRs #181 and #182 have Frontend/ShellCheck PASS and have passed formatting, Clippy, unit tests, service-probe, Pure-Rust and MIPS32 checks; ARMv6/ARMv7 package steps are still running.
-- #160 and #177 were closed as superseded by #186, which includes the duplicate-profile regression tests and is based on current parent `e3a8510`.
+- Current-parent child PRs #181 and #182 have all four exact-head jobs PASS, including formatting, Clippy, unit tests, service-probe, Pure-Rust/musl, MIPS32, cross-target package checks and Qualified product ARM64 package. Both remain Draft pending review/authorization.
+- PR #177 was merged into the stacked #160 branch; #160 was then closed without merge after its source change was replayed as current-parent PR #186. #186 is the sole active snapshot implementation.
 - #178's narrow config-validation settings projection has Frontend/ShellCheck PASS and Rust/Clippy in progress.
