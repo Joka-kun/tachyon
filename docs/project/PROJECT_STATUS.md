@@ -158,3 +158,20 @@ The #194 revision-pin candidate is not yet qualified and remains stacked on a cl
 PR #210's historical exact-head run `47493878165` passed all four jobs. This does not qualify a later combined tree. A passing run qualifies only its exact commit.
 
 No PR was merged, no package was promoted, and no install, service restart, router change or deployment was performed. No tracked file or dependency was deleted.
+
+
+## Latest exact-head qualification snapshot — 2026-12-05 08:18 UTC
+
+| PR | Current head | Observed result | Remaining gate |
+|---|---|---|---|
+| #180 mirror publication | `5e8d1a4d806d8676f1536fcb8c745790781c0c21` | Frontend/Locale and ShellCheck/Packager PASS. Rust formatting, Clippy, tests, service-probe prerequisites, musl Pure-Rust audit, MIPS32 atomic check and target checks PASS; ARMv6/ARMv7 packaging was still running. | Wait for package job; then exact-head review |
+| #226 REST replacement/restore tests | `50a88de3b57881770899ab7eadbc1e43d984dbd5` | Latest workflow `47498185830` pending. Earlier run exposed a stack overflow when the route handler ran inline on the 512 KiB test harness stack; the current test helper uses a 2 MiB stack. | Rebase from old #180 base `ba57d518` onto final #180 head; complete Full/Light and package checks |
+| #229 bounded miniz_oxide inflater | `2f57d7f17a4e534d87e5010bbd94e15f8febba25` | Frontend/Locale and ShellCheck/Packager passed on the preceding head. Rust formatting corrected; invalid Adler-32 fixture corrected. | Rerun Rust tests, pure-Rust audit and ARM packages; benchmark against #214/#216 on target hardware |
+| #230 CLI Store-independent queries | `c9d16974866b7d833e51be526ca8eaf0cbc75d72` | ShellCheck/Packager PASS; Frontend/Locale running. A stale renamed-helper test reference was corrected after the first Clippy failure. | Exact-head Full/Light, Clippy, tests and package checks |
+| #220 LiveTelemetry projection | `8a4278121077b029c626a5fa14f5c80c9f7a69ff` | Parent candidate for #230; no complete current qualification claim recorded here. | Finish its exact-head checks and retain stacked relationship |
+
+The earlier #180 test failure was a fixture mismatch: the pending seed was created with an empty base while the current mirror contained the replacement sections. The fixture now uses the same captured sections as both current mirror and seed base; the subsequent Rust job passed the affected tests and reached ARM package construction.
+
+PR #215 and the earlier mirror offload PR #219 were closed unmerged. PR #222/#224 and alternate offload branches were also closed; no blocking-pool mirror publisher is currently accepted. PR #226 is still based on the older #180 head and must be rebased before merge consideration.
+
+No PR was merged, no package was promoted, no install/service/router/deployment action was performed, and no tracked files or dependencies were deleted.
