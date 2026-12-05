@@ -237,62 +237,6 @@ fn set_json_sections_snapshot(map: Map<String, Value>) {
     }
 }
 
-#[cfg(feature = "smart-detect")]
-fn apply_user_domains_to_json_obj(
-    obj: &mut serde_json::Map<String, Value>,
-    domains: &[String],
-) -> bool {
-    if domains.is_empty() {
-        obj.remove("user_domains").is_some()
-    } else {
-        let dom_val = Value::Array(domains.iter().cloned().map(Value::String).collect());
-        if obj.get("user_domains") != Some(&dom_val) {
-            obj.insert("user_domains".to_string(), dom_val);
-            true
-        } else {
-            false
-        }
-    }
-}
-
-/// Synchronize a section's (and optionally its linked condition's) `user_domains` back into `config_sections.json`.
-#[cfg(feature = "smart-detect")]
-pub fn sync_section_user_domains_to_json(
-    section_id: &str,
-    domains: &[String],
-    linked_condition_id: Option<&str>,
-    cond_domains: Option<&[String]>,
-) {
-    if let Ok(mut store) = json_sections_store().write() {
-        let mut changed = false;
-        if let Some(sec_obj) = store.get_mut(section_id).and_then(Value::as_object_mut) {
-            changed |= apply_user_domains_to_json_obj(sec_obj, domains);
-        }
-        if let (Some(cid), Some(cdoms)) = (linked_condition_id, cond_domains)
-            && let Some(cond_obj) = store.get_mut(cid).and_then(Value::as_object_mut)
-        {
-            changed |= apply_user_domains_to_json_obj(cond_obj, cdoms);
-        }
-        if changed {
-            persist_json_sections(&store);
-        }
-    }
-}
-
-/// Synchronize `settings.smart_detect_exclude` back into `config_sections.json`.
-#[cfg(feature = "smart-detect")]
-pub fn sync_smart_detect_exclude_to_json(excludes: &[String]) {
-    if let Ok(mut store) = json_sections_store().write()
-        && let Some(set_obj) = store.get_mut("settings").and_then(Value::as_object_mut)
-    {
-        let val = Value::Array(excludes.iter().cloned().map(Value::String).collect());
-        if set_obj.get("smart_detect_exclude") != Some(&val) {
-            set_obj.insert("smart_detect_exclude".to_string(), val);
-            persist_json_sections(&store);
-        }
-    }
-}
-
 fn serialize_json_sections_to_uci(map: &Map<String, Value>) -> String {
     let mut ordered: Vec<(usize, &String, &Value)> = map
         .iter()
