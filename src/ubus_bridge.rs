@@ -12328,7 +12328,6 @@ async fn execute_cli_part_early(
             })
         }
         "ui_action_ack" | "component_action_ack" => {
-            let d = d?;
             if rest.first().map(String::as_str) == Some("subscription")
                 && let Some(job_id) = rest.get(1).map(String::as_str)
                 && is_safe_sub_job_id(job_id)
@@ -12729,9 +12728,7 @@ fn cli_early_store_requirement(method: &str) -> Option<bool> {
         | "get_tailscale_status"
         | "engine_plan"
         | "latency_test_async"
-        | "latency_test_start"
-        | "ui_action_ack"
-        | "component_action_ack" => Some(true),
+        | "latency_test_start" => Some(true),
         "check_zapret_runtime"
         | "check_zapret2_runtime"
         | "check_byedpi_runtime"
@@ -12750,7 +12747,9 @@ fn cli_early_store_requirement(method: &str) -> Option<bool> {
         | "engine_reload"
         | "config_validate"
         | "diagnose_json"
-        | "config_import" => Some(false),
+        | "config_import"
+        | "ui_action_ack"
+        | "component_action_ack" => Some(false),
         _ => None,
     }
 }
@@ -24206,8 +24205,6 @@ mod cli_early_store_snapshot_tests {
             "engine_plan",
             "latency_test_async",
             "latency_test_start",
-            "ui_action_ack",
-            "component_action_ack",
         ] {
             assert_eq!(
                 cli_early_store_requirement(method),
@@ -24236,6 +24233,8 @@ mod cli_early_store_snapshot_tests {
             "config_validate",
             "diagnose_json",
             "config_import",
+            "ui_action_ack",
+            "component_action_ack",
         ] {
             assert_eq!(
                 cli_early_store_requirement(method),
