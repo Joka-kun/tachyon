@@ -225,102 +225,9 @@ pub fn get_json_sections_snapshot() -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-pub fn set_json_sections_snapshot(map: Map<String, Value>) {
+fn set_json_sections_snapshot(map: Map<String, Value>) {
     if let Ok(mut store) = json_sections_store().write() {
         *store = map;
-        persist_json_sections(&store);
-    }
-}
-
-#[cfg(feature = "tg-bot")]
-fn apply_telegram_config_to_sections_map(
-    store: &mut Map<String, Value>,
-    tg: &crate::store::TgBotConfig,
-) -> bool {
-    let next_idx = next_section_index(store);
-    let existed = store.contains_key("telegram");
-    let entry = store.entry("telegram".to_string()).or_insert_with(|| {
-        json!({
-            ".anonymous": false,
-            ".type": "telegram",
-            ".name": "telegram",
-            ".index": next_idx
-        })
-    });
-    let Some(sec) = entry.as_object_mut() else {
-        return false;
-    };
-    let mut changed = !existed;
-    if sec.get(".type").and_then(Value::as_str) != Some("telegram") {
-        sec.insert(".type".to_string(), json!("telegram"));
-        changed = true;
-    }
-    if sec.get(".name").and_then(Value::as_str) != Some("telegram") {
-        sec.insert(".name".to_string(), json!("telegram"));
-        changed = true;
-    }
-    if sec.get(".anonymous").and_then(Value::as_bool) != Some(false) {
-        sec.insert(".anonymous".to_string(), json!(false));
-        changed = true;
-    }
-
-    let admins_csv = tg
-        .admin_ids
-        .iter()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    let b = |v: bool| if v { "1" } else { "0" };
-    let poll_str = tg.poll_interval.to_string();
-    let pairs: [(&str, &str); 26] = [
-        ("enabled", b(tg.enabled)),
-        ("bot_token", tg.bot_token.as_str()),
-        ("admin_ids", admins_csv.as_str()),
-        ("router_name", tg.router_name.as_str()),
-        ("poll_interval", poll_str.as_str()),
-        ("bot_proxy_section", tg.bot_proxy_section.as_str()),
-        ("bot_direct_fallback", b(tg.bot_direct_fallback)),
-        ("language", tg.language.as_str()),
-        ("notify_crash", b(tg.notify_crash)),
-        ("notify_restart", b(tg.notify_restart)),
-        ("notify_server_switch", b(tg.notify_server_switch)),
-        ("notify_subscription", b(tg.notify_subscription)),
-        ("notify_dns_leak", b(tg.notify_dns_leak)),
-        ("notify_cert", b(tg.notify_cert)),
-        ("notify_auto_update", b(tg.notify_auto_update)),
-        ("notify_honeypot", b(tg.notify_honeypot)),
-        ("notify_parental", b(tg.notify_parental)),
-        ("notify_smart_detect", b(tg.notify_smart_detect)),
-        ("notify_failover", b(tg.notify_failover)),
-        ("notify_wan", b(tg.notify_wan)),
-        ("notify_update_available", b(tg.notify_update_available)),
-        ("notify_route_alert", b(tg.notify_route_alert)),
-        ("quiet_hours_enabled", b(tg.quiet_hours_enabled)),
-        ("quiet_hours_start", tg.quiet_hours_start.as_str()),
-        ("quiet_hours_end", tg.quiet_hours_end.as_str()),
-        ("webhook_secret", tg.webhook_secret.as_str()),
-    ];
-    for (k, v) in pairs {
-        let new_val = Value::String(v.to_string());
-        if sec.get(k) != Some(&new_val) {
-            sec.insert(k.to_string(), new_val);
-            changed = true;
-        }
-    }
-    for legacy_k in ["allowed_chat_ids", "admin_id", "polling_interval"] {
-        if sec.remove(legacy_k).is_some() {
-            changed = true;
-        }
-    }
-    changed
-}
-
-/// Synchronize `TgBotConfig` back into `json_sections_store()["telegram"]` without unnecessary flash writes.
-#[cfg(feature = "tg-bot")]
-pub fn sync_telegram_section_to_json(tg: &crate::store::TgBotConfig) {
-    if let Ok(mut store) = json_sections_store().write()
-        && apply_telegram_config_to_sections_map(&mut store, tg)
-    {
         persist_json_sections(&store);
     }
 }
@@ -18661,14 +18568,28 @@ async fn handle_probe_outbound_url_batch(
     })
 }
 
-pub fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
-    let existing = Value::Object(get_json_sections_snapshot());
-    if let Value::Object(new_map) =
-        crate::store::sync_store_to_json_sections(store, Some(&existing))
-    {
-        set_json_sections_snapshot(new_map);
+fn merge_json_sections_for_store(
+    store: &crate::store::RouterStoreData,
+    existing_sections: Map<String, Value>,
+) -> Map<String, Value> {
+    let existing = Value::Object(existing_sections);
+    match crate::store::sync_store_to_json_sections(store, Some(&existing)) {
+        Value::Object(new_map) => new_map,
+        _ => existing.as_object().cloned().unwrap_or_default(),
     }
+}
+
+fn sync_from_store_to_json_and_cache_with_existing(
+    store: &crate::store::RouterStoreData,
+    existing_sections: Map<String, Value>,
+) {
+    let new_map = merge_json_sections_for_store(store, existing_sections);
+    set_json_sections_snapshot(new_map);
     sync_section_cache(store);
+}
+
+fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
+    sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
 }
 
 async fn capture_mirror_sync_snapshot<'a>(
@@ -18689,32 +18610,15 @@ pub(crate) async fn sync_app_state_to_json_and_cache(
     replacement_sections: Option<Map<String, Value>>,
 ) {
     let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    if let Some(sections) = replacement_sections {
-        set_json_sections_snapshot(sections);
-    }
-    sync_from_store_to_json_and_cache(&snapshot);
-    #[cfg(feature = "tg-bot")]
-    sync_telegram_section_to_json(&snapshot.telegram);
+    let existing_sections = replacement_sections.unwrap_or_else(get_json_sections_snapshot);
+    sync_from_store_to_json_and_cache_with_existing(&snapshot, existing_sections);
 }
 
-pub(crate) async fn sync_app_state_section_cache(
-    state: &AppState,
-    replacement_sections: Option<Map<String, Value>>,
-) {
+pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    if let Some(sections) = replacement_sections {
-        set_json_sections_snapshot(sections);
-    }
     sync_section_cache(&snapshot);
-    #[cfg(feature = "tg-bot")]
-    sync_telegram_section_to_json(&snapshot.telegram);
 }
 
-#[cfg(feature = "tg-bot")]
-pub(crate) async fn sync_app_state_telegram_section_to_json(state: &AppState) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    sync_telegram_section_to_json(&snapshot.telegram);
-}
 
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
     if message == "timeout" {
