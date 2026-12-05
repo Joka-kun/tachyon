@@ -2,6 +2,13 @@
 
 Canonical source-derived architecture map for Joka-kun/tachyon. Exact inspected baseline: branch qualification/product-upstream-architecture-stack-20261204 at commit e3a85107fab63ae4a9b634c5e530ef191bdbb419. This document describes the inspected source tree, not unmerged candidate branches. Use docs/project/PROJECT_STATUS.md and docs/project/ROADMAP.md for current qualification state and work priorities.
 
+## Source-of-truth boundary
+
+- Derive the target architecture from this fork's actual repository, locked dependencies, tests, build/package metadata, official upstream Tachyon source/documentation and verified behavior of this fork.
+- The installed HomeLab deployment is not the architectural baseline or target source of truth; it is being replaced by our own system. Do not copy its topology, configuration or assumptions into Tachyon. Use it only as a migration/compatibility reference when explicitly required.
+- Keep the current parent implementation separate from unmerged candidate PRs. Candidate branches are hypotheses until merged and revalidated.
+
+
 ## Evidence inspected
 
 - Cargo.toml — a05f8b0b9da882dc652159ed5a9cee0a329af37f
