@@ -13029,7 +13029,7 @@ async fn execute_cli_part_components(
                 sanitize_job_slug(if target.is_empty() { "all" } else { &target }),
             );
             let jobs_dir = crate::store::runtime_state_dir().join("subscription-jobs");
-            let _ = std::fs::create_dir_all(&jobs_dir);
+            let _ = tokio::fs::create_dir_all(&jobs_dir).await;
             let job_path = jobs_dir.join(format!("{job_id}.json"));
             let start_payload = json!({
                 "success": true,
@@ -16024,8 +16024,8 @@ async fn handle_service_action_async(
     };
     let payload = match action_res {
         Ok(()) => {
-            let d_now = state.data.read().await.clone();
-            sync_section_cache(&d_now);
+            // sync_uci_to_rust_store already refreshes the derived section cache
+            // when it commits a changed Store; an unchanged import needs no rebuild.
             json!({
                 "success": true,
                 "job_id": job_id,
@@ -16051,7 +16051,7 @@ async fn handle_service_action_async(
             "message": err
         }),
     };
-    let _ = crypto_gen::write_json_if_changed(&job_path, &payload);
+    let _ = write_cli_status_json(job_path, payload.clone()).await;
     payload
 }
 
