@@ -5094,7 +5094,8 @@ mod tests {
             std::process::id(),
             crypto_gen::generate_hex(4)
         ));
-        let state = std::sync::Arc::new(AppState::load_or_create(dir.join("tachyon.json")).unwrap());
+        let state =
+            std::sync::Arc::new(AppState::load_or_create(dir.join("tachyon.json")).unwrap());
 
         // The endpoint captures this before awaiting Core proxy-link parsing.
         let expected_revision = state.data.revision();
@@ -5110,12 +5111,9 @@ mod tests {
         // to the pre-parse revision. The transaction must reject that stale candidate.
         let mut candidate = state.data.read().await.clone();
         candidate.base_revision = expected_revision;
-        let error = transaction::commit_transaction_boxed(
-            &state,
-            Box::new(candidate),
-            "api_source_save",
-        )
-        .await
+        let error =
+            transaction::commit_transaction_boxed(&state, Box::new(candidate), "api_source_save")
+                .await
         .expect_err("stale source-save candidate must conflict");
         assert!(error.to_string().contains("Transaction conflict"));
         assert_eq!(
