@@ -22985,11 +22985,17 @@ tls=TLSv1.3
 
         let out1 = get_outbound_metadata_cached_json(&state, "all").await;
         let out2 = get_outbound_metadata_cached_json(&state, "all").await;
-        assert!(std::sync::Arc::ptr_eq(&out1, &out2), "repeated outbound reads must hit cache");
+        assert!(
+            std::sync::Arc::ptr_eq(&out1, &out2),
+            "repeated outbound reads must hit cache"
+        );
         assert!(out1.contains("DE-1"));
         let sub1 = get_subscription_metadata_cached_json(&state, "all").await;
         let sub2 = get_subscription_metadata_cached_json(&state, "all").await;
-        assert!(std::sync::Arc::ptr_eq(&sub1, &sub2), "repeated subscription reads must hit cache");
+        assert!(
+            std::sync::Arc::ptr_eq(&sub1, &sub2),
+            "repeated subscription reads must hit cache"
+        );
         assert!(sub1.contains("CachedSub"));
 
         {
