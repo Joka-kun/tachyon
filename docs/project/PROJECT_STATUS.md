@@ -21,7 +21,7 @@ Last updated: 2026-12-05 (UTC)
 | #119 — architecture parent | `e3a85107` | Run 47448913835: all qualification jobs passed | Draft; parent qualified at this exact HEAD |
 | #182 — lazy CLI Store snapshot | `b66889c2` | Run 47450522505: Frontend/Locale, ShellCheck/Packager, Rust Check/Test/Pure-Rust and ARM64 package all passed | Draft; based on current parent |
 | #160 — snapshot metadata fast path + streaming envelope | `3f9c57ba` | Run 47453009478: ShellCheck passed, frontend CI running; Rust qualification pending | Draft; code-only src/snapshots.rs; streaming envelope consolidated |
-| #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 passed formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation; ARM package qualification in progress | Draft; one-file change in src/store.rs |
+| #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: ShellCheck passed, frontend CI running; Rust qualification pending | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
 | #189 — canonical documentation consolidation | Current docs-only branch | Exact-head CI is re-running after the latest status/roadmap update | Draft; consolidates architecture, roadmap and engineering notes |
 
