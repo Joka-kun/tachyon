@@ -174,9 +174,9 @@ The custom bounded decoder is existing functionality extracted into `src/deflate
 
 ### Qualification and deployment boundary
 
-- PR #180 exact-head Rust qualification remains pending.
+- PR #180's last fully green exact head is `5e8d1a4d`; current head `a36063fc` is requalifying after a test-only JSON-section path change.
 - PR #194 and #208 are candidates, not accepted changes.
-- PR #214/#216 are CI-qualified at their exact heads but remain Draft pending review and target-device benchmarks.
+- PR #214/#216's earlier green runs predate the Qt size-hint/header-detection corrections; fresh exact-head qualification is pending.
 - No PR merge, package promotion, install, service restart, live-router modification or deployment is authorized by this work.
 
 
@@ -200,7 +200,7 @@ The custom bounded decoder is existing functionality extracted into `src/deflate
 ### Direct bounded miniz_oxide candidate — PR #229
 
 - The candidate uses `DecompressorOxide` and `decompress_with_limit` with a caller-owned ring output buffer sized from the zlib CINFO window. Keep the ring buffer power-of-two, at least the advertised window, preserve it unchanged between calls, and wrap the output position only at the buffer boundary.
-- Retain zlib header validation, Adler-32 verification, strict output limit (including a one-byte overflow sentinel), Qt declared-length equality, truncation rejection and trailing-input rejection. Do not disable checksum validation to accommodate a bad test fixture.
+- Retain zlib header validation, Adler-32 verification, strict output limit (including a one-byte overflow sentinel), Qt qCompress size-hint semantics with an independent output cap, truncation rejection and trailing-input rejection. Do not disable checksum validation to accommodate a bad test fixture.
 - The `Hello, zlib!` fixture's correct Adler-32 trailer is `0x1b650413`; the former `0x1b650419` value was invalid and correctly rejected by the library.
 - Direct `miniz_oxide` is a candidate, not an accepted replacement. Compare p50/p95 decode time, peak allocation/RSS, release binary size and dependency footprint against the custom #214/#216 path on the same ARM target before choosing one.
 
@@ -229,3 +229,30 @@ No tracked files were deleted. The locale mirror parity guard already exists in 
 - At head `5e8d1a4d806d8676f1536fcb8c745790781c0c21`, all required CI checks passed, including ARMv6/ARMv7 package construction and the qualified ARM64 package job.
 - The seed-gate regression fixture must use the same captured JSON section map for the seed base and current mirror when asserting a replacement against the current mirror. An empty base with a non-empty current map exercises a different three-way merge (concurrent addition/deletion) and invalidates the intended gate test.
 - This is technical qualification only. Keep the PR Draft pending review; do not merge, promote or deploy without the separate approval step.
+
+
+## Consolidated mirror and CLI architecture review — 2026-12-05 08:42 UTC
+
+### Mirror publisher
+
+PR #257 is the preferred consolidated publisher candidate: one per-AppState gate transferred as an owned guard into the blocking worker; bounded Store-revision retries; pending-seed retry; and separate ordinary UCI import versus detached rollback-baseline capture.
+
+PR #253 supplies the complementary proposed UCI transaction gate → per-AppState mirror gate lock order. Integrate the lock-order invariant into #257 before promotion; do not retain two competing publisher implementations. Justify the process-global UCI gate or narrow it to AppState ownership. Ensure no path acquires UCI after mirror, both owned guards remain cancellation-safe through blocking publication, and cache-only refreshes without pending seeds retain the narrow mirror-only path.
+
+PR #256 adds a Store-revision guard for memory-only subscription refreshes and should be rebased onto #257. PR #237 supplies the REST full-replacement, stale-conflict and restore-failure regressions and must be rebased onto the final mirror parent.
+
+### CLI snapshot elimination
+
+The active work is deliberately split into narrow stacks:
+- #220 → #230 → #236 → #254: method-specific LiveTelemetry, filesystem metadata and AppState routes before the full Store clone.
+- #182 → #233: early CLI dispatch with an optional Store snapshot and a required-snapshot fallback.
+
+The acceptance criterion is behavioral, not just fewer clones: preserve exact JSON output, exit codes, defaults and side effects; use lock-held timeout tests to prove independent commands do not wait on Store snapshot creation. Keep Store-dependent methods on the explicit fallback.
+
+### Qt qCompress compatibility
+
+Qt's four-byte big-endian prefix is an initial output-buffer size hint for qUncompress, not a reliable exact output-length assertion for arbitrary compatible streams. Clamp the initial hint to at most 64 KiB and enforce the application's decompressed-output limit independently. Detect the Qt zlib stream at offset four even when the size hint has a nonzero leading byte; prefer a valid raw-zlib header if both interpretations appear valid. The custom #214/#216 and library #229 branches now include regression coverage for these cases.
+
+### Qualification boundary
+
+All of these branches remain Draft. A green check qualifies only its exact commit. No backend or publisher is accepted until exact-head Full/Light tests, Clippy, portability, ARM package qualification and target-device measurements are complete.

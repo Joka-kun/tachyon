@@ -161,3 +161,16 @@ Every source change must be checked on its exact commit:
 6. Matched-device benchmarks for any performance claim: same router, firmware, dataset, command, build profile and measurement method; record latency, CPU, RSS, allocation/parse cost and lock wait/hold.
 
 A passing older commit does not qualify a newer commit. No merge, package promotion, install or deployment is implied by a green CI run.
+
+
+## Candidate internal module boundaries — source inventory at `e3a85107`, 2026-12-05
+
+This is a source-derived extraction map, not a claim that modules have already been split. Revalidate against the final integrated tree before extracting.
+
+- `src/config_gen.rs` contains proxy URI/protocol parsing and subscription normalization, outbound construction, routing/DNS rule compilation, inbound/server generation and final Core JSON assembly. Keep parsing as a pure input-to-normalized-model boundary and compilation as a separate pure model-to-Core-JSON boundary. First extraction candidate: private `config_gen/uri` with compatibility re-exports.
+- `src/ubus_bridge.rs` combines file/CGI operations, LuCI/UBUS transport, component CLI dispatch, UCI import/rollback, JSON mirror publication and cache generation. CLI dispatch is the clearest extraction candidate after #220/#230/#236/#254 stabilize; UCI rollback/publication should be extracted only after #257/#253/#256 lock and seed contracts are final.
+- `src/store.rs` combines models/defaults, condition normalization, JSON/UCI conversion, session persistence, migrations and Store locking. Begin with model/default definitions and pure JSON compatibility conversion; keep AppState, versioning and transaction-facing methods together until ownership is explicit.
+- `src/diagnostics.rs` has separable report assembly, quick-fix execution, incident persistence, route explanation/rule tracing and network checks. Share immutable diagnostic projections; do not create a second mutation authority.
+- `src/core_mgr.rs` combines Core process lifecycle, Core API operations, telemetry and subscription fetch/parse. Preserve the external Core process boundary; a later split can separate lifecycle from subscription transport/parsing without another service or framework.
+
+Extraction order: CLI adapter after its current read-model PRs qualify; URI parsing/compiler separation next; diagnostics after shared projections stabilize; Store and CoreManager last. Each extraction must preserve public re-exports, Full/Light behavior and exact output parity. No line-count-only refactor.

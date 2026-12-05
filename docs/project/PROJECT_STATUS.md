@@ -195,3 +195,32 @@ No PR was merged, no package was promoted, no install/service/router/deployment 
 | #194 | `aa0cde01ff16fed7f3968b61c325b982b9a016fc` / `47498623438` | ShellCheck and Frontend passed; Rust Check/Test running | Draft; retry loop unbounded and async-worker blocking work remains |
 
 The #180 review blocker is that `mirror_sync_lock` serializes publishers but not every ordinary Store writer. The #194 revision recheck is the current alternative, but it is not qualified yet. PR #215/#219/#222 remain closed unmerged. No package was deployed, no files were deleted, and no PR was merged.
+
+
+## Current execution state — 2026-12-05 08:42 UTC
+
+### Mirror consistency and publication
+
+- #180's last fully green exact head is `5e8d1a4d`; current head `a36063fc` is requalifying after a test-only JSON-section path change. Run 47499619665 has Frontend/Locale and ShellCheck passed, Rust in progress.
+- #257 is the preferred consolidated mirror candidate. It combines cancellation-safe per-AppState publication ordering, blocking-pool JSON/cache work, bounded Store-revision retries and pending-seed retry. Head `1ecb7b4b`, current #180 base `a36063fc`, workflow 47500075885 queued.
+- #253 supplies the complementary lock order proposed UCI transaction gate → per-AppState mirror gate. Head `93fd3ac6`; run 47499821734 has Frontend/Locale and ShellCheck passed, Rust queued. Its base is stale; integrate it into #257 rather than merging as a second publisher.
+- #256 guards memory-only subscription refreshes against concurrent Store edits. Head `38610652`; run 47499847695 has ShellCheck passed, Frontend/Locale in progress, Rust pending. Rebase from superseded #231 to #257.
+- #237 replaces closed #226 with route-level replacement/restore tests. Head `60b23b06`; run 47499700072 has Frontend/Locale and ShellCheck passed, Rust in progress. Rebase from older #180 head `5e8d1a4d` before merge.
+- #231 and earlier #234/#242/#244/#247/#248/#252 branches are superseded/closed; do not merge them independently.
+
+### DEFLATE backend
+
+- #214/#216 custom decoder branches include the Qt qCompress prefix correction: bounded capacity hint, max 64 KiB, independent output cap, offset-four framing detection for nonzero-leading hints. Fresh exact-head CI pending.
+- #229 is the ready-made `miniz_oxide 0.9.1` alternative; head `01d0fe0e`, workflow 47499970401 queued. Choose one backend only after exact-head tests and matched target-hardware comparison.
+- No numeric performance improvement is claimed.
+
+### CLI read-model work
+
+- #220 → #230 → #236 → #254 removes full Store snapshots from methods that need only LiveTelemetry, filesystem metadata or narrower AppState state.
+- #182 → #233 applies the optional-snapshot pattern to early CLI dispatch, preserving a fallback for Store-dependent methods.
+- These remain Draft until output parity, lock-held regression tests, Full/Light checks and package qualification pass.
+
+### Cleanup
+
+- No tracked files were deleted. The active #119 tree does not contain root `tmp_msg.txt`; PR #243 was closed unmerged, and the requirement is preserved in PR #103.
+- Historical cleanup evidence is not current-tree proof; repeat the full consumer/build/package audit after integration.
