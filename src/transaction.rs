@@ -329,9 +329,7 @@ pub struct ConfigPlanReport {
 /// when compilation succeeds so callers do not have to recompile the identical snapshot.
 /// Build a first-match index for outbound groups, preserving the planner's existing
 /// `iter().find(|group| group.id == id)` semantics when malformed input contains duplicate IDs.
-fn build_group_enabled_index(
-    groups: &[crate::store::OutboundGroup],
-) -> HashMap<&str, bool> {
+fn build_group_enabled_index(groups: &[crate::store::OutboundGroup]) -> HashMap<&str, bool> {
     let mut index = HashMap::with_capacity(groups.len());
     for group in groups {
         index.entry(group.id.as_str()).or_insert(group.enabled);
@@ -341,9 +339,7 @@ fn build_group_enabled_index(
 
 /// Build an any-enabled index for balancers, preserving the planner's existing
 /// `iter().find(|balancer| balancer.id == id && balancer.enabled)` semantics.
-fn build_balancer_enabled_index(
-    balancers: &[crate::store::BalancerConfig],
-) -> HashMap<&str, bool> {
+fn build_balancer_enabled_index(balancers: &[crate::store::BalancerConfig]) -> HashMap<&str, bool> {
     let mut index = HashMap::with_capacity(balancers.len());
     for balancer in balancers {
         let enabled = index.entry(balancer.id.as_str()).or_insert(false);
