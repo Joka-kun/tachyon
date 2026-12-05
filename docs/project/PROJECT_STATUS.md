@@ -25,7 +25,7 @@ Last updated: 2026-12-05 (UTC)
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: all jobs passed, including deep-nesting tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
 | #178 — config validation settings projection | `69dffbbee` | Run 47454133408: all four jobs passed, including Rust Full/Light, tests, Pure-Rust audit and ARM64 package qualification | Draft; 79/229 settings-field projection includes list-download proxy inputs; no numeric speedup claimed |
-| #180 — serialized JSON/UCI mirror publisher | `5e8d1a4d` | Run 47497358194: Frontend/Locale and ShellCheck passed; Rust Check/Test/Pure-Rust Audit pending | Draft; mirror gate and generation-ordered seeds are in place, but revision pinning and direct UCI partial-writer coverage remain open |
+| #180 — serialized JSON/UCI mirror publisher | `5e8d1a4d` | Run 47497358194: Frontend/Locale and ShellCheck passed; Rust Check/Test/Pure-Rust Audit in progress | Draft; mirror gate and generation-ordered seeds are in place, but revision pinning and direct UCI partial-writer coverage remain open |
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
 | #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build; ARM64 pending | Draft; one-file UBUS read-path optimization |
 | #206 — config-plan reference indexes | `eb0235fd` | Run 47493218783 in progress after Clippy lifetime fix | Draft; borrowed source/group/balancer indexes replace repeated linear scans; #199 closed because branch prefix did not trigger CI |
@@ -37,7 +37,7 @@ Last updated: 2026-12-05 (UTC)
 | #201 — scoped panel-auth writes | `ae6f737d` | Run 47492825974 in progress; Frontend/Locale and ShellCheck passed, Clippy passed, unit tests running | Draft; compares auth-only fields and rolls back on save failure |
 | #198 — subscription refresh conflict guard | `26d87573` | Run 47491986574 failed Clippy because the branch is behind the current mirror parent API | Draft; whole-Store revision check is under review versus source-scoped fingerprint |
 | #193 — mirror seed three-way merge | `bc73d2b8` | Closed unmerged | Historical candidate; do not treat as accepted implementation |
-| #194 — revision-pinned atomic mirror-map publication | `acc9fb06` | Run 47497599858: ShellCheck passed, Frontend in progress, Rust re-run pending after compile fixes | Draft; based on closed #215 branch, 30 ahead / 8 behind current #180; rebase and combine with UCI writer serialization |
+| #194 — revision-pinned atomic mirror-map publication | `acc9fb06` | Run 47497599858: Frontend and ShellCheck passed; Rust Check/Test failed; ARM64 package skipped | Draft; based on closed #215 branch, 30 ahead / 8 behind current #180; rebase and combine with UCI writer serialization |
 | #208 — UCI writer serialization | `247cd533` | CI cancelled; based on closed #168, 8 ahead / 127 behind #180 | Draft; port UCI → mirror lock order into current stack; stale branch is not mergeable |
 | #214 — bounded DEFLATE extraction | `c7afbad3` | Run 47494954777: all four qualification jobs passed | Draft; review and target-device benchmark pending |
 | #216 — fixed-Huffman cache / bulk-copy | `aac6fa99` | Run 47495667741: all four qualification jobs passed, including ARM64 package | Draft; review and target-device benchmark pending |
@@ -108,7 +108,7 @@ The branch moves retry timestamps until after a result is applied and avoids clo
 - Flow-offload quick-fix projection (#196): qualified source candidate; keep isolated pending review and integration sequencing.
 - Telegram observer ring (#156): verify event order, notification semantics, bounded memory and lock order.
 - Subscription refresh (#198): decide source-scoped versus whole-Store conflict using a deterministic race test; rebase after #180.
-- PR #194: rebase revision-pinned publication onto the current #180 head; integrate it with UCI writer serialization and test stale-snapshot retry.
+- PR #194: isolate the five exact-head Rust failures first; then rebase revision-pinned publication onto current #180, integrate UCI writer serialization, and add deterministic stale-snapshot/partial-writer tests.
 - PR #208: port UCI transaction mutex → per-AppState mirror gate ordering from the stale #168 branch; audit every production `persist_json_sections` writer.
 - PR #180: complete exact-head Rust qualification and keep the mirror gate/seed generation contract stable.
 - PR #214/#216: review the bounded decoder and Huffman/bulk-copy optimization; run same-device ARMv6/ARMv7 benchmarks before accepting performance claims.
@@ -146,7 +146,7 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 | PR | Latest head / run | Result | Next gate |
 |---|---|---|---|
 | #180 mirror publication | `5e8d1a4d806d8676f1536fcb8c745790781c0c21` / `47497358194` | Frontend/Locale and ShellCheck/Packager passed; Rust Check/Test/Pure-Rust Audit pending | Complete exact-head Rust qualification; keep Draft |
-| #194 revision-pinned publication | `acc9fb0689a8fd200cffe3ba8898e575a4efe5ec` / latest run `47497599858` | ShellCheck passed; Frontend in progress; Rust re-run pending after compile fixes | Rebase from closed #215 branch onto current #180, then exact-head Full/Light tests and interleaving tests |
+| #194 revision-pinned publication | `acc9fb0689a8fd200cffe3ba8898e575a4efe5ec` / latest run `47497599858` | Frontend and ShellCheck passed; Rust Check/Test failed; ARM64 package skipped. Failures: three mirror/Store ordering tests, the MASQUE rename persistence test, and a stack overflow in trace_rules_json_dispatch | Rebase from closed #215 branch onto current #180, then exact-head Full/Light tests and interleaving tests |
 | #208 UCI writer serialization | `247cd533d75191f6ac3ec7d996420b85990a9e36` | Based on closed #168; 8 ahead / 127 behind #180; CI cancelled | Do not merge as-is; port and audit the UCI → mirror lock order into the canonical stack |
 | #214 bounded DEFLATE extraction | `c7afbad3129a035d0a9cce2455822e1ace39729e` / `47494954777` | Exact-head qualification passed 4/4 jobs | Keep Draft pending review and target-device performance evidence |
 | #216 fixed-Huffman cache / bulk-copy | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` / `47495667741` | Exact-head qualification passed 4/4 jobs, including ARM64 package | Keep Draft pending review and same-device benchmark |
