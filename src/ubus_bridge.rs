@@ -18934,6 +18934,7 @@ async fn capture_mirror_sync_snapshot(
     state: &AppState,
 ) -> (
     tokio::sync::OwnedMutexGuard<()>,
+    u64,
     crate::store::RouterStoreData,
     Map<String, Value>,
 ) {
@@ -18945,10 +18946,13 @@ async fn capture_mirror_sync_snapshot(
     } else {
         Map::new()
     };
+    let store = state.data.read().await;
+    let revision = store.base_revision;
     // Copy only the owned fields needed by mirror serialization. Release the Store
     // read guard before serialization, cache generation and filesystem publication.
-    let snapshot = state.data.read().await.mirror_sync_projection();
-    (mirror_guard, snapshot, base_sections)
+    let snapshot = store.mirror_sync_projection();
+    drop(store);
+    (mirror_guard, revision, snapshot, base_sections)
 }
 
 async fn run_mirror_sync_blocking<F, T>(work: F) -> Option<T>
@@ -18965,22 +18969,81 @@ where
     }
 }
 
+const MAX_MIRROR_SYNC_REVISION_RETRIES: usize = 2;
+
+async fn publish_mirror_snapshot_revision_pinned<F>(
+    state: &AppState,
+    mut mirror_guard: tokio::sync::OwnedMutexGuard<()>,
+    mut revision: u64,
+    mut snapshot: crate::store::RouterStoreData,
+    projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData,
+    pending: Option<MirrorSectionsSeed>,
+    base_sections: Arc<Map<String, Value>>,
+    mut publish: F,
+) -> Option<(bool, bool, tokio::sync::OwnedMutexGuard<()>)>
+where
+    F: FnMut(
+            &crate::store::RouterStoreData,
+            Option<&MirrorSectionsSeed>,
+            &Map<String, Value>,
+        ) -> bool
+        + Send
+        + 'static,
+{
+    let mut retries = 0usize;
+    loop {
+        let pending_for_worker = pending.clone();
+        let base_for_worker = Arc::clone(&base_sections);
+        let result = run_mirror_sync_blocking(move || {
+            let published = publish(
+                &snapshot,
+                pending_for_worker.as_ref(),
+                base_for_worker.as_ref(),
+            );
+            (published, mirror_guard, publish)
+        })
+        .await?;
+        let (published, returned_guard, returned_publish) = result;
+        mirror_guard = returned_guard;
+        publish = returned_publish;
+
+        if state.data.revision() == revision {
+            return Some((published, true, mirror_guard));
+        }
+        // Bound retries so sustained Store writes cannot starve later publishers.
+        // The last unstable result is deliberately not acknowledged; the writer's
+        // queued publisher can then publish its newer revision after this gate drops.
+        if retries >= MAX_MIRROR_SYNC_REVISION_RETRIES {
+            return Some((published, false, mirror_guard));
+        }
+
+        let current = state.data.read().await;
+        revision = current.base_revision;
+        snapshot = projection(&current);
+        drop(current);
+        retries += 1;
+    }
+}
+
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    let (mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
+    let (mirror_guard, revision, snapshot, base_sections) =
+        capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
-    let result = run_mirror_sync_blocking(move || {
-        let published = sync_from_store_to_json_and_cache_with_seed(
-            &snapshot,
-            pending.as_ref(),
-            &base_sections,
-        );
-        // Return the guard with the result so the generation is marked published
-        // before another publisher can acquire the gate.
-        (published, mirror_guard)
-    })
+    let result = publish_mirror_snapshot_revision_pinned(
+        state,
+        mirror_guard,
+        revision,
+        snapshot,
+        crate::store::RouterStoreData::mirror_sync_projection,
+        pending,
+        Arc::new(base_sections),
+        |snapshot, pending, base| {
+            sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+        },
+    )
     .await;
-    if let Some((true, _mirror_guard)) = result
+    if let Some((true, true, _mirror_guard)) = result
         && let Some(generation) = pending_generation
     {
         state.mark_mirror_sections_published(generation);
@@ -18991,22 +19054,36 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
-    let snapshot = if pending.is_some() {
-        state.data.read().await.mirror_sync_projection()
+    let projection: fn(
+        &crate::store::RouterStoreData,
+    ) -> crate::store::RouterStoreData = if pending.is_some() {
+        crate::store::RouterStoreData::mirror_sync_projection
     } else {
-        state.data.read().await.section_cache_projection()
+        crate::store::RouterStoreData::section_cache_projection
     };
-    let result = run_mirror_sync_blocking(move || {
-        let published = if let Some(seed) = pending.as_ref() {
-            sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(seed), &Map::new())
-        } else {
-            sync_section_cache(&snapshot);
-            true
-        };
-        (published, mirror_guard)
-    })
+    let store = state.data.read().await;
+    let revision = store.base_revision;
+    let snapshot = projection(&store);
+    drop(store);
+    let result = publish_mirror_snapshot_revision_pinned(
+        state,
+        mirror_guard,
+        revision,
+        snapshot,
+        projection,
+        pending,
+        Arc::new(Map::new()),
+        |snapshot, pending, _base| {
+            if let Some(seed) = pending {
+                sync_from_store_to_json_and_cache_with_seed(snapshot, Some(seed), &Map::new())
+            } else {
+                sync_section_cache(snapshot);
+                true
+            }
+        },
+    )
     .await;
-    if let Some((true, _mirror_guard)) = result
+    if let Some((true, true, _mirror_guard)) = result
         && let Some(generation) = pending_generation
     {
         state.mark_mirror_sections_published(generation);
@@ -24565,6 +24642,94 @@ mod mirror_sync_snapshot_tests {
     }
 
     #[tokio::test]
+    async fn mirror_sync_retries_when_store_changes_during_blocking_publish() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-revision-retry-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        let initial_store = state.data.read().await.clone();
+        let initial_sections = match crate::store::sync_store_to_json_sections(&initial_store, None)
+        {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        set_json_sections_snapshot(initial_sections);
+
+        let (mirror_guard, revision, snapshot, base_sections) =
+            capture_mirror_sync_snapshot(&state).await;
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let mut started_tx = Some(started_tx);
+        let mut release_rx = Some(release_rx);
+        let mut first_call = true;
+        let publish = move |snapshot: &crate::store::RouterStoreData,
+                            pending: Option<&MirrorSectionsSeed>,
+                            base: &Map<String, Value>| {
+            if first_call {
+                first_call = false;
+                started_tx
+                    .take()
+                    .expect("first publish start sender")
+                    .send(())
+                    .expect("signal first blocking publish");
+                release_rx
+                    .take()
+                    .expect("first publish release receiver")
+                    .recv()
+                    .expect("release first blocking publish");
+            }
+            sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+        };
+        let publisher_state = Arc::clone(&state);
+        let publisher = tokio::spawn(async move {
+            publish_mirror_snapshot_revision_pinned(
+                &publisher_state,
+                mirror_guard,
+                revision,
+                snapshot,
+                crate::store::RouterStoreData::mirror_sync_projection,
+                None,
+                Arc::new(base_sections),
+                publish,
+            )
+            .await
+        });
+
+        started_rx
+            .await
+            .expect("first blocking mirror publish should start");
+        let latest_port = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let mut current = state.data.write().await;
+            let next = current.settings.listen_port.saturating_add(1);
+            current.settings.listen_port = next;
+            next
+        })
+        .await
+        .expect("Store writer must proceed while blocking publisher holds only mirror gate");
+        release_tx
+            .send(())
+            .expect("release first blocking mirror publish");
+
+        let (published, stable, _mirror_guard) = publisher
+            .await
+            .expect("revision-pinned publisher task")
+            .expect("blocking publication should complete");
+        assert!(published, "latest mirror write should persist");
+        assert!(stable, "publisher should retry to the latest Store revision");
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["listen_port"],
+            json!(latest_port.to_string())
+        );
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn mirror_sync_serializes_snapshots_without_holding_store_read_lock() {
         let dir = std::env::temp_dir().join(format!(
             "tachyon-mirror-sync-{}-{}",
@@ -24574,7 +24739,8 @@ mod mirror_sync_snapshot_tests {
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
         // Simulate a publisher that has captured revision N and is still writing caches.
-        let (first_guard, first_snapshot, _) = capture_mirror_sync_snapshot(&state).await;
+        let (first_guard, _first_revision, first_snapshot, _) =
+            capture_mirror_sync_snapshot(&state).await;
 
         // A store writer must proceed while the first publisher retains only the mirror lock.
         let writer_state = Arc::clone(&state);
@@ -24588,7 +24754,8 @@ mod mirror_sync_snapshot_tests {
         // A second publisher waits for the first, then captures the latest revision.
         let second_state = Arc::clone(&state);
         let second = tokio::spawn(async move {
-            let (_guard, snapshot, _) = capture_mirror_sync_snapshot(&second_state).await;
+            let (_guard, _revision, snapshot, _) =
+                capture_mirror_sync_snapshot(&second_state).await;
             snapshot.settings.lang
         });
         tokio::task::yield_now().await;
