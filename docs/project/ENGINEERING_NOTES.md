@@ -316,3 +316,14 @@ The four-byte big-endian qCompress prefix is an initial output-size hint, not a 
 - PR #229 now includes a regression for the empty Qt qCompress payload boundary in addition to CINFO-sized ring-buffer wrap, output-limit, trailing-data and Adler-32 tests.
 - Keep the decompressor's zlib window bound derived from CINFO, enforce a strict application output cap independently of Qt's size hint, and reject trailing bytes and invalid checksums.
 - Backend choice remains measurement-driven. Compare #229 against #214/#216 on the same target with representative VPN payloads, recording CPU, throughput, peak RSS, allocations and binary size.
+
+
+## Stack correction — 2026-12-05 08:43 UTC
+
+## Mirror candidate consolidation
+
+- #257 is the preferred integrated candidate: cancellation-safe blocking publication plus Store-revision retry and seed-baseline rebasing. It returns the owned mirror guard with the blocking result, and acknowledges the seed generation before releasing that guard.
+- #259 is an offload-only alternative. It is not a second publisher to merge alongside #257. Use it only as a fallback if the integrated revision-retry candidate cannot qualify.
+- A capture that retries to a newer Store revision may return a Store candidate captured at the older revision. This is safe only because `commit_transaction_boxed_in_history_dir_with_mirror_seed` checks `candidate.base_revision` against the current Store revision and rejects stale candidates before commit. Preserve that guard and test it; do not silently commit a mixed-revision Store/JSON pair.
+- The retry seed is rebased onto the actual in-memory JSON map produced by the previous publication attempt before retrying. This prevents a second pass from interpreting its own first publication as a new external edit and preserves extension fields while refreshing Store-managed fields.
+- PR #243 was closed without merge. The tracked temporary message file remains; no cleanup deletion has been accepted.
