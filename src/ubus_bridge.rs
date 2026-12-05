@@ -18717,13 +18717,9 @@ fn apply_telegram_config_to_sections_map(
 
 fn merge_json_sections_for_store(
     store: &crate::store::RouterStoreData,
-    existing_sections: Map<String, Value>,
+    existing_sections: &Map<String, Value>,
 ) -> Map<String, Value> {
-    let existing = Value::Object(existing_sections);
-    let new_map = match crate::store::sync_store_to_json_sections(store, Some(&existing)) {
-        Value::Object(new_map) => new_map,
-        _ => existing.as_object().cloned().unwrap_or_default(),
-    };
+    let new_map = crate::store::sync_store_to_json_sections_map(store, Some(existing_sections));
     #[cfg(feature = "tg-bot")]
     let new_map = {
         let mut new_map = new_map;
@@ -18805,11 +18801,10 @@ fn sync_from_store_to_json_and_cache_with_seed(
     let Ok(mut current) = json_sections_store().write() else {
         return false;
     };
-    let existing_sections = match seed {
-        Some(seed) => (**seed).clone(),
-        None => base_sections.clone(),
+    let desired = match seed {
+        Some(seed) => merge_json_sections_for_store(store, seed),
+        None => merge_json_sections_for_store(store, base_sections),
     };
-    let desired = merge_json_sections_for_store(store, existing_sections);
     let new_map = match seed {
         Some(seed) => merge_mirror_sections_seed(seed, &desired, &current),
         None => merge_json_object_three_way(base_sections, &desired, &current),
@@ -18826,7 +18821,7 @@ fn sync_from_store_to_json_and_cache_with_existing(
     store: &crate::store::RouterStoreData,
     existing_sections: Map<String, Value>,
 ) {
-    let new_map = merge_json_sections_for_store(store, existing_sections);
+    let new_map = merge_json_sections_for_store(store, &existing_sections);
     set_json_sections_snapshot(new_map);
     sync_section_cache(store);
 }
