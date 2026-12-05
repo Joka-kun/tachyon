@@ -165,27 +165,29 @@ The transaction planner builds borrowed ID indexes once per planning call. Reuse
 - Treat data-lock-across-await or data-lock-across-I/O as a correctness and latency hazard. Distinguish shared-state data locks from operation-serialization mutexes that intentionally span an operation: Core `reload_lock`, subscription `sub_refresh_lock`, AdGuard `update_lock`, `DNSMASQ_INIT_LOCK` and Fuzzer `start_gate` require explicit ordering/idempotency rationale and race tests.
 - These source changes reduce copied state or lock hold duration structurally. Do not claim a numeric speedup until same-device before/after measurements include lock wait/hold, p50/p95 latency, CPU, RSS and allocations.
 
-## Canonical JSON/cache publication and blocking-pool boundary
+## Canonical JSON/cache publication boundary
 
-PR #180 is the canonical state-backed JSON/UCI and section-cache publisher. It captures the audited `mirror_sync_projection()` under a short Store read guard, then releases the Store guard before serialization, persistence and cache generation. The per-AppState `mirror_sync_lock` remains held across the complete publication operation so a later snapshot cannot overtake an earlier one.
+PR #180 remains the single canonical state-backed JSON/UCI and section-cache publisher. It captures the audited `mirror_sync_projection()` under a short Store read guard, then releases that guard before serialization, persistence and cache generation. The per-AppState `mirror_sync_lock` remains held across the complete publication operation so a later snapshot cannot overtake an earlier one.
 
-PR #222 moves the synchronous publication work in `sync_app_state_to_json_and_cache` and `sync_app_state_section_cache` to `tokio::task::spawn_blocking`:
+Current PR #180 head is `0c67eeca`; exact-head run 47497056429 has Frontend/Locale and ShellCheck/Packager in progress, with Rust Full/Light and target qualification pending. Keep it Draft until all checks pass.
 
-- Move the owned projection, pending mirror seed and base-section snapshot into the blocking closure.
-- Keep the per-AppState mirror gate held across the await; this is an operation-ordering lock, not a Store data lock.
-- Mark a pending seed generation as published only after the blocking task reports successful persistence.
-- If the blocking task fails or panics, the helper returns without marking the generation; the pending seed remains available for a later retry.
-- Do not hold a Store data guard across the await and do not add another global ordering mutex.
+PR #226 adds route-level regression coverage on the #180 branch. Request preparation captures the Store revision before deserialization and awaited subscription parsing; commit/response is a separate stage. Tests cover a successful full `PUT /api/store` replacement with matching JSON/UCI publication and a concurrent Store write during preparation that must return HTTP 400 without changing either mirror.
 
-PR #217 is an alternative branch based on #205. It adds a separate global ordering/write-lock design around a similar projection and blocking path. Do not merge it as a second production publisher. Compare its call-site changes against #180/#222 and port only unique, required behavior after exact diff review. The canonical design should have one operation-ordering mechanism and one state-backed publication boundary.
+The alternate publishers #217 and #222 are closed and unmerged. Do not revive the global ordering-lock design from #217 or treat #222's `spawn_blocking` branch as canonical. If later target measurements justify offloading synchronous cache work, create one focused follow-up that preserves #180's per-AppState operation gate, pending-seed semantics and three-way merge; do not add a second global ordering mutex.
 
-The synchronous JSON-map lock remains necessary for protecting the map update and persistence ordering inside the publisher. It is distinct from the per-AppState operation gate. Keep direct partial writers on the three-way merge path and preserve the regression test for a partial write racing with full publication.
+The current #180 branch has no production direct `sync_from_store_to_json_and_cache` callsites left in `src/core_mgr.rs`; remaining direct calls in `src/ubus_bridge.rs` are test-only. Keep this invariant in future call-site audits.
 
-No numeric CPU, RSS or latency improvement is established by moving work to `spawn_blocking`; measure p50/p95, lock wait/hold, CPU, RSS and allocations on the same supported device and dataset.
+No numeric CPU, RSS or latency improvement is established by moving work to a blocking pool; measure p50/p95, lock wait/hold, CPU, RSS and allocations on the same supported device and dataset.
 
-## Bounded DEFLATE decoder and fixed tables
+## Bounded DEFLATE decoder and backend comparison
 
-PR #214 extracts the bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qCompress` decoder into `src/deflate.rs`. Preserve the output limit, exact Qt length, zlib header/window validation and Adler-32 check. LZ77 back-references use bulk `Vec::extend_from_within` copies; overlapping distances 1, 2 and 3 and invalid distances have focused tests. PR #216 caches the fixed Huffman tables with `OnceLock` and separates dynamic-table construction. Current head is `f006331e`; its last exact-head run `47495562579` was cancelled before Rust qualification, so a fresh run is required. No dependency or unsafe-code additions; do not claim a speedup without target benchmarks.
+PR #214 extracts the custom bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qCompress` decoder into `src/deflate.rs`. It bulk-copies overlapping LZ77 matches and preserves the output cap, exact Qt length, zlib header/window validation, Adler-32 and malformed/truncated-input checks. Exact-head run 47494954777 passed all four jobs, including ARM64 package qualification.
+
+PR #216 adds fixed-Huffman table reuse with `OnceLock`. Its exact-head run 47495667741 passed Frontend/Locale and Rust Full/Light; ARM64 package qualification is still in progress. Do not claim a speedup before target benchmarking.
+
+Draft PR #228 is an alternative backend experiment stacked on #214. It replaces the hand-written bit reader, Huffman tables and match copier with `miniz_oxide 0.9.1`, default features disabled. The low-level `decompress_with_limit` API is used rather than the convenience Vec helper because exact input consumption is needed to reject trailing bytes. A power-of-two ring buffer sized from zlib CINFO preserves the advertised LZ77 window; the adapter retains Qt framing, exact declared length, Adler-32 validation and the application output limit. The decompressor state is heap-allocated to avoid inflating task stack usage.
+
+The module falls from 419 to 196 lines; the dependency graph grows by one direct dependency and two locked packages. Exact-head run 47497097068 has ShellCheck passed and Frontend/Locale in progress; Rust Full/Light and ARM64 are pending. Do not merge #228 together with #216. Compare release package/binary size, decode p50/p95, CPU and peak RSS on the same router and corpus before choosing the custom or library backend.
 
 ## Narrow section-cache and config-plan read models
 
@@ -217,11 +219,8 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 
 ## Ready-made DEFLATE alternative assessment
 
-The upstream Tachyon source already owns a bounded RFC 1950/1951 and Qt `qCompress` decoder. PR #214 extracts that implementation into a reviewable module; #216 optimizes fixed Huffman table reuse. A mature alternative was checked before adding any dependency:
+The miniz_oxide alternative is no longer only a paper assessment: Draft PR #228 implements a bounded streaming adapter and adds tests for exact output limits, trailing bytes, bad Adler-32, Qt qCompress framing and a back-reference larger than the advertised window. It uses `miniz_oxide 0.9.1` with default features disabled; the only additional locked packages are `miniz_oxide` and `adler2`.
 
-- `miniz_oxide 0.9.1` is a pure-Rust DEFLATE/zlib implementation with no unsafe code and an output-limited zlib helper. It uses `adler2` and is a plausible backend candidate.
-- The convenience function `decompress_to_vec_zlib_with_limit` returns the decoded bytes/error but not the exact number of input bytes consumed. Strict trailing-input rejection therefore needs the low-level streaming API, which does expose input consumption.
-- The upstream decoder also validates Qt's four-byte length prefix, exact declared output length, zlib CINFO/window constraints, Adler-32, and the maximum output size. A replacement must preserve all of these semantics. The miniz_oxide core validates the zlib header and supports a caller-sized wrapping window, but a direct one-shot substitution is not equivalent.
-- The dependency and adapter cost, target binary size, and performance impact have not been measured on the supported router hardware.
+The high-level `decompress_to_vec_zlib_with_limit` helper alone is insufficient because it does not expose exact input consumption. The low-level streaming API does, and the caller-sized ring buffer preserves the zlib CINFO window. The adapter therefore keeps the important semantics of the existing decoder rather than substituting a one-shot decompressor blindly.
 
-Decision: retain the extracted upstream decoder for now. Reopen the replacement only if an isolated proof-of-concept passes the existing malformed/truncated/trailing-input/window/Qt fixtures and matched-device benchmarks show a clear improvement in throughput, CPU or binary size. References: [miniz_oxide crate](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/), [bounded zlib helper](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/inflate/fn.decompress_to_vec_zlib_with_limit.html), [low-level decompressor](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/inflate/core/fn.decompress.html).
+Decision: keep #214/#216 as the custom baseline and #228 as a non-mergeable alternative until #228 passes Full/Light, Clippy, portability and ARM64 package checks. Then compare binary size, p50/p95 decode latency, CPU and peak RSS on the same target router and payload corpus. No performance winner is established yet.
