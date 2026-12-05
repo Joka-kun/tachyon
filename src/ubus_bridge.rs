@@ -18596,7 +18596,7 @@ fn merge_json_sections_snapshot(
     *current_sections = merge_json_sections_for_store(store, existing_sections);
 }
 
-fn sync_from_store_to_json_and_cache_with_existing(
+fn publish_json_sections_snapshot(
     store: &crate::store::RouterStoreData,
     replacement_sections: Option<Map<String, Value>>,
 ) {
@@ -18604,8 +18604,14 @@ fn sync_from_store_to_json_and_cache_with_existing(
         merge_json_sections_snapshot(store, &mut current_sections, replacement_sections);
         persist_json_sections(&current_sections);
     }
-    // Cache generation and filesystem I/O stay outside both the Store lock and
-    // the global JSON-section lock; the per-AppState mirror mutex orders full syncs.
+}
+
+#[cfg(test)]
+fn sync_from_store_to_json_and_cache_with_existing(
+    store: &crate::store::RouterStoreData,
+    replacement_sections: Option<Map<String, Value>>,
+) {
+    publish_json_sections_snapshot(store, replacement_sections);
     sync_section_cache(store);
 }
 
@@ -18618,25 +18624,50 @@ async fn capture_mirror_sync_snapshot<'a>(
     state: &'a AppState,
 ) -> (
     tokio::sync::MutexGuard<'a, ()>,
+    u64,
     crate::store::RouterStoreData,
 ) {
     let mirror_guard = state.mirror_sync_lock.lock().await;
     // Keep the Store read lock only for the ownership copy. Cache work and file I/O
     // run after the guard has been released.
-    let snapshot = state.data.read().await.clone();
-    (mirror_guard, snapshot)
+    let store = state.data.read().await;
+    let revision = store.base_revision;
+    let snapshot = store.clone();
+    (mirror_guard, revision, snapshot)
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(
     state: &AppState,
     replacement_sections: Option<Map<String, Value>>,
 ) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    sync_from_store_to_json_and_cache_with_existing(&snapshot, replacement_sections);
+    let (_mirror_guard, mut revision, mut snapshot) =
+        capture_mirror_sync_snapshot(state).await;
+    let mut replacement_sections = replacement_sections;
+
+    loop {
+        // A writer may commit after the initial ownership copy. Recheck under a
+        // fresh read guard before publishing managed fields, otherwise an older
+        // snapshot could overwrite a newer UCI mirror.
+        let committed = state.data.read().await;
+        if committed.base_revision != revision {
+            revision = committed.base_revision;
+            snapshot = committed.clone();
+            drop(committed);
+            continue;
+        }
+
+        // Publish the JSON map while this revision is pinned, but release the
+        // Store guard before the more expensive per-section cache/file work.
+        publish_json_sections_snapshot(&committed, replacement_sections.take());
+        drop(committed);
+        break;
+    }
+
+    sync_section_cache(&snapshot);
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
+    let (_mirror_guard, _revision, snapshot) = capture_mirror_sync_snapshot(state).await;
     sync_section_cache(&snapshot);
 }
 
