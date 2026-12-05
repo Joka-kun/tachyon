@@ -24448,7 +24448,14 @@ mod mirror_sync_snapshot_tests {
         settings.insert("ui_prefs_json".to_string(), json!("committed-seed"));
         let mut sections = Map::new();
         sections.insert("settings".to_string(), Value::Object(settings));
-        state.register_mirror_sections_seed(state.new_mirror_sections_seed(sections));
+        // Model a new replacement seed against an empty base while the current map
+        // already reflects its desired payload. Otherwise unchanged fields appear
+        // to be concurrent deletions during the three-way merge.
+        set_json_sections_snapshot(sections.clone());
+        let seed = state
+            .new_mirror_sections_seed(Map::new())
+            .with_sections(sections);
+        state.register_mirror_sections_seed(seed);
 
         {
             let mut store = state.data.write().await;
