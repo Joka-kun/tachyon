@@ -12049,17 +12049,6 @@ impl AppState {
         MirrorSectionsSeed::new(self.next_mirror_sections_generation(), sections)
     }
 
-    pub(crate) fn new_mirror_sections_seed_shared(
-        &self,
-        sections: Arc<Map<String, Value>>,
-    ) -> MirrorSectionsSeed {
-        MirrorSectionsSeed {
-            generation: self.next_mirror_sections_generation(),
-            base_sections: Arc::clone(&sections),
-            sections,
-        }
-    }
-
     pub(crate) fn reseed_mirror_sections_seed(
         &self,
         seed: &MirrorSectionsSeed,
