@@ -176,6 +176,83 @@ impl HuffTable {
     }
 }
 
+fn build_dynamic_huffman_tables(reader: &mut DeflateReader<'_>) -> Option<(HuffTable, HuffTable)> {
+    const CL_ORDER: [usize; 19] = [
+        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+    ];
+
+    let hlit = (reader.read_bits(5)? as usize) + 257;
+    if hlit > 286 {
+        return None;
+    }
+    let hdist = (reader.read_bits(5)? as usize) + 1;
+    if hdist > 32 {
+        return None;
+    }
+    let hclen = (reader.read_bits(4)? as usize) + 4;
+    let mut cl_lens = [0u8; 19];
+    for &slot in CL_ORDER.iter().take(hclen) {
+        cl_lens[slot] = reader.read_bits(3)? as u8;
+    }
+    let cl_table = HuffTable::build(&cl_lens)?;
+    let total = hlit + hdist;
+    let mut all_lens = Vec::with_capacity(total);
+    while all_lens.len() < total {
+        let sym = cl_table.decode(reader)?;
+        match sym {
+            0..=15 => all_lens.push(sym as u8),
+            16 => {
+                let &prev = all_lens.last()?;
+                let rep = (reader.read_bits(2)? as usize) + 3;
+                if all_lens.len() + rep > total {
+                    return None;
+                }
+                all_lens.resize(all_lens.len() + rep, prev);
+            }
+            17 => {
+                let rep = (reader.read_bits(3)? as usize) + 3;
+                if all_lens.len() + rep > total {
+                    return None;
+                }
+                all_lens.resize(all_lens.len() + rep, 0);
+            }
+            18 => {
+                let rep = (reader.read_bits(7)? as usize) + 11;
+                if all_lens.len() + rep > total {
+                    return None;
+                }
+                all_lens.resize(all_lens.len() + rep, 0);
+            }
+            _ => return None,
+        }
+    }
+    if all_lens.get(256).copied().unwrap_or(0) == 0 {
+        return None;
+    }
+
+    Some((
+        HuffTable::build(&all_lens[..hlit])?,
+        HuffTable::build(&all_lens[hlit..])?,
+    ))
+}
+
+fn fixed_huffman_tables() -> &'static (HuffTable, HuffTable) {
+    static TABLES: std::sync::OnceLock<(HuffTable, HuffTable)> = std::sync::OnceLock::new();
+    TABLES.get_or_init(|| {
+        let mut lit_lens = [0u8; 288];
+        lit_lens[..144].fill(8);
+        lit_lens[144..256].fill(9);
+        lit_lens[256..280].fill(7);
+        lit_lens[280..288].fill(8);
+        let dist_lens = [5u8; 32];
+
+        (
+            HuffTable::build(&lit_lens).expect("RFC 1951 fixed literal table is valid"),
+            HuffTable::build(&dist_lens).expect("RFC 1951 fixed distance table is valid"),
+        )
+    })
+}
+
 /// Appends an LZ77 back-reference using geometrically growing slice copies.
 ///
 /// A match may overlap its own output (for example, distance=1 repeats one byte).
@@ -242,9 +319,6 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
     ]);
     let deflate_bytes = &zlib_slice[2..zlib_slice.len() - 4];
 
-    const CL_ORDER: [usize; 19] = [
-        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
-    ];
     const LENGTH_BASE: [u16; 29] = [
         3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
         131, 163, 195, 227, 258,
@@ -295,68 +369,19 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
                 reader.pos += n;
             }
             1 | 2 => {
-                let (lit_table, dist_table) = if btype == 1 {
-                    let mut lit_lens = [0u8; 288];
-                    lit_lens[..144].fill(8);
-                    lit_lens[144..256].fill(9);
-                    lit_lens[256..280].fill(7);
-                    lit_lens[280..288].fill(8);
-                    let dist_lens = [5u8; 32];
-                    (HuffTable::build(&lit_lens)?, HuffTable::build(&dist_lens)?)
+                let dynamic_tables = if btype == 2 {
+                    Some(build_dynamic_huffman_tables(&mut reader)?)
                 } else {
-                    let hlit = (reader.read_bits(5)? as usize) + 257;
-                    if hlit > 286 {
-                        return None;
-                    }
-                    let hdist = (reader.read_bits(5)? as usize) + 1;
-                    if hdist > 32 {
-                        return None;
-                    }
-                    let hclen = (reader.read_bits(4)? as usize) + 4;
-                    let mut cl_lens = [0u8; 19];
-                    for &slot in CL_ORDER.iter().take(hclen) {
-                        cl_lens[slot] = reader.read_bits(3)? as u8;
-                    }
-                    let cl_table = HuffTable::build(&cl_lens)?;
-                    let total = hlit + hdist;
-                    let mut all_lens = Vec::with_capacity(total);
-                    while all_lens.len() < total {
-                        let sym = cl_table.decode(&mut reader)?;
-                        match sym {
-                            0..=15 => all_lens.push(sym as u8),
-                            16 => {
-                                let &prev = all_lens.last()?;
-                                let rep = (reader.read_bits(2)? as usize) + 3;
-                                if all_lens.len() + rep > total {
-                                    return None;
-                                }
-                                all_lens.resize(all_lens.len() + rep, prev);
-                            }
-                            17 => {
-                                let rep = (reader.read_bits(3)? as usize) + 3;
-                                if all_lens.len() + rep > total {
-                                    return None;
-                                }
-                                all_lens.resize(all_lens.len() + rep, 0);
-                            }
-                            18 => {
-                                let rep = (reader.read_bits(7)? as usize) + 11;
-                                if all_lens.len() + rep > total {
-                                    return None;
-                                }
-                                all_lens.resize(all_lens.len() + rep, 0);
-                            }
-                            _ => return None,
-                        }
-                    }
-                    if all_lens.get(256).copied().unwrap_or(0) == 0 {
-                        return None;
-                    }
-                    (
-                        HuffTable::build(&all_lens[..hlit])?,
-                        HuffTable::build(&all_lens[hlit..])?,
-                    )
+                    None
                 };
+                let (lit_table, dist_table): (&HuffTable, &HuffTable) =
+                    match dynamic_tables.as_ref() {
+                        Some((lit_table, dist_table)) => (lit_table, dist_table),
+                        None => {
+                            let tables = fixed_huffman_tables();
+                            (&tables.0, &tables.1)
+                        }
+                    };
 
                 loop {
                     let sym = lit_table.decode(&mut reader)?;
@@ -473,5 +498,15 @@ mod tests {
         assert!(append_deflate_match(&mut output, 0, 3).is_none());
         assert!(append_deflate_match(&mut output, 4, 3).is_none());
         assert_eq!(output, b"abc");
+    }
+
+    #[test]
+    fn fixed_huffman_tables_are_cached_and_well_formed() {
+        let first = super::fixed_huffman_tables();
+        let second = super::fixed_huffman_tables();
+
+        assert!(std::ptr::eq(first, second));
+        assert_eq!(first.0.max_bits, 9);
+        assert_eq!(first.1.max_bits, 5);
     }
 }
