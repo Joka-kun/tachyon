@@ -18764,13 +18764,26 @@ pub(crate) async fn sync_app_state_section_cache(
     state: &AppState,
     replacement_sections: Option<Map<String, Value>>,
 ) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    // Cache generation needs only the config projection; avoid copying UI/runtime-only
+    // state such as the device registry, guest-mode data and migration markers.
+    #[cfg(feature = "tg-bot")]
+    let (snapshot, telegram) = {
+        let store = state.data.read().await;
+        (store.core_config_projection(), store.telegram.clone())
+    };
+    #[cfg(not(feature = "tg-bot"))]
+    let snapshot = {
+        let store = state.data.read().await;
+        store.core_config_projection()
+    };
+
     if let Some(sections) = replacement_sections {
         set_json_sections_snapshot(sections);
     }
     sync_section_cache(&snapshot);
     #[cfg(feature = "tg-bot")]
-    sync_telegram_section_to_json(&snapshot.telegram);
+    sync_telegram_section_to_json(&telegram);
 }
 
 #[cfg(feature = "tg-bot")]
@@ -24077,6 +24090,69 @@ tls=TLSv1.3
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn section_cache_projection_matches_full_store_payloads() {
+        let store = make_synthetic_multi_sub_store();
+        let projection = store.core_config_projection();
+        let full_prepared = crate::config_gen::PreparedSources::build(&store);
+        let projected_prepared = crate::config_gen::PreparedSources::build(&projection);
+
+        assert_eq!(full_prepared.all_built, projected_prepared.all_built);
+        assert_eq!(
+            full_prepared.raw_source_tag_map,
+            projected_prepared.raw_source_tag_map
+        );
+        assert_eq!(
+            full_prepared.raw_group_tag_map,
+            projected_prepared.raw_group_tag_map
+        );
+        assert_eq!(
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &store,
+                &full_prepared
+            ),
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &projection,
+                &projected_prepared
+            )
+        );
+
+        for section in store
+            .sections
+            .iter()
+            .map(|section| section.id.as_str())
+            .chain(std::iter::once("_sources"))
+        {
+            assert_eq!(
+                build_outbound_metadata_and_links_with_prepared(
+                    &store,
+                    section,
+                    true,
+                    &full_prepared
+                ),
+                build_outbound_metadata_and_links_with_prepared(
+                    &projection,
+                    section,
+                    true,
+                    &projected_prepared
+                )
+            );
+            assert_eq!(
+                read_pure_rust_subscription_metadata_with_prepared(
+                    &store,
+                    section,
+                    Some(&full_prepared)
+                ),
+                read_pure_rust_subscription_metadata_with_prepared(
+                    &projection,
+                    section,
+                    Some(&projected_prepared)
+                )
+            );
+        }
+    }
+
 }
 
 
