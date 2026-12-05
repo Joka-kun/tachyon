@@ -766,15 +766,15 @@ fn stage_detected_domains_batch(
     candidate: &mut RouterStoreData,
     items: &[(String, String)],
 ) -> anyhow::Result<usize> {
-    let mut touched = HashSet::new();
+    let mut changed_count = 0;
 
     for (section_id, domain_rule) in items {
         if insert_domain_into_section_and_linked_condition(candidate, section_id, domain_rule)? {
-            touched.insert(section_id.as_str());
+            changed_count += 1;
         }
     }
 
-    Ok(touched.len())
+    Ok(changed_count)
 }
 
 pub(crate) async fn apply_detected_domains_batch(
