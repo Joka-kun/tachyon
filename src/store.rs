@@ -4050,6 +4050,22 @@ impl RouterStoreData {
         projection
     }
 
+    /// Owned inputs consumed by section-cache generation.
+    ///
+    /// PreparedSources and the cache builders read only sections, outbound sources,
+    /// balancers and outbound groups. Avoid cloning settings, device state, profiles,
+    /// schedules and other unrelated Store collections for cache publication.
+    pub(crate) fn section_cache_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.sections.clone_from(&self.sections);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.balancers.clone_from(&self.balancers);
+        projection.outbound_groups.clone_from(&self.outbound_groups);
+        projection
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
@@ -9382,7 +9398,13 @@ fn json_passthrough_section(
 }
 
 pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Value>) -> Value {
-    let existing_map = existing.and_then(Value::as_object);
+    sync_store_to_json_sections_with_map(store, existing.and_then(Value::as_object))
+}
+
+pub(crate) fn sync_store_to_json_sections_with_map(
+    store: &RouterStoreData,
+    existing_map: Option<&Map<String, Value>>,
+) -> Value {
     let mut out = serde_json::Map::new();
     let mut idx = 0usize;
 
