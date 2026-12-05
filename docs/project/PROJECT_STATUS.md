@@ -20,9 +20,9 @@ Last updated: 2026-12-05 (UTC)
 |---|---|---|---|
 | #119 — architecture parent | `e3a85107` | Run 47448913835: all qualification jobs passed | Draft; parent qualified at this exact HEAD |
 | #182 — lazy CLI Store snapshot | `b66889c2` | Run 47450522505: Frontend/Locale, ShellCheck/Packager, Rust Check/Test/Pure-Rust and ARM64 package all passed | Draft; based on current parent |
-| #160 — snapshot metadata fast path + streaming envelope | `3f9c57ba` | Run 47453009478: ShellCheck passed, frontend CI running; Rust qualification pending | Draft; code-only src/snapshots.rs; streaming envelope consolidated |
+| #160 — snapshot metadata fast path + streaming envelope | `3f9c57ba` | Run 47453009478: Frontend/Locale and ShellCheck passed; Full/Light format, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation passed; ARMv6/ARMv7 packaging in progress, ARM64 pending | Draft; code-only src/snapshots.rs; streaming envelope consolidated |
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload | Draft; one-file change in src/store.rs |
-| #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: ShellCheck passed, frontend CI running; Rust qualification pending | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
+| #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: Frontend/Locale and ShellCheck passed; Full/Light format, Clippy, tests (including deep nesting), Pure-Rust, MIPS32 and musl cross-compilation passed; ARMv6/ARMv7 packaging in progress, ARM64 pending | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
 | #189 — canonical documentation consolidation | Current docs-only branch | Exact-head CI is re-running after the latest status/roadmap update | Draft; consolidates architecture, roadmap and engineering notes |
 
 PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot implementation. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
@@ -44,7 +44,7 @@ Component commands that do not need RouterStoreData are dispatched before clonin
 
 ### Snapshot listing — PR #186
 
-The code-only change in `src/snapshots.rs` reads only the fields needed by list/retention operations. The streaming envelope avoids Serde's untagged `ContentVisitor` buffering, uses `IgnoredAny` for large payload fields, preserves direct and wrapped profiles, and keeps the full compatibility parser for legacy/incomplete formats. Exact-head run 47453009478 has ShellCheck passed and frontend CI running; Rust qualification is pending.
+The code-only change in `src/snapshots.rs` reads only the fields needed by list/retention operations. The streaming envelope avoids Serde's untagged `ContentVisitor` buffering, uses `IgnoredAny` for large payload fields, preserves direct and wrapped profiles, and keeps the full compatibility parser for legacy/incomplete formats. Exact-head run 47453009478 has passed Frontend/Locale, ShellCheck, Full/Light formatting, Clippy, unit tests, Pure-Rust, MIPS32 and musl cross-compilation; ARM package jobs are still running.
 
 ### Store test API — PR #170
 
@@ -52,7 +52,7 @@ The blocking lock accessors remain `#[cfg(test)]` and are narrowed to `pub(crate
 
 ### JSON redaction — PR #183
 
-The code-only changes in `src/ai_doctor.rs` and `src/crypto_gen.rs` use an explicit work stack rather than recursive object/array traversal. AI Doctor redacts its already-owned diagnostic context in place, avoiding a second complete context-tree copy. The borrowed redaction API and sensitive-key behavior remain unchanged. A 16,384-level nested-array regression test protects the iterative path. This is independent redaction hardening, not the AI Doctor future-stack fix. Exact-head run 47453039003 has ShellCheck passed and frontend CI running; Rust qualification is pending.
+The code-only changes in `src/ai_doctor.rs` and `src/crypto_gen.rs` use an explicit work stack rather than recursive object/array traversal. AI Doctor redacts its already-owned diagnostic context in place, avoiding a second complete context-tree copy. The borrowed redaction API and sensitive-key behavior remain unchanged. A 16,384-level nested-array regression test protects the iterative path. This is independent redaction hardening, not the AI Doctor future-stack fix. Exact-head run 47453039003 has passed Frontend/Locale, ShellCheck, Full/Light formatting, Clippy, unit tests (including the deep-nesting regression), Pure-Rust, MIPS32 and musl cross-compilation; ARM package jobs are still running.
 
 ## Open candidates requiring reconciliation
 
