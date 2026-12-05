@@ -775,12 +775,14 @@ async fn commit_and_sync_replacement(
     candidate: RouterStoreData,
     expected_revision: u64,
     source: &str,
-    replacement_sections: Option<crate::store::MirrorSectionsSeed>,
+    replacement_sections: Option<serde_json::Map<String, Value>>,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
     let plan =
         transaction::commit_transaction_replacement(state, candidate, expected_revision, source)
             .await?;
-    sync_committed_store_to_json(state, replacement_sections).await;
+    let replacement_seed =
+        replacement_sections.map(|sections| state.new_mirror_sections_seed(sections));
+    sync_committed_store_to_json(state, replacement_seed).await;
     Ok(plan)
 }
 
@@ -2517,7 +2519,6 @@ async fn dispatch_api(
         }
         ("POST", "/api/restore") => {
             let base_revision = state.data.revision();
-            let restore_seed = state.new_mirror_sections_seed(serde_json::Map::new());
             let cur_secs = ubus_bridge::get_json_sections_snapshot();
             let _ = snapshots::snapshot_save(state, &cur_secs, "pre-restore").await;
 
@@ -2529,8 +2530,8 @@ async fn dispatch_api(
                 if !config_sections.is_empty() {
                     candidate.import_from_json_sections(&config_sections);
                 }
-                let replacement_sections = (!config_sections.is_empty())
-                    .then(|| restore_seed.with_sections(config_sections));
+                let replacement_sections =
+                    (!config_sections.is_empty()).then_some(config_sections);
                 return match commit_and_sync_replacement(
                     state,
                     candidate,
