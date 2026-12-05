@@ -12431,7 +12431,7 @@ mod subscription_memory_update_tests {
         SubscriptionFetchResult, SubscriptionRefreshPlannedUpdate,
         apply_subscription_memory_only_updates, build_subscription_refresh_snapshot,
     };
-    use crate::store::{AppState, OutboundSource, RouterStoreData, StoreDataLock};
+    use crate::store::{OutboundSource, RouterStoreData, StoreDataLock};
 
     fn test_source() -> OutboundSource {
         OutboundSource {
@@ -12466,7 +12466,7 @@ mod subscription_memory_update_tests {
 
     #[tokio::test]
     async fn stale_memory_only_update_does_not_mutate_store_or_advance_revision() {
-        let mut initial = RouterStoreData {
+        let initial = RouterStoreData {
             outbound_sources: vec![test_source()],
             ..Default::default()
         };
@@ -12512,9 +12512,10 @@ mod subscription_memory_update_tests {
         let snapshot = build_subscription_refresh_snapshot(&initial, "sub-main");
         let lock = StoreDataLock::new(initial);
         let mut store = lock.write().await;
+        let current_revision = store.current_revision();
         let applied = apply_subscription_memory_only_updates(
             &mut store,
-            store.current_revision(),
+            current_revision,
             &snapshot,
             &[test_update("sub-main")],
         )
@@ -12532,10 +12533,9 @@ mod subscription_memory_update_tests {
         drop(store);
 
         let removed_lock = StoreDataLock::new(RouterStoreData::default());
-        let removed_snapshot = build_subscription_refresh_snapshot(
-            &RouterStoreData::default(),
-            "removed-source",
-        );
+        let removed_initial = RouterStoreData::default();
+        let removed_snapshot =
+            build_subscription_refresh_snapshot(&removed_initial, "removed-source");
         let mut removed_store = removed_lock.write().await;
         let revision = removed_store.current_revision();
         let applied = apply_subscription_memory_only_updates(
