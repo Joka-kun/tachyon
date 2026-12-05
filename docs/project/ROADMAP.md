@@ -51,9 +51,9 @@ The source repository and exact branch commits are authoritative. Documentation,
 | PR | Area | Current scope | Qualification / dependency |
 |---|---|---|---|
 | #159 | Lazy Store snapshot in component CLI dispatch | Dispatch component commands that do not need RouterStoreData before cloning the full store; preserve snapshot fallback for commands that do need it | Exact-head CI run [47449338940](https://github.com/Joka-kun/tachyon/actions/runs/47449338940) completed successfully, including ARM package qualification |
-| #160 | Snapshot-list metadata fast path with streaming envelope | Parse native snapshot metadata without materializing large store/config payloads; use a streaming MapAccess visitor for direct and wrapped profiles; retain legacy compatibility parser | Streaming follow-up consolidated; rustfmt correction committed after a formatting-only CI failure; fresh exact-head CI required |
-| #170 | Test-only Store lock accessor visibility | Keep blocking_read/write behind cfg(test) and narrow to pub(crate) | Branch rebased to current parent; exact-head run 47451615016 is in progress. Earlier stack overflow came from a stale parent; current parent run passed the AI Doctor test after future boxing |
-| #183 | Iterative JSON redaction | Use an explicit work stack for in-place redaction and redact AI Doctor's owned context without a second full-tree copy | Independent hardening, not the AI Doctor future-stack fix; run 47450664210 passed formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation; ARM package qualification pending |
+| #160 | Snapshot-list metadata fast path with streaming envelope | Parse native snapshot metadata without materializing large store/config payloads; use a streaming MapAccess visitor for direct and wrapped profiles; retain legacy compatibility parser | Current exact-head run 47452195350: ShellCheck passed, frontend CI running; Rust qualification not yet started |
+| #170 | Test-only Store lock accessor visibility | Keep blocking_read/write behind cfg(test) and narrow to pub(crate) | Exact-head run 47451615016 passed formatting, Clippy, unit tests, Pure-Rust, MIPS32 and musl cross-compilation; ARM package qualification is in progress |
+| #183 | Iterative JSON redaction | Use an explicit work stack for in-place redaction and redact AI Doctor's owned context without a second full-tree copy | Independent hardening, not the AI Doctor future-stack fix; run 47450664210 passed formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation; ARM package qualification is in progress |
 | #148 | Flow-offload quick-fix projection | Capture a narrow FlowOffloadGuardSnapshot and release Store locks before probes, filesystem and nftables work | Rebase on the qualified parent; verify projection parity and lock release |
 | #156 | Telegram observer ring | Reduce observer-ring scans and full-ring clones | Recheck event ordering, notification behavior, bounded memory and Store-before-Live lock order |
 | #153 / #157 | Subscription refresh | Stale-result handling and subscription revision | Overlapping implementations; select one canonical path after reviewing full call paths |
@@ -67,18 +67,18 @@ All candidates remain isolated. A green run on an older base is historical evide
 
 ### P0 — Stabilize the integration parent
 
-- [ ] Complete exact-head CI run 47448913835 on `e3a85107fab63ae4a9b634c5e530ef191bdbb419`.
-- [ ] Require Full and Light formatting, Clippy and unit tests.
-- [ ] Require service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic compatibility, supported musl cross-compilation, ARM package checks and artifact provenance.
-- [ ] Confirm the AI Doctor provider/tool-loop test on the constrained CI stack; do not increase RUST_MIN_STACK or skip the test to hide a regression.
-- [ ] Keep PR #119 Draft until every required gate passes.
+- [x] Complete exact-head CI run 47448913835 on `e3a85107fab63ae4a9b634c5e530ef191bdbb419`.
+- [x] Pass Full and Light formatting, Clippy and unit tests.
+- [x] Pass Pure-Rust dependency audit, MIPS32 atomic compatibility, supported musl cross-compilation, ARM package checks and artifact provenance.
+- [x] Pass the AI Doctor provider/tool-loop test on the qualified parent stack; do not increase RUST_MIN_STACK or skip the test to hide a regression.
+- [ ] Keep PR #119 Draft until final review and explicit merge authorization.
 
 ### P1 — Reconcile independent optimizations
 
-- [ ] Reconcile #159 on the current parent; verify every component command alias and the store-required classification.
+- [x] Reconcile #159 on the current parent; verify every component command alias and the store-required classification. Exact-head CI run 47449338940 passed.
 - [ ] Qualify #160 with the streaming envelope. Verify direct, wrapped and legacy snapshot compatibility.
 - [ ] Qualify #183's iterative in-place redaction and verify parity/deep-nesting tests; treat it as independent redaction hardening, not as the already-resolved AI Doctor future-stack fix.
-- [ ] Rebase #170 after parent and redaction qualification; keep the production StoreDataLock interface async-only.
+- [x] Rebase #170 on the qualified parent; formatting, Clippy and tests passed in run 47451615016. Keep the production StoreDataLock interface async-only.
 - [ ] Build one canonical subscription/auth candidate from #153/#154/#157/#161, preserving source-revision guards and compare-and-apply semantics.
 - [ ] Reconcile #168 and #172 into one publication design: mirror mutex + owned Store snapshot + pure section-map merge + cache/file publication after releasing the Store guard.
 - [ ] Rebase #148, #156 and #169 after parent qualification; run exact-head CI independently for each branch.
