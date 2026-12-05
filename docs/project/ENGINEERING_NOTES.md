@@ -221,7 +221,7 @@ Two byte-identical locale pairs are intentional distribution outputs, not safe d
 
 The 2.19 MB `luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/main.js` is a tracked runtime UI bundle; removing it without changing the packaging/build contract would break the LuCI application. Keep it until the build pipeline proves it is regenerated and included in every package.
 
-No tracked files were deleted. A useful follow-up is a CI parity check for `locales:distribute`, so generated PO/POT copies cannot drift from their canonical sources.
+No tracked files were deleted. The locale mirror parity guard already exists in `fe-app-tachyon/locales-utils.node-check.js` and is included in the frontend `ci` script; retain this check as a required guard rather than adding a duplicate workflow.
 
 
 ### Exact-head qualification checkpoint — PR #180
