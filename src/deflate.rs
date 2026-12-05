@@ -4,10 +4,10 @@
 //! implementation. This module owns only the application-specific framing,
 //! output limit, window sizing, and strict end-of-input checks.
 
-use miniz_oxide::inflate::core::{
-    decompress_with_limit, inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER, DecompressorOxide,
-};
 use miniz_oxide::inflate::TINFLStatus;
+use miniz_oxide::inflate::core::{
+    DecompressorOxide, decompress_with_limit, inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER,
+};
 
 #[inline]
 fn is_zlib_cmf_flg(cmf: u8, flg: u8) -> bool {
@@ -164,7 +164,10 @@ mod tests {
         let encoded = base64::engine::general_purpose::STANDARD
             .decode("KM+zWWxSdP33wypGTYvJRs9Yfy/IPt2wadsB9XW6Uye/8pjHs2fXmxt6Z/5b3/x9uuX6V54iJ0mT2x88vpXavfzQcHbu17N306d1sgj4vPq1I631x7t/9wSnLHpl9KDleezNrwod//caJl/yesauz/BcK7XOVqxzmz/Tgt+uRZ+cp2hfDXSdc+m4T8oBdrPjqlIbt/Dyfl4++9kyu3/vwv0y7615Va58RjAlQlziecJ3Lqd8t6D44903r2gcmRO/IbLt7b8rk99HLfv22LbHILeMSf/FyguxvFsCtuRZ9OdO63Q2bje8H24mty3ObEGvwtSFQa3NCuyXmq+wyxpWcM+zM9i88KXwuYV5b27Z7m84PnWb7H2eCSun2M24uphrfaqMZbCdjbDD1ll8Nx22XTlysOp6gUMs3+km7xJujt6vV9sXuulGC7evWyTDWvNBttD3zI7y3vVp+7e/fvVpfkLgJb8fTFsvCkdoz9zX7mbMmT9X7OShAFNtj+OrWueJJgZPnT5pm8uxBJavN7aF80cv9Arms2bcr7BnVp5fvYPZ8h9mqofbZtls+vTftm77yw1ayjp/57cXhy27u3Lpn3MLolLeFmzafPFwjv8jxzudK2wWdzxu8+osX+lp3znt1dkz3CsurjH4m31zy0q5MxGsHY1Oq698/r6WTbjAtnM5Z/ar3r0aCawG/isK3maGz9O+6mLO13VNLK7s47r1GxfZjCaA0QQwmgBGcAIAAKbpEzw=")
             .expect("valid 1024-byte-window zlib fixture");
-        assert_eq!(inflate_zlib_bounded(&encoded, 1539).as_ref().map(Vec::len), Some(1539));
+        assert_eq!(
+            inflate_zlib_bounded(&encoded, 1539).as_ref().map(Vec::len),
+            Some(1539)
+        );
 
         let mut too_small = encoded;
         too_small[0] = 0x18;
