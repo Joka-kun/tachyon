@@ -15566,7 +15566,7 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let (store_snap, sections) = capture_store_and_json_sections_seed(state).await;
+    let (store_snap, sections) = capture_store_and_json_sections_seed_uci_locked(state).await;
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
         && guard.is_none()
@@ -15589,7 +15589,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
     if let Some((_token, pre_sections, pre_store)) = saved {
         // Rebase the historical baseline against the current post-UCI mirror so
         // rollback restores it with a fresh commit generation.
-        let current_sections = capture_json_sections_seed(state).await;
+        let current_sections = capture_json_sections_seed_uci_locked(state).await;
         let rollback_sections =
             current_sections.with_shared_sections(pre_sections.shared_sections());
         if let Err(error) = transaction::commit_transaction_with_source_and_mirror_seed(
@@ -16143,7 +16143,7 @@ async fn sync_uci_to_rust_store_inner(
     log_on_err: bool,
 ) -> Result<(), String> {
     Box::pin(async move {
-        let (mut candidate, sections_seed) = capture_store_and_json_sections_seed(state).await;
+        let (mut candidate, sections_seed) = capture_store_and_json_sections_seed_uci_locked(state).await;
         // MirrorSectionsSeed shares its map through Arc; borrow it instead of cloning
         // the complete JSON/UCI section map into a second owned allocation.
         let current_val = serde_json::to_value(&candidate).ok();
@@ -18924,14 +18924,28 @@ async fn capture_json_sections_seed_locked(
 }
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
+    let _uci_guard = uci_mutex().lock().await;
+    capture_json_sections_seed_uci_locked(state).await
+}
+
+/// Variant for callers that already own the global UCI transaction gate.
+async fn capture_json_sections_seed_uci_locked(state: &AppState) -> MirrorSectionsSeed {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     capture_json_sections_seed_locked(state, None, mirror_guard).await
 }
 
-/// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
-/// Seeded transactions take the same gate before committing, so the pair cannot straddle
-/// a replacement commit and produce a mixed-revision candidate.
+/// Capture the canonical Store and its JSON/UCI extension fields under the lock order
+/// UCI transaction gate -> per-AppState mirror gate. Seeded transactions use the same
+/// order, so capture cannot straddle the JSON-edit/Store-import window of a UCI operation.
 pub(crate) async fn capture_store_and_json_sections_seed(
+    state: &AppState,
+) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
+    let _uci_guard = uci_mutex().lock().await;
+    capture_store_and_json_sections_seed_uci_locked(state).await
+}
+
+/// Variant for callers that already own the global UCI transaction gate.
+async fn capture_store_and_json_sections_seed_uci_locked(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
@@ -25341,5 +25355,32 @@ mod mirror_blocking_publisher_tests {
             tokio::time::timeout(std::time::Duration::from_secs(2), gate.lock())
                 .await
                 .expect("blocking worker should release the gate after completion");
+    }
+    #[tokio::test]
+    async fn store_and_json_capture_waits_for_uci_transaction_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_uci_capture_gate_{}",
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = Arc::new(AppState::load_or_create(dir.join("tachyon.json")).unwrap());
+        let uci_guard = uci_mutex().lock().await;
+        let capture_state = Arc::clone(&state);
+        let capture = tokio::spawn(async move {
+            capture_store_and_json_sections_seed(&capture_state).await
+        });
+
+        tokio::task::yield_now().await;
+        assert!(
+            !capture.is_finished(),
+            "Store/JSON capture must wait until the active UCI transaction releases its gate"
+        );
+
+        drop(uci_guard);
+        let _captured = tokio::time::timeout(std::time::Duration::from_secs(2), capture)
+            .await
+            .expect("capture should proceed after the UCI transaction")
+            .expect("capture task should complete");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
