@@ -1553,7 +1553,6 @@ pub async fn handle_ubus_post(
 
     handle_parsed_ubus_post(parsed, state, core).await
 }
-}
 
 fn ubus_item_requires_cancellation_safe_mutation(item: &Value) -> bool {
     if item.get("method").and_then(Value::as_str) != Some("call") {
@@ -25199,8 +25198,12 @@ mod uci_cancellation_safety_tests {
             ]
         });
 
-        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec("uci")));
-        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec("tachyon")));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec(
+            "uci"
+        )));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec(
+            "tachyon"
+        )));
         assert!(ubus_item_requires_cancellation_safe_mutation(&uci_set));
         assert!(!ubus_item_requires_cancellation_safe_mutation(&uci_get));
     }
