@@ -177,16 +177,14 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 9. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
 
 
-## 2026-12-05 — mirror publication offload and architecture review
+## 2026-12-05 — current mirror, REST and DEFLATE decisions
 
-- PR #180 remains the canonical mirror-publication parent at head `0347ef6e`. Its source now uses `RouterStoreData::mirror_sync_projection()`, which copies the audited inputs for JSON/UCI serialization and section-cache generation while excluding the LAN device registry and process-local revision.
-- PR #222 is a Draft child of #180 at head `1e5c8dc06f57595433f83f64b53c90acef7ce5b4`. It moves synchronous JSON/UCI publication and section-cache generation to `spawn_blocking`, keeps the per-AppState mirror gate held until completion, and marks a seed generation only after successful publication. Run `47495841585`: Frontend/Locale and ShellCheck/Packager passed; Rust qualification is still running.
-- PR #217 is an alternative implementation based on #205. Its extra global ordering/write mutexes overlap with #180's per-AppState publication gate. Do not merge it independently. Compare any unique call-site changes and port only what is required into the canonical #180/#222 stack.
-- PR #215 is one parent commit behind current #180 and is currently not mergeable. Its latest run `47495564359` failed only at rustfmt; rebase and re-run after #180's exact head qualifies.
-- PR #214 at head `c7afbad3` remains in exact-head Rust qualification (run `47494954777`). PR #216 at current head `f006331e` has no completed qualifying run; run `47495562579` was cancelled. Re-run before promotion.
-- Evaluated `miniz_oxide 0.9.1` as a ready-made DEFLATE alternative. It is a pure-Rust, no-unsafe implementation and exposes bounded zlib decompression, but its convenience API does not expose exact input consumption. Preserving this project's strict trailing-input, CINFO/window, Qt `qCompress`, exact-length and output-bound behavior requires a lower-level adapter and additional tests. It also adds a dependency and diverges from the upstream-owned decoder. Do not replace the current implementation until semantic parity and matched target-hardware benchmarks demonstrate a clear benefit. References: [crate documentation](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/) and [bounded zlib API](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/inflate/fn.decompress_to_vec_zlib_with_limit.html).
-- Cleanup remains conservative: the exact #119 cleanup audit found no safe orphan, and no tracked files were deleted.
-
+- PR #180 remains the canonical JSON/UCI publisher at head `0c67eeca`. Exact-head run 47497056429 has Frontend/Locale and ShellCheck/Packager in progress; Rust Full/Light and target qualification are pending.
+- PR #226 adds route-level full-store replacement regressions on #180 at head `4073b230`. It covers successful JSON/UCI publication parity and a concurrent Store write during async preparation that must return HTTP 400 without changing either mirror. Run 47497117748: ShellCheck passed; Frontend/Locale in progress; Rust/target pending.
+- PRs #217 and #222 are closed unmerged alternatives. Do not revive the global ordering-lock publisher or the separate blocking-pool publisher without a new measured requirement.
+- PR #214's custom decoder passed all four exact-head CI jobs, including ARM64 package qualification. PR #216's Frontend and Rust Full/Light checks passed; ARM64 package qualification is in progress.
+- Draft PR #228 is the miniz_oxide alternative stacked on #214 at head `e341ad13`. It reduces `src/deflate.rs` from 419 to 196 lines and adds one direct dependency/two lock packages. ShellCheck passed; Frontend/Locale is in progress; Rust/ARM64 pending. It is an alternative to #216, not an additive change.
+- The active #119 baseline contains no root `tmp_msg.txt` and the cleanup audit found no safe file deletion. No tracked files were removed.
 ### Next execution order
 
 1. Complete exact-head Full/Light formatting, Clippy, tests, Pure-Rust audit, cross-target checks and ARM64 package qualification for #180.
