@@ -2548,15 +2548,13 @@ async fn render_lkg_view(state: &Arc<AppState>) -> BotReply {
     let lkg_status = tokio::task::spawn_blocking(move || {
         let exists = lkg_path.exists();
         let info = if exists {
-            transaction::load_known_good(&lkg_path)
-                .ok()
-                .map(|loaded| {
-                    (
-                        loaded.sections.len(),
-                        loaded.outbound_sources.len(),
-                        loaded.servers.len(),
-                    )
-                })
+            transaction::load_known_good(&lkg_path).ok().map(|loaded| {
+                (
+                    loaded.sections.len(),
+                    loaded.outbound_sources.len(),
+                    loaded.servers.len(),
+                )
+            })
         } else {
             None
         };

@@ -891,8 +891,7 @@ async fn load_cooldowns_once() {
         return;
     }
 
-    let cooldowns =
-        read_cooldowns_from_path(Path::new(TMPFS_COOLDOWN_PATH), unix_now_secs()).await;
+    let cooldowns = read_cooldowns_from_path(Path::new(TMPFS_COOLDOWN_PATH), unix_now_secs()).await;
     let mut runtime = runtime_state().write().await;
     if !runtime.cooldowns_loaded {
         runtime.cooldowns_loaded = true;
