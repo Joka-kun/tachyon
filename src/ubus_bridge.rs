@@ -19331,6 +19331,14 @@ mod tests {
         let emergency = CliRouteLiveSnapshot::capture(&live, "emergency_status", &[]);
         assert_eq!(emergency.recovery_attempts, 1);
         assert!(emergency.event_query.is_empty());
+
+        let empty_live = crate::store::LiveTelemetry {
+            core_version: "0.6.9-test".to_string(),
+            ..Default::default()
+        };
+        let empty_tail = CliRouteLiveSnapshot::capture(&empty_live, "event_tail", &[]);
+        assert!(empty_tail.event_query.is_empty());
+        assert_eq!(empty_tail.core_version, "0.6.9-test");
     }
 
     #[tokio::test]
