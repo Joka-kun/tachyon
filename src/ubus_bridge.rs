@@ -18914,8 +18914,11 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
     if let Some((published, mirror_guard)) = run_mirror_sync_blocking(move || {
-        let published =
-            sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections);
+        let published = sync_from_store_to_json_and_cache_with_seed(
+            &snapshot,
+            pending.as_ref(),
+            &base_sections,
+        );
         (published, mirror_guard)
     })
     .await
@@ -24730,7 +24733,6 @@ mod json_mirror_merge_tests {
         );
     }
 }
-
 
 #[cfg(test)]
 mod section_cache_projection_tests {
