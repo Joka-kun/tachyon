@@ -18936,8 +18936,7 @@ pub(crate) async fn capture_store_and_rebased_json_sections_seed(
     let snapshot = store_guard.mirror_sync_projection();
     drop(store_guard);
     let sections =
-        capture_json_sections_seed_locked(state, mirror_guard, &snapshot, revision, true)
-            .await;
+        capture_json_sections_seed_locked(state, mirror_guard, &snapshot, revision, true).await;
     (store, sections)
 }
 
@@ -18982,15 +18981,19 @@ where
 
 const MAX_MIRROR_SYNC_REVISION_RETRIES: usize = 2;
 
+struct MirrorSnapshotPublishPlan<F> {
+    projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData,
+    pending: Option<MirrorSectionsSeed>,
+    base_sections: Arc<Map<String, Value>>,
+    publish: F,
+}
+
 async fn publish_mirror_snapshot_revision_pinned<F>(
     state: &AppState,
     mut mirror_guard: tokio::sync::OwnedMutexGuard<()>,
     mut revision: u64,
     mut snapshot: crate::store::RouterStoreData,
-    projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData,
-    mut pending: Option<MirrorSectionsSeed>,
-    mut base_sections: Arc<Map<String, Value>>,
-    mut publish: F,
+    mut plan: MirrorSnapshotPublishPlan<F>,
 ) -> Option<(bool, bool, tokio::sync::OwnedMutexGuard<()>)>
 where
     F: FnMut(
@@ -19003,8 +19006,9 @@ where
 {
     let mut retries = 0usize;
     loop {
-        let pending_for_worker = pending.clone();
-        let base_for_worker = Arc::clone(&base_sections);
+        let pending_for_worker = plan.pending.clone();
+        let base_for_worker = Arc::clone(&plan.base_sections);
+        let publish = plan.publish;
         let result = run_mirror_sync_blocking(move || {
             let published = publish(
                 &snapshot,
@@ -19016,7 +19020,7 @@ where
         .await?;
         let (published, returned_guard, returned_publish) = result;
         mirror_guard = returned_guard;
-        publish = returned_publish;
+        plan.publish = returned_publish;
 
         if state.data.revision() == revision {
             return Some((published, true, mirror_guard));
@@ -19032,12 +19036,14 @@ where
         // that result as the new merge baseline; otherwise three-way merge would
         // mistake our own stale publication for a concurrent user edit and keep it.
         let current_sections = Arc::new(get_json_sections_snapshot());
-        base_sections = Arc::clone(&current_sections);
-        pending = pending.map(|seed| seed.with_current_baseline(current_sections));
+        plan.base_sections = Arc::clone(&current_sections);
+        plan.pending = plan
+            .pending
+            .map(|seed| seed.with_current_baseline(current_sections));
 
         let current = state.data.read().await;
         revision = current.base_revision;
-        snapshot = projection(&current);
+        snapshot = (plan.projection)(&current);
         drop(current);
         retries += 1;
     }
@@ -19053,11 +19059,13 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
         mirror_guard,
         revision,
         snapshot,
-        crate::store::RouterStoreData::mirror_sync_projection,
-        pending,
-        Arc::new(base_sections),
-        |snapshot, pending, base| {
-            sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+        MirrorSnapshotPublishPlan {
+            projection: crate::store::RouterStoreData::mirror_sync_projection,
+            pending,
+            base_sections: Arc::new(base_sections),
+            publish: |snapshot, pending, base| {
+                sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+            },
         },
     )
     .await;
@@ -19072,13 +19080,12 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
-    let projection: fn(
-        &crate::store::RouterStoreData,
-    ) -> crate::store::RouterStoreData = if pending.is_some() {
-        crate::store::RouterStoreData::mirror_sync_projection
-    } else {
-        crate::store::RouterStoreData::section_cache_projection
-    };
+    let projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData =
+        if pending.is_some() {
+            crate::store::RouterStoreData::mirror_sync_projection
+        } else {
+            crate::store::RouterStoreData::section_cache_projection
+        };
     let store = state.data.read().await;
     let revision = store.base_revision;
     let snapshot = projection(&store);
@@ -19088,16 +19095,18 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
         mirror_guard,
         revision,
         snapshot,
-        projection,
-        pending,
-        Arc::new(Map::new()),
-        |snapshot, pending, _base| {
-            if let Some(seed) = pending {
-                sync_from_store_to_json_and_cache_with_seed(snapshot, Some(seed), &Map::new())
-            } else {
-                sync_section_cache(snapshot);
-                true
-            }
+        MirrorSnapshotPublishPlan {
+            projection,
+            pending,
+            base_sections: Arc::new(Map::new()),
+            publish: |snapshot, pending, _base| {
+                if let Some(seed) = pending {
+                    sync_from_store_to_json_and_cache_with_seed(snapshot, Some(seed), &Map::new())
+                } else {
+                    sync_section_cache(snapshot);
+                    true
+                }
+            },
         },
     )
     .await;
@@ -24603,8 +24612,7 @@ mod mirror_sync_snapshot_tests {
 
         // Without rebasing, the first publication looks like a conflicting
         // concurrent write and incorrectly wins over the newer Store snapshot.
-        let stale_retry =
-            merge_json_object_three_way(&base, &latest_desired, &current_after_stale);
+        let stale_retry = merge_json_object_three_way(&base, &latest_desired, &current_after_stale);
         assert_eq!(stale_retry["settings"]["listen_port"], json!("1001"));
 
         let retry_seed = MirrorSectionsSeed::new(42, base)
@@ -24779,7 +24787,10 @@ mod mirror_sync_snapshot_tests {
             .expect("revision-pinned publisher task")
             .expect("blocking publication should complete");
         assert!(published, "latest mirror write should persist");
-        assert!(stable, "publisher should retry to the latest Store revision");
+        assert!(
+            stable,
+            "publisher should retry to the latest Store revision"
+        );
         assert_eq!(
             get_json_sections_snapshot()["settings"]["listen_port"],
             json!(latest_port.to_string())
@@ -24883,7 +24894,10 @@ mod mirror_sync_snapshot_tests {
             .expect("pending-seed publisher task")
             .expect("blocking pending-seed publication should complete");
         assert!(published, "latest pending-seed mirror should persist");
-        assert!(stable, "pending-seed publisher should retry to the latest Store revision");
+        assert!(
+            stable,
+            "pending-seed publisher should retry to the latest Store revision"
+        );
         assert_eq!(
             get_json_sections_snapshot()["settings"]["listen_port"],
             json!(latest_port.to_string())
