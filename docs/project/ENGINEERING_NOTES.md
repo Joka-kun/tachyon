@@ -30,6 +30,10 @@ External section maps from restore/import/reset must be published only after the
 
 Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_json_and_cache` callers. Test-only helpers may continue using detached fixtures; production callers should use a current guarded store snapshot.
 
+## Constrained async stack
+
+AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin that future at entry points and test call sites so it does not inflate caller stack frames on targets and CI runs using a 512 KiB thread stack. Do not mask stack regressions by increasing `RUST_MIN_STACK` or ignoring the tool-loop test.
+
 ## Read models and performance
 
 - Read-only diagnostics should copy only the fields required by the view, not full `RouterStoreData` or `LiveTelemetry`.
@@ -38,35 +42,7 @@ Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_js
 - Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
 - Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
 
-## Snapshot listing and retention
-
-- Use `SnapshotProfileHeader` only for native snapshot listing and retention; parse through `BufReader` and represent `store_data` / `config_sections` as `IgnoredAny` so large payloads are not materialized into the heap.
-- Keep the full `TachyonProfileV1` parser for restore, import, diff, legacy `config_text`, raw section maps and incomplete native headers.
-- Native snapshot list metadata trusts the persisted `counts` summary. The save path computes it before writing; a parity regression test compares header metadata with the full parser for a canonical profile.
-- This still reads and validates the JSON stream; it reduces payload deserialization/allocation, not disk I/O. Do not claim CPU/RSS gains without same-device measurements.
-
-## Snapshot header deserialization must stay streaming
-
-The metadata-only listing path must not use `#[serde(untagged)]` for its direct/wrapped envelope. In the locked `serde_derive` 1.0.229 implementation, untagged deserialization first builds a `Content` tree through `ContentVisitor`; that buffers large nested payloads before `IgnoredAny` can skip them. See https://github.com/serde-rs/serde/blob/v1.0.229/serde_derive/src/de/enum_untagged.rs.
-
-- Use a custom streaming `MapAccess` visitor to detect a wrapped `profile` field without buffering the enclosing object.
-- Parse a wrapped inner header with the ordinary `SnapshotProfileHeader` struct deserializer; its `IgnoredAny` fields skip payload values.
-- For a direct profile, retain only the small metadata fields and consume `store_data` / `config_sections` as `Option<IgnoredAny>`.
-- Keep the full parser as the compatibility path for non-native/incomplete formats. Wrapped profile support must preserve its precedence over unrelated outer fields.
-- Reject duplicate top-level `profile` keys (including null/object permutations) rather than silently accepting the last wrapper value.
-- Treat this as a source-level allocation design improvement only; verify with exact-head tests and same-device allocation/RSS measurements before claiming a runtime gain.
-
-- Keep the native-header acceptance predicate in one `if` chain (including `let Some(counts)`) rather than a nested `if let`; this satisfies Clippy without changing fallback semantics.
-
-## Component CLI store boundary
-
-- `cli_component_requires_store` is the allow-list for component commands that need a detached `RouterStoreData` snapshot. Keep it synchronized with the dispatcher and its unit test.
-- The early no-snapshot probe must return before side effects; store-dependent branches should guard with `let d = d?` before doing work so an omitted allow-list entry can safely fall through to the cloned-store retry.
-
 ## Cleanup policy
-
-- `copyToClipboard.ts` still has live modal/dashboard imports; do not delete it until both consumers migrate.
-- LuCI `.pot` and `.ru.po` files are generated mirrors from `fe-app-tachyon/distribute-locales.js`; keep the packaging targets unless the build pipeline is changed.
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
 
