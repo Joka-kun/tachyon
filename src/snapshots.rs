@@ -1651,6 +1651,7 @@ where
 
 pub async fn snapshot_import(
     state: &std::sync::Arc<AppState>,
+    current_sections: Option<MirrorSectionsSeed>,
     arg: Option<&str>,
 ) -> ImportOutcome {
     let raw_arg = arg.unwrap_or("/tmp/tachyon-snapshot-import.json").trim();
@@ -1757,7 +1758,10 @@ pub async fn snapshot_import(
         // Capture Store first, then its section mirror. If another transaction
         // commits between these reads, the candidate revision check rejects this import.
         let current_store = state.data.read().await.clone();
-        let current_sections = crate::ubus_bridge::capture_json_sections_seed(state).await;
+        let current_sections = match current_sections {
+            Some(seed) => seed,
+            None => crate::ubus_bridge::capture_json_sections_seed(state).await,
+        };
         // Save automatic pre-transfer snapshot first.
         let _ = snapshot_save(state, &current_sections, "pre-transfer").await;
 
@@ -2565,6 +2569,7 @@ mod tests {
         // Inspect transfer code
         let inspect = match snapshot_import(
             &state,
+            None,
             Some(&format!("code-inspect:{code}")),
         )
         .await
@@ -2583,6 +2588,7 @@ mod tests {
         );
         match snapshot_import(
             &state,
+            Some(state.new_mirror_sections_seed(target_sections)),
             Some(&format!("code-apply:merge:{code}")),
         )
         .await
