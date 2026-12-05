@@ -225,6 +225,7 @@ pub fn get_json_sections_snapshot() -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 fn set_json_sections_snapshot(map: Map<String, Value>) {
     if let Ok(mut store) = json_sections_store().write() {
         *store = map;
@@ -18674,6 +18675,29 @@ fn merge_json_sections_for_store(
     new_map
 }
 
+fn publish_json_sections_snapshot(
+    store: &crate::store::RouterStoreData,
+    replacement_seed: Option<MirrorSectionsSeed>,
+) -> Result<Option<u64>, Option<MirrorSectionsSeed>> {
+    let mut current_sections = match json_sections_store().write() {
+        Ok(current_sections) => current_sections,
+        Err(_) => return Err(replacement_seed),
+    };
+
+    let (existing_sections, generation) = match replacement_seed {
+        Some(seed) => {
+            let generation = seed.generation;
+            (seed.into_sections(), Some(generation))
+        }
+        None => (current_sections.clone(), None),
+    };
+    let new_map = merge_json_sections_for_store(store, existing_sections);
+    *current_sections = new_map;
+    persist_json_sections(&current_sections);
+    Ok(generation)
+}
+
+#[cfg(test)]
 fn sync_from_store_to_json_and_cache_with_existing(
     store: &crate::store::RouterStoreData,
     existing_sections: Map<String, Value>,
@@ -18701,13 +18725,45 @@ async fn capture_mirror_sync_snapshot<'a>(
     state: &'a AppState,
 ) -> (
     tokio::sync::MutexGuard<'a, ()>,
+    u64,
     crate::store::RouterStoreData,
 ) {
     let mirror_guard = state.mirror_sync_lock.lock().await;
     // Keep the Store read lock only for the ownership copy. Cache work and file I/O
     // run after the guard has been released.
-    let snapshot = state.data.read().await.mirror_sync_projection();
-    (mirror_guard, snapshot)
+    let store = state.data.read().await;
+    let revision = store.base_revision;
+    let snapshot = store.mirror_sync_projection();
+    (mirror_guard, revision, snapshot)
+}
+
+fn refresh_mirror_snapshot_if_stale(
+    current: &crate::store::RouterStoreData,
+    revision: &mut u64,
+    snapshot: &mut crate::store::RouterStoreData,
+) -> bool {
+    if current.base_revision == *revision {
+        return false;
+    }
+    *revision = current.base_revision;
+    *snapshot = current.mirror_sync_projection();
+    true
+}
+
+fn publish_pending_mirror_seed(
+    state: &AppState,
+    store: &crate::store::RouterStoreData,
+) -> Option<u64> {
+    let seed = state.take_pending_mirror_sections_seed();
+    match publish_json_sections_snapshot(store, seed) {
+        Ok(generation) => generation,
+        Err(seed) => {
+            if let Some(seed) = seed {
+                state.register_mirror_sections_seed(seed);
+            }
+            None
+        }
+    }
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(
@@ -18717,25 +18773,51 @@ pub(crate) async fn sync_app_state_to_json_and_cache(
     if let Some(seed) = replacement_sections {
         state.register_mirror_sections_seed(seed);
     }
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    if let Some(seed) = state.take_pending_mirror_sections_seed() {
-        let generation = seed.generation;
-        sync_from_store_to_json_and_cache_with_existing(&snapshot, seed.into_sections());
+    let (_mirror_guard, mut revision, mut snapshot) =
+        capture_mirror_sync_snapshot(state).await;
+
+    let published_generation = loop {
+        let committed = state.data.read().await;
+        if refresh_mirror_snapshot_if_stale(&committed, &mut revision, &mut snapshot) {
+            drop(committed);
+            continue;
+        }
+        let generation = publish_pending_mirror_seed(state, &snapshot);
+        drop(committed);
+        break generation;
+    };
+
+    if let Some(generation) = published_generation {
         state.mark_mirror_sections_published(generation);
-    } else {
-        sync_from_store_to_json_and_cache_with_existing(&snapshot, get_json_sections_snapshot());
     }
+    // Per-section cache generation and filesystem I/O run after the Store guard
+    // and global JSON-section write lock have both been released.
+    sync_section_cache(&snapshot);
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    if let Some(seed) = state.take_pending_mirror_sections_seed() {
-        let generation = seed.generation;
-        sync_from_store_to_json_and_cache_with_existing(&snapshot, seed.into_sections());
+    let (_mirror_guard, mut revision, mut snapshot) =
+        capture_mirror_sync_snapshot(state).await;
+
+    let published_generation = loop {
+        let committed = state.data.read().await;
+        if refresh_mirror_snapshot_if_stale(&committed, &mut revision, &mut snapshot) {
+            drop(committed);
+            continue;
+        }
+        let generation = if state.pending_mirror_sections_seed().is_some() {
+            publish_pending_mirror_seed(state, &snapshot)
+        } else {
+            None
+        };
+        drop(committed);
+        break generation;
+    };
+
+    if let Some(generation) = published_generation {
         state.mark_mirror_sections_published(generation);
-    } else {
-        sync_section_cache(&snapshot);
     }
+    sync_section_cache(&snapshot);
 }
 
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
