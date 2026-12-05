@@ -1333,6 +1333,9 @@ async fn dispatch_api(
             let Ok(mut src) = serde_json::from_slice::<OutboundSource>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid source"})).await;
             };
+            // Capture before asynchronous Core parsing so a concurrent Store edit
+            // cannot be silently included in a stale source-save candidate.
+            let base_revision = state.data.revision();
             if !src.proxy_links.is_empty() {
                 if let Err(err) = validate_source_proxy_links(&src.proxy_links) {
                     return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
@@ -1353,6 +1356,7 @@ async fn dispatch_api(
             let src_id = src.id.clone();
             let is_sub = src.source_type == "subscription" && src.cached_nodes.is_empty();
             let mut candidate = state.data.read().await.clone();
+            candidate.base_revision = base_revision;
             if let Some(existing) = candidate
                 .outbound_sources
                 .iter_mut()
@@ -5082,6 +5086,45 @@ mod p5_api_contract_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn source_save_rejects_store_change_during_async_proxy_parsing() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-source-save-revision-{}-{}",
+            std::process::id(),
+            crypto_gen::generate_hex(4)
+        ));
+        let state = std::sync::Arc::new(AppState::load_or_create(dir.join("tachyon.json")).unwrap());
+
+        // The endpoint captures this before awaiting Core proxy-link parsing.
+        let expected_revision = state.data.revision();
+        tokio::task::yield_now().await;
+
+        // Simulate an unrelated request committing while parsing is in flight.
+        {
+            let mut current = state.data.write().await;
+            current.settings.admin_user = "concurrent-admin".into();
+        }
+
+        // The handler clones the latest Store after parsing, but binds the candidate
+        // to the pre-parse revision. The transaction must reject that stale candidate.
+        let mut candidate = state.data.read().await.clone();
+        candidate.base_revision = expected_revision;
+        let error = transaction::commit_transaction_boxed(
+            &state,
+            Box::new(candidate),
+            "api_source_save",
+        )
+        .await
+        .expect_err("stale source-save candidate must conflict");
+        assert!(error.to_string().contains("Transaction conflict"));
+        assert_eq!(
+            state.data.read().await.settings.admin_user,
+            "concurrent-admin"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn set_telegram_router_name(store: &mut RouterStoreData, name: &str) {
         #[cfg(feature = "tg-bot")]
