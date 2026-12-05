@@ -18913,6 +18913,7 @@ async fn capture_json_sections_seed_locked(
         // non-seeded Store writer may commit while this blocking publication runs.
         let result = publish_mirror_snapshot_revision_pinned(
             state,
+            None,
             mirror_guard,
             store_revision,
             snapshot,
@@ -18926,7 +18927,7 @@ async fn capture_json_sections_seed_locked(
             },
         )
         .await;
-        if let Some((published, stable, _mirror_guard)) = result
+        if let Some((published, stable, None, _mirror_guard)) = result
             && published
             && stable
         {
@@ -25036,7 +25037,7 @@ mod mirror_sync_snapshot_tests {
             next
         })
         .await
-        .expect("Store writer must proceed while pending-seed publisher holds only mirror gate");
+        .expect("Store writer must proceed while pending-seed publisher holds UCI and mirror gates");
         release_tx
             .send(())
             .expect("release first pending-seed publish");
