@@ -18881,23 +18881,47 @@ async fn capture_mirror_sync_snapshot<'a>(
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
+    // Keep the mirror gate held until the blocking worker finishes. Store read locks
+    // are already released by capture_mirror_sync_snapshot before filesystem work begins.
     let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
-    if sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
-        && let Some(seed) = pending
+    let pending_generation = pending.as_ref().map(|seed| seed.generation);
+    match tokio::task::spawn_blocking(move || {
+        sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
+    })
+    .await
     {
-        state.mark_mirror_sections_published(seed.generation);
+        Ok(true) => {
+            if let Some(generation) = pending_generation {
+                state.mark_mirror_sections_published(generation);
+            }
+        }
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!("[tachyon] JSON/UCI mirror publication task failed: {error}");
+        }
     }
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), &base_sections) {
-            state.mark_mirror_sections_published(seed.generation);
+        let generation = seed.generation;
+        match tokio::task::spawn_blocking(move || {
+            sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), &base_sections)
+        })
+        .await
+        {
+            Ok(true) => state.mark_mirror_sections_published(generation),
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("[tachyon] JSON/UCI mirror publication task failed: {error}");
+            }
         }
-    } else {
-        sync_section_cache(&snapshot);
+    } else if let Err(error) =
+        tokio::task::spawn_blocking(move || sync_section_cache(&snapshot)).await
+    {
+        eprintln!("[tachyon] section cache publication task failed: {error}");
     }
 }
 
