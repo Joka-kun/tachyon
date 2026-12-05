@@ -16143,7 +16143,8 @@ async fn sync_uci_to_rust_store_inner(
     log_on_err: bool,
 ) -> Result<(), String> {
     Box::pin(async move {
-        let (mut candidate, sections_seed) = capture_store_and_json_sections_seed_uci_locked(state).await;
+        let (mut candidate, sections_seed) =
+            capture_store_and_json_sections_seed_uci_locked(state).await;
         // MirrorSectionsSeed shares its map through Arc; borrow it instead of cloning
         // the complete JSON/UCI section map into a second owned allocation.
         let current_val = serde_json::to_value(&candidate).ok();
@@ -25351,10 +25352,9 @@ mod mirror_blocking_publisher_tests {
         );
 
         release_tx.send(()).expect("release blocking worker");
-        let _released_guard =
-            tokio::time::timeout(std::time::Duration::from_secs(2), gate.lock())
-                .await
-                .expect("blocking worker should release the gate after completion");
+        let _released_guard = tokio::time::timeout(std::time::Duration::from_secs(2), gate.lock())
+            .await
+            .expect("blocking worker should release the gate after completion");
     }
 
     #[tokio::test]
@@ -25367,9 +25367,8 @@ mod mirror_blocking_publisher_tests {
         let state = Arc::new(AppState::load_or_create(dir.join("tachyon.json")).unwrap());
         let uci_guard = uci_mutex().lock().await;
         let capture_state = Arc::clone(&state);
-        let capture = tokio::spawn(async move {
-            capture_store_and_json_sections_seed(&capture_state).await
-        });
+        let capture =
+            tokio::spawn(async move { capture_store_and_json_sections_seed(&capture_state).await });
 
         tokio::task::yield_now().await;
         assert!(
