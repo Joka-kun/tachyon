@@ -19193,7 +19193,7 @@ mod tests {
 
         let sections = merge_json_sections_for_store(&store, Map::new());
         assert_eq!(sections["telegram"]["enabled"], "1");
-        assert_eq!(sections["telegram"]["admin_ids"], json!([111, -222]));
+        assert_eq!(sections["telegram"]["admin_ids"], "111,-222");
         assert_eq!(sections["telegram"]["poll_interval"], "10");
         assert_eq!(sections["telegram"]["bot_direct_fallback"], "0");
         assert_eq!(sections["telegram"]["quiet_hours_enabled"], "1");
