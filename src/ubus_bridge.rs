@@ -11632,6 +11632,12 @@ async fn read_cli_status_json(path: PathBuf) -> Option<Value> {
         .flatten()
 }
 
+async fn write_cli_status_json(path: PathBuf, value: Value) -> bool {
+    tokio::task::spawn_blocking(move || crypto_gen::write_json_if_changed(path, &value).is_ok())
+        .await
+        .unwrap_or(false)
+}
+
 async fn cleanup_finished_cli_status(path: PathBuf) {
     let _ = tokio::task::spawn_blocking(move || {
         if let Some(value) = read_cli_status_json_sync(&path)
@@ -12127,7 +12133,7 @@ async fn execute_cli_part_early(
             let safe_sec = sanitize_job_slug(section);
             let job_id = format!("rust-lat-{safe_sec}-{}-{seq}", crate::store::unix_now_u64());
             let jobs_dir = crate::store::runtime_state_dir().join("latency-jobs");
-            let _ = std::fs::create_dir_all(&jobs_dir);
+            let _ = tokio::fs::create_dir_all(&jobs_dir).await;
             let job_path = jobs_dir.join(format!("{job_id}.json"));
 
             let total = target_tags.len();
@@ -12150,7 +12156,7 @@ async fn execute_cli_part_early(
                 },
                 "results": {}
             });
-            let _ = crypto_gen::write_json_if_changed(&job_path, &start_payload);
+            let _ = write_cli_status_json(job_path.clone(), start_payload.clone()).await;
 
             let core_c = Arc::clone(core);
             let state_c = Arc::clone(state);
@@ -12230,7 +12236,7 @@ async fn execute_cli_part_early(
                                 "results": results_map
                             });
                             let _ =
-                                crypto_gen::write_json_if_changed(&job_path_bg, &progress_payload);
+                                write_cli_status_json(job_path_bg.clone(), progress_payload).await;
                         }
                     }
                     if !live_updates.is_empty() {
@@ -12307,7 +12313,7 @@ async fn execute_cli_part_early(
                     obj.insert("error".to_string(), json!(err));
                     obj.insert("message".to_string(), json!(err));
                 }
-                let _ = crypto_gen::write_json_if_changed(&job_path_bg, &done_payload);
+                let _ = write_cli_status_json(job_path_bg.clone(), done_payload.clone()).await;
                 done_payload
             });
 
@@ -24298,6 +24304,19 @@ mod cli_status_file_io_tests {
             std::process::id(),
             crate::store::unix_now_u64()
         ))
+    }
+
+    #[tokio::test]
+    async fn status_json_writer_persists_payload() {
+        let path = temp_status_path("written");
+        let payload = json!({"status": "running", "progress": 8});
+        assert!(write_cli_status_json(path.clone(), payload.clone()).await);
+        assert_eq!(
+            read_cli_status_json(path.clone()).await,
+            Some(payload),
+            "the async writer should persist the complete JSON status"
+        );
+        std::fs::remove_file(path).expect("remove written fixture");
     }
 
     #[tokio::test]
