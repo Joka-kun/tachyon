@@ -11016,10 +11016,7 @@ fn apply_uci_ui_prefs_patch(current: &mut Value, patch: &Value) {
     }
 }
 
-fn merge_uci_ui_prefs_in_sections(
-    sections: &mut Map<String, Value>,
-    patch: &Value,
-) -> Value {
+fn merge_uci_ui_prefs_in_sections(sections: &mut Map<String, Value>, patch: &Value) -> Value {
     let next_idx = next_section_index(sections);
     let section = sections.entry("settings".to_string()).or_insert_with(|| {
         json!({
@@ -24661,28 +24658,44 @@ mod mirror_sync_snapshot_tests {
 
 #[cfg(test)]
 mod json_mirror_merge_tests {
-    use super::{
-        merge_json_sections_for_store, merge_uci_ui_prefs_in_sections,
-    };
+    use super::{merge_json_sections_for_store, merge_uci_ui_prefs_in_sections};
     use serde_json::{Map, Value, json};
 
-    #[test]
-    fn concurrent_ui_prefs_patches_preserve_independent_keys() {
-        let sections = std::sync::Arc::new(std::sync::RwLock::new(Map::new()));
+    #[tokio::test]
+    async fn concurrent_ui_prefs_patches_preserve_independent_keys() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        struct RestoreSections(Map<String, Value>);
+        impl Drop for RestoreSections {
+            fn drop(&mut self) {
+                set_json_sections_snapshot(self.0.clone());
+                let _ = persist_json_sections(&self.0);
+            }
+        }
+
+        let original = get_json_sections_snapshot();
+        let _restore = RestoreSections(original);
+        let mut baseline = Map::new();
+        baseline.insert(
+            "settings".to_string(),
+            json!({
+                ".anonymous": false,
+                ".type": "settings",
+                ".name": "settings",
+                ".index": 0,
+                "ui_prefs_json": "{\"layout\":\"cards\"}"
+            }),
+        );
+        set_json_sections_snapshot(baseline);
+
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
-        let patches = [
-            json!({ "theme": "dark" }),
-            json!({ "density": "compact" }),
-        ];
+        let patches = [json!({ "theme": "dark" }), json!({ "density": "compact" })];
         let workers: Vec<_> = patches
             .into_iter()
             .map(|patch| {
-                let sections = std::sync::Arc::clone(&sections);
                 let barrier = std::sync::Arc::clone(&barrier);
                 std::thread::spawn(move || {
                     barrier.wait();
-                    let mut sections = sections.write().expect("lock sections");
-                    merge_uci_ui_prefs_in_sections(&mut sections, &patch)
+                    write_uci_ui_prefs(&patch)
                 })
             })
             .collect();
@@ -24692,11 +24705,12 @@ mod json_mirror_merge_tests {
             worker.join().expect("join UI prefs writer");
         }
 
-        let sections = sections.read().expect("read sections");
+        let sections = get_json_sections_snapshot();
         let raw = sections["settings"]["ui_prefs_json"]
             .as_str()
             .expect("serialized UI prefs");
         let prefs: Value = serde_json::from_str(raw).expect("parse UI prefs");
+        assert_eq!(prefs["layout"], json!("cards"));
         assert_eq!(prefs["theme"], json!("dark"));
         assert_eq!(prefs["density"], json!("compact"));
     }
