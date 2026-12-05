@@ -256,3 +256,14 @@ Qt's four-byte big-endian prefix is an initial output-buffer size hint for qUnco
 ### Qualification boundary
 
 All of these branches remain Draft. A green check qualifies only its exact commit. No backend or publisher is accepted until exact-head Full/Light tests, Clippy, portability, ARM package qualification and target-device measurements are complete.
+
+
+## Subprocess timeout and cancellation contract — 2026-12-05
+
+A Tokio timeout cancels the future waiting on a child process; it does not, by itself, guarantee that the operating-system child is terminated. For timeout-bounded `tokio::process::Command` operations, set `kill_on_drop(true)` on the command before `output()`, `status()` or `spawn()`, unless the code explicitly owns the child and kills/reaps it on every cancellation/timeout path.
+
+- The shared `net_stack::run_status_with_timeout` helper already enforces `kill_on_drop(true)`; callers should use it for status-only commands when appropriate.
+- The CoreManager bounded stdin/output runner and iptables stdin runner already combine kill-on-drop with explicit kill/wait handling.
+- The 2026-12-05 audit scanned all 33 Rust source files under `src/`. Direct timeout-bounded command paths were corrected in API/UBUS authentication and neighbor lookup, nft/UCI/firewall/SQM operations, iptables diagnostics, diagnostic utilities, AI Doctor, WARP registration and WAN watchdog/route operations.
+- Preserve existing timeout values, arguments, error responses and allowlists. Do not convert an intentional long-running daemon launch into a timeout-bound child.
+- Re-run the exact-head Full/Light tests and ARM package qualification after any change to process lifecycle handling.
