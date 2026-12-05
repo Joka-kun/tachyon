@@ -12039,6 +12039,27 @@ impl AppState {
         }
     }
 
+    /// Build a replacement seed ordered by the Store revision produced by its commit.
+    pub(crate) fn mirror_sections_seed_for_revision(
+        &self,
+        committed_revision: u64,
+        sections: Map<String, Value>,
+    ) -> MirrorSectionsSeed {
+        MirrorSectionsSeed::new(committed_revision, sections)
+    }
+
+    /// Build a revision-ordered seed while sharing an existing immutable section map.
+    pub(crate) fn mirror_sections_seed_shared_for_revision(
+        &self,
+        committed_revision: u64,
+        sections: Arc<Map<String, Value>>,
+    ) -> MirrorSectionsSeed {
+        MirrorSectionsSeed {
+            generation: committed_revision,
+            sections,
+        }
+    }
+
     pub(crate) fn register_mirror_sections_seed(&self, seed: MirrorSectionsSeed) {
         if seed.generation
             <= self
