@@ -2636,6 +2636,89 @@ pub async fn import_client_transfer_ticket(
 }
 
 #[cfg(test)]
+mod snapshot_test_allocator {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    thread_local! {
+        static TRACK_ALLOCATIONS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    static ALLOCATED_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+    pub struct CountingAllocator;
+
+    // SAFETY: All allocation operations are forwarded unchanged to the system allocator.
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: The caller provides a valid layout for a global allocation.
+            let ptr = unsafe { System.alloc(layout) };
+            if !ptr.is_null()
+                && TRACK_ALLOCATIONS
+                    .try_with(|tracking| tracking.get())
+                    .unwrap_or(false)
+            {
+                ALLOCATED_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+            }
+            ptr
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: The caller provides a valid layout for a zeroed global allocation.
+            let ptr = unsafe { System.alloc_zeroed(layout) };
+            if !ptr.is_null()
+                && TRACK_ALLOCATIONS
+                    .try_with(|tracking| tracking.get())
+                    .unwrap_or(false)
+            {
+                ALLOCATED_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+            }
+            ptr
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            // SAFETY: The pointer and old layout are supplied by the global allocator contract.
+            let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
+            if !new_ptr.is_null()
+                && TRACK_ALLOCATIONS
+                    .try_with(|tracking| tracking.get())
+                    .unwrap_or(false)
+            {
+                ALLOCATED_BYTES.fetch_add(new_size, Ordering::Relaxed);
+            }
+            new_ptr
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            // SAFETY: The pointer and layout are returned unchanged to the system allocator.
+            unsafe { System.dealloc(ptr, layout) };
+        }
+    }
+
+    #[global_allocator]
+    static TEST_ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    struct TrackingGuard;
+
+    impl Drop for TrackingGuard {
+        fn drop(&mut self) {
+            let _ = TRACK_ALLOCATIONS.try_with(|tracking| tracking.set(false));
+        }
+    }
+
+    pub fn measure<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        TRACK_ALLOCATIONS.with(|tracking| tracking.set(false));
+        ALLOCATED_BYTES.store(0, Ordering::Relaxed);
+        TRACK_ALLOCATIONS.with(|tracking| tracking.set(true));
+        let guard = TrackingGuard;
+        let result = f();
+        drop(guard);
+        (result, ALLOCATED_BYTES.load(Ordering::Relaxed))
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2654,7 +2737,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).expect("mkdir");
 
-        let large_payload = "x".repeat(256 * 1024);
+        let large_payload = "x".repeat(4 * 1024 * 1024);
         let native_profile = json!({
             "format": PROFILE_FORMAT,
             "engine": PROFILE_ENGINE,
@@ -2686,7 +2769,13 @@ mod tests {
         )
         .expect("write native profile");
 
-        let direct = load_snapshot_list_metadata(&direct_path).expect("read native header");
+        let (direct, direct_allocated_bytes) = snapshot_test_allocator::measure(|| {
+            load_snapshot_list_metadata(&direct_path).expect("read native header")
+        });
+        assert!(
+            direct_allocated_bytes < 512 * 1024,
+            "direct metadata listing allocated {direct_allocated_bytes} bytes for a 4 MiB ignored payload"
+        );
         assert_eq!(direct.name, "Large profile");
         assert_eq!(direct.stamp, "20261205-010203");
         assert_eq!(direct.created_at, 1_798_000_000);
@@ -2705,7 +2794,13 @@ mod tests {
             .expect("serialize wrapped profile"),
         )
         .expect("write wrapped profile");
-        let wrapped = load_snapshot_list_metadata(&wrapped_path).expect("read wrapped header");
+        let (wrapped, wrapped_allocated_bytes) = snapshot_test_allocator::measure(|| {
+            load_snapshot_list_metadata(&wrapped_path).expect("read wrapped header")
+        });
+        assert!(
+            wrapped_allocated_bytes < 512 * 1024,
+            "wrapped metadata listing allocated {wrapped_allocated_bytes} bytes for a 4 MiB ignored payload"
+        );
         assert_eq!(wrapped.name, "Large profile");
         assert_eq!(wrapped.counts.sections, 3);
 
