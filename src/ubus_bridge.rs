@@ -230,6 +230,7 @@ pub fn get_json_sections_snapshot() -> Map<String, Value> {
 }
 
 #[cfg(test)]
+#[cfg(test)]
 fn set_json_sections_snapshot(map: Map<String, Value>) {
     if let Ok(mut store) = json_sections_store().write() {
         *store = map;
