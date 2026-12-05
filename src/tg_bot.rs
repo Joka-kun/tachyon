@@ -594,6 +594,14 @@ pub async fn probe_bot_status(token: &str) -> (bool, String, String) {
 }
 
 pub async fn diagnose_bot_connection(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
+    let core_running = {
+        let live = state.live.read().await;
+        live.core_running
+    };
+    let live_core = core_running
+        || core.has_spawned_child().await
+        || crate::sys_info::find_running_process_by_name("tachyon-core").is_some();
+
     let (
         enabled,
         eff_running,
@@ -608,9 +616,6 @@ pub async fn diagnose_bot_connection(state: &Arc<AppState>, core: &Arc<CoreManag
         header,
     ) = {
         let d = state.data.read().await;
-        let live_core = state.live.read().await.core_running
-            || core.has_spawned_child().await
-            || crate::sys_info::find_running_process_by_name("tachyon-core").is_some();
         (
             d.telegram.enabled,
             is_bot_effectively_running(&d),

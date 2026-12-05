@@ -7469,12 +7469,12 @@ async fn handle_clash_get_proxy_latencies(
                 (tag, ms)
             });
         }
-        let mut l = state.live.write().await;
         while let Some(Ok((tag, ms_opt))) = join_set.join_next().await {
             if let Some(ms) = ms_opt {
                 delays.insert(tag.clone(), json!(ms));
-                if l.node_latencies_ms.len() < crate::store::MAX_NODE_LATENCIES {
-                    l.node_latencies_ms.insert(tag, ms as u32);
+                let mut live = state.live.write().await;
+                if live.node_latencies_ms.len() < crate::store::MAX_NODE_LATENCIES {
+                    live.node_latencies_ms.insert(tag, ms as u32);
                 }
             } else {
                 delays.insert(tag, json!(0));
