@@ -11979,6 +11979,7 @@ impl MirrorSectionsSeed {
         }
     }
 
+    #[cfg(test)]
     pub fn new(generation: u64, sections: Map<String, Value>) -> Self {
         let sections = Arc::new(sections);
         Self {
@@ -12058,6 +12059,7 @@ impl AppState {
             .wrapping_add(1)
     }
 
+    #[cfg(test)]
     pub(crate) fn new_mirror_sections_seed(
         &self,
         sections: Map<String, Value>,
