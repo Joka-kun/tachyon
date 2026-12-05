@@ -113,7 +113,7 @@ All candidates remain isolated. A green run on an older base is historical evide
 - [ ] Resolve the remaining direct partial-writer race with a deterministic test. Keep #193/#194 as alternatives until #180's pending-seed path is proven; do not merge competing publishers.
 - [ ] Reconcile #193/#194 after #180 qualifies; PR #215 is closed and must not be treated as an active follow-up. If seed semantics still require a code change, create one focused child from the final green parent.
 - [ ] Keep #197 closed; its section-cache projection is not integrated. Re-evaluate only if a measured cache-only clone reduction justifies a new focused child.
-- [ ] Compare custom #214/#216 against the `miniz_oxide` alternative #228. Preserve bounded output, exact Qt length, zlib CINFO/window, Adler-32 and trailing-input rejection. Wait for #228 Full/Light CI, then compare release package size and matched-device latency/CPU/RSS before choosing one backend; never merge both.
+- [ ] Compare custom #214/#216 against the `miniz_oxide` alternative #228. Preserve bounded output, Qt qUncompress size-hint semantics with an independent output cap, zlib CINFO/window, Adler-32 and trailing-input rejection. Wait for #228 Full/Light CI, then compare release package size and matched-device latency/CPU/RSS before choosing one backend; never merge both.
 - [x] Keep #217 and #222 closed as unmerged alternatives. #180 remains the single canonical publisher; do not introduce a second global ordering mutex or a second publisher.
 - [ ] Review #178's 79-field settings projection for field parity and Full/Light behavior.
 - [ ] Qualify #190's LAN client projection; preserve exact IP matching and output order while keeping DHCP/ARP discovery outside the Store lock.
@@ -184,15 +184,13 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 
 ## 2026-12-05 — current mirror, REST and DEFLATE decisions
 
-- PR #180 remains the canonical publisher at head `5e8d1a4d`; exact-head run [47497358194](https://github.com/Joka-kun/tachyon/actions/runs/47497358194) is still running. The parent remains synchronous.
-- PR #234 is the current Store-to-JSON baseline rebase candidate at head `266fc8d2`, based on #180 head `5e8d1a4d`; run [47498359700](https://github.com/Joka-kun/tachyon/actions/runs/47498359700) is in progress. It preserves UI/concurrent extension fields, but persistence-failure retry semantics still need resolution.
-- PR #231 is the current cancellation-safe offload candidate at head `29e4f059`, stacked on #234 head `7c1e6b09`; run [47498259683](https://github.com/Joka-kun/tachyon/actions/runs/47498259683) is in progress. It transfers an owned mirror gate into blocking workers and returns it before marking seed generations. Not production-integrated.
-- Older offload candidates #217/#218/#219/#221/#222/#224 and seed candidate #215 are closed. Do not revive duplicate publishers.
-- PR #214 at head `c7afbad3` passed [47494954777](https://github.com/Joka-kun/tachyon/actions/runs/47494954777); PR #216 at head `aac6fa99` passed [47495667741](https://github.com/Joka-kun/tachyon/actions/runs/47495667741).
-- PR #229 is the active `miniz_oxide 0.9.1` alternative at head `2f57d7f1`; run [47498285649](https://github.com/Joka-kun/tachyon/actions/runs/47498285649) is in progress. It uses a bounded CINFO-sized ring buffer and explicit Adler-32 computation. It adds `miniz_oxide` and `adler2`; no speed or memory winner is established. Require same-target latency, CPU, peak RSS, allocations and binary-size comparison before choosing a backend. PR #228 is closed/superseded.
-- PR #226 is at head `01de1607` with run [47497430310](https://github.com/Joka-kun/tachyon/actions/runs/47497430310) in progress. PR #220 is at head `8a427812` with run [47497199540](https://github.com/Joka-kun/tachyon/actions/runs/47497199540) pending.
-- Cleanup remains conservative: no tracked file was deleted; the exact #119 cleanup audit found no safe orphan. No PR was merged, no package was promoted, and no Core/router/service/deployment action was performed.
-
+- PR #180 remains the canonical JSON/UCI publisher. Exact-head Rust/target qualification is still in progress.
+- PR #226 adds route-level full-store replacement regressions. An earlier stale-conflict attempt returned HTTP 200 instead of 400; the branch now uses a more realistic test harness and formatting corrections, but the latest exact-head Rust run is still pending.
+- PRs #217 and #222 remain closed unmerged alternatives.
+- PR #214 and #216 now carry the Qt size-hint correction: the four-byte big-endian field is a bounded initial-capacity hint, not an exact output-length assertion. The hint is capped at 64 KiB and the application output limit remains authoritative. #214/#216 have fresh CI runs pending after this correction.
+- Draft PR #228 is the `miniz_oxide` alternative. Its initial test failure came from an incorrect Adler-32 fixture; the fixture was corrected and subsequent formatting/Qt-hint updates are being requalified. It still needs parity review for nonzero-leading Qt hints before promotion.
+- Official Qt reference: `QByteArray::qUncompress` documents the four-byte expected size as an initial buffer hint that may be too small and that output can grow beyond it: https://doc.qt.io/qt-6/qbytearray.html.
+- The active #119 baseline contains no root `tmp_msg.txt`; the cleanup audit found no safe file deletion.
 ### Next execution order
 
 1. Keep #180 as the canonical mirror parent; its exact-head Full/Light, Clippy, tests, Pure-Rust and ARM64 package qualification passed.
