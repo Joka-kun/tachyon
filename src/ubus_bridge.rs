@@ -2586,7 +2586,7 @@ async fn execute_pure_rust_uci_cli(
             if let Ok(store) = json_sections_store().read() {
                 persist_json_sections(&store);
             }
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) = sync_uci_to_rust_store_inner(state, core, true, true).await {
                 return (1, String::new(), format!("{err}\n"));
             }
             (0, String::new(), String::new())
@@ -15603,7 +15603,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        sync_app_state_to_json_and_cache(state).await;
+        sync_app_state_to_json_and_cache_uci_locked(state).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -15750,7 +15750,7 @@ pub async fn handle_uci_http_action(
                 .ok()
                 .and_then(|g| g.as_ref().map(|(t, _, _)| t.clone()))
                 .unwrap_or_else(|| crypto_gen::generate_hex(16));
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) = sync_uci_to_rust_store_inner(state, core, true, true).await {
                 clear_uci_rollback_baseline();
                 return (400, Some(json!({ "error": err })));
             }
@@ -15758,7 +15758,7 @@ pub async fn handle_uci_http_action(
         }
         "apply_unchecked" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store_with_reload(state, core, false).await {
+            if let Err(err) = sync_uci_to_rust_store_inner(state, core, false, true).await {
                 return (400, Some(json!({ "success": false, "error": err })));
             }
             let has_empty_sub = {
@@ -16095,10 +16095,12 @@ async fn build_show_config_payload(state: &Arc<AppState>, want_raw: bool) -> Str
 }
 
 /// Synchronize pure-Rust JSON sections (`config_sections.json`) into `TachyonStore` (`tachyon.json`) and reload core.
+/// Public UCI sync entrypoint. Acquire the UCI mutation gate before mirror/Store locks.
 pub async fn sync_uci_to_rust_store(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> Result<(), String> {
+    let _uci_guard = uci_mutex().lock().await;
     sync_uci_to_rust_store_inner(state, core, true, true).await
 }
 
@@ -16107,6 +16109,7 @@ pub async fn sync_uci_to_rust_store_with_reload(
     core: &Arc<CoreManager>,
     trigger_reload: bool,
 ) -> Result<(), String> {
+    let _uci_guard = uci_mutex().lock().await;
     sync_uci_to_rust_store_inner(state, core, trigger_reload, true).await
 }
 
@@ -16132,6 +16135,7 @@ fn apply_entware_dns_from_json_sections(
     }
 }
 
+/// Caller must hold `uci_mutex`; lock order is UCI -> mirror gate -> Store.
 async fn sync_uci_to_rust_store_inner(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
@@ -16256,7 +16260,7 @@ async fn sync_uci_to_rust_store_inner(
                     persist_json_sections(&store);
                 }
             }
-            sync_app_state_section_cache(state).await;
+            sync_app_state_section_cache_uci_locked(state).await;
             #[cfg(feature = "tg-bot")]
             if tg_changed {
                 crate::tg_bot::set_runtime_override(None);
@@ -16719,7 +16723,7 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                sync_app_state_to_json_and_cache(state).await;
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
             }
             let rt_tags = {
                 let d = state.data.read().await;
@@ -16917,7 +16921,7 @@ async fn handle_pure_rust_uci_with_sync(
         "changes" => json!([0, { "changes": {} }]),
         "apply" | "commit" | "confirm" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store(state, core).await {
+            if let Err(err) = sync_uci_to_rust_store_inner(state, core, true, true).await {
                 return json!([5, { "error": err }]);
             }
             json!([0])
@@ -18921,7 +18925,14 @@ async fn capture_mirror_sync_snapshot<'a>(
     (mirror_guard, snapshot, base_sections)
 }
 
+/// Publish Store-derived JSON/UCI sections and caches under the global UCI -> mirror
+/// lock order. UCI mutation paths that already own the UCI mutex call the locked variant.
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
+    let _uci_guard = uci_mutex().lock().await;
+    sync_app_state_to_json_and_cache_uci_locked(state).await;
+}
+
+pub(crate) async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState) {
     let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
     if sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
@@ -18932,6 +18943,11 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
+    let _uci_guard = uci_mutex().lock().await;
+    sync_app_state_section_cache_uci_locked(state).await;
+}
+
+pub(crate) async fn sync_app_state_section_cache_uci_locked(state: &AppState) {
     let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     if let Some(seed) = state.pending_mirror_sections_seed() {
         if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), &base_sections) {
@@ -24399,6 +24415,35 @@ mod mirror_sync_snapshot_tests {
         assert!(merged.contains_key("unchanged"));
         assert_eq!(merged["concurrently_changed"]["option"], json!("new"));
         assert!(!merged.contains_key("already_removed"));
+    }
+
+    #[tokio::test]
+    async fn mirror_publication_waits_for_uci_mutation_gate() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let uci_guard = uci_mutex().lock().await;
+
+        let publisher_state = Arc::clone(&state);
+        let publisher = tokio::spawn(async move {
+            sync_app_state_to_json_and_cache(&publisher_state).await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !publisher.is_finished(),
+            "a mirror publisher must wait until the in-flight UCI mutation releases its gate"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), publisher)
+            .await
+            .expect("publisher should acquire the UCI gate after the mutation")
+            .expect("publisher task should complete");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
