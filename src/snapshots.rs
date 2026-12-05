@@ -1069,13 +1069,9 @@ pub async fn snapshot_restore(
     )
     .await?;
     restore_certs(state, &prof.certs);
-    let committed = state.data.read().await.clone();
-    let existing_val = Value::Object(prof.config_sections.clone());
-    let sections = match crate::store::sync_store_to_json_sections(&committed, Some(&existing_val))
-    {
-        Value::Object(map) => map,
-        _ => prof.config_sections.clone(),
-    };
+    // The publication layer rebases these extension fields against the current store.
+    // Avoid cloning and serializing the full store after the transaction.
+    let sections = prof.config_sections.clone();
     Ok((prof, sections))
 }
 
@@ -1898,18 +1894,12 @@ pub async fn reset_settings_to_defaults(
 
     let base_revision = state.data.revision();
     let default_store = RouterStoreData::factory_defaults();
-    transaction::commit_transaction_replacement(
-        state,
-        default_store.clone(),
-        base_revision,
-        "reset",
-    )
-    .await?;
+    transaction::commit_transaction_replacement(state, default_store, base_revision, "reset")
+        .await?;
 
-    let default_sections = match crate::store::sync_store_to_json_sections(&default_store, None) {
-        Value::Object(map) => map,
-        _ => Map::new(),
-    };
+    // No extension fields are carried through a factory reset. The caller rebuilds
+    // managed fields from the current committed store while publishing.
+    let default_sections = Map::new();
 
     let resp = json!({
         "success": true,
@@ -2420,13 +2410,9 @@ pub async fn import_client_transfer_ticket(
         }));
     }
 
-    let committed = state.data.read().await.clone();
-    let existing_val = Value::Object(current_sections.clone());
-    let new_sections =
-        match crate::store::sync_store_to_json_sections(&committed, Some(&existing_val)) {
-            Value::Object(m) => m,
-            _ => current_sections.clone(),
-        };
+    // The caller rebases this merge seed against the current store under its read guard.
+    // Avoid a second full-store clone and an early serialization that could become stale.
+    let new_sections = current_sections.clone();
 
     ImportOutcome::AppliedState {
         response: json!({
