@@ -6,7 +6,7 @@
 //! and flash-wear safe via `crypto_gen::write_file_if_changed`.
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -640,6 +640,203 @@ fn load_snapshot_profile_from_disk(path: &Path) -> anyhow::Result<TachyonProfile
     parse_profile_value(val, stem, meta_ts)
 }
 
+/// Metadata-only view used by snapshot listings and retention.
+/// The potentially large store/config/certificate payloads are skipped by Serde.
+#[derive(Deserialize)]
+struct SnapshotProfileHeader {
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default = "default_engine")]
+    engine: String,
+    #[serde(default = "default_version")]
+    version: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    stamp: String,
+    #[serde(default)]
+    created_at: i64,
+    #[serde(default)]
+    counts: Option<SnapshotCounts>,
+    #[serde(default)]
+    components: Vec<SnapshotComponent>,
+    #[serde(default)]
+    store_data: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    config_sections: Option<serde::de::IgnoredAny>,
+}
+
+enum SnapshotProfileHeaderEnvelope {
+    Wrapped { profile: SnapshotProfileHeader },
+    Direct(SnapshotProfileHeader),
+}
+
+// Keep this envelope deserializer streaming. Serde's #[serde(untagged)] derive
+// first buffers the whole value in ContentVisitor, which defeats IgnoredAny for
+// large store/config payloads. Wrapped profiles are parsed with the normal
+// struct deserializer; direct profiles collect only their small metadata fields.
+impl<'de> Deserialize<'de> for SnapshotProfileHeaderEnvelope {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct EnvelopeVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for EnvelopeVisitor {
+            type Value = SnapshotProfileHeaderEnvelope;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a direct snapshot header or a wrapped profile")
+            }
+
+            fn visit_map<M>(self, mut map: M) -> Result<Self::Value, M::Error>
+            where
+                M: serde::de::MapAccess<'de>,
+            {
+                let mut direct_fields = Map::new();
+                let mut duplicate_direct_field: Option<String> = None;
+                let mut saw_profile = false;
+                let mut wrapped_profile: Option<SnapshotProfileHeader> = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "profile" => {
+                            if saw_profile {
+                                let _: Option<SnapshotProfileHeader> = map.next_value()?;
+                                return Err(<M::Error as serde::de::Error>::duplicate_field(
+                                    "profile",
+                                ));
+                            }
+                            saw_profile = true;
+                            wrapped_profile = map.next_value::<Option<SnapshotProfileHeader>>()?;
+                        }
+                        "store_data" | "config_sections" => {
+                            if direct_fields.contains_key(&key) {
+                                duplicate_direct_field.get_or_insert_with(|| key.clone());
+                            }
+                            let present =
+                                map.next_value::<Option<serde::de::IgnoredAny>>()?.is_some();
+                            direct_fields.insert(
+                                key,
+                                if present {
+                                    Value::Bool(true)
+                                } else {
+                                    Value::Null
+                                },
+                            );
+                        }
+                        "format" | "engine" | "version" | "name" | "stamp" | "created_at"
+                        | "counts" | "components" => {
+                            if direct_fields.contains_key(&key) {
+                                duplicate_direct_field.get_or_insert_with(|| key.clone());
+                            }
+                            direct_fields.insert(key, map.next_value::<Value>()?);
+                        }
+                        _ => {
+                            let _: serde::de::IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+
+                if let Some(profile) = wrapped_profile {
+                    return Ok(SnapshotProfileHeaderEnvelope::Wrapped { profile });
+                }
+
+                if let Some(field) = duplicate_direct_field {
+                    return Err(<M::Error as serde::de::Error>::custom(format!(
+                        "duplicate field `{field}`"
+                    )));
+                }
+
+                let direct = serde_json::from_value(Value::Object(direct_fields))
+                    .map_err(<M::Error as serde::de::Error>::custom)?;
+                Ok(SnapshotProfileHeaderEnvelope::Direct(direct))
+            }
+        }
+
+        serde::Deserializer::deserialize_map(deserializer, EnvelopeVisitor)
+    }
+}
+
+struct SnapshotListMetadata {
+    engine: String,
+    version: String,
+    name: String,
+    stamp: String,
+    created_at: i64,
+    counts: SnapshotCounts,
+    components: Vec<SnapshotComponent>,
+}
+
+fn load_snapshot_list_metadata(path: &Path) -> anyhow::Result<SnapshotListMetadata> {
+    let fallback_ts = std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_else(unix_now_secs);
+    let fallback_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("snapshot")
+        .trim_end_matches(".tachyon-profile.json")
+        .trim_end_matches(".json");
+
+    let header_file = std::fs::File::open(path)?;
+    let header = match serde_json::from_reader::<_, SnapshotProfileHeaderEnvelope>(BufReader::new(
+        header_file,
+    ))? {
+        SnapshotProfileHeaderEnvelope::Wrapped { profile } => profile,
+        SnapshotProfileHeaderEnvelope::Direct(profile) => profile,
+    };
+
+    // Current native profiles carry all list metadata and at least one payload field.
+    // For legacy/config_text profiles or incomplete headers, retain the full compatibility parser.
+    if header.format.as_deref() == Some(PROFILE_FORMAT)
+        && (header.store_data.is_some() || header.config_sections.is_some())
+        && let Some(counts) = header.counts
+    {
+        let created_at = if header.created_at > 0 {
+            header.created_at
+        } else {
+            fallback_ts
+        };
+        let name = if header.name.trim().is_empty() {
+            fallback_name.to_string()
+        } else {
+            header.name
+        };
+        let stamp = if header.stamp.trim().is_empty() {
+            unix_secs_to_stamp(created_at)
+        } else {
+            header.stamp
+        };
+
+        return Ok(SnapshotListMetadata {
+            engine: header.engine,
+            version: header.version,
+            name,
+            stamp,
+            created_at,
+            counts,
+            components: header.components,
+        });
+    }
+
+    let legacy_file = std::fs::File::open(path)?;
+    let value: Value = serde_json::from_reader(BufReader::new(legacy_file))?;
+    let profile = parse_profile_value(value, fallback_name, fallback_ts)?;
+    Ok(SnapshotListMetadata {
+        engine: profile.engine,
+        version: profile.version,
+        name: profile.name,
+        stamp: profile.stamp,
+        created_at: profile.created_at,
+        counts: profile.counts,
+        components: profile.components,
+    })
+}
+
 fn prune_excess_snapshots(dir: &Path, max_keep: usize) {
     let keep = max_keep.max(1);
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -664,8 +861,8 @@ fn prune_excess_snapshots(dir: &Path, max_keep: usize) {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let created = load_snapshot_profile_from_disk(&p)
-            .map(|prof| prof.created_at)
+        let created = load_snapshot_list_metadata(&p)
+            .map(|meta| meta.created_at)
             .unwrap_or(mtime);
         items.push((created, fname.to_string(), p));
     }
@@ -762,31 +959,31 @@ pub fn snapshot_list(state: &AppState) -> Value {
                 continue;
             }
             let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            if let Ok(prof) = load_snapshot_profile_from_disk(&path) {
-                let comps = if prof.components.is_empty() {
+            if let Ok(meta) = load_snapshot_list_metadata(&path) {
+                let components = if meta.components.is_empty() {
                     vec![SnapshotComponent {
                         id: "tachyon".to_string(),
                         name: "Tachyon".to_string(),
-                        version: prof.version.clone(),
+                        version: meta.version.clone(),
                     }]
                 } else {
-                    prof.components.clone()
+                    meta.components
                 };
                 rows.push((
-                    prof.created_at,
+                    meta.created_at,
                     fname.to_string(),
                     json!({
                         "file": fname,
                         "id": fname,
-                        "name": prof.name,
-                        "stamp": prof.stamp,
+                        "name": meta.name,
+                        "stamp": meta.stamp,
                         "size": size,
-                        "created_at": prof.created_at,
-                        "timestamp": prof.created_at,
-                        "engine": prof.engine,
-                        "version": prof.version,
-                        "counts": prof.counts,
-                        "components": comps
+                        "created_at": meta.created_at,
+                        "timestamp": meta.created_at,
+                        "engine": meta.engine,
+                        "version": meta.version,
+                        "counts": meta.counts,
+                        "components": components
                     }),
                 ));
             }
@@ -2446,6 +2643,169 @@ mod tests {
         let _ = std::fs::create_dir_all(dir);
         let store_path = dir.join("tachyon.json");
         AppState::load_or_create(&store_path).expect("load test AppState")
+    }
+
+    #[test]
+    fn test_snapshot_list_metadata_skips_payload_and_preserves_legacy_formats() {
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon_snapshot_header_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("mkdir");
+
+        let large_payload = "x".repeat(256 * 1024);
+        let native_profile = json!({
+            "format": PROFILE_FORMAT,
+            "engine": PROFILE_ENGINE,
+            "version": "2.0.0",
+            "scope": "full",
+            "name": "Large profile",
+            "stamp": "20261205-010203",
+            "created_at": 1_798_000_000_i64,
+            "counts": {
+                "sections": 3,
+                "servers": 1,
+                "sources": 4,
+                "balancers": 2,
+                "conditions": 5,
+                "files": 1
+            },
+            "components": [{
+                "id": "tachyon",
+                "name": "Tachyon",
+                "version": "2.0.0"
+            }],
+            "store_data": { "large_unused_payload": large_payload },
+            "config_sections": {}
+        });
+        let direct_path = tmp.join("native.tachyon-profile.json");
+        std::fs::write(
+            &direct_path,
+            serde_json::to_vec(&native_profile).expect("serialize native profile"),
+        )
+        .expect("write native profile");
+
+        let direct = load_snapshot_list_metadata(&direct_path).expect("read native header");
+        assert_eq!(direct.name, "Large profile");
+        assert_eq!(direct.stamp, "20261205-010203");
+        assert_eq!(direct.created_at, 1_798_000_000);
+        assert_eq!(direct.counts.sections, 3);
+        assert_eq!(direct.counts.files, 1);
+        assert_eq!(direct.components.len(), 1);
+
+        let wrapped_path = tmp.join("wrapped.json");
+        std::fs::write(
+            &wrapped_path,
+            serde_json::to_vec(&json!({
+                "created_at": "ignored outer wrapper metadata",
+                "store_data": { "outer_unused_payload": "ignored by the envelope probe" },
+                "profile": native_profile
+            }))
+            .expect("serialize wrapped profile"),
+        )
+        .expect("write wrapped profile");
+        let wrapped = load_snapshot_list_metadata(&wrapped_path).expect("read wrapped header");
+        assert_eq!(wrapped.name, "Large profile");
+        assert_eq!(wrapped.counts.sections, 3);
+
+        let legacy_path = tmp.join("legacy.json");
+        std::fs::write(
+            &legacy_path,
+            serde_json::to_vec(&json!({
+                "Main": {
+                    ".type": "section",
+                    ".name": "Main",
+                    "name": "Legacy section"
+                }
+            }))
+            .expect("serialize legacy profile"),
+        )
+        .expect("write legacy profile");
+        let legacy = load_snapshot_list_metadata(&legacy_path).expect("read legacy profile");
+        assert_eq!(legacy.name, "legacy");
+        assert_eq!(legacy.counts.sections, 1);
+        assert_eq!(legacy.version, crate::store::TACHYON_VERSION);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_snapshot_profile_header_envelope_rejects_duplicate_profile_keys() {
+        let duplicate_objects =
+            r#"{"profile":{"name":"first"},"profile":{"name":"second"}}"#;
+        let null_then_object = r#"{"profile":null,"profile":{"name":"second"}}"#;
+        let object_then_null = r#"{"profile":{"name":"first"},"profile":null}"#;
+
+        for input in [duplicate_objects, null_then_object, object_then_null] {
+            assert!(
+                serde_json::from_str::<SnapshotProfileHeaderEnvelope>(input).is_err(),
+                "duplicate profile key must be rejected: {input}"
+            );
+        }
+
+        let single_wrapped =
+            r#"{"name":"outer","profile":{"name":"inner"}}"#;
+        match serde_json::from_str::<SnapshotProfileHeaderEnvelope>(single_wrapped)
+            .expect("single wrapped profile")
+        {
+            SnapshotProfileHeaderEnvelope::Wrapped { profile } => {
+                assert_eq!(profile.name, "inner");
+            }
+            SnapshotProfileHeaderEnvelope::Direct(_) => {
+                panic!("single wrapped profile must retain wrapper precedence");
+            }
+        }
+    }
+
+    #[test]
+    fn test_snapshot_list_metadata_matches_full_native_profile_counts() {
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon_snapshot_metadata_parity_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("mkdir");
+
+        let mut store_data = RouterStoreData::empty_base();
+        let section: crate::store::RoutingSection = serde_json::from_value(json!({
+            "id": "main",
+            "label": "Main"
+        }))
+        .expect("deserialize section");
+        store_data.sections.push(section);
+        let (counts, section_names) = compute_counts(&store_data, &Map::new(), 0);
+        let profile = TachyonProfileV1 {
+            format: PROFILE_FORMAT.to_string(),
+            engine: PROFILE_ENGINE.to_string(),
+            version: crate::store::TACHYON_VERSION.to_string(),
+            scope: "full".to_string(),
+            name: "Parity profile".to_string(),
+            stamp: "20261205-020304".to_string(),
+            created_at: 1_798_000_000,
+            counts,
+            section_names,
+            components: Vec::new(),
+            store_data,
+            config_sections: Map::new(),
+            certs: BTreeMap::new(),
+        };
+
+        let path = tmp.join("native.tachyon-profile.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&profile).expect("serialize native profile"),
+        )
+        .expect("write native profile");
+
+        let metadata = load_snapshot_list_metadata(&path).expect("read native metadata");
+        let full = load_snapshot_profile_from_disk(&path).expect("read full native profile");
+        assert_eq!(metadata.counts, full.counts);
+        assert_eq!(metadata.name, full.name);
+        assert_eq!(metadata.stamp, full.stamp);
+        assert_eq!(metadata.created_at, full.created_at);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[tokio::test]
