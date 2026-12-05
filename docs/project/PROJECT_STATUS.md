@@ -173,48 +173,28 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - No tracked source or asset file was deleted in this update. Root `tmp_msg.txt` is absent; `copyToClipboard.ts` has live modal/dashboard consumers; LuCI PO/POT copies are generated packaging targets.
 - The recursive source tree contains 637 tracked files; obvious temporary/backup/unused filename candidates were audited, but no safe deletion was identified.
 - PO/POT sources, generated Full/Light LuCI assets, package scripts, install/uninstall hooks, fixtures and platform adapters remain protected until a complete consumer/build/package audit proves otherwise.
-- No new dependencies were introduced by the active optimization branches.
+- Draft PR #228 introduces a dependency candidate (`miniz_oxide` plus `adler2`); it is not merged or part of the production dependency set. Other active branches do not add production dependencies.
 - Performance improvements remain qualitative until same-device before/after measurements include latency, CPU, RSS, allocations and lock wait/hold.
 
 
-## 2026-12-05 07:49 UTC — mirror publication offload and architecture review
+## 2026-12-05 08:08 UTC — current exact-head reconciliation
 
-### Canonical mirror publication
+### Canonical mirror publisher
 
-- PR #180 remains the canonical parent at head `0347ef6e`; run `47495609516` has Frontend/Locale and ShellCheck/Packager passed while Rust Full/Light qualification is still running.
-- PR #222 is a Draft child of #180 at head `1e5c8dc06f57595433f83f64b53c90acef7ce5b4`. It offloads JSON/UCI serialization and section-cache generation to `spawn_blocking` while retaining #180's per-AppState mirror gate. Run `47495841585`: Frontend/Locale and ShellCheck/Packager passed; Rust qualification is in progress.
-- PR #217 remains an alternative on #205 with a separate global ordering-lock design. Do not merge it independently; compare and port only unique call-site work into the canonical #180/#222 stack.
-- PR #215 is based on a parent one commit behind #180 and is not mergeable. Run `47495564359` failed at rustfmt only; rebase and rerun after #180 qualifies.
+- PR #180 remains the only canonical JSON/UCI publisher, current head `5e8d1a4d`; run [47497358194](https://github.com/Joka-kun/tachyon/actions/runs/47497358194) has ShellCheck passed while Frontend/Locale and Rust/target qualification are still running.
+- The parent still publishes synchronously. Offload alternatives #217/#218/#219/#221/#222/#224 are closed and unmerged. Do not describe blocking-pool publication or the narrow four-field section-cache projection as production behavior.
+- PR #215 is closed without integration. Current #180 corrected the replacement-seed test fixture; no payload-only generation or `rebase_json_sections_from_store` helper is present in the parent. Reassess any remaining rollback baseline gap after exact-head tests complete.
+- PR #226 is current at head `01de1607`; run [47497430310](https://github.com/Joka-kun/tachyon/actions/runs/47497430310) is in progress. It adds route-level replacement parity and stale concurrent-write conflict coverage.
 
-### Decoder and architecture alternatives
+### DEFLATE alternatives
 
-- PR #214 head `c7afbad3`: exact-head run 47494954777 passed all four jobs, including ARM64 package qualification; this is the custom-decoder baseline.
-- PR #216 head `aac6fa99`: run 47495667741 passed Frontend/Locale and Rust Full/Light; ARM64 package qualification is in progress.
-- Draft PR #228 head `e341ad13`: `miniz_oxide 0.9.1` low-level bounded adapter; ShellCheck passed, Frontend/Locale is in progress, Rust Full/Light and ARM64 pending. It preserves zlib CINFO/window, checksum, exact input consumption, Qt framing and output cap while reducing the decoder module from 419 to 196 lines. It adds one direct dependency and two locked packages.
-- #228 is an alternative to #216, not an additive optimization. Do not merge both decoder backends; choose only after semantic CI and matched target-hardware size/latency/CPU/RSS comparison.
+- PR #214 at head `c7afbad3` passed exact-head run [47494954777](https://github.com/Joka-kun/tachyon/actions/runs/47494954777), including ARM64 package qualification.
+- PR #216 at head `aac6fa99` passed exact-head run [47495667741](https://github.com/Joka-kun/tachyon/actions/runs/47495667741).
+- PR #228 is a Draft alternative to #216 at head `e341ad13`; run [47497097068](https://github.com/Joka-kun/tachyon/actions/runs/47497097068) has Frontend/Locale and ShellCheck passed while Rust Full/Light is running. It adds `miniz_oxide` and `adler2`; no speed or memory winner is established. Require same-target latency, CPU, peak RSS, allocation and binary-size comparison before choosing a backend.
 
 ### Safety and next actions
 
-- PR #180 remains the canonical JSON/UCI publisher; exact head `0c67eeca` has Frontend/Locale and ShellCheck/Packager in progress, Rust/target qualification pending.
-- PR #226 head `4073b230` adds REST-level successful replacement and stale-conflict tests on #180; ShellCheck passed, Frontend/Locale in progress, Rust/target pending.
-- PR #194/#198 remain separate revision/refresh candidates and must be reconciled with #180 only after the parent contract stabilizes.
-- PR #217 and #222 are closed unmerged alternatives; do not revive either as a second publisher.
-- No local build, same-device benchmark or numerical performance result is claimed.
+- PR #220 CLI LiveTelemetry projection remains pending exact-head CI at head `8a427812`.
+- PR #227 is the active documentation branch.
 - No PR was merged; no package was promoted; no install, service restart, Core/router modification or deployment was performed.
-- No file was deleted. `tmp_msg.txt` is absent from the active #119 architecture baseline; the legacy `main` branch is outside this product cleanup scope. The cleanup audit found no safe deletion candidate.
-- Next: finish #180, qualify #226, reconcile revision-pinned children, and compare #214/#216 against #228 before choosing a DEFLATE backend.
-
-
-## Latest continuation snapshot — 2026-12-05 08:08 UTC
-
-| Workstream | Exact head / run | Current state | Next gate |
-|---|---|---|---|
-| #180 mirror publication parent | `5e8d1a4d806d8676f1536fcb8c745790781c0c21` / `47497358194` | ShellCheck passed; Frontend/Locale running | Full/Light Rust, tests, portability and package provenance |
-| #194 revision-pinned publication alternative | `f438056eea9a6006fdf2f81ccd5413fe8b5c1f72` / `47497237186` | ShellCheck and Frontend passed; Rust running; 30 ahead / 8 behind #180 | Rebase after parent stabilizes; address lock-scope, blocking and retry review |
-| #220 LiveTelemetry projection | `8a4278121077b029c626a5fa14f5c80c9f7a69ff` / `47497199540` | Latest run pending; previous run cancelled | Complete exact-head CI |
-| #228 miniz_oxide evaluation | `e341ad13ee76d0b3561dda7620ee037275d7b6a3` / `47497097068` | ShellCheck and Frontend passed; Rust running | Full/Light, Clippy, portability, ARM64 package and semantic parity |
-| #227 documentation refresh | `2d41b11b1e98578abb71b1e86e9bf231add9c9b2` / `47497389353` | CI queued | Verify documentation against merged implementation |
-
-Closed unmerged mirror candidates: #215, #219 and #222; earlier duplicates #217 and #218 are also closed. The cancellation-safe blocking-offload branch is currently WIP only (12 ahead / 8 behind #180), with no active PR or exact-head qualification.
-
-No files were deleted. No local build or same-device performance benchmark is claimed. No package was promoted or deployed.
+- No file was deleted. The #119 cleanup audit found no safe deletion candidate.
