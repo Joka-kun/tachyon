@@ -25,6 +25,8 @@ Last updated: 2026-12-05
 - [x] Remove avoidable full-store clones from REST mirror synchronization and use the current committed snapshot for UBUS/CoreManager synchronization.
 - [ ] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
 - [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
+- [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
+- [ ] Re-run the full Full/Light test suites with `RUST_MIN_STACK=524288` and confirm the AI Doctor tool-loop regression passes.
 - [ ] Run exact-head CI after the latest code and documentation commits: formatting, Clippy, Full/Light tests, service-probe, pure-Rust musl, MIPS32, cross-target and qualified package provenance.
 - [ ] Reconcile the stacked PR base with the current architecture parent before considering promotion.
 
@@ -34,8 +36,6 @@ Last updated: 2026-12-05
 - [x] Introduce compact Telegram `DeviceViewEntry` and detail-only indexes; perform discovery, merge and sorting after lock release.
 - [x] Replace device-list index callbacks with stable IP identity and fail closed when the selected device disappears.
 - [x] Keep mutation candidates as versioned full-store snapshots; do not weaken transaction checks to optimize read-only paths.
-- [ ] Qualify lazy component CLI dispatch in PR #182; avoid full-store cloning for commands that do not require a detached snapshot.
-- [ ] Qualify the complete streaming snapshot-header path in PR #160 (custom `MapAccess`; no untagged `Content` buffering); verify legacy fallback, count parity and same-device allocations/RSS.
 - [ ] Continue auditing remaining full-store clones in API, UBUS, diagnostics, subscription and Telegram paths; distinguish required mutation snapshots from read-only projections.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
@@ -44,9 +44,7 @@ Last updated: 2026-12-05
 
 - [ ] Recheck generated artifacts, duplicated resources and obsolete compatibility code against build/package manifests.
 - [ ] Remove a file only after proving it is not referenced by source, scripts, packaging, CI, docs, tests or downstream consumers.
-- [x] Confirmed root `tmp_msg.txt` is absent from the current integration tree.
-- [x] Retained `copyToClipboard.ts`: live modal/dashboard consumers remain; migrate both before reconsidering deletion.
-- [x] Confirmed LuCI `.pot` and `.ru.po` copies are generated from `fe-app-tachyon/locales` by `distribute-locales.js`; retain these packaging targets unless generation is moved into the build pipeline.
+- [x] Audited the current integration tree for obvious temporary/backup/unused file names; no safe deletion candidate was identified in this pass.
 
 ## Exit criteria
 
@@ -57,12 +55,3 @@ Last updated: 2026-12-05
 5. Exact-head CI and package provenance checks pass on the final integrated tree.
 6. Same-device benchmarks demonstrate any claimed CPU/RAM/allocation improvement.
 7. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
-
-## 2026-12-05 — streaming snapshot-header implementation (PR #160)
-
-- The initial metadata fast-path draft used a Serde `untagged` envelope. In the repository's locked `serde_derive` 1.0.229 implementation, the derive uses `ContentVisitor` to materialize a `Content` tree before variant deserialization; `IgnoredAny` inside the variant therefore does not prevent buffering large payloads. Reference: https://github.com/serde-rs/serde/blob/v1.0.229/serde_derive/src/de/enum_untagged.rs.
-- The current PR #160 implementation replaces that envelope with a custom streaming `MapAccess` visitor. Direct profiles retain only small metadata values and skip payload fields with `IgnoredAny`; wrapped profiles deserialize the inner header as a normal struct.
-- Duplicate wrapped `profile` keys are rejected, including null/object permutations. Wrapper precedence is tested.
-- Regression coverage includes direct, wrapped and legacy formats, a 256 KiB payload, duplicate wrapper keys and canonical count parity against the full parser.
-- The full parser remains the compatibility path for restore/import/diff and legacy/incomplete formats.
-- Exact-head CI for the complete streaming implementation is pending. No allocation, CPU or RSS improvement is claimed until measured on the same target hardware.
