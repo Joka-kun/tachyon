@@ -16078,7 +16078,6 @@ async fn sync_uci_to_rust_store_inner(
         let (mut candidate, sections_seed) =
             capture_store_and_json_sections_seed(state).await;
         let current_val = serde_json::to_value(&candidate).ok();
-        let snapshot = sections_seed.into_sections();
         let prev_active_tags: std::collections::HashMap<String, String> = candidate
             .sections
             .iter()
@@ -16086,9 +16085,8 @@ async fn sync_uci_to_rust_store_inner(
             .collect();
         #[cfg(feature = "tg-bot")]
         let old_telegram = candidate.telegram.clone();
-        let imported = candidate.import_from_json_sections(&snapshot);
-        apply_entware_dns_from_json_sections(&snapshot, &mut candidate);
-        drop(snapshot);
+        let imported = candidate.import_from_json_sections(&sections_seed);
+        apply_entware_dns_from_json_sections(&sections_seed, &mut candidate);
         if imported > 0 {
             let unchanged = current_val
                 .as_ref()
