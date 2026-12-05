@@ -12495,7 +12495,10 @@ mod config_validate_projection_tests {
     #[test]
     fn config_validation_projection_matches_full_store_and_keeps_time_window_errors() {
         let mut store = crate::store::RouterStoreData::empty_base();
-        store.settings.proxy_mode = "tun".to_owned();
+        store.settings.proxy_mode = "tproxy".to_owned();
+        store.settings.disable_quic = true;
+        store.settings.selective_tproxy = false;
+        store.settings.smart_detect = false;
         store.settings.dns_type = "udp".to_owned();
         store.settings.dns_servers = vec!["1.1.1.1".to_owned()];
         store.settings.dns_strategy = "prefer_ipv4".to_owned();
@@ -12569,6 +12572,23 @@ mod config_validate_projection_tests {
     }
 
     #[test]
+    fn config_validation_projection_preserves_smart_detect_tproxy_interaction() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.settings.proxy_mode = "tproxy".to_owned();
+        store.settings.fakeip_enabled = true;
+        store.settings.selective_tproxy = true;
+        store.settings.smart_detect = true;
+
+        let full = validate_and_compile_store_sync(&store);
+        let projected_store = store.config_validation_projection();
+        let projected = validate_and_compile_store_sync(&projected_store);
+
+        assert_eq!(projected.0, full.0);
+        assert_eq!(projected.1, full.1);
+        assert_eq!(projected.2, full.2);
+    }
+
+    #[test]
     fn config_validation_settings_projection_copies_all_compiler_inputs() {
         const BOOL_FIELDS: &[&str] = &[
             "block_doh",
@@ -12576,6 +12596,7 @@ mod config_validate_projection_tests {
             "desync_addr_health",
             "desync_addr_probe_attribution",
             "direct_bypass_enabled",
+            "disable_quic",
             "download_lists_via_proxy",
             "dns_desync_doh_dot",
             "dns_detour_enabled",
@@ -12595,6 +12616,8 @@ mod config_validate_projection_tests {
             "game_console_optimizer",
             "ipv6_leak_guard",
             "isolate_p2p",
+            "selective_tproxy",
+            "smart_detect",
             "tun_auto_route",
             "tun_endpoint_independent_nat",
             "tun_gso",
