@@ -2533,84 +2533,89 @@ mod tests {
 
     #[tokio::test]
     async fn test_transfer_code_inspect_apply_merge_and_chunked_export() {
-        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
-        let tmp = std::env::temp_dir().join(format!("tachyon_xfer_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        let state = make_test_state(&tmp);
+        Box::pin(async move {
+            let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+            let tmp =
+                std::env::temp_dir().join(format!("tachyon_xfer_test_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&tmp);
+            let state = make_test_state(&tmp);
 
-        let mut sections = Map::new();
-        sections.insert(
-            "Gaming".to_string(),
-            json!({ ".type": "section", ".name": "Gaming", "name": "Игровой профиль" }),
-        );
+            let mut sections = Map::new();
+            sections.insert(
+                "Gaming".to_string(),
+                json!({ ".type": "section", ".name": "Gaming", "name": "Игровой профиль" }),
+            );
 
-        let exp = snapshot_export(&state, &sections, Some("code:routes")).await;
-        assert_eq!(exp.get("success").and_then(Value::as_bool), Some(true));
-        let code = exp
-            .get("code")
-            .and_then(Value::as_str)
-            .expect("transfer code");
-        assert!(code.starts_with("tachyon://rs2/routes/"));
+            let exp = snapshot_export(&state, &sections, Some("code:routes")).await;
+            assert_eq!(exp.get("success").and_then(Value::as_bool), Some(true));
+            let code = exp
+                .get("code")
+                .and_then(Value::as_str)
+                .expect("transfer code");
+            assert!(code.starts_with("tachyon://rs2/routes/"));
 
-        // Inspect transfer code
-        let inspect =
-            match snapshot_import(&state, None, Some(&format!("code-inspect:{code}"))).await {
-                ImportOutcome::ResponseOnly(v) => v,
-                ImportOutcome::AppliedState { response, .. } => response,
-            };
-        assert_eq!(inspect.get("success").and_then(Value::as_bool), Some(true));
-        assert_eq!(inspect.get("scope").and_then(Value::as_str), Some("routes"));
+            // Inspect transfer code
+            let inspect =
+                match snapshot_import(&state, None, Some(&format!("code-inspect:{code}"))).await {
+                    ImportOutcome::ResponseOnly(v) => v,
+                    ImportOutcome::AppliedState { response, .. } => response,
+                };
+            assert_eq!(inspect.get("success").and_then(Value::as_bool), Some(true));
+            assert_eq!(inspect.get("scope").and_then(Value::as_str), Some("routes"));
 
-        // Merge into existing sections
-        let mut target_sections = Map::new();
-        target_sections.insert(
-            "Existing".to_string(),
-            json!({ ".type": "section", ".name": "Existing", "name": "Текущий" }),
-        );
-        match snapshot_import(
-            &state,
-            Some(state.new_mirror_sections_seed(target_sections)),
-            Some(&format!("code-apply:merge:{code}")),
-        )
-        .await
-        {
-            ImportOutcome::AppliedState { response } => {
-                assert_eq!(response.get("success").and_then(Value::as_bool), Some(true));
-                let new_sections = state
-                    .pending_mirror_sections_seed()
-                    .expect("committed import seed");
-                assert!(new_sections.contains_key("Existing"));
-                assert!(new_sections.contains_key("Gaming"));
-            }
-            ImportOutcome::ResponseOnly(v) => panic!("expected AppliedState, got {v}"),
-        }
-
-        // Chunked export reader preserves UTF-8 / Cyrillic names cleanly
-        let _ = snapshot_export(&state, &sections, Some("current")).await;
-        let mut assembled = String::new();
-        let mut offset = 0usize;
-        loop {
-            let chunk_res =
-                snapshot_export(&state, &sections, Some(&format!("read-chunk:{offset}:512"))).await;
-            let piece = chunk_res.get("chunk").and_then(Value::as_str).unwrap_or("");
-            assembled.push_str(piece);
-            offset += piece.encode_utf16().count();
-            if chunk_res
-                .get("eof")
-                .and_then(Value::as_bool)
-                .unwrap_or(true)
-                || piece.is_empty()
+            // Merge into existing sections
+            let mut target_sections = Map::new();
+            target_sections.insert(
+                "Existing".to_string(),
+                json!({ ".type": "section", ".name": "Existing", "name": "Текущий" }),
+            );
+            match snapshot_import(
+                &state,
+                Some(state.new_mirror_sections_seed(target_sections)),
+                Some(&format!("code-apply:merge:{code}")),
+            )
+            .await
             {
-                break;
+                ImportOutcome::AppliedState { response } => {
+                    assert_eq!(response.get("success").and_then(Value::as_bool), Some(true));
+                    let new_sections = state
+                        .pending_mirror_sections_seed()
+                        .expect("committed import seed");
+                    assert!(new_sections.contains_key("Existing"));
+                    assert!(new_sections.contains_key("Gaming"));
+                }
+                ImportOutcome::ResponseOnly(v) => panic!("expected AppliedState, got {v}"),
             }
-        }
-        let parsed: Value = serde_json::from_str(&assembled).expect("valid chunked JSON");
-        assert_eq!(
-            parsed.get("format").and_then(Value::as_str),
-            Some(PROFILE_FORMAT)
-        );
 
-        let _ = std::fs::remove_dir_all(&tmp);
+            // Chunked export reader preserves UTF-8 / Cyrillic names cleanly
+            let _ = snapshot_export(&state, &sections, Some("current")).await;
+            let mut assembled = String::new();
+            let mut offset = 0usize;
+            loop {
+                let chunk_res =
+                    snapshot_export(&state, &sections, Some(&format!("read-chunk:{offset}:512")))
+                        .await;
+                let piece = chunk_res.get("chunk").and_then(Value::as_str).unwrap_or("");
+                assembled.push_str(piece);
+                offset += piece.encode_utf16().count();
+                if chunk_res
+                    .get("eof")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true)
+                    || piece.is_empty()
+                {
+                    break;
+                }
+            }
+            let parsed: Value = serde_json::from_str(&assembled).expect("valid chunked JSON");
+            assert_eq!(
+                parsed.get("format").and_then(Value::as_str),
+                Some(PROFILE_FORMAT)
+            );
+
+            let _ = std::fs::remove_dir_all(&tmp);
+        })
+        .await;
     }
 
     #[test]

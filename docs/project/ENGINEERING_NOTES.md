@@ -22,17 +22,26 @@ Use ordinary checked transactions for partial mutations cloned from `state.data`
 
 ## JSON/UCI mirror publication
 
-A detached clone can publish stale JSON/UCI state after a newer transaction. The mirror gate now serializes publishers and seeded replacement commits. A seeded transaction releases the global commit gate before waiting for the mirror gate, then reacquires the commit gate and rechecks the Store revision under the final write guard. It registers the replacement seed before releasing the mirror gate.
+A detached clone can publish stale JSON/UCI state after a newer transaction. The per-AppState mirror gate serializes publishers and seeded replacement commits. A seeded transaction releases the global commit gate before waiting for the mirror gate, then reacquires the commit gate and rechecks the Store revision under the final write guard. It registers the replacement seed before releasing the mirror gate.
 
-State-aware publication captures only `mirror_sync_projection` under a short Store read guard. Serialization, persistent JSON/UCI writes and section-cache generation happen after the Store guard is released, while the mirror gate remains held. This allows ordinary Store writers to proceed during file/cache work without allowing two publishers to reorder their snapshots.
+The JSON section map and UCI config file are process-global resources. Their canonical lock order is **global UCI transaction gate → per-AppState mirror gate → Store lock**. Never acquire the UCI gate after holding the mirror gate.
 
-Snapshot/profile import and UCI synchronization use `capture_store_and_json_sections_seed` to capture a Store candidate and its extension-field map under the same mirror gate. A concurrent seeded commit therefore cannot make the candidate combine one Store revision with another mirror revision. Ticket import is a normal checked partial transaction and does not carry a redundant replacement seed.
+- Public snapshot/capture and full-publish entry points acquire UCI, then mirror. Private `*_uci_locked` helpers are only for callers that already own the UCI gate; they acquire mirror but never recursively acquire UCI.
+- Mutating UBUS UCI calls/batches and HTTP UCI apply/rollback/revert actions run in detached completion tasks. Cancelling the HTTP caller cannot drop the UCI gate between a JSON edit and its Store import. Regression tests abort the caller while Store import is blocked, then verify the transaction completes before the gate is released. A caller may lose the response while the transaction still completes; clients should refresh state before retrying non-idempotent operations such as anonymous section creation.
+- UCI command handlers, UI preferences, lite mode, language changes, DNS recommendation apply, desync strategy and watchdog mutations retain the UCI gate across JSON persistence and Store synchronization.
+- A cache-only refresh with no pending replacement seed acquires only mirror and uses the narrow section-cache projection. If a pending seed exists, it is a JSON publisher and must acquire UCI then mirror.
+- State-aware publication captures only `mirror_sync_projection` under a short Store read guard. Store read guards are released before serialization, persistent JSON/UCI writes and section-cache generation.
+- Blocking-pool publication retains the mirror gate until the worker finishes. The revision-pinned publisher checks the Store revision after blocking work, retries against the latest projection a bounded number of times, and leaves unstable work unacknowledged so a queued publisher can publish the newer state.
+
+Snapshot/profile import and UCI synchronization capture a Store candidate and its extension-field map under the same UCI + mirror gate. A concurrent seeded commit therefore cannot make the candidate combine one Store revision with another mirror revision. Ticket import is a normal checked partial transaction and does not carry a redundant replacement seed.
 
 UCI rollback baselines capture Store and JSON/UCI sections together. The baseline revision is advanced only when it exactly matches the pre-commit revision of the UCI transaction; otherwise rollback remains stale and is rejected rather than erasing an intervening writer.
 
 Replacement seeds are registered only by the transaction that commits them. The canonical mirror flush accepts no detached seed argument, so REST, UBUS and Telegram callers cannot re-register an old seed after a newer commit. A failed transaction leaves the pending mirror seed untouched.
 
-The raw JSON snapshot setter is private. The detached Store-to-JSON helper is test-only; production callers use the state-aware publisher. Continue auditing direct JSON-section mutators and ensure their updates are not lost to a concurrent publication.
+The raw JSON snapshot setter is private. The detached Store-to-JSON helper is test-only; production callers use the state-aware publisher. Under `cfg(test)`, `json_sections_path()` uses a process-local temporary file rather than the router's configured data directory.
+
+**Boundary:** this covers UCI edits and normal Store writers that use the state-aware publication path. Direct Store mutations that bypass the transaction/publication path remain an audit target and must be routed through that boundary; do not claim that arbitrary direct writes are automatically mirrored.
 
 ## Constrained async stack
 
@@ -41,6 +50,7 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 ## Read models and performance
 
 - Read-only diagnostics should copy only the fields required by the view, not full `RouterStoreData` or `LiveTelemetry`.
+- CLI snapshot metadata and LiveTelemetry reads should use method-specific projections; avoid full Store clones for version/settings/status-only methods.
 - Telegram device lists use compact `DeviceViewEntry` rows and build detail-only indexes only for detail screens.
 - Device callbacks carry stable IP identity, not a sorted-vector index; missing devices must fail closed.
 - Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
@@ -50,9 +60,9 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
 
-## Known qualification constraints
+## Qualification constraints
 
-- PR #119 remains Draft and stacked on an architecture parent that still requires reconciliation.
-- PR #143 is superseded by #119; do not duplicate its implementation.
+- Keep changes in separate reviewable branches and verify exact parent/head SHAs before stacking.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
+- Do not merge competing DEFLATE implementations together; choose one only after target-device latency, throughput, memory and package measurements.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
