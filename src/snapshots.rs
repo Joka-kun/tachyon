@@ -2763,8 +2763,7 @@ mod tests {
             w.sections.clear();
             w.outbound_sources.clear();
         }
-        let outcome = import_client_transfer_ticket(&dst_state, ticket_uri)
-        .await;
+        let outcome = import_client_transfer_ticket(&dst_state, ticket_uri).await;
         match outcome {
             ImportOutcome::AppliedState { response, .. } => {
                 assert_eq!(response["success"], true);
