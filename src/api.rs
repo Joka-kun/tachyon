@@ -780,8 +780,12 @@ async fn commit_and_sync_replacement(
     let plan =
         transaction::commit_transaction_replacement(state, candidate, expected_revision, source)
             .await?;
-    let replacement_seed =
-        replacement_sections.map(|sections| state.new_mirror_sections_seed(sections));
+    let replacement_seed = replacement_sections.map(|sections| {
+        state.mirror_sections_seed_for_revision(
+            expected_revision.saturating_add(1),
+            sections,
+        )
+    });
     sync_committed_store_to_json(state, replacement_seed).await;
     Ok(plan)
 }
