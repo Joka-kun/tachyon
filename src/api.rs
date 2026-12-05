@@ -609,10 +609,8 @@ async fn handle_conn(
                 let d = state.data.read().await;
                 if !d.settings.server_subscription_enabled {
                     Err((404, "subscriptions disabled"))
-                } else if !is_router_sub_authorized(
-                    sub_tok,
-                    &d.settings.server_subscription_token,
-                ) {
+                } else if !is_router_sub_authorized(sub_tok, &d.settings.server_subscription_token)
+                {
                     Err((401, "invalid subscription token"))
                 } else {
                     let app_param = query.split('&').find_map(|kv| {
