@@ -26,7 +26,7 @@ Last checked: 2026-12-05
 
 - Parent: [PR #119](https://github.com/Joka-kun/tachyon/pull/119), Draft, based on [PR #125](https://github.com/Joka-kun/tachyon/pull/125).
 - Current observed parent head: `e3a85107fab63ae4a9b634c5e530ef191bdbb419`; base head: `15877bf2b6f4e42f69e6080e60665ee2d5b862d0`.
-- Exact-head run [47448913835](https://github.com/Joka-kun/tachyon/actions/runs/47448913835): Frontend/Locale PASS; ShellCheck/Packager PASS; Rust Check/Test/Pure-Rust Audit queued or running at last observation. No complete qualification or ARM package provenance is claimed yet.
+- Exact-head run [47448913835](https://github.com/Joka-kun/tachyon/actions/runs/47448913835): Frontend/Locale PASS; ShellCheck/Packager PASS; Rust Check/Test/Pure-Rust Audit PASS; Qualified product ARM64 package is still in progress. No complete qualification or ARM package provenance is claimed yet.
 - Earlier run [47447294930](https://github.com/Joka-kun/tachyon/actions/runs/47447294930) passed formatting and Clippy but the Full unit-test run overflowed the stack in the AI Doctor v4 tool-loop test under `RUST_MIN_STACK=524288`.
 - Parent commit `4b043a9` heap-pins the AI Doctor v4 analysis future at the public wrapper and direct test callsites. The 512 KiB limit and test remain enabled. The exact current parent run is the only evidence that can qualify this fix.
 - #119 also contains the process-local `base_revision` conflict guard, geo/portable-atomic boundaries, Telegram/device projections, UBUS config-validation projection and Route Explain snapshot path.
