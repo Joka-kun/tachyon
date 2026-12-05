@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { copyLocaleIfChanged, writeLocaleIfChanged } from './locales-utils.js';
+import { extractTranslationKeys } from './translation-keys.js';
 
 function locale(date, body = 'msgid "Hello"\nmsgstr "Привет"\n') {
     return 'msgid ""\nmsgstr ""\n' +
@@ -137,4 +138,18 @@ test('real locale scripts are idempotent and propagate substantive changes', asy
     } finally {
         await rm(dir, { recursive: true, force: true });
     }
+});
+
+
+test('Light locale key extraction decodes escaped JavaScript string literals', () => {
+    const generated = String.raw\`_("Adaptive 2.0 \\u2014 Recommended"); _('e.g. \\\\|WL\\\\| or Bypass'); _("\\\"%s\\\" is not part of this section"); translate("Translated label"); tr("Русский", "English tr label"); _tr("Русский", "English _tr label");\`;
+    const keys = extractTranslationKeys(generated);
+    assert.deepEqual([...keys].sort(), [
+        '"%s" is not part of this section',
+        'Adaptive 2.0 — Recommended',
+        'English tr label',
+        'English _tr label',
+        'Translated label',
+        'e.g. \\|WL\\| or Bypass',
+    ].sort());
 });
