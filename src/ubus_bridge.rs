@@ -19502,7 +19502,7 @@ mod tests {
             live.recent_logs.push("recent snapshot line".to_string());
         }
 
-        let result = execute_cli_lightweight_methods("check_tachyon_core_logs", &[], &state)
+        let result = execute_cli_store_independent_methods("check_tachyon_core_logs", &[], &state)
             .await
             .expect("lightweight log handler");
         assert_eq!(result.0, 0);
