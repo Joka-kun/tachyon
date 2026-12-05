@@ -235,3 +235,40 @@ The current lockfile has 56 packages and contains neither `flate2` nor `miniz_ox
 - PR #194 current head `aa0cde01ff16fed7f3968b61c325b982b9a016fc`, run `47498623438` is in progress. The previous run `47497599858` failed Rust qualification; the test-only JSON-section path now points to a writable temporary file. The current implementation retries on Store revision changes but the loop is unbounded and its JSON/cache work remains synchronous on Tokio workers.
 - PR #215, #219 and #222 are closed unmerged. The owned-gate blocking-pool work from #219 is not in #180. Do not treat the old offload branch as accepted.
 - Merge gate: combine revision-safe publication, UCI writer serialization and cancellation-safe ordering into one protocol; add deterministic interleaving tests. A green build alone does not close the Store-writer race.
+
+
+## Latest continuation — 2026-12-05 09:12 UTC (snapshot projection and exact-head CI)
+
+### Exact-head CI
+
+| PR | Head | Run | Result |
+|---|---|---|---|
+| #180 mirror publication | `a36063fcea12627366df3932f1f93a584b39b939` | `47499619665` | Frontend, ShellCheck, Rust tests/Clippy/Pure-Rust audit and ARM64 package all passed |
+| #220 LiveTelemetry projection | `8a4278121077b029c626a5fa14f5c80c9f7a69ff` | `47497199540` | All four qualification jobs passed |
+| #230 Store-independent CLI commands | `657e3cf44ba0f2d12efab54f9b7e9680b169c3ab` | `47500757550` | All four qualification jobs passed |
+| #216 fixed Huffman cache | `56a9fb99661b05ba963e4d89dadad2ad7b9dd011` | `47501208287` | All four qualification jobs passed |
+| #214 bounded DEFLATE | `2ed66c988967d89e7d799a2414b78b202365cafb` | `47501203203` | Rust/Clippy/Pure-Rust checks passed; ARM package qualification still running |
+| #267 snapshot export projections | `856cd368487ba33561758972739121377c296e07` | `47502763905` | ShellCheck passed; Frontend/Locale job still running; Rust qualification not yet started |
+
+Do not treat a completed child PR as merge-ready while its parent stack remains unmerged. PRs remain drafts and no deployment or package promotion is authorized by CI success alone.
+
+### Snapshot/export optimization — PR #267
+
+- Routes-only profile export now constructs its output from only route-related Store collections; it no longer clones the complete Store before filtering.
+- The routes-only projection uses `RouterStoreData::empty_base()`, avoiding the runtime `Default` constructor, generated credentials, platform path probing and legacy import/default seeding.
+- FPTN/Tailscale component-presence booleans are captured under the Store read lock; filesystem version checks run after releasing it.
+- Client transfer-ticket export copies only the source, section, condition and settings fields used by the ticket, rather than cloning all Store data and cached subscription nodes.
+- Ordered output vectors plus HashSet membership preserve first-seen ordering while reducing repeated domain/list deduplication from quadratic scans to expected linear work.
+- Regression tests cover inert route projections, disabled sources and ordered list/domain deduplication.
+
+### Cleanup audit
+
+The tracked tree at the architecture-stack base contains 637 files. No obvious tracked build outputs, cache directories, temporary files, backups, logs, or editor swap files were found. Some locale/catalog files have identical blob contents in separate frontend and LuCI packaging trees; they are retained because their independent packaging consumers have not been proven removable. No tracked files or dependencies were deleted.
+
+### Next work
+
+1. Finish exact-head qualification for #267 and #214.
+2. Keep #180, #220 and #230 stacked until their common architecture parent is reviewed and integrated; do not merge around stale bases.
+3. Continue auditing full Store clones, prioritizing read-only operations with bounded projections. Mutation candidates retain revision checks and full data required for safe commits.
+4. Benchmark same hardware/configuration for latency, CPU, peak RSS and allocations before publishing numeric performance claims.
+5. Keep cleanup evidence-based; remove only files proven unused by build, package, migration and runtime consumers.
