@@ -2673,11 +2673,6 @@ mod tests {
         }
         rt.block_on(async {
             state.save().await.expect("save custom");
-            let cur_secs =
-                match crate::store::sync_store_to_json_sections(&*state.data.read().await, None) {
-                    Value::Object(m) => m,
-                    _ => Map::new(),
-                };
             let (resp, _default_secs) = reset_settings_to_defaults(&state).await.expect("reset");
             assert_eq!(resp.get("success").and_then(Value::as_bool), Some(true));
             let after = state.data.read().await;
