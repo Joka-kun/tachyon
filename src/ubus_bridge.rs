@@ -23990,7 +23990,6 @@ mod mirror_sync_snapshot_tests {
         ));
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
-        // Simulate a publisher that has captured revision N and is still writing caches.
         {
             let mut current = state.data.write().await;
             current.sections.push(crate::store::RoutingSection {
@@ -24006,7 +24005,12 @@ mod mirror_sync_snapshot_tests {
         let writer_state = Arc::clone(&state);
         tokio::time::timeout(std::time::Duration::from_secs(2), async move {
             let mut current = writer_state.data.write().await;
-            current.sections[0].label = "latest".to_string();
+            current
+                .sections
+                .iter_mut()
+                .find(|section| section.id == "mirror-test")
+                .expect("mirror test section")
+                .label = "latest".to_string();
         })
         .await
         .expect("mirror publication must not retain the Store read lock");
@@ -24015,7 +24019,13 @@ mod mirror_sync_snapshot_tests {
         let second_state = Arc::clone(&state);
         let second = tokio::spawn(async move {
             let (_guard, snapshot) = capture_section_cache_snapshot(&second_state).await;
-            snapshot.sections[0].label.clone()
+            snapshot
+                .sections
+                .iter()
+                .find(|section| section.id == "mirror-test")
+                .expect("mirror test section")
+                .label
+                .clone()
         });
         tokio::task::yield_now().await;
         assert!(
@@ -24029,7 +24039,15 @@ mod mirror_sync_snapshot_tests {
             .expect("second mirror publication should acquire the lock")
             .expect("snapshot task should complete");
         assert_eq!(second_label, "latest");
-        assert_eq!(first_snapshot.sections[0].label, "initial");
+        assert_eq!(
+            first_snapshot
+                .sections
+                .iter()
+                .find(|section| section.id == "mirror-test")
+                .expect("captured mirror test section")
+                .label,
+            "initial"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
