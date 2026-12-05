@@ -11528,59 +11528,91 @@ async fn execute_cli_store_independent_methods(
                 let live = state.live.read().await;
                 CliRouteLiveSnapshot::capture(&live, method, rest)
             };
-            let now = crate::store::unix_now_secs();
-            let has_lkg = state.lkg_path.is_file();
-            let lkg_bytes = std::fs::read(&state.lkg_path).unwrap_or_default();
-            let cur_bytes = std::fs::read(&state.path).unwrap_or_default();
-            let lkg_sha = if has_lkg {
-                crypto_gen::sha256_bytes_hex(&lkg_bytes)
-            } else {
-                String::new()
-            };
-            let is_same = has_lkg && lkg_bytes == cur_bytes;
-            let mtime = std::fs::metadata(&state.lkg_path)
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(now);
-            let checks_passed = u32::from(has_lkg)
-                + u32::from(live.core_running)
-                + u32::from(live.nft_table_active)
-                + u32::from(!live.lkg_observing)
-                + u32::from(is_same);
-            Some(cli_json_exec_output(json!({
-                "has_known_good": has_lkg,
-                "is_active_config_known_good": is_same,
-                "history_count": usize::from(has_lkg),
-                "manifest": {
-                    "promoted_at": mtime,
-                    "promoted_at_iso": crate::snapshots::unix_secs_to_stamp(mtime),
-                    "promotion_reason": "verified_runtime",
-                    "engine": "tachyon-core",
-                    "sha256": lkg_sha
-                },
-                "observation": {
-                    "status": if live.lkg_observing { "observing" } else if live.core_running { "healthy" } else { "degraded" },
-                    "reason": if live.lkg_observing { "observation_window" } else if live.core_running { "all_probes_passed" } else { "core_stopped" },
-                    "started_at": now.saturating_sub(60),
-                    "window_seconds": live.lkg_remaining_secs.max(120),
-                    "remaining_seconds": live.lkg_remaining_secs,
-                    "checks_passed": checks_passed,
-                    "all_passed": !live.lkg_observing && live.core_running && live.nft_table_active
-                }
-            })))
+            let state = Arc::clone(state);
+            let payload = tokio::task::spawn_blocking(move || {
+                let now = crate::store::unix_now_secs();
+                let has_lkg = state.lkg_path.is_file();
+                let lkg_bytes = std::fs::read(&state.lkg_path).unwrap_or_default();
+                let cur_bytes = std::fs::read(&state.path).unwrap_or_default();
+                let lkg_sha = if has_lkg {
+                    crypto_gen::sha256_bytes_hex(&lkg_bytes)
+                } else {
+                    String::new()
+                };
+                let is_same = has_lkg && lkg_bytes == cur_bytes;
+                let mtime = std::fs::metadata(&state.lkg_path)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(now);
+                let checks_passed = u32::from(has_lkg)
+                    + u32::from(live.core_running)
+                    + u32::from(live.nft_table_active)
+                    + u32::from(!live.lkg_observing)
+                    + u32::from(is_same);
+                json!({
+                    "has_known_good": has_lkg,
+                    "is_active_config_known_good": is_same,
+                    "history_count": usize::from(has_lkg),
+                    "manifest": {
+                        "promoted_at": mtime,
+                        "promoted_at_iso": crate::snapshots::unix_secs_to_stamp(mtime),
+                        "promotion_reason": "verified_runtime",
+                        "engine": "tachyon-core",
+                        "sha256": lkg_sha
+                    },
+                    "observation": {
+                        "status": if live.lkg_observing { "observing" } else if live.core_running { "healthy" } else { "degraded" },
+                        "reason": if live.lkg_observing { "observation_window" } else if live.core_running { "all_probes_passed" } else { "core_stopped" },
+                        "started_at": now.saturating_sub(60),
+                        "window_seconds": live.lkg_remaining_secs.max(120),
+                        "remaining_seconds": live.lkg_remaining_secs,
+                        "checks_passed": checks_passed,
+                        "all_passed": !live.lkg_observing && live.core_running && live.nft_table_active
+                    }
+                })
+            })
+            .await
+            .unwrap_or_else(|error| {
+                json!({
+                    "success": false,
+                    "error": format!("Known-good status worker failed: {error}")
+                })
+            });
+            Some(cli_json_exec_output(payload))
         }
         "known_good_clear" => {
-            let _ = std::fs::remove_file(&state.lkg_path);
+            let path = state.lkg_path.clone();
+            let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(path)).await;
             Some(cli_json_exec_output(json!({ "success": true, "ok": true })))
         }
-        "snapshot_list" => Some(cli_json_exec_output(crate::snapshots::snapshot_list(state))),
+        "snapshot_list" => {
+            let state = Arc::clone(state);
+            let payload = tokio::task::spawn_blocking(move || crate::snapshots::snapshot_list(&state))
+                .await
+                .unwrap_or_else(|error| {
+                    json!({
+                        "success": false,
+                        "message": format!("Snapshot list worker failed: {error}")
+                    })
+                });
+            Some(cli_json_exec_output(payload))
+        }
         "snapshot_delete" => {
-            let file_arg = rest.first().map(String::as_str).unwrap_or("");
-            Some(cli_json_exec_output(crate::snapshots::snapshot_delete(
-                state, file_arg,
-            )))
+            let state = Arc::clone(state);
+            let file_arg = rest.first().cloned().unwrap_or_default();
+            let payload = tokio::task::spawn_blocking(move || {
+                crate::snapshots::snapshot_delete(&state, &file_arg)
+            })
+            .await
+            .unwrap_or_else(|error| {
+                json!({
+                    "success": false,
+                    "message": format!("Snapshot delete worker failed: {error}")
+                })
+            });
+            Some(cli_json_exec_output(payload))
         }
         _ => None,
     }
@@ -19525,7 +19557,7 @@ mod tests {
             live.recent_logs.push("recent snapshot line".to_string());
         }
 
-        let result = execute_cli_lightweight_methods("check_tachyon_core_logs", &[], &state)
+        let result = execute_cli_store_independent_methods("check_tachyon_core_logs", &[], &state)
             .await
             .expect("lightweight log handler");
         assert_eq!(result.0, 0);
