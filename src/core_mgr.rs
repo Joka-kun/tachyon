@@ -12220,7 +12220,8 @@ mod subscription_memory_update_tests {
             ..Default::default()
         };
 
-        let result = apply_subscription_memory_updates(&mut store, 10, vec![test_update("sub-memory-guard")]);
+        let result =
+            apply_subscription_memory_updates(&mut store, 10, vec![test_update("sub-memory-guard")]);
 
         assert!(result.is_err(), "stale candidate must be rejected");
         let source = &store.outbound_sources[0];
@@ -12249,7 +12250,7 @@ mod subscription_memory_update_tests {
         )
         .expect("current candidate should be applied");
 
-        assert_eq!(applied, vec!["sub-memory-guard"]);
+        assert_eq!(applied, vec!["sub-memory-guard".to_string()]);
         let source = &store.outbound_sources[0];
         assert_eq!(source.last_updated_unix, 20);
         assert_eq!(source.sub_last_error, "new error");
