@@ -24894,7 +24894,6 @@ mod json_mirror_merge_tests {
     }
 }
 
-
 #[cfg(test)]
 mod section_cache_projection_tests {
     use super::*;
