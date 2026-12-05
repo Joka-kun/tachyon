@@ -11885,13 +11885,14 @@ async fn execute_cli_part_early(
                 })
             } else {
                 let mut summary = NftTableSummary::default();
-                if let Ok(Ok(out)) = tokio::time::timeout(
-                    Duration::from_secs(3),
-                    Command::new("nft")
-                        .args(["list", "table", "inet", "TachyonTable"])
-                        .output(),
-                )
-                .await
+                // Async process I/O keeps the Tokio worker responsive, and kill_on_drop
+                // ensures the child does not outlive the three-second timeout.
+                let mut nft_command = tokio::process::Command::new("nft");
+                nft_command
+                    .kill_on_drop(true)
+                    .args(["list", "table", "inet", "TachyonTable"]);
+                if let Ok(Ok(out)) =
+                    tokio::time::timeout(Duration::from_secs(3), nft_command.output()).await
                     && out.status.success()
                 {
                     let text = String::from_utf8_lossy(&out.stdout);
