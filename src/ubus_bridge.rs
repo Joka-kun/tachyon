@@ -23625,7 +23625,9 @@ tls=TLSv1.3
             }],
             ..Default::default()
         };
-        store.applied_migrations.push("mirror-projection-test".to_string());
+        store
+            .applied_migrations
+            .push("mirror-projection-test".to_string());
         store.device_registry.insert(
             "192.0.2.10".to_string(),
             crate::store::DeviceMeta {
@@ -23656,13 +23658,16 @@ tls=TLSv1.3
         let prepared = crate::config_gen::PreparedSources::build(&store);
         let projected_prepared = crate::config_gen::PreparedSources::build(&mirror);
         assert_eq!(prepared.all_built, projected_prepared.all_built);
-        assert_eq!(prepared.raw_source_tag_map, projected_prepared.raw_source_tag_map);
-        assert_eq!(prepared.raw_group_tag_map, projected_prepared.raw_group_tag_map);
         assert_eq!(
-            crate::config_gen::build_all_section_balancer_caches_with_prepared(
-                &store,
-                &prepared
-            ),
+            prepared.raw_source_tag_map,
+            projected_prepared.raw_source_tag_map
+        );
+        assert_eq!(
+            prepared.raw_group_tag_map,
+            projected_prepared.raw_group_tag_map
+        );
+        assert_eq!(
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(&store, &prepared),
             crate::config_gen::build_all_section_balancer_caches_with_prepared(
                 &mirror,
                 &projected_prepared
@@ -24008,7 +24013,6 @@ mod mirror_sync_snapshot_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-
 
 #[cfg(test)]
 mod json_mirror_merge_tests {

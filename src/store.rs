@@ -4057,7 +4057,7 @@ impl RouterStoreData {
     /// intentionally excluded: neither mirror serialization nor section-cache
     /// generation reads it.
     pub(crate) fn mirror_sync_projection(&self) -> Self {
-        let mut projection = self.core_config_projection();
+        let mut projection = self.projection_with_settings(self.settings.clone());
         projection.applied_migrations.clone_from(&self.applied_migrations);
         projection.guest_mode.clone_from(&self.guest_mode);
         projection.telegram.clone_from(&self.telegram);
