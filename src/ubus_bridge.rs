@@ -4008,7 +4008,7 @@ async fn try_fast_ui_and_settings(
                 }
                 let s = serde_json::to_string(&json!({ "success": true, "ui_prefs": merged }))
                     .unwrap_or_else(|_| "{}".to_string());
-                sync_app_state_to_json_and_cache(state, None).await;
+                sync_app_state_to_json_and_cache(state).await;
                 return Some((0, format!("{s}\n"), String::new()));
             }
             Some((0, "{\"success\":true}\n".to_string(), String::new()))
@@ -7188,7 +7188,7 @@ async fn handle_clash_set_group_proxy(
         }
     }
     let _ = state.save().await;
-    sync_app_state_to_json_and_cache(state, None).await;
+    sync_app_state_to_json_and_cache(state).await;
     Some((0, "{\"success\":true}\n".to_string(), String::new()))
 }
 
@@ -12289,7 +12289,7 @@ async fn handle_config_import(
             "error": format!("{e:#}"),
         });
     }
-    sync_app_state_to_json_and_cache(state, None).await;
+    sync_app_state_to_json_and_cache(state).await;
     let mut applied = false;
     if !core.is_manually_stopped() {
         if let Err(e) = Box::pin(core.apply_or_reload()).await {
@@ -12324,10 +12324,10 @@ async fn handle_reload_with_disk_sync(state: &Arc<AppState>, core: &Arc<CoreMana
         }
         reloaded_from_disk = true;
     }
-    sync_app_state_to_json_and_cache(state, None).await;
+    sync_app_state_to_json_and_cache(state).await;
     match Box::pin(core.apply_or_reload()).await {
         Ok(()) => {
-            sync_app_state_to_json_and_cache(state, None).await;
+            sync_app_state_to_json_and_cache(state).await;
             let live = state.live.read().await;
             json!({
                 "success": true,
@@ -12922,7 +12922,7 @@ async fn execute_cli_part_components(
         }
         "start" => match Box::pin(core.start()).await {
             Ok(()) => {
-                sync_app_state_to_json_and_cache(state, None).await;
+                sync_app_state_to_json_and_cache(state).await;
                 json!({ "success": true })
             }
             Err(e) => json!({ "success": false, "error": format!("{e:#}") }),
@@ -14499,7 +14499,7 @@ async fn execute_cli_part_routes_state(
                     "error": format!("{e:#}")
                 })
             } else {
-                sync_app_state_to_json_and_cache(state, None).await;
+                sync_app_state_to_json_and_cache(state).await;
                 let core_c = Arc::clone(core);
                 tokio::spawn(async move {
                     let _ = Box::pin(core_c.apply_or_reload()).await;
@@ -14615,7 +14615,7 @@ async fn execute_cli_part_routes_state(
                             .await
                             .is_ok()
                             {
-                                sync_app_state_to_json_and_cache(state, None).await;
+                                sync_app_state_to_json_and_cache(state).await;
                             }
                             crate::tg_bot::notify_bot_wakeup();
                         }
@@ -14641,7 +14641,7 @@ async fn execute_cli_part_routes_state(
                             .await
                             .is_ok()
                             {
-                                sync_app_state_to_json_and_cache(state, None).await;
+                                sync_app_state_to_json_and_cache(state).await;
                             }
                             (run, cfgd)
                         } else {
@@ -14991,7 +14991,7 @@ async fn execute_cli_part_routes_state(
                 {
                     json!({ "success": false, "ok": false, "error": format!("{e:#}") })
                 } else {
-                    sync_app_state_to_json_and_cache(state, None).await;
+                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     json!({ "success": true, "ok": true })
                 }
@@ -16652,7 +16652,7 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                sync_app_state_to_json_and_cache(state, None).await;
+                sync_app_state_to_json_and_cache(state).await;
             }
             let rt_tags = {
                 let d = state.data.read().await;
@@ -18747,13 +18747,7 @@ async fn capture_mirror_sync_snapshot<'a>(
     (mirror_guard, snapshot)
 }
 
-pub(crate) async fn sync_app_state_to_json_and_cache(
-    state: &AppState,
-    replacement_sections: Option<MirrorSectionsSeed>,
-) {
-    if let Some(seed) = replacement_sections {
-        state.register_mirror_sections_seed(seed);
-    }
+pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
     let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
     if let Some(seed) = state.take_pending_mirror_sections_seed() {
         let generation = seed.generation;
@@ -24222,8 +24216,9 @@ mod mirror_sync_snapshot_tests {
         state.register_mirror_sections_seed(newer_seed.clone());
 
         // Newer publication completes first; the delayed older publisher must not roll it back.
-        sync_app_state_to_json_and_cache(&state, Some(newer_seed)).await;
-        sync_app_state_to_json_and_cache(&state, Some(older_seed)).await;
+        sync_app_state_to_json_and_cache(&state).await;
+        state.register_mirror_sections_seed(older_seed);
+        sync_app_state_to_json_and_cache(&state).await;
         assert_eq!(
             get_json_sections_snapshot()["settings"]["ui_prefs_json"],
             json!("newer")
