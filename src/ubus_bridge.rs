@@ -24826,6 +24826,14 @@ mod mirror_sync_snapshot_tests {
     use super::*;
     use std::sync::Arc;
 
+    struct RestoreJsonSections(Map<String, Value>);
+
+    impl Drop for RestoreJsonSections {
+        fn drop(&mut self) {
+            set_json_sections_snapshot(self.0.clone());
+        }
+    }
+
     fn delayed_mirror_publish_hook() -> (
         MirrorSnapshotPublishFn,
         tokio::sync::oneshot::Receiver<()>,
@@ -25360,7 +25368,7 @@ mod mirror_sync_snapshot_tests {
             crate::crypto_gen::generate_hex(4)
         ));
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-        let original_sections = get_json_sections_snapshot();
+        let _json_sections_restore = RestoreJsonSections(get_json_sections_snapshot());
         {
             let mut store = state.data.write().await;
             store.sections = vec![crate::store::RoutingSection {
@@ -25410,7 +25418,6 @@ mod mirror_sync_snapshot_tests {
             "new-node"
         );
 
-        set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
