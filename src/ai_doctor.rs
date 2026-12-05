@@ -213,6 +213,7 @@ async fn post_json_via_curl(
     let output = tokio::time::timeout(
         Duration::from_secs(wait_timeout),
         Command::new("curl")
+            .kill_on_drop(true)
             .args([
                 "-sS",
                 "--max-time",
