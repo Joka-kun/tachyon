@@ -97,8 +97,10 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 
 - Parent PR #119 at HEAD `e3a85107fab63ae4a9b634c5e530ef191bdbb419` passed exact-head run 47448913835, but remains Draft because parent PR #125 is also Draft.
 - PR #182 passed exact-head run 47450522505, including ARM64 package qualification; PR #181 passed exact-head run 47450409223.
-- PR #186 run 47452570319 passed formatting, Clippy, unit tests (including the 4 MiB allocation guard), Pure-Rust, MIPS32 and musl; ARMv6/ARMv7 release packaging is in progress.
-- PR #180 is the canonical mirror-publication candidate; its latest exact-head run 47454041588 is running after a Telegram admin-ID assertion correction. PR #190's run 47454064849 is running after formatting cleanup. PR #178's run 47453815616 is running after projection-gating changes. PR #183 remains an independent redaction candidate.
+- PR #186 passed exact-head run 47452570319 across Frontend/Locale, ShellCheck, Full/Light format, Clippy, the 4 MiB allocation guard, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
+- PR #183 passed exact-head run 47453039003 across Frontend/Locale, ShellCheck, Full/Light format, Clippy, deep-nesting/parity tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
+- PR #180 is the canonical mirror-publication candidate; current head `1815b8ca` has ShellCheck passed, Frontend/Locale running and Rust qualification pending in run 47455309151. The no-pending-seed path must use the production mirror helper, not the `#[cfg(test)]` wrapper.
+- PR #190's exact-head run 47454064849 passed Frontend/Locale and ShellCheck; Rust target qualification is in progress. PR #178's runs 47453815616/47454133408 passed Frontend/Locale and ShellCheck; Rust tests and target qualification are in progress.
 - PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot PR. The architecture/roadmap content from PR #150 has been consolidated into this canonical documentation tree through PR #189; PR #150 is closed.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
