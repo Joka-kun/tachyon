@@ -114,3 +114,18 @@ This section supersedes earlier status snapshots in this file. Status is based o
 | #198 — subscription refresh revision guard | `30ec713d` | Run [47498661410](https://github.com/Joka-kun/tachyon/actions/runs/47498661410) failed unit tests, including mirror-order regressions and a test-thread stack overflow | Keep Draft; base `240c9300` is stale relative to #180 and must be reconciled before further qualification |
 
 #180 and #220 have full exact-head qualification. #229, #230 and #231 are not yet qualified. #194 remains an alternative/reference and must not become a second production publisher. #228, #215, #217 and #222 are closed/superseded. No PR was merged, no package was promoted and no live system was changed.
+
+
+## Latest continuation — 2026-12-05 08:32 UTC
+
+| Workstream | Exact head / run | State | Gate |
+|---|---|---|---|
+| #180 mirror parent | `5e8d1a4d806d8676f1536fcb8c745790781c0c21` / [47497358194](https://github.com/Joka-kun/tachyon/actions/runs/47497358194) | All required jobs passed, including ARM64 package | Parent qualified |
+| #231 cancellation-safe revision-aware offload | `aa16bbfa57992ca95df10a45520113d7b3ec6169` / [47499540170](https://github.com/Joka-kun/tachyon/actions/runs/47499540170) | Queued after bounded revision retry + regression test | Full/Light, Clippy, Pure-Rust, ARM64 |
+| #242 revision-pinned alternative | `aeb5b1d98efd1d3735dc92318aaed7aa28c7b4df` / [47499178922](https://github.com/Joka-kun/tachyon/actions/runs/47499178922) | In progress; sync work still blocks Tokio and retry is unbounded | Supersede with #231 after it qualifies |
+| #229 miniz_oxide decoder | `57429be3b63b9dc81159c102ccd227fb902f8ce4` / [47499336329](https://github.com/Joka-kun/tachyon/actions/runs/47499336329) | In progress; new empty-qCompress regression added | Full/Light, Pure-Rust, ARM64, benchmark |
+| #220 LiveTelemetry projection | `8a4278121077b029c626a5fa14f5c80c9f7a69ff` / [47497199540](https://github.com/Joka-kun/tachyon/actions/runs/47497199540) | Exact-head CI passed | Parent candidate |
+| #230 live-only CLI Store bypass | `c9d16974866b7d833e51be526ca8eaf0cbc75d72` / [47498258352](https://github.com/Joka-kun/tachyon/actions/runs/47498258352) | In progress | Exact output parity and Full/Light |
+| #243 temporary-file cleanup | `ea68dcc9a1c68c94039e6163e2b537592f54517b` | Closed without merge | No file deleted |
+
+PRs #234, #194 and #241 are closed/superseded. No PR was merged, no package was promoted and no deployment was performed in this continuation.
