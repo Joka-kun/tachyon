@@ -4125,7 +4125,7 @@ impl RouterStoreData {
     /// UI/runtime settings are retained for these consumers, while unrelated
     /// runtime collections remain empty. Only Telegram's routing-section reference
     /// is copied; credentials and bot state stay default.
-    #[cfg(any(feature = "tg-bot", test))]
+    // Used by config_gen and diagnostics in default as well as feature builds.
     pub(crate) fn core_config_projection(&self) -> Self {
         self.projection_with_settings(self.settings.clone())
     }
