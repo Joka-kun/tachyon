@@ -3949,9 +3949,11 @@ async fn try_fast_ui_and_settings(
             if let Some(patch_str) = rest.first()
                 && let Ok(patch) = serde_json::from_str::<Value>(patch_str)
             {
+                let _uci_guard = uci_mutex().lock().await;
+                let mirror_guard = state.mirror_sync_lock.lock().await;
                 let merged = write_uci_ui_prefs(&patch);
                 {
-                    let mut d = state.data.write().await;
+                    let mut d = state.data.write_under_mirror_gate().await;
                     if let Some(mode) = merged.get("ui_mode").and_then(Value::as_str) {
                         d.settings.ui_mode = crate::store::normalize_ui_mode(mode);
                     }
@@ -3975,7 +3977,8 @@ async fn try_fast_ui_and_settings(
                 }
                 let s = serde_json::to_string(&json!({ "success": true, "ui_prefs": merged }))
                     .unwrap_or_else(|_| "{}".to_string());
-                sync_app_state_to_json_and_cache(state).await;
+                drop(mirror_guard);
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
                 return Some((0, format!("{s}\n"), String::new()));
             }
             Some((0, "{\"success\":true}\n".to_string(), String::new()))
@@ -3990,12 +3993,14 @@ async fn try_fast_ui_and_settings(
             Some((0, format!("{s}\n"), String::new()))
         }
         "set_lite_mode" => {
+            let _uci_guard = uci_mutex().lock().await;
+            let mirror_guard = state.mirror_sync_lock.lock().await;
             let en = rest
                 .first()
                 .map(|v| v == "1" || v == "true")
                 .unwrap_or(false);
             let old_en = {
-                let mut d = state.data.write().await;
+                let mut d = state.data.write_under_mirror_gate().await;
                 let prev = d.settings.lite_mode;
                 d.settings.lite_mode = en;
                 prev
@@ -4032,6 +4037,8 @@ async fn try_fast_ui_and_settings(
                 "lite_mode": i32::from(en)
             }))
             .unwrap_or_else(|_| "{}".to_string());
+            drop(mirror_guard);
+            sync_app_state_to_json_and_cache_uci_locked(state).await;
             Some((0, format!("{s}\n"), String::new()))
         }
         "get_outbound_metadata" => {
@@ -7048,6 +7055,36 @@ async fn handle_clash_get_connections(
     Some((0, format!("{raw}\n"), String::new()))
 }
 
+async fn persist_clash_group_selection(
+    state: &Arc<AppState>,
+    group: &str,
+    effective_group: &str,
+    proxy: &str,
+) {
+    // The Store mutation and JSON mirror publication are one UCI transaction.
+    // Acquire UCI before Store/mirror so an import cannot capture an intermediate
+    // selection and later overwrite it with an older mirror.
+    let _uci_guard = uci_mutex().lock().await;
+    CoreManager::save_selector_choice(effective_group, proxy);
+    {
+        let mut store = state.data.write().await;
+        let base_id = group
+            .strip_prefix("sel-")
+            .or_else(|| group.strip_suffix("-out"))
+            .unwrap_or(group);
+        if let Some(section) = store.sections.iter_mut().find(|section| {
+            section.id == group
+                || section.id == base_id
+                || format!("sel-{}", section.id) == effective_group
+                || effective_group.starts_with(&format!("bal-{}-", section.id))
+        }) {
+            section.active_selected_tag = proxy.to_string();
+        }
+    }
+    let _ = state.save().await;
+    sync_app_state_to_json_and_cache_uci_locked(state).await;
+}
+
 async fn handle_clash_set_group_proxy(
     rest: &[String],
     state: &Arc<AppState>,
@@ -7138,24 +7175,7 @@ async fn handle_clash_set_group_proxy(
         return Some((1, format!("{s}\n"), String::new()));
     }
     invalidate_clash_proxies_mem_cache();
-    CoreManager::save_selector_choice(&effective_group, proxy);
-    {
-        let mut d = state.data.write().await;
-        let base_id = group
-            .strip_prefix("sel-")
-            .or_else(|| group.strip_suffix("-out"))
-            .unwrap_or(group);
-        if let Some(sec) = d.sections.iter_mut().find(|s| {
-            s.id == group
-                || s.id == base_id
-                || format!("sel-{}", s.id) == effective_group
-                || effective_group.starts_with(&format!("bal-{}-", s.id))
-        }) {
-            sec.active_selected_tag = proxy.to_string();
-        }
-    }
-    let _ = state.save().await;
-    sync_app_state_to_json_and_cache(state).await;
+    persist_clash_group_selection(state, group, &effective_group, proxy).await;
     Some((0, "{\"success\":true}\n".to_string(), String::new()))
 }
 
@@ -12597,13 +12617,15 @@ async fn execute_cli_part_components(
             if act == "set_language"
                 && let Some(raw_lang) = variant
             {
+                let _uci_guard = uci_mutex().lock().await;
+                let mirror_guard = state.mirror_sync_lock.lock().await;
                 let lang = if raw_lang.trim().eq_ignore_ascii_case("en") {
                     "en"
                 } else {
                     "ru"
                 };
                 {
-                    let mut d = state.data.write().await;
+                    let mut d = state.data.write_under_mirror_gate().await;
                     d.settings.lang = lang.to_string();
                 }
                 let _ = state.save().await;
@@ -12616,6 +12638,7 @@ async fn execute_cli_part_components(
                     }
                     persist_json_sections(&store);
                 }
+                drop(mirror_guard);
                 let job_id = format!("rust-lang-{lang}");
                 let job_payload = json!({
                     "success": true,
@@ -13862,6 +13885,7 @@ async fn execute_cli_part_dns_fuzzer(
                 "dns_fallback_server": ["77.88.8.8", "9.9.9.9"],
                 "reason": "Минимальная задержка отклика и 0% потерь пакетов при прямой проверке с роутера"
             });
+            let _uci_guard = uci_mutex().lock().await;
             if let Ok(mut store) = json_sections_store().write() {
                 if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
                     sec.insert("dns_type".to_string(), json!(dtype));
@@ -13877,7 +13901,9 @@ async fn execute_cli_part_dns_fuzzer(
                 }
                 persist_json_sections(&store);
             }
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) =
+                sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+            {
                 json!({
                     "success": false,
                     "error": err
@@ -14088,16 +14114,17 @@ async fn execute_cli_part_dns_fuzzer(
                         Err("Внутренняя блокировка хранилища секций".to_string())
                     }
                 };
-                drop(_uci_guard);
-
                 match apply_res {
                     Ok(applied_section) => {
-                        if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+                        if let Err(err) =
+                sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+            {
                             json!({
                                 "success": false,
                                 "error": err
                             })
                         } else {
+                            drop(_uci_guard);
                             let _ = Box::pin(core.apply_or_reload()).await;
 
                             json!({
@@ -15882,23 +15909,26 @@ async fn handle_watchdog_command(
     core: &Arc<CoreManager>,
 ) -> Value {
     let enabled = if method == "watchdog_start" || method == "watchdog_stop" {
+        let _uci_guard = uci_mutex().lock().await;
         let target = method == "watchdog_start";
         let mut candidate = d.clone();
         candidate.settings.enable_watchdog = target;
-        let _ = transaction::commit_transaction(state, candidate).await;
-        if target {
+        let committed = transaction::commit_transaction(state, candidate).await.is_ok();
+        if committed && target {
             core.set_manual_stop(false);
         }
+        let _mirror_guard = state.mirror_sync_lock.lock().await;
+        let enabled = state.data.read().await.settings.enable_watchdog;
         if let Ok(mut store) = json_sections_store().write() {
             if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
                 sec.insert(
                     "watchdog_enable".to_string(),
-                    json!(if target { "1" } else { "0" }),
+                    json!(if enabled { "1" } else { "0" }),
                 );
             }
             persist_json_sections(&store);
         }
-        target
+        enabled
     } else {
         d.settings.enable_watchdog
     };
@@ -24654,6 +24684,164 @@ mod mirror_sync_snapshot_tests {
         assert_eq!(seed["settings"]["ui_prefs_json"], json!("committed-seed"));
 
         set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn store_and_json_seed_capture_waits_for_uci_transaction_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-capture-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let uci_guard = uci_mutex().lock().await;
+
+        let capture_state = Arc::clone(&state);
+        let store_capture = tokio::spawn(async move {
+            capture_store_and_json_sections_seed(&capture_state).await
+        });
+        let json_state = Arc::clone(&state);
+        let json_capture = tokio::spawn(async move { capture_json_sections_seed(&json_state).await });
+        tokio::task::yield_now().await;
+        assert!(
+            !store_capture.is_finished() && !json_capture.is_finished(),
+            "Store and JSON seed captures must not observe a half-applied UCI transaction"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), store_capture)
+            .await
+            .expect("Store capture should acquire the UCI gate")
+            .expect("Store capture task should complete");
+        tokio::time::timeout(std::time::Duration::from_secs(2), json_capture)
+            .await
+            .expect("JSON capture should acquire the UCI gate")
+            .expect("JSON capture task should complete");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cache_only_refresh_skips_uci_gate_without_pending_seed() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-cache-no-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let uci_guard = uci_mutex().lock().await;
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sync_app_state_section_cache(&state),
+        )
+        .await
+        .expect("cache-only refresh must not wait for the UCI transaction gate");
+        drop(uci_guard);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn pending_seed_cache_refresh_waits_for_uci_transaction_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-pending-cache-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        let mut sections = Map::new();
+        sections.insert(
+            "settings".to_string(),
+            json!({ ".type": "settings", ".name": "settings", "ui_prefs_json": "pending" }),
+        );
+        let seed = state
+            .new_mirror_sections_seed(sections.clone())
+            .with_sections(sections);
+        let mirror_guard = state.mirror_sync_lock.lock().await;
+        state.register_mirror_sections_seed(seed);
+        drop(mirror_guard);
+
+        let uci_guard = uci_mutex().lock().await;
+        let refresh_state = Arc::clone(&state);
+        let refresh = tokio::spawn(async move {
+            sync_app_state_section_cache(&refresh_state).await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !refresh.is_finished(),
+            "a pending seed refresh publishes JSON and must wait for UCI serialization"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), refresh)
+            .await
+            .expect("pending seed refresh should acquire the UCI gate")
+            .expect("refresh task should complete");
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn uci_locked_publisher_does_not_reacquire_uci_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-uci-locked-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let _uci_guard = uci_mutex().lock().await;
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sync_app_state_to_json_and_cache_uci_locked(&state),
+        )
+        .await
+        .expect("UCI-locked publisher must not recursively acquire UCI");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn clash_group_selection_persistence_waits_for_uci_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-clash-selection-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let section_id = state.data.read().await.sections[0].id.clone();
+        let uci_guard = uci_mutex().lock().await;
+        let persist_state = Arc::clone(&state);
+        let effective_group = format!("sel-{section_id}");
+        let persist = tokio::spawn(async move {
+            persist_clash_group_selection(
+                &persist_state,
+                &section_id,
+                &effective_group,
+                "proxy-test",
+            )
+            .await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !persist.is_finished(),
+            "Clash group selection must serialize with UCI imports"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), persist)
+            .await
+            .expect("Clash selection should acquire UCI gate")
+            .expect("Clash selection task should complete");
+        assert_eq!(
+            state.data.read().await.sections[0].active_selected_tag,
+            "proxy-test"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
