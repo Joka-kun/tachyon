@@ -5699,14 +5699,7 @@ impl CoreManager {
             None
         };
 
-        struct SubFetchResult {
-            id: String,
-            nodes: Vec<ParsedProxyNode>,
-            last_fetch_err: Option<String>,
-            updated_src: Box<crate::store::OutboundSource>,
-        }
-
-        let mut fetched_results: Vec<SubFetchResult> = Vec::new();
+        let mut fetched_results: Vec<SubscriptionFetchResult> = Vec::new();
         for orig_src in &snapshot.sources {
             let mut src = Box::new(orig_src.as_ref().clone());
             let enc_src_id = crate::store::url_encode_component(&src.id);
@@ -5910,7 +5903,7 @@ impl CoreManager {
                 last_fetch_err = None;
             }
             src = final_src;
-            fetched_results.push(SubFetchResult {
+            fetched_results.push(SubscriptionFetchResult {
                 id: src.id.clone(),
                 nodes,
                 last_fetch_err,
@@ -5918,103 +5911,71 @@ impl CoreManager {
             });
         }
 
-        // Re-read fresh state right before committing so concurrent config edits are preserved.
+        // Build a narrow update plan while holding only a Store read guard. Clone
+        // RouterStoreData only when nodes or persistent subscription metadata changed.
         let finish_ts = unix_now_secs().max(now);
         if fetched_results.is_empty() {
             return Ok(0);
         }
-        let mut candidate = Box::new(self.state.data.read().await.clone());
-        let candidate_revision = candidate.base_revision;
-        let mut updated_sources = 0usize;
-        let mut persist_needed = false;
-        let mut core_reload_needed = false;
-        let mut mem_updates: Vec<(String, i64, String, u64, u64, String)> = Vec::new();
+        let (plan, candidate) = {
+            let store = self.state.data.read().await;
+            let plan = build_subscription_refresh_commit_plan(
+                &store,
+                &snapshot,
+                fetched_results,
+                finish_ts,
+            );
+            let candidate = plan.persist_needed.then(|| Box::new(store.clone()));
+            (plan, candidate)
+        };
+        let SubscriptionRefreshCommitPlan {
+            base_revision,
+            updates,
+            updated_sources,
+            core_reload_needed,
+            ..
+        } = plan;
+        let mut applied_attempts = Vec::new();
 
-        for res in fetched_results {
-            let Some(src) = candidate
-                .outbound_sources
-                .iter_mut()
-                .find(|s| s.id == res.id && s.source_type == "subscription")
-            else {
-                continue;
-            };
-            // The ID alone is not enough: a request may have been in flight
-            // while its source was edited. Do not apply old nodes or metadata.
-            if !snapshot
-                .sources
-                .iter()
-                .any(|original| subscription_request_unchanged(original.as_ref(), src))
-            {
-                continue;
-            }
-            let static_meta_changed = src.sub_title != res.updated_src.sub_title
-                || src.sub_support_url != res.updated_src.sub_support_url
-                || src.sub_web_page_url != res.updated_src.sub_web_page_url
-                || src.sub_announce != res.updated_src.sub_announce
-                || src.sub_total_bytes != res.updated_src.sub_total_bytes
-                || src.sub_expire_unix != res.updated_src.sub_expire_unix
-                || src.sub_preferred_user_agent != res.updated_src.sub_preferred_user_agent
-                || (src.subscription_update_interval.trim().is_empty()
-                    && !res
+        if let Some(mut candidate) = candidate {
+            for update in updates {
+                let id = update.result.id.clone();
+                let Some(src) = candidate
+                    .outbound_sources
+                    .iter_mut()
+                    .find(|src| src.id == id && src.source_type == "subscription")
+                else {
+                    continue;
+                };
+                src.sub_title = update.result.updated_src.sub_title;
+                src.sub_support_url = update.result.updated_src.sub_support_url;
+                src.sub_web_page_url = update.result.updated_src.sub_web_page_url;
+                src.sub_announce = update.result.updated_src.sub_announce;
+                src.sub_upload_bytes = update.result.updated_src.sub_upload_bytes;
+                src.sub_download_bytes = update.result.updated_src.sub_download_bytes;
+                src.sub_total_bytes = update.result.updated_src.sub_total_bytes;
+                src.sub_expire_unix = update.result.updated_src.sub_expire_unix;
+                src.sub_preferred_user_agent = update.result.updated_src.sub_preferred_user_agent;
+                if src.subscription_update_interval.trim().is_empty()
+                    && !update
+                        .result
                         .updated_src
                         .subscription_update_interval
                         .trim()
-                        .is_empty());
-
-            src.sub_title = res.updated_src.sub_title;
-            src.sub_support_url = res.updated_src.sub_support_url;
-            src.sub_web_page_url = res.updated_src.sub_web_page_url;
-            src.sub_announce = res.updated_src.sub_announce;
-            src.sub_upload_bytes = res.updated_src.sub_upload_bytes;
-            src.sub_download_bytes = res.updated_src.sub_download_bytes;
-            src.sub_total_bytes = res.updated_src.sub_total_bytes;
-            src.sub_expire_unix = res.updated_src.sub_expire_unix;
-            if src.sub_preferred_user_agent != res.updated_src.sub_preferred_user_agent {
-                src.sub_preferred_user_agent = res.updated_src.sub_preferred_user_agent;
-            }
-            if src.subscription_update_interval.trim().is_empty()
-                && !res
-                    .updated_src
-                    .subscription_update_interval
-                    .trim()
-                    .is_empty()
-            {
-                src.subscription_update_interval = res.updated_src.subscription_update_interval;
-            }
-
-            if !res.nodes.is_empty() {
-                let nodes_changed = !nodes_materially_equal(&src.cached_nodes, &res.nodes);
-                if nodes_changed {
-                    core_reload_needed = true;
+                        .is_empty()
+                {
+                    src.subscription_update_interval =
+                        update.result.updated_src.subscription_update_interval;
                 }
-                if nodes_changed || static_meta_changed {
-                    persist_needed = true;
+                if !update.result.nodes.is_empty() {
+                    src.cached_nodes = update.result.nodes;
+                    src.last_updated_unix = update.last_updated_unix;
+                    src.sub_last_error.clear();
+                } else {
+                    src.sub_last_error = update.last_error;
                 }
-                src.cached_nodes = res.nodes;
-                src.last_updated_unix = finish_ts;
-                src.sub_last_error.clear();
-                updated_sources += 1;
-            } else {
-                if static_meta_changed {
-                    persist_needed = true;
-                }
-                src.sub_last_error = res.last_fetch_err.unwrap_or_else(|| {
-                    "Не удалось загрузить или разобрать узлы подписки".to_string()
-                });
+                applied_attempts.push(id);
             }
-            mem_updates.push((
-                src.id.clone(),
-                src.last_updated_unix,
-                src.sub_last_error.clone(),
-                src.sub_upload_bytes,
-                src.sub_download_bytes,
-                src.sub_preferred_user_agent.clone(),
-            ));
-        }
-
-        let mut applied_attempts = Vec::new();
-        if persist_needed {
-            applied_attempts.extend(mem_updates.iter().map(|(id, ..)| id.clone()));
             if let Err(e) =
                 transaction::commit_transaction_boxed(&self.state, candidate, "subscription").await
             {
@@ -6037,29 +5998,31 @@ impl CoreManager {
                     &format!("Перезагрузка ядра после обновления подписки не выполнена: {err:#}"),
                 );
             }
-        } else if !mem_updates.is_empty() {
+        } else if !updates.is_empty() {
             let mut d = self.state.data.write().await;
-            if candidate_revision != d.current_revision() {
+            if base_revision != d.current_revision() {
                 anyhow::bail!(
-                    "Transaction conflict: subscription state changed during fetch (candidate revision {candidate_revision}, current revision {})",
+                    "Transaction conflict: subscription state changed during fetch (candidate revision {base_revision}, current revision {})",
                     d.current_revision()
                 );
             }
-            for (id, ts, err, up, down, pref_ua) in mem_updates {
+            for update in updates {
+                let id = update.result.id;
                 if let Some(src) = d
                     .outbound_sources
                     .iter_mut()
-                    .find(|s| s.id == id && s.source_type == "subscription")
+                    .find(|src| src.id == id && src.source_type == "subscription")
                     && snapshot
                         .sources
                         .iter()
                         .any(|original| subscription_request_unchanged(original.as_ref(), src))
                 {
-                    src.last_updated_unix = ts;
-                    src.sub_last_error = err;
-                    src.sub_upload_bytes = up;
-                    src.sub_download_bytes = down;
-                    src.sub_preferred_user_agent = pref_ua;
+                    src.last_updated_unix = update.last_updated_unix;
+                    src.sub_last_error = update.last_error;
+                    src.sub_upload_bytes = update.result.updated_src.sub_upload_bytes;
+                    src.sub_download_bytes = update.result.updated_src.sub_download_bytes;
+                    src.sub_preferred_user_agent =
+                        update.result.updated_src.sub_preferred_user_agent;
                     applied_attempts.push(id);
                 }
             }
@@ -8423,6 +8386,27 @@ struct MergedSubscriptionSourceSnapshot {
     cached_nodes: Vec<crate::store::ParsedProxyNode>,
 }
 
+struct SubscriptionFetchResult {
+    id: String,
+    nodes: Vec<crate::store::ParsedProxyNode>,
+    last_fetch_err: Option<String>,
+    updated_src: Box<crate::store::OutboundSource>,
+}
+
+struct SubscriptionRefreshPlannedUpdate {
+    result: SubscriptionFetchResult,
+    last_updated_unix: i64,
+    last_error: String,
+}
+
+struct SubscriptionRefreshCommitPlan {
+    base_revision: u64,
+    updates: Vec<SubscriptionRefreshPlannedUpdate>,
+    updated_sources: usize,
+    persist_needed: bool,
+    core_reload_needed: bool,
+}
+
 struct SubscriptionRefreshSnapshot {
     sources: Vec<Box<crate::store::OutboundSource>>,
     merged_sources: HashMap<String, MergedSubscriptionSourceSnapshot>,
@@ -8434,6 +8418,87 @@ struct SubscriptionRefreshSnapshot {
 /// Copy only the fields used by the subscription fetch and stale-request guard.
 /// In particular, cached_nodes is intentionally omitted: merged dependencies
 /// carry their own node snapshot, and the selected source cache is read at commit.
+fn build_subscription_refresh_commit_plan(
+    store: &crate::store::RouterStoreData,
+    snapshot: &SubscriptionRefreshSnapshot,
+    fetched_results: Vec<SubscriptionFetchResult>,
+    finish_ts: i64,
+) -> SubscriptionRefreshCommitPlan {
+    let mut updates = Vec::new();
+    let mut updated_sources = 0usize;
+    let mut persist_needed = false;
+    let mut core_reload_needed = false;
+
+    for result in fetched_results {
+        let Some(src) = store
+            .outbound_sources
+            .iter()
+            .find(|src| src.id == result.id && src.source_type == "subscription")
+        else {
+            continue;
+        };
+        // A request may have been in flight while its source was edited.
+        if !snapshot
+            .sources
+            .iter()
+            .any(|original| subscription_request_unchanged(original.as_ref(), src))
+        {
+            continue;
+        }
+
+        let static_meta_changed = src.sub_title != result.updated_src.sub_title
+            || src.sub_support_url != result.updated_src.sub_support_url
+            || src.sub_web_page_url != result.updated_src.sub_web_page_url
+            || src.sub_announce != result.updated_src.sub_announce
+            || src.sub_total_bytes != result.updated_src.sub_total_bytes
+            || src.sub_expire_unix != result.updated_src.sub_expire_unix
+            || src.sub_preferred_user_agent != result.updated_src.sub_preferred_user_agent
+            || (src.subscription_update_interval.trim().is_empty()
+                && !result
+                    .updated_src
+                    .subscription_update_interval
+                    .trim()
+                    .is_empty());
+        let has_nodes = !result.nodes.is_empty();
+        let nodes_changed = has_nodes && !nodes_materially_equal(&src.cached_nodes, &result.nodes);
+        if nodes_changed {
+            core_reload_needed = true;
+        }
+        if nodes_changed || static_meta_changed {
+            persist_needed = true;
+        }
+        if has_nodes {
+            updated_sources += 1;
+        }
+
+        let last_updated_unix = if has_nodes {
+            finish_ts
+        } else {
+            src.last_updated_unix
+        };
+        let last_error = if has_nodes {
+            String::new()
+        } else {
+            result.last_fetch_err.clone().unwrap_or_else(|| {
+                "Не удалось загрузить или разобрать узлы подписки".to_string()
+            })
+        };
+        updates.push(SubscriptionRefreshPlannedUpdate {
+            result,
+            last_updated_unix,
+            last_error,
+        });
+    }
+
+    SubscriptionRefreshCommitPlan {
+        base_revision: store.base_revision,
+        updates,
+        updated_sources,
+        persist_needed,
+        core_reload_needed,
+    }
+}
+
 fn snapshot_subscription_source_for_refresh(
     src: &crate::store::OutboundSource,
 ) -> Box<crate::store::OutboundSource> {
@@ -9067,6 +9132,47 @@ mod core_mgr_tests {
             assert_eq!(attempts.get("disabled"), Some(&100));
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn subscription_refresh_plan_skips_full_store_persistence_for_telemetry_only_updates() {
+        let node = ParsedProxyNode {
+            tag: "cached-node".to_string(),
+            ..Default::default()
+        };
+        let source = crate::store::OutboundSource {
+            id: "sub-main".to_string(),
+            source_type: "subscription".to_string(),
+            sub_upload_bytes: 10,
+            sub_download_bytes: 20,
+            cached_nodes: vec![node.clone()],
+            ..Default::default()
+        };
+        let mut store = crate::store::RouterStoreData::default();
+        store.outbound_sources.push(source.clone());
+        let snapshot = build_subscription_refresh_snapshot(&store, "sub-main");
+        let mut updated_src = Box::new(source.clone());
+        updated_src.sub_upload_bytes = 100;
+        updated_src.sub_download_bytes = 200;
+
+        let plan = build_subscription_refresh_commit_plan(
+            &store,
+            &snapshot,
+            vec![SubscriptionFetchResult {
+                id: "sub-main".to_string(),
+                nodes: vec![node],
+                last_fetch_err: None,
+                updated_src,
+            }],
+            9_999,
+        );
+
+        assert!(!plan.persist_needed);
+        assert!(!plan.core_reload_needed);
+        assert_eq!(plan.updated_sources, 1);
+        assert_eq!(plan.updates.len(), 1);
+        assert_eq!(plan.updates[0].last_updated_unix, 9_999);
+        assert!(plan.updates[0].last_error.is_empty());
     }
 
     #[test]
