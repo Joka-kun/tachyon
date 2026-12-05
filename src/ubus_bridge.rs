@@ -14610,12 +14610,14 @@ async fn execute_cli_part_routes_state(
                         if d.telegram.language != lang {
                             let mut candidate = Box::new(d.clone());
                             candidate.telegram.language = lang.to_string();
-                            let tg_copy = candidate.telegram.clone();
-                            let _ = Box::pin(transaction::commit_transaction_boxed(
+                            if Box::pin(transaction::commit_transaction_boxed(
                                 state, candidate, "save",
                             ))
-                            .await;
-                            sync_telegram_section_to_json(&tg_copy);
+                            .await
+                            .is_ok()
+                            {
+                                sync_app_state_to_json_and_cache(state, None).await;
+                            }
                             crate::tg_bot::notify_bot_wakeup();
                         }
                         json!({
@@ -14631,15 +14633,17 @@ async fn execute_cli_part_routes_state(
                         let (running, configured) = if d.telegram.enabled != target {
                             let mut effective = Box::new(d.clone());
                             effective.telegram.enabled = target;
-                            let tg_copy = effective.telegram.clone();
                             let run = crate::tg_bot::is_bot_effectively_running(&effective);
                             let cfgd = !effective.telegram.bot_token.trim().is_empty()
                                 && !effective.telegram.admin_ids.is_empty();
-                            let _ = Box::pin(transaction::commit_transaction_boxed(
+                            if Box::pin(transaction::commit_transaction_boxed(
                                 state, effective, "save",
                             ))
-                            .await;
-                            sync_telegram_section_to_json(&tg_copy);
+                            .await
+                            .is_ok()
+                            {
+                                sync_app_state_to_json_and_cache(state, None).await;
+                            }
                             (run, cfgd)
                         } else {
                             (
