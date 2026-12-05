@@ -24513,7 +24513,7 @@ mod mirror_sync_snapshot_tests {
         // A later operation must build on the pending seed even before its publisher runs.
         let captured = capture_json_sections_seed(&state).await;
         assert_eq!(captured["settings"]["ui_prefs_json"], json!("older"));
-        let mut newer_sections = (**captured).clone();
+        let mut newer_sections = (*captured).clone();
         newer_sections
             .get_mut("settings")
             .and_then(Value::as_object_mut)
