@@ -18751,7 +18751,7 @@ pub(crate) async fn sync_app_state_to_json_and_cache(
 }
 
 /// Publish while the caller already holds the UCI transaction lock.
-pub(crate) async fn sync_app_state_to_json_and_cache_uci_locked(
+async fn sync_app_state_to_json_and_cache_uci_locked(
     state: &AppState,
     replacement_sections: Option<Map<String, Value>>,
 ) {
@@ -18772,7 +18772,7 @@ async fn sync_app_state_to_json_and_cache_with_locks(
     sync_telegram_section_to_json(&snapshot.telegram);
 }
 
-pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
+async fn sync_app_state_section_cache(state: &AppState) {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
     // Cache generation needs only the config projection; avoid copying UI/runtime-only
     // state such as the device registry, guest-mode data and migration markers.
@@ -18784,7 +18784,7 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
 }
 
 #[cfg(feature = "tg-bot")]
-pub(crate) async fn sync_app_state_telegram_section_to_json(state: &AppState) {
+async fn sync_app_state_telegram_section_to_json(state: &AppState) {
     let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
     // Telegram-only updates need no clone of the much larger RouterStoreData.
     let telegram = state.data.read().await.telegram.clone();
