@@ -15848,8 +15848,8 @@ async fn handle_watchdog_command(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> Value {
-    let _uci_guard = uci_mutex().lock().await;
     let enabled = if method == "watchdog_start" || method == "watchdog_stop" {
+        let _uci_guard = uci_mutex().lock().await;
         let target = method == "watchdog_start";
         let mut candidate = state.data.read().await.clone();
         candidate.settings.enable_watchdog = target;
