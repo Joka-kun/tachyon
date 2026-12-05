@@ -9312,17 +9312,18 @@ pub async fn build_support_bundle_with_core(
 }
 
 pub async fn build_nodes_status_report(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
-    let (store_snapshot, events, recent_logs, core_running) = {
+    let (outbound_sources, events, recent_logs, core_running) = {
         let d = state.data.read().await;
         let live = state.live.read().await;
         (
-            d.clone(),
+            d.outbound_sources.clone(),
             live.events.clone(),
             live.recent_logs.clone(),
             live.core_running,
         )
     };
-    let all_built = crate::config_gen::build_all_source_outbounds(&store_snapshot);
+    let all_built =
+        crate::config_gen::build_all_source_outbounds_from_sources(&outbound_sources);
     let proxies_map = core
         .clash_request("GET", "/proxies", None)
         .await
@@ -9344,7 +9345,7 @@ pub async fn build_nodes_status_report(state: &Arc<AppState>, core: &Arc<CoreMan
         .unwrap_or_default();
 
     let mut items = Vec::new();
-    for src in store_snapshot.outbound_sources.iter().filter(|s| s.enabled) {
+    for src in outbound_sources.iter().filter(|s| s.enabled) {
         let mut nodes_out = Vec::new();
         for (tag, _, visible) in all_built.get(&src.id).map(Vec::as_slice).unwrap_or(&[]) {
             let tag = tag.clone();
