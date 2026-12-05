@@ -381,6 +381,71 @@ pub fn sync_smart_detect_exclude_to_json(excludes: &[String]) {
     }
 }
 
+#[cfg(feature = "smart-detect")]
+pub(crate) async fn sync_app_state_detected_domains_to_json(
+    state: &AppState,
+    updates: &[(String, (Vec<String>, Option<String>, Option<Vec<String>>))],
+) {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    if let Ok(mut store) = json_sections_store().write() {
+        let mut changed = false;
+        for (section_id, (domains, condition_id, condition_domains)) in updates {
+            if let Some(section) = store.get_mut(section_id).and_then(Value::as_object_mut) {
+                changed |= apply_user_domains_to_json_obj(section, domains);
+            }
+            if let (Some(condition_id), Some(condition_domains)) =
+                (condition_id.as_deref(), condition_domains.as_deref())
+                && let Some(condition) = store
+                    .get_mut(condition_id)
+                    .and_then(Value::as_object_mut)
+            {
+                changed |= apply_user_domains_to_json_obj(condition, condition_domains);
+            }
+        }
+        if changed {
+            persist_json_sections(&store);
+        }
+    }
+}
+
+#[cfg(feature = "smart-detect")]
+pub(crate) async fn sync_app_state_smart_detect_to_json(
+    state: &AppState,
+    section_update: Option<(&str, &[String], Option<&str>, Option<&[String]>)>,
+    excludes: Option<&[String]>,
+) {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    if let Ok(mut store) = json_sections_store().write() {
+        let mut changed = false;
+        if let Some((section_id, domains, condition_id, condition_domains)) = section_update {
+            if let Some(section) = store.get_mut(section_id).and_then(Value::as_object_mut) {
+                changed |= apply_user_domains_to_json_obj(section, domains);
+            }
+            if let (Some(condition_id), Some(condition_domains)) =
+                (condition_id, condition_domains)
+                && let Some(condition) = store
+                    .get_mut(condition_id)
+                    .and_then(Value::as_object_mut)
+            {
+                changed |= apply_user_domains_to_json_obj(condition, condition_domains);
+            }
+        }
+        if let Some(excludes) = excludes
+            && let Some(settings) = store.get_mut("settings").and_then(Value::as_object_mut)
+        {
+            let value = Value::Array(excludes.iter().cloned().map(Value::String).collect());
+            if settings.get("smart_detect_exclude") != Some(&value) {
+                settings.insert("smart_detect_exclude".to_string(), value);
+                changed = true;
+            }
+        }
+        if changed {
+            persist_json_sections(&store);
+        }
+    }
+}
+
+
 fn serialize_json_sections_to_uci(map: &Map<String, Value>) -> String {
     let mut ordered: Vec<(usize, &String, &Value)> = map
         .iter()
@@ -14703,12 +14768,11 @@ async fn execute_cli_part_routes_state(
                         if d.telegram.language != lang {
                             let mut candidate = Box::new(d.clone());
                             candidate.telegram.language = lang.to_string();
-                            let tg_copy = candidate.telegram.clone();
                             let _ = Box::pin(transaction::commit_transaction_boxed(
                                 state, candidate, "save",
                             ))
                             .await;
-                            sync_telegram_section_to_json(&tg_copy);
+                            sync_app_state_telegram_section_to_json(state).await;
                             crate::tg_bot::notify_bot_wakeup();
                         }
                         json!({
@@ -14724,7 +14788,6 @@ async fn execute_cli_part_routes_state(
                         let (running, configured) = if d.telegram.enabled != target {
                             let mut effective = Box::new(d.clone());
                             effective.telegram.enabled = target;
-                            let tg_copy = effective.telegram.clone();
                             let run = crate::tg_bot::is_bot_effectively_running(&effective);
                             let cfgd = !effective.telegram.bot_token.trim().is_empty()
                                 && !effective.telegram.admin_ids.is_empty();
@@ -14732,7 +14795,7 @@ async fn execute_cli_part_routes_state(
                                 state, effective, "save",
                             ))
                             .await;
-                            sync_telegram_section_to_json(&tg_copy);
+                            sync_app_state_telegram_section_to_json(state).await;
                             (run, cfgd)
                         } else {
                             (

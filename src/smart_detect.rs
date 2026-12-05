@@ -823,14 +823,7 @@ pub(crate) async fn apply_detected_domains_batch(
     }
 
     transaction::commit_transaction_with_source(state, candidate, "smart_detect").await?;
-    for (sec_id, (updated_sec_domains, sync_cond_id, updated_cond_domains)) in &sync_list {
-        ubus_bridge::sync_section_user_domains_to_json(
-            sec_id,
-            updated_sec_domains,
-            sync_cond_id.as_deref(),
-            updated_cond_domains.as_deref(),
-        );
-    }
+    ubus_bridge::sync_app_state_detected_domains_to_json(state, &sync_list).await;
     if let Err(err) = core.apply_or_reload().await {
         eprintln!("[tachyon] smart_detect apply_or_reload failed: {err:#}");
         state.live.write().await.push_event(
@@ -1157,17 +1150,18 @@ pub async fn remove_detected_domain(
 
     if removed || excluded_added {
         transaction::commit_transaction_with_source(state, candidate, "smart_detect").await?;
-        if let Some(ref sdoms) = updated_sec_domains {
-            ubus_bridge::sync_section_user_domains_to_json(
-                section_id,
-                sdoms,
-                linked_cond_id.as_deref(),
-                updated_cond_domains.as_deref(),
-            );
-        }
-        if let Some(ref excl) = updated_excludes {
-            ubus_bridge::sync_smart_detect_exclude_to_json(excl);
-        }
+        let section_update = updated_sec_domains.as_deref().map(|domains| (
+            section_id,
+            domains,
+            linked_cond_id.as_deref(),
+            updated_cond_domains.as_deref(),
+        ));
+        ubus_bridge::sync_app_state_smart_detect_to_json(
+            state,
+            section_update,
+            updated_excludes.as_deref(),
+        )
+        .await;
         if let Err(err) = core.apply_or_reload().await {
             eprintln!("[tachyon] smart_detect apply_or_reload failed: {err:#}");
             state.live.write().await.push_event(
