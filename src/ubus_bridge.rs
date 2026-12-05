@@ -15529,7 +15529,7 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let (store_snap, sections) = capture_store_and_json_sections_seed(state).await;
+    let (store_snap, sections) = capture_store_and_rebased_json_sections_seed(state).await;
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
         && guard.is_none()
@@ -18824,14 +18824,10 @@ fn rebase_json_sections_from_store(
     store: &crate::store::RouterStoreData,
     base_sections: &Map<String, Value>,
 ) -> Map<String, Value> {
-    let Ok(mut current) = json_sections_store().write() else {
-        return base_sections.clone();
-    };
-    let desired = merge_json_sections_for_store(store, base_sections);
-    let rebased = merge_json_object_three_way(base_sections, &desired, &current);
-    *current = rebased.clone();
-    let _ = persist_json_sections(&current);
-    rebased
+    // This is a rollback-baseline projection, not a live UCI import. Preserve all
+    // non-Store extension fields from the captured JSON snapshot without mutating
+    // the shared mirror that may still contain unapplied UCI edits.
+    merge_json_sections_for_store(store, base_sections)
 }
 
 async fn capture_json_sections_seed_locked(
@@ -18857,19 +18853,12 @@ async fn capture_json_sections_seed_locked(
         // the pending seed remains registered and will be retried by the next publisher.
         return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
     }
-    // Rebuild Store-managed JSON/UCI fields from the exact Store snapshot
-    // paired with this seed, without rebuilding the derived section cache.
-    let captured_store;
-    let store = match store {
-        Some(store) => store,
-        None => {
-            captured_store = state.data.read().await.mirror_sync_projection();
-            &captured_store
-        }
-    };
-    let base_sections = get_json_sections_snapshot();
-    let rebased = rebase_json_sections_from_store(store, &base_sections);
-    MirrorSectionsSeed::payload_shared(Arc::new(rebased))
+    // Regular UCI import must see the current JSON mirror as-is. It may contain
+    // external UCI edits that have not yet been committed to Store; rebasing from
+    // Store here would overwrite those edits before sync_uci_to_rust_store_inner
+    // can import them.
+    let _ = store;
+    MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
 }
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
@@ -18887,6 +18876,26 @@ pub(crate) async fn capture_store_and_json_sections_seed(
     let store = state.data.read().await.clone();
     let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
     (store, sections)
+}
+
+/// Capture the Store and a Store-rebased JSON snapshot specifically for UCI rollback.
+///
+/// Unlike normal UCI import, rollback needs a baseline whose Store-managed fields
+/// match the captured Store revision. This projection is kept detached from the
+/// live JSON mirror so unapplied UCI edits are not overwritten.
+pub(crate) async fn capture_store_and_rebased_json_sections_seed(
+    state: &AppState,
+) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    let store = state.data.read().await.clone();
+    let had_pending_seed = state.pending_mirror_sections_seed().is_some();
+    let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
+    if had_pending_seed {
+        return (store, sections);
+    }
+    let base_sections = sections.shared_sections();
+    let rebased = rebase_json_sections_from_store(&store, &base_sections);
+    (store, MirrorSectionsSeed::payload_shared(Arc::new(rebased)))
 }
 
 async fn capture_mirror_sync_snapshot<'a>(
