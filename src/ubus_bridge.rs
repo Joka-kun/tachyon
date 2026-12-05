@@ -18988,8 +18988,8 @@ async fn publish_mirror_snapshot_revision_pinned<F>(
     mut revision: u64,
     mut snapshot: crate::store::RouterStoreData,
     projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData,
-    pending: Option<MirrorSectionsSeed>,
-    base_sections: Arc<Map<String, Value>>,
+    mut pending: Option<MirrorSectionsSeed>,
+    mut base_sections: Arc<Map<String, Value>>,
     mut publish: F,
 ) -> Option<(bool, bool, tokio::sync::OwnedMutexGuard<()>)>
 where
@@ -19027,6 +19027,13 @@ where
         if retries >= MAX_MIRROR_SYNC_REVISION_RETRIES {
             return Some((published, false, mirror_guard));
         }
+
+        // The previous attempt has already updated the in-memory mirror. Treat
+        // that result as the new merge baseline; otherwise three-way merge would
+        // mistake our own stale publication for a concurrent user edit and keep it.
+        let current_sections = Arc::new(get_json_sections_snapshot());
+        base_sections = Arc::clone(&current_sections);
+        pending = pending.map(|seed| seed.with_current_baseline(current_sections));
 
         let current = state.data.read().await;
         revision = current.base_revision;
