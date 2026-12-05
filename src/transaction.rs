@@ -846,22 +846,17 @@ pub(crate) fn commit_transaction_boxed_in_history_dir_with_mirror_seed<'a>(
         .await
         .map_err(|e| anyhow::anyhow!("Transaction compile task failed: {e}"))??;
 
-        // Do not hold the global commit gate while waiting for a mirror publisher.
-        // Seeded commits acquire the mirror gate first, then reacquire the commit gate;
-        // the Store revision is checked again under the write guard below.
-        let (mirror_guard, _commit_guard) = if mirror_seed.is_some() {
-            drop(commit_guard);
-            let mirror_guard = state.mirror_sync_lock.lock().await;
-            let commit_guard = commit_lock().lock().await;
-            (Some(mirror_guard), commit_guard)
-        } else {
-            (None, commit_guard)
-        };
+        // Every Store commit shares the mirror gate, not only UCI-seeded commits.
+        // Release the commit gate before waiting, then reacquire it in the canonical
+        // mirror -> commit -> Store order. Direct Store writers use the same gate.
+        drop(commit_guard);
+        let mirror_guard = state.mirror_sync_lock.lock().await;
+        let _commit_guard = commit_lock().lock().await;
 
         // Keep the data lock through persistence, rollback and history. No other
         // in-process writer may interleave with publication of these two files.
         let recorded_id = {
-            let mut committed = state.data.write().await;
+            let mut committed = state.data.write_under_mirror_gate().await;
             if expected_revision != committed.current_revision() {
                 anyhow::bail!(
                     "Transaction conflict: store changed during validation (candidate revision {expected_revision}, current revision {})",
