@@ -15113,11 +15113,6 @@ async fn execute_cli_part_routes_state(
             }
         }
         "event_query" | "event_tail" => {
-            let limit = rest
-                .first()
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(50)
-                .clamp(1, 200);
             let mut items: Vec<Value> = live
                 .event_query
                 .iter()
