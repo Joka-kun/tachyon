@@ -30,7 +30,7 @@ static TRANSLATIONS_RU_JS: OnceLock<String> = OnceLock::new();
 static TRANSLATIONS_RU_ETAG: OnceLock<String> = OnceLock::new();
 static PURE_UCI_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static JSON_SECTIONS_STORE: OnceLock<RwLock<Map<String, Value>>> = OnceLock::new();
-static JSON_SYNC_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static JSON_SYNC_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static LAST_UCI_MTIME_NS: PortableAtomicU64 = PortableAtomicU64::new(0);
 static DAEMON_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PENDING_CORE_RELOAD: std::sync::atomic::AtomicBool =
@@ -18691,8 +18691,8 @@ async fn handle_probe_outbound_url_batch(
     })
 }
 
-fn json_sync_lock() -> &'static tokio::sync::Mutex<()> {
-    JSON_SYNC_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+fn json_sync_lock() -> &'static Mutex<()> {
+    JSON_SYNC_LOCK.get_or_init(|| Mutex::new(()))
 }
 
 /// Snapshot the configuration read model, then perform CPU-heavy JSON/cache generation
@@ -18706,20 +18706,31 @@ pub async fn sync_from_state_to_json_and_cache_with_sections(
     state: &Arc<AppState>,
     replacement_sections: Option<Map<String, Value>>,
 ) {
-    let _sync_guard = json_sync_lock().lock().await;
-    if let Some(sections) = replacement_sections {
-        set_json_sections_snapshot(sections);
-    }
     let snapshot = {
         let store = state.data.read().await;
         store.json_sync_projection()
     };
-    tokio::task::spawn_blocking(move || sync_from_store_to_json_and_cache(&snapshot))
-        .await
-        .expect("store JSON/cache sync task panicked");
+    tokio::task::spawn_blocking(move || {
+        sync_from_store_to_json_and_cache_with_sections(&snapshot, replacement_sections)
+    })
+    .await
+    .expect("store JSON/cache sync task panicked");
 }
 
 pub fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
+    sync_from_store_to_json_and_cache_with_sections(store, None);
+}
+
+fn sync_from_store_to_json_and_cache_with_sections(
+    store: &crate::store::RouterStoreData,
+    replacement_sections: Option<Map<String, Value>>,
+) {
+    let _sync_guard = json_sync_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(sections) = replacement_sections {
+        set_json_sections_snapshot(sections);
+    }
     let existing = Value::Object(get_json_sections_snapshot());
     if let Value::Object(new_map) =
         crate::store::sync_store_to_json_sections(store, Some(&existing))
