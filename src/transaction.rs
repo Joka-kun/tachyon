@@ -324,13 +324,13 @@ pub struct ConfigPlanReport {
     pub summary: Value,
 }
 
-/// Build a first-match source index, preserving the planner's former Vec::find semantics.
+/// Build a last-match source index, preserving the previous HashMap::collect semantics.
 fn build_source_index(
     sources: &[crate::store::OutboundSource],
 ) -> HashMap<&str, &crate::store::OutboundSource> {
     let mut index = HashMap::with_capacity(sources.len());
     for source in sources {
-        index.entry(source.id.as_str()).or_insert(source);
+        index.insert(source.id.as_str(), source);
     }
     index
 }
@@ -1968,8 +1968,8 @@ mod tests {
         ];
         let source_index = build_source_index(&sources);
         assert!(
-            !source_index["duplicate"].enabled,
-            "source lookup must preserve first-match Vec::find behavior"
+            source_index["duplicate"].enabled,
+            "source lookup must preserve last-write HashMap::collect behavior"
         );
 
         let groups = vec![
