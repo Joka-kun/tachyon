@@ -22,7 +22,7 @@ use crate::core_mgr::CoreManager;
 use crate::crypto_gen;
 use crate::diagnostics;
 use crate::net_stack;
-use crate::store::{AppState, PortableAtomicU64};
+use crate::store::{AppState, MirrorSectionsSeed, PortableAtomicU64};
 use crate::sys_info;
 use crate::transaction;
 
@@ -65,7 +65,7 @@ fn sanitize_job_slug(raw: &str) -> String {
         cleaned
     }
 }
-type UciRollbackSnapshot = Option<(String, Map<String, Value>, crate::store::RouterStoreData)>;
+type UciRollbackSnapshot = Option<(String, MirrorSectionsSeed, crate::store::RouterStoreData)>;
 static UCI_ROLLBACK_SNAPSHOT: OnceLock<Mutex<UciRollbackSnapshot>> = OnceLock::new();
 
 fn uci_rollback_slot() -> &'static Mutex<UciRollbackSnapshot> {
@@ -13994,7 +13994,7 @@ async fn execute_cli_part_dns_fuzzer(
         }
         "ticket_export" => Box::pin(crate::snapshots::build_client_transfer_ticket(state)).await,
         "ticket_import" => {
-            let cur_secs = get_json_sections_snapshot();
+            let cur_secs = capture_json_sections_seed(state).await;
             let raw_ticket = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::import_client_transfer_ticket(
                 state, &cur_secs, raw_ticket,
@@ -14718,7 +14718,7 @@ async fn execute_cli_part_routes_state(
             .await
         }
         "snapshot_import" => {
-            let cur_secs = get_json_sections_snapshot();
+            let cur_secs = capture_json_sections_seed(state).await;
             match Box::pin(crate::snapshots::snapshot_import(
                 state,
                 &cur_secs,
@@ -14743,7 +14743,7 @@ async fn execute_cli_part_routes_state(
             }
         }
         "reset_settings" => {
-            let cur_secs = get_json_sections_snapshot();
+            let cur_secs = capture_json_sections_seed(state).await;
             match Box::pin(crate::snapshots::reset_settings_to_defaults(
                 state, &cur_secs,
             ))
@@ -15560,7 +15560,7 @@ async fn handle_uci_call_with_sync(
 }
 
 fn stamp_uci_rollback_store_revision(
-    saved: &mut Option<(String, Map<String, Value>, crate::store::RouterStoreData)>,
+    saved: &mut UciRollbackSnapshot,
     revision: u64,
 ) {
     if let Some((_, _, store)) = saved.as_mut() {
@@ -15587,7 +15587,7 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let sections = get_json_sections_snapshot();
+    let sections = capture_json_sections_seed(state).await;
     let store_snap = state.data.read().await.clone();
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
@@ -15639,7 +15639,7 @@ mod uci_rollback_revision_tests {
 
         let mut store = crate::store::RouterStoreData::empty_base();
         store.base_revision = 7;
-        let mut saved = Some(("token".to_owned(), Map::new(), store));
+        let mut saved = Some(("token".to_owned(), MirrorSectionsSeed::new(1, Map::new()), store));
 
         stamp_uci_rollback_store_revision(&mut saved, 8);
 
@@ -18687,6 +18687,15 @@ fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
     sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
 }
 
+pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    let sections = state
+        .pending_mirror_sections_seed()
+        .map(|seed| seed.shared_sections())
+        .unwrap_or_else(|| Arc::new(get_json_sections_snapshot()));
+    state.new_mirror_sections_seed_shared(sections)
+}
+
 async fn capture_mirror_sync_snapshot<'a>(
     state: &'a AppState,
 ) -> (
@@ -18702,16 +18711,30 @@ async fn capture_mirror_sync_snapshot<'a>(
 
 pub(crate) async fn sync_app_state_to_json_and_cache(
     state: &AppState,
-    replacement_sections: Option<Map<String, Value>>,
+    replacement_sections: Option<MirrorSectionsSeed>,
 ) {
+    if let Some(seed) = replacement_sections {
+        state.register_mirror_sections_seed(seed);
+    }
     let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    let existing_sections = replacement_sections.unwrap_or_else(get_json_sections_snapshot);
-    sync_from_store_to_json_and_cache_with_existing(&snapshot, existing_sections);
+    if let Some(seed) = state.take_pending_mirror_sections_seed() {
+        let generation = seed.generation;
+        sync_from_store_to_json_and_cache_with_existing(&snapshot, seed.into_sections());
+        state.mark_mirror_sections_published(generation);
+    } else {
+        sync_from_store_to_json_and_cache(&snapshot);
+    }
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    sync_section_cache(&snapshot);
+    if let Some(seed) = state.take_pending_mirror_sections_seed() {
+        let generation = seed.generation;
+        sync_from_store_to_json_and_cache_with_existing(&snapshot, seed.into_sections());
+        state.mark_mirror_sections_published(generation);
+    } else {
+        sync_section_cache(&snapshot);
+    }
 }
 
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
@@ -24058,6 +24081,51 @@ mod mirror_sync_snapshot_tests {
         assert_eq!(second_lang, "en");
         assert_ne!(first_snapshot.settings.lang, second_lang);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn newer_mirror_seed_wins_when_publishers_complete_out_of_order() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-seed-order-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        set_json_sections_snapshot(Map::new());
+
+        let mut old_settings = Map::new();
+        old_settings.insert(".type".to_string(), json!("settings"));
+        old_settings.insert(".name".to_string(), json!("settings"));
+        old_settings.insert("ui_prefs_json".to_string(), json!("older"));
+        let mut old_sections = Map::new();
+        old_sections.insert("settings".to_string(), Value::Object(old_settings));
+        let older_seed = state.new_mirror_sections_seed(old_sections);
+        state.register_mirror_sections_seed(older_seed.clone());
+
+        // A later operation must build on the pending seed even before its publisher runs.
+        let captured = capture_json_sections_seed(&state).await;
+        assert_eq!(captured["settings"]["ui_prefs_json"], json!("older"));
+        let mut newer_sections = (*captured).clone();
+        newer_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("newer"));
+        let newer_seed = captured.with_sections(newer_sections);
+        state.register_mirror_sections_seed(newer_seed.clone());
+
+        // Newer publication completes first; the delayed older publisher must not roll it back.
+        sync_app_state_to_json_and_cache(&state, Some(newer_seed)).await;
+        sync_app_state_to_json_and_cache(&state, Some(older_seed)).await;
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["ui_prefs_json"],
+            json!("newer")
+        );
+
+        set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
