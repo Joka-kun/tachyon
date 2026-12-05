@@ -15604,10 +15604,11 @@ mod uci_rollback_revision_tests {
         state.save().await.expect("persist baseline Store");
 
         let baseline_store = state.data.read().await.clone();
-        let mut baseline_map = match crate::store::sync_store_to_json_sections(&baseline_store, None) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
+        let mut baseline_map =
+            match crate::store::sync_store_to_json_sections(&baseline_store, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
         baseline_map
             .get_mut("settings")
             .and_then(Value::as_object_mut)
@@ -24470,10 +24471,11 @@ mod mirror_sync_snapshot_tests {
             section_id
         };
         let initial_store = state.data.read().await.clone();
-        let mut base_sections = match crate::store::sync_store_to_json_sections(&initial_store, None) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
+        let mut base_sections =
+            match crate::store::sync_store_to_json_sections(&initial_store, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
         base_sections
             .get_mut("settings")
             .and_then(Value::as_object_mut)
