@@ -5898,50 +5898,50 @@ mod tests {
     #[test]
     fn api_store_put_commits_full_replacement_and_publishes_json_uci_mirror() {
         run_api_test_with_large_stack(|| async move {
-        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
-        let dir = std::env::temp_dir().join(format!(
-            "tachyon-api-store-put-{}-{}",
-            std::process::id(),
-            crate::crypto_gen::generate_hex(4)
-        ));
-        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-        let original_sections = ubus_bridge::get_json_sections_snapshot();
-        ubus_bridge::set_json_sections_snapshot(serde_json::Map::new());
+            let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+            let dir = std::env::temp_dir().join(format!(
+                "tachyon-api-store-put-{}-{}",
+                std::process::id(),
+                crate::crypto_gen::generate_hex(4)
+            ));
+            let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+            let original_sections = ubus_bridge::get_json_sections_snapshot();
+            ubus_bridge::set_json_sections_snapshot(serde_json::Map::new());
 
-        let core = CoreManager::new(Arc::clone(&state));
-        core.set_manual_stop(true);
-        let mut candidate = state.data.read().await.clone();
-        candidate.settings.tun_mtu = 1380;
-        let body = serde_json::to_vec(&candidate).unwrap();
+            let core = CoreManager::new(Arc::clone(&state));
+            core.set_manual_stop(true);
+            let mut candidate = state.data.read().await.clone();
+            candidate.settings.tun_mtu = 1380;
+            let body = serde_json::to_vec(&candidate).unwrap();
 
-        let response = dispatch_test_api_request(&state, &core, "PUT", "/api/store", &body).await;
-        assert!(
-            response.starts_with("HTTP/1.1 200 OK"),
-            "unexpected API response: {response}"
-        );
-        let response_body = response.split_once("\r\n\r\n").unwrap().1;
-        let response_json: Value = serde_json::from_str(response_body).unwrap();
-        assert_eq!(response_json["ok"], json!(true));
+            let response = dispatch_test_api_request(&state, &core, "PUT", "/api/store", &body).await;
+            assert!(
+                response.starts_with("HTTP/1.1 200 OK"),
+                "unexpected API response: {response}"
+            );
+            let response_body = response.split_once("\r\n\r\n").unwrap().1;
+            let response_json: Value = serde_json::from_str(response_body).unwrap();
+            assert_eq!(response_json["ok"], json!(true));
 
-        let committed = state.data.read().await.clone();
-        assert_eq!(committed.settings.tun_mtu, 1380);
-        let expected = match crate::store::sync_store_to_json_sections(&committed, None) {
-            Value::Object(map) => map,
-            _ => serde_json::Map::new(),
-        };
-        let actual = ubus_bridge::get_json_sections_snapshot();
-        assert_eq!(
-            actual["settings"]["tun_mtu"],
-            expected["settings"]["tun_mtu"]
-        );
-        assert_eq!(
-            ubus_bridge::serialize_json_sections_to_uci(&actual),
-            ubus_bridge::serialize_json_sections_to_uci(&expected),
-            "successful full replacement must publish the matching UCI mirror"
-        );
+            let committed = state.data.read().await.clone();
+            assert_eq!(committed.settings.tun_mtu, 1380);
+            let expected = match crate::store::sync_store_to_json_sections(&committed, None) {
+                Value::Object(map) => map,
+                _ => serde_json::Map::new(),
+            };
+            let actual = ubus_bridge::get_json_sections_snapshot();
+            assert_eq!(
+                actual["settings"]["tun_mtu"],
+                expected["settings"]["tun_mtu"]
+            );
+            assert_eq!(
+                ubus_bridge::serialize_json_sections_to_uci(&actual),
+                ubus_bridge::serialize_json_sections_to_uci(&expected),
+                "successful full replacement must publish the matching UCI mirror"
+            );
 
-        ubus_bridge::set_json_sections_snapshot(original_sections);
-        let _ = std::fs::remove_dir_all(&dir);
+            ubus_bridge::set_json_sections_snapshot(original_sections);
+            let _ = std::fs::remove_dir_all(&dir);
         });
     }
 
@@ -6011,75 +6011,75 @@ mod tests {
     #[test]
     fn failed_api_restore_preserves_store_json_and_uci_mirrors() {
         run_api_test_with_large_stack(|| async move {
-        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
-        let dir = std::env::temp_dir().join(format!(
-            "tachyon-api-restore-failure-{}-{}",
-            std::process::id(),
-            crate::crypto_gen::generate_hex(4)
-        ));
-        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-        let original_sections = ubus_bridge::get_json_sections_snapshot();
+            let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+            let dir = std::env::temp_dir().join(format!(
+                "tachyon-api-restore-failure-{}-{}",
+                std::process::id(),
+                crate::crypto_gen::generate_hex(4)
+            ));
+            let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+            let original_sections = ubus_bridge::get_json_sections_snapshot();
 
-        let mut baseline_settings = serde_json::Map::new();
-        baseline_settings.insert(".type".to_string(), json!("settings"));
-        baseline_settings.insert(".name".to_string(), json!("settings"));
-        baseline_settings.insert("ui_prefs_json".to_string(), json!("preserve-on-failure"));
-        let mut baseline_sections = serde_json::Map::new();
-        baseline_sections.insert("settings".to_string(), Value::Object(baseline_settings));
-        ubus_bridge::set_json_sections_snapshot(baseline_sections.clone());
-        let before_uci = ubus_bridge::serialize_json_sections_to_uci(&baseline_sections);
-        let before_revision = state.data.revision();
-        let before_store = state.data.read().await.clone();
+            let mut baseline_settings = serde_json::Map::new();
+            baseline_settings.insert(".type".to_string(), json!("settings"));
+            baseline_settings.insert(".name".to_string(), json!("settings"));
+            baseline_settings.insert("ui_prefs_json".to_string(), json!("preserve-on-failure"));
+            let mut baseline_sections = serde_json::Map::new();
+            baseline_sections.insert("settings".to_string(), Value::Object(baseline_settings));
+            ubus_bridge::set_json_sections_snapshot(baseline_sections.clone());
+            let before_uci = ubus_bridge::serialize_json_sections_to_uci(&baseline_sections);
+            let before_revision = state.data.revision();
+            let before_store = state.data.read().await.clone();
 
-        let core = CoreManager::new(Arc::clone(&state));
-        core.set_manual_stop(true);
-        let mut invalid_store = before_store.clone();
-        invalid_store.sections[0].outbound_group_refs = vec!["missing_group".to_string()];
-        invalid_store.sections[0].section_refs = vec!["missing_section".to_string()];
-        let body = serde_json::to_vec(&json!({
-            "format": snapshots::PROFILE_FORMAT,
-            "store_data": invalid_store,
-            "config_sections": {}
-        }))
-        .unwrap();
+            let core = CoreManager::new(Arc::clone(&state));
+            core.set_manual_stop(true);
+            let mut invalid_store = before_store.clone();
+            invalid_store.sections[0].outbound_group_refs = vec!["missing_group".to_string()];
+            invalid_store.sections[0].section_refs = vec!["missing_section".to_string()];
+            let body = serde_json::to_vec(&json!({
+                "format": snapshots::PROFILE_FORMAT,
+                "store_data": invalid_store,
+                "config_sections": {}
+            }))
+            .unwrap();
 
-        let response =
-            dispatch_test_api_request(&state, &core, "POST", "/api/restore", &body).await;
-        assert!(
-            response.starts_with("HTTP/1.1 400 Bad Request"),
-            "invalid restore must be rejected: {response}"
-        );
-        let response_body = response.split_once("\r\n\r\n").unwrap().1;
-        let response_json: Value = serde_json::from_str(response_body).unwrap();
-        assert_eq!(response_json["ok"], json!(false));
-        assert!(
-            response_json["error"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("Transaction validation failed"),
-            "restore must reach transaction validation: {response}"
-        );
+            let response =
+                dispatch_test_api_request(&state, &core, "POST", "/api/restore", &body).await;
+            assert!(
+                response.starts_with("HTTP/1.1 400 Bad Request"),
+                "invalid restore must be rejected: {response}"
+            );
+            let response_body = response.split_once("\r\n\r\n").unwrap().1;
+            let response_json: Value = serde_json::from_str(response_body).unwrap();
+            assert_eq!(response_json["ok"], json!(false));
+            assert!(
+                response_json["error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("Transaction validation failed"),
+                "restore must reach transaction validation: {response}"
+            );
 
-        assert_eq!(state.data.revision(), before_revision);
-        let after_store = state.data.read().await.clone();
-        assert_eq!(
-            serde_json::to_value(&after_store).unwrap(),
-            serde_json::to_value(&before_store).unwrap(),
-            "a rejected restore must not mutate the canonical Store"
-        );
-        assert_eq!(
-            ubus_bridge::get_json_sections_snapshot(),
-            baseline_sections,
-            "a rejected restore must not replace the JSON section mirror"
-        );
-        assert_eq!(
-            ubus_bridge::serialize_json_sections_to_uci(&ubus_bridge::get_json_sections_snapshot()),
-            before_uci,
-            "a rejected restore must not rewrite the UCI mirror"
-        );
+            assert_eq!(state.data.revision(), before_revision);
+            let after_store = state.data.read().await.clone();
+            assert_eq!(
+                serde_json::to_value(&after_store).unwrap(),
+                serde_json::to_value(&before_store).unwrap(),
+                "a rejected restore must not mutate the canonical Store"
+            );
+            assert_eq!(
+                ubus_bridge::get_json_sections_snapshot(),
+                baseline_sections,
+                "a rejected restore must not replace the JSON section mirror"
+            );
+            assert_eq!(
+                ubus_bridge::serialize_json_sections_to_uci(&ubus_bridge::get_json_sections_snapshot()),
+                before_uci,
+                "a rejected restore must not rewrite the UCI mirror"
+            );
 
-        ubus_bridge::set_json_sections_snapshot(original_sections);
-        let _ = std::fs::remove_dir_all(&dir);
+            ubus_bridge::set_json_sections_snapshot(original_sections);
+            let _ = std::fs::remove_dir_all(&dir);
         });
     }
 
