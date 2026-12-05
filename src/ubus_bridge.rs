@@ -24283,6 +24283,54 @@ mod mirror_sync_snapshot_tests {
     }
 
     #[tokio::test]
+    async fn store_and_json_seed_capture_share_the_mirror_gate() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-capture-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        set_json_sections_snapshot(Map::new());
+
+        let mirror_guard = state.mirror_sync_lock.lock().await;
+        let mut settings = Map::new();
+        settings.insert(".type".to_string(), json!("settings"));
+        settings.insert(".name".to_string(), json!("settings"));
+        settings.insert("ui_prefs_json".to_string(), json!("committed-seed"));
+        let mut sections = Map::new();
+        sections.insert("settings".to_string(), Value::Object(settings));
+        state.register_mirror_sections_seed(state.new_mirror_sections_seed(sections));
+
+        {
+            let mut store = state.data.write().await;
+            store.settings.listen_port = 18082;
+        }
+
+        let capture_state = Arc::clone(&state);
+        let capture = tokio::spawn(async move {
+            capture_store_and_json_sections_seed(&capture_state).await
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !capture.is_finished(),
+            "Store and mirror seed must be captured behind the same publication gate"
+        );
+
+        drop(mirror_guard);
+        let (store, seed) = tokio::time::timeout(std::time::Duration::from_secs(2), capture)
+            .await
+            .expect("capture should acquire the mirror gate")
+            .expect("capture task should complete");
+        assert_eq!(store.settings.listen_port, 18082);
+        assert_eq!(seed["settings"]["ui_prefs_json"], json!("committed-seed"));
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn newer_mirror_seed_wins_when_publishers_complete_out_of_order() {
         let _test_uci_guard = test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
