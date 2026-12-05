@@ -5094,8 +5094,7 @@ mod tests {
             std::process::id(),
             crypto_gen::generate_hex(4)
         ));
-        let state =
-            std::sync::Arc::new(AppState::load_or_create(dir.join("tachyon.json")).unwrap());
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
         // The endpoint captures this before awaiting Core proxy-link parsing.
         let expected_revision = state.data.revision();
