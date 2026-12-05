@@ -18981,7 +18981,7 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
         return;
     }
     let store = state.data.read().await;
-    let snapshot = crate::store::RouterStoreData::section_cache_projection(&*store);
+    let snapshot = crate::store::RouterStoreData::section_cache_projection(&store);
     sync_section_cache(&snapshot);
 }
 
@@ -18999,7 +18999,7 @@ async fn sync_app_state_section_cache_locked(state: &AppState) {
         }
     } else {
         let store = state.data.read().await;
-        let snapshot = crate::store::RouterStoreData::section_cache_projection(&*store);
+        let snapshot = crate::store::RouterStoreData::section_cache_projection(&store);
         sync_section_cache(&snapshot);
     }
 }
