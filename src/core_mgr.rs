@@ -8941,6 +8941,7 @@ mod core_mgr_tests {
 
     #[tokio::test]
     async fn refresh_subscription_source_parses_single_node_local_file() {
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
             "tachyon_sub_local_file_{}_{}",
             std::process::id(),
