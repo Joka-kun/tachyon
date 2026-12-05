@@ -24718,7 +24718,8 @@ mod mirror_sync_snapshot_tests {
         old_settings.insert("ui_prefs_json".to_string(), json!("older"));
         let mut old_sections = Map::new();
         old_sections.insert("settings".to_string(), Value::Object(old_settings));
-        let older_seed = state.new_mirror_sections_seed(old_sections);
+        let older_payload = state.new_mirror_sections_seed(old_sections);
+        let older_seed = state.reseed_mirror_sections_seed(&older_payload);
         state.register_mirror_sections_seed(older_seed.clone());
 
         // A later operation must build on the pending seed even before its publisher runs.
