@@ -70,7 +70,7 @@ The no-pending-seed path must call the production `sync_from_store_to_json_and_c
 
 External section maps from restore/import/reset are supplied only after the Store transaction succeeds. A failed transaction must leave the existing JSON/UCI mirror untouched. PR #180 incorporates the current-store merge behavior from closed PR #174; do not merge a second competing implementation.
 
-The current mirror snapshot is still a full `RouterStoreData` clone. This bounds Store lock duration and gives cache builders a consistent owned view, but it does not prove a runtime speedup. A narrower mirror projection is a follow-up only after a transitive field audit and output-parity tests. Closed PR #188 was not merged; no narrow mirror projection is part of the parent baseline.
+PR #180 now captures `RouterStoreData::mirror_sync_projection()` instead of cloning the full Store. It copies settings, sections, conditions, outbound sources, balancers, outbound groups, servers, profiles, schedules, guest mode, Telegram and applied migration markers; it excludes the LAN device registry and process-local revision. The projection is a source-derived read set, not a runtime speedup claim; preserve output parity in Full and Light builds.
 
 ## Constrained async stack
 
@@ -112,6 +112,36 @@ Blocking `StoreDataLock` read/write helpers exist only under `#[cfg(test)]` and 
 
 Dispatch component CLI commands that do not need persistent `RouterStoreData` before cloning the full store. Keep an explicit classification/test for every command alias that uses this path. Commands that need store data retain the safe snapshot fallback; do not pass an incomplete placeholder store into them.
 
+## CLI route/state LiveTelemetry projection — PR #220 candidate
+
+The route/state CLI path previously cloned all of `LiveTelemetry` after the Store snapshot. That copied throughput history, LAN devices, recent logs, honeypot state, incidents and unrelated health collections for commands that read only a few fields.
+
+The candidate `CliRouteLiveSnapshot` captures the scalar Core/LKG fields used by the handler and selects one read model by command:
+
+- `event_query` / `event_tail`: copy only the requested tail (default 50, bounded to 1–200), preserving original event indices and newest-first order.
+- `event_stats`: capture count, byte estimate and oldest/newest timestamps; do not copy event records.
+- `emergency_status`: capture only the recovery/watchdog event count.
+- `job_list`: copy display fields and the last message, not each job's full logs/result.
+- `job_query`: clone only the matching job and its logs/result.
+- `server_stats` / `server_query` / `server_best`: copy the node-latency map only for these commands.
+- `stability_status` / `stability_report`: precompute event counters and latency aggregates; the full report copies only the ten newest warning/error events and job counts, not the event/job rings.
+
+The Live read guard is released immediately after capture. Keep event IDs/order, default values, duplicate-job lookup behavior, response JSON shape and stability aggregation semantics unchanged. The regression test `cli_route_live_snapshot_captures_only_the_selected_read_model` protects the selected read sets and aggregate parity.
+
+This is a structural copy/allocation reduction, not a measured speedup. Benchmark command latency, allocations, CPU/RSS and lock wait/hold on the same router and representative telemetry volume before making quantitative claims. The candidate remains separate from the inspected parent until exact-head Full/Light qualification passes.
+
+### Remaining CLI Store snapshot
+
+The current dispatcher still performs `state.data.read().await.clone()` before component, early and route/state dispatch. PR #220 removes only the later full `LiveTelemetry` clone. The next audit should identify the exact methods that do not read `RouterStoreData` (for example event/job operations) and dispatch those before the Store clone. Do not pass a partial/default `RouterStoreData` to handlers that depend on real configuration; classify command aliases explicitly and preserve the existing response/error contracts. Treat this as a separate follow-up after #220 qualification, because the handler currently shares a large match over both Store-dependent and Store-independent methods.
+
+PR #182 already provides a working implementation pattern for component commands: `cli_component_requires_store(method)` and `Option<&RouterStoreData>`, with exact-head qualification run 47450522505 passing. Reuse that pattern rather than adding a second snapshot abstraction.
+
+Initial route/state candidates found by direct match-arm inspection that do not use the detached Store parameter: `event_query`/`event_tail`, `event_stats`, `event_record`, `event_clear`, `job_list`, `job_query`, `job_cancel`/`job_request_cancel`/`job_gc`, `known_good`/`known_good_list`, `known_good_restore`, `known_good_clear`, `resolve_domain`, `hosts_list_update`, `snapshot_save`/`snapshot_restore`/`snapshot_delete`/`snapshot_diff`/`snapshot_export`/`snapshot_import`, `reset_settings`, and `wan_failover_status`/`wan_failover_check`. These methods may still read or mutate `AppState` directly; the finding is only that they do not need the prebuilt detached Store clone.
+
+Keep `trace_rules`/`route_explain`, `hosts_list_status`, `toggle_client_bypass`, watchdog/Telegram commands, `known_good_promote`, escalation/emergency status, server statistics/probes and stability reports on the Store-dependent path. `probe_outbound_url` is mixed: its direct Core probe path does not need Store data, while the URL-batch path does. Split it only with separate parity tests.
+
+
+
 ## Config-validation settings projection
 
 `GlobalSettings` has 229 fields. PR #178's source audit identified 79 settings fields read transitively by config validation/compilation. The validation path should use `config_validation_projection()` before moving work to `spawn_blocking`; preserve the full-settings projection only for consumers that demonstrably need it. Keep field-level copy tests and compare validation errors, warnings and compiled output against the full Store in both supported feature configurations.
@@ -130,8 +160,43 @@ The transaction planner builds borrowed ID indexes once per planning call. Reuse
 - PR #202 also scopes the `handle_clash_get_proxy_latencies` group resolver read guard so it is dropped before Core's delay request.
 - PR #204 reads the Live core-running flag and releases that guard before awaiting `CoreManager::has_spawned_child`; it also awaits each JoinSet probe result without holding the LiveTelemetry write lock, then takes a short write guard to publish the result.
 - PR #205 materializes owned REST response values while Store/Live state is guarded and releases the guard before writing to the client socket. The existing mirror-sync call remains unchanged and is not included in this lock-lifetime claim.
+- PR #210 reads/parses Smart Detect cooldowns before taking the runtime write lock. A dedicated one-time load gate serializes initialization; the shared runtime lock is used only to publish the loaded map and mark initialization complete. Missing/corrupt files retain the previous empty/no-overwrite behavior.
+- PR #210 moves Telegram LKG existence/read/parse work to `spawn_blocking` before acquiring Store or Live locks, then reads language and live status in separate short scopes.
 - Treat data-lock-across-await or data-lock-across-I/O as a correctness and latency hazard. Distinguish shared-state data locks from operation-serialization mutexes that intentionally span an operation: Core `reload_lock`, subscription `sub_refresh_lock`, AdGuard `update_lock`, `DNSMASQ_INIT_LOCK` and Fuzzer `start_gate` require explicit ordering/idempotency rationale and race tests.
 - These source changes reduce copied state or lock hold duration structurally. Do not claim a numeric speedup until same-device before/after measurements include lock wait/hold, p50/p95 latency, CPU, RSS and allocations.
+
+## Canonical JSON/cache publication boundary
+
+PR #180 remains the single canonical state-backed JSON/UCI and section-cache publisher. It captures the audited `mirror_sync_projection()` under a short Store read guard, then releases that guard before serialization, persistence and cache generation. The per-AppState `mirror_sync_lock` remains held across the complete publication operation so a later snapshot cannot overtake an earlier one.
+
+Current PR #180 head is `0c67eeca`; exact-head run 47497056429 has Frontend/Locale and ShellCheck/Packager in progress, with Rust Full/Light and target qualification pending. Keep it Draft until all checks pass.
+
+PR #226 adds route-level regression coverage on the #180 branch. Request preparation captures the Store revision before deserialization and awaited subscription parsing; commit/response is a separate stage. Tests cover a successful full `PUT /api/store` replacement with matching JSON/UCI publication and a concurrent Store write during preparation that must return HTTP 400 without changing either mirror.
+
+The alternate publishers #217 and #222 are closed and unmerged. Do not revive the global ordering-lock design from #217 or treat #222's `spawn_blocking` branch as canonical. If later target measurements justify offloading synchronous cache work, create one focused follow-up that preserves #180's per-AppState operation gate, pending-seed semantics and three-way merge; do not add a second global ordering mutex.
+
+The current #180 branch has no production direct `sync_from_store_to_json_and_cache` callsites left in `src/core_mgr.rs`; remaining direct calls in `src/ubus_bridge.rs` are test-only. Keep this invariant in future call-site audits.
+
+No numeric CPU, RSS or latency improvement is established by moving work to a blocking pool; measure p50/p95, lock wait/hold, CPU, RSS and allocations on the same supported device and dataset.
+
+## Bounded DEFLATE decoder and backend comparison
+
+PR #214 extracts the custom bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qCompress` decoder into `src/deflate.rs`. It bulk-copies overlapping LZ77 matches and preserves the output cap, exact Qt length, zlib header/window validation, Adler-32 and malformed/truncated-input checks. Exact-head run 47494954777 passed all four jobs, including ARM64 package qualification.
+
+PR #216 adds fixed-Huffman table reuse with `OnceLock`. Its exact-head run 47495667741 passed Frontend/Locale and Rust Full/Light; ARM64 package qualification is still in progress. Do not claim a speedup before target benchmarking.
+
+Draft PR #228 is an alternative backend experiment stacked on #214. It replaces the hand-written bit reader, Huffman tables and match copier with `miniz_oxide 0.9.1`, default features disabled. The low-level `decompress_with_limit` API is used rather than the convenience Vec helper because exact input consumption is needed to reject trailing bytes. A power-of-two ring buffer sized from zlib CINFO preserves the advertised LZ77 window; the adapter retains Qt framing, exact declared length, Adler-32 validation and the application output limit. The decompressor state is heap-allocated to avoid inflating task stack usage.
+
+The module falls from 419 to 196 lines; the dependency graph grows by one direct dependency and two locked packages. Exact-head run 47497097068 has ShellCheck passed and Frontend/Locale in progress; Rust Full/Light and ARM64 are pending. Do not merge #228 together with #216. Compare release package/binary size, decode p50/p95, CPU and peak RSS on the same router and corpus before choosing the custom or library backend.
+
+## Narrow section-cache and config-plan read models
+
+- PR #197's four-field section-cache projection candidate is closed and is not integrated into #180. Do not assume cache-only refreshes use that narrow projection.
+- PR #203 builds borrowed source/group/balancer indexes once per config-plan analysis. Preserve duplicate semantics: first matching group wins; balancer existence accepts any enabled match. Exact-head run 47495027498 is in progress. Structural O(n) index construction and average O(1) lookup are not a measured runtime speedup.
+
+## Mirror follow-up branch freshness
+
+PR #194's base is 106 commits behind current #180; PR #197's base is 85 commits behind; PR #213 and #215 still target #180 head `3501a90f`, one commit behind current `0347ef6e`. PR #194's current CI failed on stale mirror-test APIs, #213's failed Rust formatting, and #215 is currently non-mergeable. Do not repair these by merging overlapping publishers or by trusting GitHub's mergeable flag. Rebase only after #180 has one stable green exact-head run, then review each complete diff and rerun Full/Light checks and package provenance.
 
 ## Cleanup policy
 
@@ -146,24 +211,31 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - PR #182 passed exact-head run 47450522505, including ARM64 package qualification; PR #181 passed exact-head run 47450409223.
 - PR #186 passed exact-head run 47452570319 across Frontend/Locale, ShellCheck, Full/Light format, Clippy, the 4 MiB allocation guard, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
 - PR #183 passed exact-head run 47453039003 across Frontend/Locale, ShellCheck, Full/Light format, Clippy, deep-nesting/parity tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
-- PR #180 is the canonical mirror-publication candidate; current head `1815b8ca` has ShellCheck passed, Frontend/Locale running and Rust qualification pending in run 47455309151. The no-pending-seed path must use the production mirror helper, not the `#[cfg(test)]` wrapper.
+- PR #180 is the canonical mirror-publication candidate; current head `5e8d1a4d` is under exact-head run 47497358194. ShellCheck passed; Frontend/Locale and Rust/target qualification are still running. The publisher remains synchronous.
 - PR #190's exact-head run 47454064849 passed Frontend/Locale and ShellCheck; Rust target qualification is in progress. PR #178's runs 47453815616/47454133408 passed Frontend/Locale and ShellCheck; Rust tests and target qualification are in progress.
 - PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot PR. The architecture/roadmap content from PR #150 has been consolidated into this canonical documentation tree through PR #189; PR #150 is closed.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
 
-## Single mirror/cache publication gate — 2026-12-05 review
+## DEFLATE implementation evaluation — PR #228
 
-The canonical ordering boundary is PR #180's per-`AppState` `mirror_sync_lock`. PR #219 is its only active offload child. Do not add a second process-global order mutex for the same JSON/UCI and derived-cache publication domain.
+PR #228 is a Draft alternative backend stacked on #214. It uses `miniz_oxide 0.9.1`'s low-level bounded streaming API rather than the convenience Vec helper, because exact input consumption is needed to reject trailing bytes. The adapter uses a power-of-two ring buffer sized from zlib CINFO, retains Qt framing and exact declared length, checks Adler-32 through zlib-header parsing, and enforces the application output limit.
 
-- Full mirror publication, pending-seed publication and pending-seed capture use `spawn_blocking`; the mirror gate remains held until the blocking work completes.
-- Store read guards are released after creating owned projections and before serialization, JSON/UCI persistence or section-cache generation.
-- Cache-only refresh without a pending seed uses `section_cache_projection`, containing only sections, outbound sources, outbound groups and balancers. Pending-seed publication uses the wider `mirror_sync_projection`.
-- The generic blocking helper reports `JoinError` without panicking. Pending generations are marked published only after the worker reports successful persistence; a failed worker leaves the seed retryable.
-- Snapshot cloning of the JSON map after a pending-seed publication is also performed on the blocking worker, rather than copying the map back on a Tokio worker.
-- `MirrorSectionsSeed::payload_from_seed` belongs in the #219 child, where it is used as the retry fallback. Keep it out of #180 so the parent does not carry a dead-code helper solely for a child feature.
-- Direct `sync_section_cache` callsites must be audited individually. A cache-only writer that bypasses the ordering gate can publish revision N after a state-aware publisher has already published N+1.
-- Required regression: pause a publisher after it captures revision N; commit N+1 and run every relevant direct cache/partial-map writer; resume the delayed publisher; assert the final JSON/UCI map and every derived cache match N+1 and retain unrelated extension fields.
-- PR #197's four-field projection has been consolidated into #219. PR #217/#221/#222/#224 are superseded; do not reintroduce their competing publisher variants.
-- Keep the Store read lock short. The operation-order gate may span serialization and file/cache publication; data-lock and operation-lock scopes have different purposes and must not be conflated.
+The implementation reduces the decoder module from 419 to 196 lines but adds one direct dependency and two lock packages (`miniz_oxide`, `adler2`). The ring buffer is additional memory (up to 32 KiB) alongside the output Vec. Exact-head run 47497097068 has Frontend/Locale and ShellCheck passed while Rust Full/Light remains in progress. Do not call it faster or more memory-efficient until the same target router and payload corpus are used to compare decode p50/p95, CPU, peak RSS, allocations and release binary size. Keep it as an alternative to #216, never merge both backends.
 
+## Ready-made DEFLATE alternative assessment
+
+The miniz_oxide alternative is no longer only a paper assessment: Draft PR #228 implements a bounded streaming adapter and adds tests for exact output limits, trailing bytes, bad Adler-32, Qt qCompress framing and a back-reference larger than the advertised window. It uses `miniz_oxide 0.9.1` with default features disabled; the only additional locked packages are `miniz_oxide` and `adler2`.
+
+The high-level `decompress_to_vec_zlib_with_limit` helper alone is insufficient because it does not expose exact input consumption. The low-level streaming API does, and the caller-sized ring buffer preserves the zlib CINFO window. The adapter therefore keeps the important semantics of the existing decoder rather than substituting a one-shot decompressor blindly.
+
+Decision: keep #214/#216 as the custom baseline and #228 as a non-mergeable alternative until #228 passes Full/Light, Clippy, portability and ARM64 package checks. Then compare binary size, p50/p95 decode latency, CPU and peak RSS on the same target router and payload corpus. No performance winner is established yet.
+
+## Mirror publication review — current qualification
+
+- PR #180 remains the canonical parent candidate, but its current source still does not offload mirror/cache work to a blocking pool. Do not describe the async-worker performance objective as completed.
+- PR #194 provides a revision-pinned publication alternative. It prevents publishing a stale Store revision by holding the Store read guard through JSON merge/persistence, but that moves filesystem latency into the Store-writer critical path. Measure p50/p95/p99 publish duration and Store-writer wait on the target router before accepting this trade-off.
+- PR #194's no-pending baseline path calls `rebase_json_sections_from_store` synchronously from an async capture function; move that merge/persistence to a blocking worker while preserving the mirror gate, or explicitly defer it.
+- PR #194's revision retry loop is unbounded while holding the per-AppState mirror gate. Add a bounded progress policy or a stable fallback path so continuous Store writes cannot starve later publishers.
+- PRs #215, #219 and #222 are closed unmerged; do not treat their old heads as active candidates. The cancellation-safe offload implementation is WIP only and must be integrated with the selected revision-safe publisher before it can be qualified.
+- No numeric performance claim is supported until the same target device and payload corpus are used for baseline and candidate measurements.
