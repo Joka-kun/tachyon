@@ -69,3 +69,6 @@ The JSON/UCI mirror is shared by UCI commands, Store-backed publishers, snapshot
 - Regression tests cover publisher/capture waiting behind UCI, pending-seed refresh serialization, the cache-only fast path, and the already-UCI-locked publisher path.
 
 This closes the stale-base window where a full Store publisher could capture the new JSON map after a UCI edit but before the matching Store import, then overwrite the edit with the old Store revision.
+
+
+**Boundary of this change:** the UCI gate serializes JSON/UCI writers and captures against in-flight UCI transactions. It does not serialize every non-UCI Store commit. Revision-pinned publication for those Store writers remains a separate requirement (tracked by #194); do not treat this PR as a substitute for that work or claim that all stale-snapshot races are closed.
