@@ -15591,7 +15591,7 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let (store_snap, sections) = capture_store_and_json_sections_seed(state).await;
+    let (store_snap, sections) = capture_store_and_json_sections_seed_uci_locked(state).await;
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
         && guard.is_none()
@@ -15615,7 +15615,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
         // The rollback target is the pre-UCI map, but the merge base must be the
         // map visible now. This reverts only the UCI delta and preserves newer
         // partial UCI/UI writes that arrived after the original apply.
-        let rollback_seed = capture_json_sections_seed(state)
+        let rollback_seed = capture_json_sections_seed_uci_locked(state)
             .await
             .with_sections(pre_sections.into_sections());
         if let Err(error) = transaction::commit_transaction_with_source_and_mirror_seed(
@@ -15629,7 +15629,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        sync_app_state_to_json_and_cache(state).await;
+        sync_app_state_to_json_and_cache_uci_locked(state).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
