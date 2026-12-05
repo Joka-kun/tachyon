@@ -866,25 +866,16 @@ async fn finish_store_replacement(
         expected_revision,
         subs_to_refresh,
     } = prepared;
-    let plan = match commit_and_sync_replacement(
-        state,
-        candidate,
-        expected_revision,
-        "api_store",
-        None,
-    )
-    .await
-    {
-        Ok(plan) => plan,
-        Err(err) => {
-            return send_json(
-                stream,
-                400,
-                &json!({"ok": false, "error": err.to_string()}),
-            )
-            .await;
-        }
-    };
+    let plan =
+        match commit_and_sync_replacement(state, candidate, expected_revision, "api_store", None)
+            .await
+        {
+            Ok(plan) => plan,
+            Err(err) => {
+                return send_json(stream, 400, &json!({"ok": false, "error": err.to_string()}))
+                    .await;
+            }
+        };
 
     for sid in &subs_to_refresh {
         let _ = core.refresh_subscription_source(sid).await;
@@ -5902,8 +5893,7 @@ mod tests {
         candidate.settings.tun_mtu = 1380;
         let body = serde_json::to_vec(&candidate).unwrap();
 
-        let response =
-            dispatch_test_api_request(&state, &core, "PUT", "/api/store", &body).await;
+        let response = dispatch_test_api_request(&state, &core, "PUT", "/api/store", &body).await;
         assert!(
             response.starts_with("HTTP/1.1 200 OK"),
             "unexpected API response: {response}"
@@ -5971,8 +5961,7 @@ mod tests {
 
         let before_sections = ubus_bridge::get_json_sections_snapshot();
         let before_uci = ubus_bridge::serialize_json_sections_to_uci(&before_sections);
-        let response =
-            finish_test_store_replacement_response(&state, &core, prepared).await;
+        let response = finish_test_store_replacement_response(&state, &core, prepared).await;
         assert!(
             response.starts_with("HTTP/1.1 400 Bad Request"),
             "stale full replacement must return HTTP 400: {response}"
@@ -5988,9 +5977,7 @@ mod tests {
             "a rejected replacement must not publish stale JSON sections"
         );
         assert_eq!(
-            ubus_bridge::serialize_json_sections_to_uci(
-                &ubus_bridge::get_json_sections_snapshot()
-            ),
+            ubus_bridge::serialize_json_sections_to_uci(&ubus_bridge::get_json_sections_snapshot()),
             before_uci,
             "a rejected replacement must not rewrite the UCI mirror"
         );
