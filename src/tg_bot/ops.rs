@@ -2268,11 +2268,7 @@ async fn restore_snapshot_reply(
     };
     match Box::pin(snapshots::snapshot_restore(state, file_arg.trim())).await {
         Ok((prof, restored_secs)) => {
-            ubus_bridge::sync_app_state_to_json_and_cache(
-                state,
-                (!restored_secs.is_empty()).then_some(restored_secs),
-            )
-            .await;
+            ubus_bridge::sync_app_state_to_json_and_cache(state, Some(restored_secs)).await;
             notify_bot_wakeup();
             reload_core_boxed(core).await;
             BotReply::with_kb(
@@ -2449,7 +2445,6 @@ async fn import_snapshot_payload_reply(
         );
     }
 
-    let secs = ubus_bridge::capture_json_sections_seed(state).await;
     let is_code = trimmed
         .get(..10)
         .is_some_and(|p| p.eq_ignore_ascii_case("tachyon://"))
@@ -2462,7 +2457,7 @@ async fn import_snapshot_payload_reply(
         trimmed.to_string()
     };
 
-    match Box::pin(snapshots::snapshot_import(state, secs, Some(&arg_str))).await {
+    match Box::pin(snapshots::snapshot_import(state, None, Some(&arg_str))).await {
         snapshots::ImportOutcome::AppliedState {
             response,
             new_sections,
