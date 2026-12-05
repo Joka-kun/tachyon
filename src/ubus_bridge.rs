@@ -18828,19 +18828,6 @@ fn rebase_json_sections_map_from_store(
     merge_json_object_three_way(base_sections, &desired, current_sections)
 }
 
-fn rebase_json_sections_from_store(
-    store: &crate::store::RouterStoreData,
-    base_sections: &Map<String, Value>,
-) -> Map<String, Value> {
-    let Ok(mut current) = json_sections_store().write() else {
-        return base_sections.clone();
-    };
-    let rebased = rebase_json_sections_map_from_store(store, base_sections, &current);
-    *current = rebased.clone();
-    let _ = persist_json_sections(&current);
-    rebased
-}
-
 async fn capture_json_sections_seed_locked(
     state: &AppState,
     store: Option<&crate::store::RouterStoreData>,
@@ -18877,7 +18864,10 @@ async fn capture_json_sections_seed_locked(
         }
     };
     let base_sections = get_json_sections_snapshot();
-    let rebased = rebase_json_sections_from_store(store, &base_sections);
+    // Capturing a baseline is read-only. The rebased map is carried by the seed
+    // and is published only if the corresponding Store transaction commits.
+    let rebased =
+        rebase_json_sections_map_from_store(store, &base_sections, &base_sections);
     MirrorSectionsSeed::payload_shared(Arc::new(rebased))
 }
 
