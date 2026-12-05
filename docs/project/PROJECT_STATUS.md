@@ -18,10 +18,10 @@ Last updated: 2026-12-05 (UTC)
 |---|---|---|---|
 | #119 — architecture parent | `e3a85107` | Run 47448913835: all qualification jobs passed | Draft; parent qualified at this exact HEAD |
 | #159 — lazy CLI Store snapshot | `ba574fc0` | Run 47449338940: all jobs passed, including ARM package qualification | Draft; based on current parent |
-| #160 — snapshot metadata fast path + streaming envelope | `336bbc6c` | Run 47451954344 in progress; previous attempts included a formatting-only failure, now corrected | Draft; based on current parent |
-| #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 in progress; current branch is rebased onto e3a8510 | Draft; one-file change in src/store.rs |
-| #183 — iterative in-place JSON redaction | `63f729bd` | Run 47450664210: formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation passed; ARM package qualification was still running at last check | Draft; independent hardening on current parent |
-| #189 — canonical documentation consolidation | `dbb167c6` | Documentation PR opened; exact-head CI pending | Draft; consolidates architecture, roadmap and engineering notes |
+| #160 — snapshot metadata fast path + streaming envelope | `70740aa1` | Run 47452195350: ShellCheck passed, frontend CI running; Rust qualification not yet started | Draft; streaming envelope and formatting correction consolidated |
+| #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 passed formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation; ARM package qualification in progress | Draft; one-file change in src/store.rs |
+| #183 — iterative in-place JSON redaction | `63f729bd` | Run 47450664210: formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation passed; ARM package qualification in progress | Draft; independent hardening on current parent |
+| #189 — canonical documentation consolidation | `c283ece2` | Exact-head CI run 47452426284 pending | Draft; consolidates architecture, roadmap and engineering notes |
 
 PR #177 was closed as superseded after its streaming MapAccess visitor and regression coverage were consolidated into PR #160. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
 
@@ -46,7 +46,7 @@ The metadata fast path reads only the fields needed by list/retention operations
 
 ### Store test API — PR #170
 
-The blocking lock accessors remain `#[cfg(test)]` and are narrowed to `pub(crate)`. The current branch is rebased on the qualified parent; the exact-head CI run is still in progress. An earlier stack-overflow failure came from a stale parent before the AI Doctor future-boxing change; the current parent passed the same test.
+The blocking lock accessors remain `#[cfg(test)]` and are narrowed to `pub(crate)`. The current branch is rebased on the qualified parent; the exact-head CI run is still in progress. An earlier stack-overflow failure came from a stale parent before the AI Doctor future-boxing change; the current parent passed the same test in run 47448913835, and the rebased #170 Rust test step also passed in run 47451615016.
 
 ### JSON redaction — PR #183
 
