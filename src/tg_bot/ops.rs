@@ -2267,7 +2267,7 @@ async fn restore_snapshot_reply(
         is_ru(&d)
     };
     match Box::pin(snapshots::snapshot_restore(state, file_arg.trim())).await {
-        Ok((prof, _restored_secs)) => {
+        Ok(prof) => {
             ubus_bridge::sync_app_state_to_json_and_cache(state).await;
             notify_bot_wakeup();
             reload_core_boxed(core).await;
@@ -2458,10 +2458,7 @@ async fn import_snapshot_payload_reply(
     };
 
     match Box::pin(snapshots::snapshot_import(state, None, Some(&arg_str))).await {
-        snapshots::ImportOutcome::AppliedState {
-            response,
-            new_sections: _,
-        } => {
+        snapshots::ImportOutcome::AppliedState { response } => {
             ubus_bridge::sync_app_state_to_json_and_cache(state).await;
             notify_bot_wakeup();
             reload_core_boxed(core).await;
