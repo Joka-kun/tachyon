@@ -70,7 +70,7 @@ The no-pending-seed path must call the production `sync_from_store_to_json_and_c
 
 External section maps from restore/import/reset are supplied only after the Store transaction succeeds. A failed transaction must leave the existing JSON/UCI mirror untouched. PR #180 incorporates the current-store merge behavior from closed PR #174; do not merge a second competing implementation.
 
-The current mirror snapshot is still a full `RouterStoreData` clone. This bounds Store lock duration and gives cache builders a consistent owned view, but it does not prove a runtime speedup. A narrower mirror projection is a follow-up only after a transitive field audit and output-parity tests. Closed PR #188 was not merged; no narrow mirror projection is part of the parent baseline.
+PR #180 now captures `RouterStoreData::mirror_sync_projection()` instead of cloning the full Store. It copies settings, sections, conditions, outbound sources, balancers, outbound groups, servers, profiles, schedules, guest mode, Telegram and applied migration markers; it excludes the LAN device registry and process-local revision. The projection is a source-derived read set, not a runtime speedup claim; preserve output parity in Full and Light builds.
 
 ## Constrained async stack
 
@@ -135,17 +135,27 @@ The transaction planner builds borrowed ID indexes once per planning call. Reuse
 - Treat data-lock-across-await or data-lock-across-I/O as a correctness and latency hazard. Distinguish shared-state data locks from operation-serialization mutexes that intentionally span an operation: Core `reload_lock`, subscription `sub_refresh_lock`, AdGuard `update_lock`, `DNSMASQ_INIT_LOCK` and Fuzzer `start_gate` require explicit ordering/idempotency rationale and race tests.
 - These source changes reduce copied state or lock hold duration structurally. Do not claim a numeric speedup until same-device before/after measurements include lock wait/hold, p50/p95 latency, CPU, RSS and allocations.
 
-## JSON/cache synchronization projection and blocking-pool boundary
+## Canonical JSON/cache publication and blocking-pool boundary
 
-PR #217 adds a detached `json_sync_projection()` for the transitive inputs of Store-to-JSON serialization and section-cache generation: settings, sections, conditions, outbound sources, balancers, outbound groups, servers, profiles, schedules, guest mode, Telegram and applied migration markers. It deliberately excludes device registry and the process-local revision. The parity test compares projected and full-store JSON section exports.
+PR #180 is the canonical state-backed JSON/UCI and section-cache publisher. It captures the audited `mirror_sync_projection()` under a short Store read guard, then releases the Store guard before serialization, persistence and cache generation. The per-AppState `mirror_sync_lock` remains held across the complete publication operation so a later snapshot cannot overtake an earlier one.
 
-The state-backed path captures the projection under a short Store read guard, releases that guard, then runs synchronous JSON/cache generation and file writes through `spawn_blocking`. An async ordering mutex serializes state-backed publishers; a separate synchronous mutex protects the JSON map and persistence. Before promotion, verify every production writer uses a compatible lock order, no path holds the synchronous JSON mutex while awaiting the async ordering mutex, and UCI/partial writers cannot interleave with a full publication. The current helper uses `.expect("store JSON/cache sync task panicked")` on the blocking-task join result; decide whether this failure should be surfaced/logged without panicking the request task. Exact-head run 47495661479 is in progress on head `2ea84244`.
+PR #222 moves the synchronous publication work in `sync_app_state_to_json_and_cache` and `sync_app_state_section_cache` to `tokio::task::spawn_blocking`:
 
-**Integration invariant:** PR #217 is currently stacked on #205/#119, not on #180. Its global `JSON_SYNC_ORDER_LOCK` does not coordinate with #180's per-`AppState` `mirror_sync_lock` or commit-ordered seed generations. When combining them, an old #217 projection can be captured, a newer #180 transaction can publish, and then the old blocking task can acquire `JSON_SYNC_LOCK` and overwrite the newer managed fields. `JSON_SYNC_LOCK` serializes writes but does not establish Store commit order. Do not retain two independent publisher protocols: reuse the #180 gate/seed path or add revision/generation validation with retry, and add a deterministic paused-publisher/newer-commit race test. This is a correctness gate, not a measured performance issue.
+- Move the owned projection, pending mirror seed and base-section snapshot into the blocking closure.
+- Keep the per-AppState mirror gate held across the await; this is an operation-ordering lock, not a Store data lock.
+- Mark a pending seed generation as published only after the blocking task reports successful persistence.
+- If the blocking task fails or panics, the helper returns without marking the generation; the pending seed remains available for a later retry.
+- Do not hold a Store data guard across the await and do not add another global ordering mutex.
+
+PR #217 is an alternative branch based on #205. It adds a separate global ordering/write-lock design around a similar projection and blocking path. Do not merge it as a second production publisher. Compare its call-site changes against #180/#222 and port only unique, required behavior after exact diff review. The canonical design should have one operation-ordering mechanism and one state-backed publication boundary.
+
+The synchronous JSON-map lock remains necessary for protecting the map update and persistence ordering inside the publisher. It is distinct from the per-AppState operation gate. Keep direct partial writers on the three-way merge path and preserve the regression test for a partial write racing with full publication.
+
+No numeric CPU, RSS or latency improvement is established by moving work to `spawn_blocking`; measure p50/p95, lock wait/hold, CPU, RSS and allocations on the same supported device and dataset.
 
 ## Bounded DEFLATE decoder and fixed tables
 
-PR #214 extracts the bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qCompress` decoder into `src/deflate.rs`. Preserve the output limit, exact Qt length, zlib header/window validation and Adler-32 check. LZ77 back-references use bulk `Vec::extend_from_within` copies; overlapping distances 1, 2 and 3 and invalid distances have focused tests. PR #216 caches the fixed Huffman tables with `OnceLock` and separates dynamic-table construction. Its previous head failed with E0597 because the fixed-table fallback borrowed a local binding; current head `aac6fa99` uses explicit dynamic/fixed selection and awaits run 47495667741. No dependency or unsafe-code additions; do not claim a speedup without target benchmarks.
+PR #214 extracts the bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qCompress` decoder into `src/deflate.rs`. Preserve the output limit, exact Qt length, zlib header/window validation and Adler-32 check. LZ77 back-references use bulk `Vec::extend_from_within` copies; overlapping distances 1, 2 and 3 and invalid distances have focused tests. PR #216 caches the fixed Huffman tables with `OnceLock` and separates dynamic-table construction. Current head is `f006331e`; its last exact-head run `47495562579` was cancelled before Rust qualification, so a fresh run is required. No dependency or unsafe-code additions; do not claim a speedup without target benchmarks.
 
 ## Narrow section-cache and config-plan read models
 
@@ -175,14 +185,13 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
 
+## Ready-made DEFLATE alternative assessment
 
-## Canonical JSON/UCI/cache publication boundary — PRs #217 and #218
+The upstream Tachyon source already owns a bounded RFC 1950/1951 and Qt `qCompress` decoder. PR #214 extracts that implementation into a reviewable module; #216 optimizes fixed Huffman table reuse. A mature alternative was checked before adding any dependency:
 
-- Production code must publish JSON/UCI sections and derived section caches through `sync_from_state_to_json_and_cache` (or its replacement-sections variant). This path acquires the per-process JSON sync ordering mutex, captures a detached projection under a short Store read lock, releases the Store lock, then performs CPU-heavy JSON/cache generation and filesystem work on `spawn_blocking`.
-- The operation-order mutex intentionally spans snapshot processing and publication. It is not a shared-state data lock: it prevents a later state-based publication from overtaking an earlier publication and replacing newer derived state with an older snapshot.
-- PR #218 routes CLI reload/restart, daemon startup, CoreManager auto-rollback and persisted subscription refresh through that state-based boundary. Its memory-only subscription metadata path releases the Store write guard before publication, preserves the existing generation bump, then snapshots the current Store.
-- Keep `sync_from_store_to_json_and_cache(&RouterStoreData)` behind `#[cfg(test)]`. It is a fixture/test helper only; do not restore it as a production API or pass detached caller-owned Store references into the publisher.
-- If a new call site mutates Store state, complete the write scope first so the versioned Store write guard can advance the in-memory revision; then invoke the state-based publisher. Never await publication while holding a Store data guard.
-- Keep the existing JSON write mutex and ordering mutex responsibilities distinct. The write mutex protects the synchronous JSON/cache mutation section; the async ordering mutex serializes state snapshot acquisition and publication. Do not remove either lock without a lock-order and stale-publication proof.
-- PR #217 current head is `2ea842445b7dba247b37719cef7685ad6f119095`; child PR #218 head is `d6b6476aa6b539369ff5b8ad348c25e55b7186fc`. Both remain Draft pending exact-head qualification. PR #218 has ShellCheck/Packager PASS; Frontend/Locale is running and Rust/package qualification is pending.
-- These changes reduce stale-publication paths and shared Store lock duration structurally. They do not establish a numeric CPU, RSS or latency improvement. Use matched same-device measurements before making performance claims.
+- `miniz_oxide 0.9.1` is a pure-Rust DEFLATE/zlib implementation with no unsafe code and an output-limited zlib helper. It uses `adler2` and is a plausible backend candidate.
+- The convenience function `decompress_to_vec_zlib_with_limit` returns the decoded bytes/error but not the exact number of input bytes consumed. Strict trailing-input rejection therefore needs the low-level streaming API, which does expose input consumption.
+- The upstream decoder also validates Qt's four-byte length prefix, exact declared output length, zlib CINFO/window constraints, Adler-32, and the maximum output size. A replacement must preserve all of these semantics. The miniz_oxide core validates the zlib header and supports a caller-sized wrapping window, but a direct one-shot substitution is not equivalent.
+- The dependency and adapter cost, target binary size, and performance impact have not been measured on the supported router hardware.
+
+Decision: retain the extracted upstream decoder for now. Reopen the replacement only if an isolated proof-of-concept passes the existing malformed/truncated/trailing-input/window/Qt fixtures and matched-device benchmarks show a clear improvement in throughput, CPU or binary size. References: [miniz_oxide crate](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/), [bounded zlib helper](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/inflate/fn.decompress_to_vec_zlib_with_limit.html), [low-level decompressor](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/inflate/core/fn.decompress.html).
