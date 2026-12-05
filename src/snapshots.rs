@@ -1056,16 +1056,15 @@ pub async fn snapshot_restore(
     let path = resolve_snapshot_path(&dir, file_arg)
         .ok_or_else(|| anyhow::anyhow!("Снапшот '{file_arg}' не найден"))?;
     let base_revision = state.data.revision();
+    // Capture the extension-field base before disk I/O. A concurrent partial UCI
+    // writer after this point is merged rather than overwritten by the delayed restore.
+    let sections_base = crate::ubus_bridge::capture_json_sections_seed(state).await;
     let mut prof = load_snapshot_profile_from_disk(&path)?;
     if prof.store_data.sections.is_empty() && !prof.config_sections.is_empty() {
         prof.store_data
             .import_from_json_sections(&prof.config_sections);
     }
-    // Capture the newest extension-field seed after loading the snapshot. The
-    // transaction rechecks base_revision, so any intervening Store commit aborts.
-    let sections = crate::ubus_bridge::capture_json_sections_seed(state)
-        .await
-        .with_sections(prof.config_sections.clone());
+    let sections = sections_base.with_sections(prof.config_sections.clone());
     transaction::commit_transaction_replacement_with_mirror_seed(
         state,
         prof.store_data.clone(),
@@ -1739,6 +1738,12 @@ pub async fn snapshot_import(
         } else {
             ("replace", rest)
         };
+        // Preserve the request-start map as the merge base while decoding off-thread.
+        // The latest Store/map pair is captured after decoding for profile application.
+        let base_sections = match current_sections {
+            Some(seed) => seed,
+            None => crate::ubus_bridge::capture_json_sections_seed(state).await,
+        };
         let target_owned = target.to_string();
         let prof = match offload_import_blocking(move || {
             let txt = read_import_target_text(&target_owned)?;
@@ -1755,23 +1760,21 @@ pub async fn snapshot_import(
             }
         };
 
-        // Capture Store and extension fields under one mirror gate. A seeded
-        // transaction cannot publish one revision while this import reads another.
-        let (current_store, captured_sections) =
+        // Capture the latest Store and map together. The merge base remains the
+        // request-start seed so concurrent partial map writes are preserved.
+        let (current_store, latest_sections) =
             crate::ubus_bridge::capture_store_and_json_sections_seed(state).await;
-        let current_sections = current_sections.unwrap_or(captured_sections);
-        // Save automatic pre-transfer snapshot first.
-        let _ = snapshot_save(state, &current_sections, "pre-transfer").await;
+        let _ = snapshot_save(state, &latest_sections, "pre-transfer").await;
 
         let (mut next_store, next_sections) =
-            apply_profile_to_state_data(&current_store, &current_sections, &prof, mode);
+            apply_profile_to_state_data(&current_store, &latest_sections, &prof, mode);
         next_store.base_revision = current_store.base_revision;
         if let Ok(mut guard) = import_buffer().lock() {
             guard.clear();
             guard.shrink_to_fit();
         }
 
-        let new_sections = current_sections.with_sections(next_sections);
+        let new_sections = base_sections.with_sections(next_sections);
         if let Err(e) = transaction::commit_transaction_with_source_and_mirror_seed(
             state,
             next_store,
