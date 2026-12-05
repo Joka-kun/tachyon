@@ -3450,8 +3450,8 @@ async fn toggle_feature_setting_reply(
     .await;
     let notice = match save_res {
         Ok(_report) => {
-            let saved = Box::new(state.data.read().await.clone());
             sync_tg_store_json_and_cache(state).await;
+            let saved = Box::new(state.data.read().await.clone());
             let apply_warn = match apply_kind {
                 ToggleApplyKind::Reload => Box::pin(core.apply_or_reload())
                     .await
