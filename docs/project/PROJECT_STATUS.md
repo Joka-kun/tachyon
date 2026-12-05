@@ -23,7 +23,7 @@ Last updated: 2026-12-05 (UTC)
 | #183 — iterative in-place JSON redaction | `63f729bd` | Run 47450664210: formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation passed; ARM package qualification was still running at last check | Draft; independent hardening on current parent |
 | #184 — canonical documentation consolidation | `bfcdc7ff` | Not yet opened as a PR | Working branch; consolidates architecture and roadmap documents |
 
-PR #177 was closed as superseded after its streaming MapAccess visitor and regression coverage were consolidated into PR #160. The older documentation PR #150 is being superseded by PR #184 after its unique architecture material is migrated into the canonical docs.
+PR #177 was closed as superseded after its streaming MapAccess visitor and regression coverage were consolidated into PR #160. The older documentation PR #150 is being superseded by PR #189 after its unique architecture material is migrated into the canonical docs.
 
 ## Implemented in the parent baseline
 
