@@ -2535,7 +2535,8 @@ mod tests {
     async fn test_transfer_code_inspect_apply_merge_and_chunked_export() {
         Box::pin(async move {
             let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
-            let tmp = std::env::temp_dir().join(format!("tachyon_xfer_test_{}", std::process::id()));
+            let tmp =
+                std::env::temp_dir().join(format!("tachyon_xfer_test_{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&tmp);
             let state = make_test_state(&tmp);
 
@@ -2592,7 +2593,8 @@ mod tests {
             let mut offset = 0usize;
             loop {
                 let chunk_res =
-                    snapshot_export(&state, &sections, Some(&format!("read-chunk:{offset}:512"))).await;
+                    snapshot_export(&state, &sections, Some(&format!("read-chunk:{offset}:512")))
+                        .await;
                 let piece = chunk_res.get("chunk").and_then(Value::as_str).unwrap_or("");
                 assembled.push_str(piece);
                 offset += piece.encode_utf16().count();
