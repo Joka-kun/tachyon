@@ -6514,7 +6514,7 @@ impl CoreManager {
                     let args = build_warp_curl_args(&reg_json, &api_url, transport);
                     let res = tokio::time::timeout(
                         Duration::from_secs(22),
-                        Command::new("curl").args(&args).output(),
+                        Command::new("curl").kill_on_drop(true).args(&args).output(),
                     )
                     .await;
                     match res {
