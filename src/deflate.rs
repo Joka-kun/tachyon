@@ -443,7 +443,7 @@ mod tests {
     #[test]
     fn qt_qcompress_size_hint_255_does_not_break_real_255_byte_payloads() {
         let mut framed = vec![0, 0, 0, 0xff, 0x78, 0x01, 0x01, 0xff, 0x00, 0x00, 0xff];
-        framed.extend(std::iter::repeat(b'A').take(255));
+        framed.extend_from_slice(&[b'A'; 255]);
         framed.extend_from_slice(&[0x62, 0x5f, 0x40, 0xc0]);
         assert_eq!(inflate_zlib_bounded(&framed, 255), Some(vec![b'A'; 255]));
         assert!(inflate_zlib_bounded(&framed, 254).is_none());
