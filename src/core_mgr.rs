@@ -5934,7 +5934,7 @@ impl CoreManager {
             core_reload_needed,
             ..
         } = plan;
-        let mut applied_attempts = Vec::new();
+        let mut attempted_ids = Vec::new();
 
         if let Some(mut candidate) = candidate {
             for update in updates {
@@ -5973,7 +5973,7 @@ impl CoreManager {
                 } else {
                     src.sub_last_error = update.last_error;
                 }
-                applied_attempts.push(id);
+                attempted_ids.push(id);
             }
             if let Err(e) =
                 transaction::commit_transaction_boxed(&self.state, candidate, "subscription").await
@@ -5999,17 +5999,18 @@ impl CoreManager {
             }
         } else if !updates.is_empty() {
             let mut store = self.state.data.write().await;
-            applied_attempts =
+            let (attempts, store_changed) =
                 apply_subscription_memory_only_updates(&mut store, &snapshot, &updates);
-            if !applied_attempts.is_empty() {
+            attempted_ids = attempts;
+            if store_changed {
                 drop(store);
                 self.state.bump_generation();
                 crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
             }
         }
-        if !applied_attempts.is_empty() {
+        if !attempted_ids.is_empty() {
             let mut attempts = self.sub_last_attempt.lock().await;
-            for id in applied_attempts {
+            for id in attempted_ids {
                 attempts.insert(id, finish_ts);
             }
         }
@@ -8393,13 +8394,14 @@ fn apply_subscription_memory_only_updates(
     store: &mut crate::store::StoreDataWriteGuard<'_>,
     snapshot: &SubscriptionRefreshSnapshot,
     updates: &[SubscriptionRefreshPlannedUpdate],
-) -> Vec<String> {
+) -> (Vec<String>, bool) {
     // Match each response to the exact source whose request produced it. An
     // unrelated Store revision must not discard a valid telemetry-only refresh.
     let applicable: Vec<(
         usize,
         &SubscriptionRefreshPlannedUpdate,
         &crate::store::OutboundSource,
+        bool,
     )> = updates
         .iter()
         .filter_map(|update| {
@@ -8413,7 +8415,7 @@ fn apply_subscription_memory_only_updates(
                     && subscription_request_unchanged(original.as_ref(), source)
             })?;
             let current = &store.outbound_sources[index];
-            let has_applicable_change = (current.last_updated_unix == original.last_updated_unix
+            let has_store_change = (current.last_updated_unix == original.last_updated_unix
                 && current.last_updated_unix != update.last_updated_unix)
                 || (current.sub_last_error == original.sub_last_error
                     && current.sub_last_error != update.last_error)
@@ -8424,19 +8426,27 @@ fn apply_subscription_memory_only_updates(
                 || (current.sub_preferred_user_agent == original.sub_preferred_user_agent
                     && current.sub_preferred_user_agent
                         != update.result.updated_src.sub_preferred_user_agent);
-            has_applicable_change.then_some((index, update, original.as_ref()))
+            Some((index, update, original.as_ref(), has_store_change))
         })
         .collect();
 
     if applicable.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
 
-    let mut applied = Vec::with_capacity(applicable.len());
-    for (index, update, original) in applicable {
-        let source = &mut store.outbound_sources[index];
+    let mut attempted_ids = Vec::with_capacity(applicable.len());
+    let mut store_changed = false;
+    for (index, update, original, has_store_change) in applicable {
+        // A no-op response is still a completed attempt. The caller advances retry
+        // scheduling even when every telemetry field already has the returned value.
+        attempted_ids.push(update.result.id.clone());
+        if !has_store_change {
+            continue;
+        }
+
         // Three-way merge: apply fetched telemetry only if no newer writer has
         // changed that field since this request's snapshot was captured.
+        let source = &mut store.outbound_sources[index];
         if source.last_updated_unix == original.last_updated_unix {
             source.last_updated_unix = update.last_updated_unix;
         }
@@ -8454,11 +8464,10 @@ fn apply_subscription_memory_only_updates(
                 .sub_preferred_user_agent
                 .clone_from(&update.result.updated_src.sub_preferred_user_agent);
         }
-        applied.push(update.result.id.clone());
+        store_changed = true;
     }
-    applied
+    (attempted_ids, store_changed)
 }
-
 fn build_subscription_refresh_commit_plan(
     store: &crate::store::RouterStoreData,
     snapshot: &SubscriptionRefreshSnapshot,
@@ -9299,9 +9308,10 @@ mod core_mgr_tests {
         concurrent_store.outbound_sources[0].sub_download_bytes = 600;
         concurrent_store.outbound_sources[0].sub_last_error = "newer concurrent status".to_string();
 
-        let applied =
+        let (attempted, store_changed) =
             apply_subscription_memory_only_updates(&mut concurrent_store, &snapshot, &plan.updates);
-        assert_eq!(applied, vec!["sub-main".to_string()]);
+        assert_eq!(attempted, vec!["sub-main".to_string()]);
+        assert!(store_changed);
         assert_eq!(concurrent_store.settings.listen_port, 1081);
         assert_eq!(concurrent_store.outbound_sources[0].sub_upload_bytes, 500);
         assert_eq!(concurrent_store.outbound_sources[0].sub_download_bytes, 600);
@@ -9317,9 +9327,10 @@ mod core_mgr_tests {
         let mut edited_store = store.clone();
         edited_store.outbound_sources[0].subscription_urls =
             vec!["https://example.net/edited".to_string()];
-        let skipped =
+        let (skipped, store_changed) =
             apply_subscription_memory_only_updates(&mut edited_store, &snapshot, &plan.updates);
         assert!(skipped.is_empty());
+        assert!(!store_changed);
         assert_eq!(
             edited_store.outbound_sources[0].sub_upload_bytes,
             source.sub_upload_bytes
@@ -9338,14 +9349,13 @@ mod core_mgr_tests {
             10_000,
         );
         assert!(removed_plan.updates.is_empty());
-        assert!(
-            apply_subscription_memory_only_updates(
-                &mut concurrent_store,
-                &removed_snapshot,
-                &removed_plan.updates,
-            )
-            .is_empty()
+        let (removed_attempts, store_changed) = apply_subscription_memory_only_updates(
+            &mut concurrent_store,
+            &removed_snapshot,
+            &removed_plan.updates,
         );
+        assert!(removed_attempts.is_empty());
+        assert!(!store_changed);
     }
 
     #[test]
@@ -12499,12 +12509,13 @@ mod subscription_memory_update_tests {
         let revision_after_unrelated_write = lock.revision();
 
         let mut store = lock.write().await;
-        let applied = apply_subscription_memory_only_updates(
+        let (attempted, store_changed) = apply_subscription_memory_only_updates(
             &mut store,
             &snapshot,
             &[test_update("sub-main")],
         );
-        assert_eq!(applied, vec!["sub-main".to_string()]);
+        assert_eq!(attempted, vec!["sub-main".to_string()]);
+        assert!(store_changed);
         drop(store);
 
         assert!(
@@ -12527,6 +12538,38 @@ mod subscription_memory_update_tests {
     }
 
     #[tokio::test]
+    async fn unchanged_failed_refresh_still_records_attempt_without_store_mutation() {
+        let initial = RouterStoreData {
+            outbound_sources: vec![test_source()],
+            ..Default::default()
+        };
+        let snapshot = build_subscription_refresh_snapshot(&initial, "sub-main");
+        let lock = StoreDataLock::new(initial);
+        let source = lock.read().await.outbound_sources[0].clone();
+
+        let mut update = test_update("sub-main");
+        update.last_updated_unix = source.last_updated_unix;
+        update.last_error = source.sub_last_error.clone();
+        update.result.updated_src.sub_upload_bytes = source.sub_upload_bytes;
+        update.result.updated_src.sub_download_bytes = source.sub_download_bytes;
+        update.result.updated_src.sub_preferred_user_agent =
+            source.sub_preferred_user_agent.clone();
+
+        let revision = lock.revision();
+        let mut store = lock.write().await;
+        let (attempted, store_changed) =
+            apply_subscription_memory_only_updates(&mut store, &snapshot, &[update]);
+        assert_eq!(attempted, vec!["sub-main".to_string()]);
+        assert!(!store_changed);
+        drop(store);
+        assert_eq!(
+            lock.revision(),
+            revision,
+            "a no-op fetch result must not mutate the Store revision"
+        );
+    }
+
+    #[tokio::test]
     async fn changed_request_and_removed_source_are_noops_without_revision_changes() {
         let initial = RouterStoreData {
             outbound_sources: vec![test_source()],
@@ -12542,12 +12585,13 @@ mod subscription_memory_update_tests {
         }
         let revision = lock.revision();
         let mut store = lock.write().await;
-        let applied = apply_subscription_memory_only_updates(
+        let (attempted, store_changed) = apply_subscription_memory_only_updates(
             &mut store,
             &snapshot,
             &[test_update("sub-main")],
         );
-        assert!(applied.is_empty());
+        assert!(attempted.is_empty());
+        assert!(!store_changed);
         drop(store);
         assert_eq!(lock.revision(), revision);
 
@@ -12556,12 +12600,13 @@ mod subscription_memory_update_tests {
             build_subscription_refresh_snapshot(&RouterStoreData::default(), "removed-source");
         let mut removed_store = removed_lock.write().await;
         let removed_revision = removed_store.current_revision();
-        let applied = apply_subscription_memory_only_updates(
+        let (attempted, store_changed) = apply_subscription_memory_only_updates(
             &mut removed_store,
             &removed_snapshot,
             &[test_update("removed-source")],
         );
-        assert!(applied.is_empty());
+        assert!(attempted.is_empty());
+        assert!(!store_changed);
         drop(removed_store);
         assert_eq!(removed_lock.revision(), removed_revision);
     }
