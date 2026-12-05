@@ -24751,7 +24751,10 @@ mod cli_server_projection_tests {
         {
             let mut store = state.data.write().await;
             store.settings.emergency_direct_bypass = true;
-            for (id, name) in [("source-fast", "Fast source"), ("source-slow", "Slow source")] {
+            for (id, name) in [
+                ("source-fast", "Fast source"),
+                ("source-slow", "Slow source"),
+            ] {
                 store.outbound_sources.push(
                     serde_json::from_value(json!({
                         "id": id,
