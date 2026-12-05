@@ -4082,6 +4082,26 @@ impl RouterStoreData {
         projection
     }
 
+    /// Detached inputs used by the OpenWrt/Entware network-stack apply path.
+    ///
+    /// net_stack and net_stack_iptables read only settings, sections,
+    /// conditions, outbound sources, servers, profiles and guest-mode state.
+    /// Keep balancers, outbound groups, schedules, Telegram, device metadata and
+    /// migration history out of quick-fix/watchdog snapshots.
+    pub(crate) fn network_stack_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.settings.clone_from(&self.settings);
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.servers.clone_from(&self.servers);
+        projection.profiles.clone_from(&self.profiles);
+        projection.guest_mode.clone_from(&self.guest_mode);
+        projection
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
@@ -16867,6 +16887,92 @@ config section 'discord_tcp'
         store.settings.selective_tproxy = false;
         assert!(!store.apply_selective_tproxy_default_v1());
         assert!(!store.settings.selective_tproxy);
+    }
+
+    #[test]
+    fn network_stack_projection_keeps_firewall_inputs_without_ui_state() {
+        let mut store = RouterStoreData::default();
+        store.settings.proxy_mode = "tproxy".to_owned();
+        store.sections.push(RoutingSection {
+            id: "network-section".to_owned(),
+            ..Default::default()
+        });
+        store.conditions.push(TrafficCondition {
+            id: "network-condition".to_owned(),
+            ..Default::default()
+        });
+        store.outbound_sources.push(OutboundSource {
+            id: "network-source".to_owned(),
+            ..Default::default()
+        });
+        #[cfg(feature = "server-inbounds")]
+        store.servers.push(InboundServer {
+            id: "network-server".to_owned(),
+            ..Default::default()
+        });
+        #[cfg(not(feature = "server-inbounds"))]
+        store.servers.push(json!({"id": "network-server"}));
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.profiles.push(ParentalProfile {
+                id: "network-profile".to_owned(),
+                ..Default::default()
+            });
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            store.guest_mode = json!({"enabled": true});
+            store.profiles.push(json!({"id": "network-profile"}));
+        }
+        store.device_registry.insert(
+            "192.0.2.10".to_owned(),
+            DeviceMeta {
+                custom_name: "UI-only device".to_owned(),
+                ..Default::default()
+            },
+        );
+        store.applied_migrations.push("ui-only-marker".to_owned());
+
+        let projection = store.network_stack_projection();
+
+        for (projected, original) in [
+            (
+                serde_json::to_value(&projection.settings).unwrap(),
+                serde_json::to_value(&store.settings).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.sections).unwrap(),
+                serde_json::to_value(&store.sections).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.conditions).unwrap(),
+                serde_json::to_value(&store.conditions).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.outbound_sources).unwrap(),
+                serde_json::to_value(&store.outbound_sources).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.servers).unwrap(),
+                serde_json::to_value(&store.servers).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.profiles).unwrap(),
+                serde_json::to_value(&store.profiles).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.guest_mode).unwrap(),
+                serde_json::to_value(&store.guest_mode).unwrap(),
+            ),
+        ] {
+            assert_eq!(projected, original);
+        }
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert!(projection.balancers.is_empty());
+        assert!(projection.outbound_groups.is_empty());
+        assert!(projection.schedules.is_empty());
     }
 
     #[test]
