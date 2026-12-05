@@ -53,86 +53,71 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
         return None;
     }
 
-    // Zlib CINFO specifies a power-of-two LZ77 window between 256 B and 32 KiB.
-    // A wrapping buffer of exactly that size preserves the advertised window
-    // without retaining the entire output as decompressor history.
-    let window_size = 1usize << (usize::from(zlib_slice[0] >> 4) + 8);
-    let out_limit = expected_exact_len.unwrap_or(max_size);
-    let mut window = vec![0u8; window_size];
+    let output_limit = expected_exact_len.unwrap_or(max_size);
+    // Keep one sentinel byte so an over-limit stream is distinguishable from a
+    // stream that finishes exactly at the configured bound.
+    let max_output = output_limit.checked_add(1)?;
+    let initial_capacity = zlib_slice.len().saturating_mul(2).max(1).min(max_output);
+    let mut output = vec![0u8; initial_capacity];
     let mut decompressor = Box::new(DecompressorOxide::new());
-    let mut output = Vec::with_capacity(expected_exact_len.unwrap_or_else(|| out_limit.min(4096)));
-    let mut input = zlib_slice;
-    let mut window_pos = 0usize;
+    let mut input_pos = 0usize;
+    let mut output_pos = 0usize;
 
     loop {
-        if window_pos == window.len() {
-            window_pos = 0;
-        }
-
-        let output_room = window.len().checked_sub(window_pos)?;
-        // Permit one sentinel byte so an output exactly at the limit can still
-        // consume the zlib trailer; reject as soon as that extra byte is emitted.
-        // Let the decoder consume the zlib trailer after reaching the exact
-        // output limit. Any additional decompressed byte is rejected below;
-        // the ring buffer bounds temporary overrun to at most one window.
-        let out_max = output_room;
-        let (status, in_consumed, out_consumed) = decompress_with_limit(
+        let remaining_input = zlib_slice.get(input_pos..)?;
+        let (status, input_read, output_written) = decompress(
             &mut decompressor,
-            input,
-            &mut window,
-            window_pos,
-            out_max,
-            TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_COMPUTE_ADLER32,
+            remaining_input,
+            &mut output,
+            output_pos,
+            TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
         );
 
-        #[cfg(test)]
-        eprintln!(
-            "miniz status={status:?} in={in_consumed}/{} out={out_consumed}/{out_max} total={} pos={window_pos} window={}",
-            input.len(),
-            output.len(),
-            window.len()
-        );
-        if in_consumed > input.len() || out_consumed > out_max {
-            #[cfg(test)]
-            eprintln!("miniz invalid consumed counters");
+        if input_read > remaining_input.len()
+            || output_written > output.len().checked_sub(output_pos)?
+        {
             return None;
         }
-        let output_end = window_pos.checked_add(out_consumed)?;
-        if output_end > window.len() || output.len().checked_add(out_consumed)? > out_limit {
-            #[cfg(test)]
-            eprintln!("miniz output bound exceeded");
+        input_pos = input_pos.checked_add(input_read)?;
+        output_pos = output_pos.checked_add(output_written)?;
+        if output_pos > output_limit {
             return None;
         }
-        output.extend_from_slice(&window[window_pos..output_end]);
-        window_pos = output_end;
-        input = input.get(in_consumed..)?;
 
         match status {
             TINFLStatus::Done => {
-                // The caller accepts exactly one zlib stream, not a valid stream
-                // followed by arbitrary bytes.
-                if !input.is_empty() {
+                // Accept exactly one zlib stream, not a valid stream followed by
+                // arbitrary trailing bytes.
+                if input_pos != zlib_slice.len() {
                     return None;
                 }
-                if let Some(exact) = expected_exact_len {
-                    if output.len() != exact {
-                        return None;
-                    }
-                } else if has_qt_header && output.is_empty() {
+                if let Some(exact) = expected_exact_len
+                    && output_pos != exact
+                {
                     return None;
                 }
-                if output.len() > max_size {
+                if has_qt_header && output_pos == 0 {
                     return None;
                 }
+                output.truncate(output_pos);
                 return Some(output);
             }
             TINFLStatus::HasMoreOutput => {
-                if in_consumed == 0 && out_consumed == 0 {
+                if input_read == 0 && output_written == 0 {
                     return None;
                 }
-                if window_pos == window.len() {
-                    window_pos = 0;
+                if output.len() >= max_output {
+                    return None;
                 }
+                let next_capacity = output
+                    .len()
+                    .saturating_mul(2)
+                    .max(output_pos.saturating_add(1))
+                    .min(max_output);
+                if next_capacity <= output.len() {
+                    return None;
+                }
+                output.resize(next_capacity, 0);
             }
             _ => return None,
         }
