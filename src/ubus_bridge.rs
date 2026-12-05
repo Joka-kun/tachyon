@@ -19177,8 +19177,10 @@ mod tests {
             webhook_secret: "wh-sec".to_string(),
             ..Default::default()
         };
-        let mut store = crate::store::RouterStoreData::default();
-        store.telegram = tg.clone();
+        let store = crate::store::RouterStoreData {
+            telegram: tg.clone(),
+            ..Default::default()
+        };
 
         let sections = merge_json_sections_for_store(&store, Map::new());
         assert_eq!(sections["telegram"]["enabled"], "1");
@@ -19845,10 +19847,12 @@ mod tests {
 
         #[cfg(feature = "tg-bot")]
         {
-            let mut tg_store = crate::store::RouterStoreData::default();
-            tg_store.telegram = crate::store::TgBotConfig {
-                notify_route_alert: false,
-                notify_smart_detect: false,
+            let tg_store = crate::store::RouterStoreData {
+                telegram: crate::store::TgBotConfig {
+                    notify_route_alert: false,
+                    notify_smart_detect: false,
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             let sec_map = merge_json_sections_for_store(&tg_store, Map::new());
