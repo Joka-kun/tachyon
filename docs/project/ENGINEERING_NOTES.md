@@ -195,3 +195,20 @@ The upstream Tachyon source already owns a bounded RFC 1950/1951 and Qt `qCompre
 - The dependency and adapter cost, target binary size, and performance impact have not been measured on the supported router hardware.
 
 Decision: retain the extracted upstream decoder for now. Reopen the replacement only if an isolated proof-of-concept passes the existing malformed/truncated/trailing-input/window/Qt fixtures and matched-device benchmarks show a clear improvement in throughput, CPU or binary size. References: [miniz_oxide crate](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/), [bounded zlib helper](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/inflate/fn.decompress_to_vec_zlib_with_limit.html), [low-level decompressor](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/inflate/core/fn.decompress.html).
+
+
+### UCI rollback baseline regression found in PR #234
+
+The no-pending rebase candidate used the current JSON mirror as both the three-way merge base and current value, then preferred Store-derived fields. That overwrote unapplied UCI edits which had not yet been committed into Store. Exact-head tests exposed selected-tag and time-format regressions. PR #234 was closed; do not reuse this approach for rollback capture. A true three-way rebase requires a distinct last-published base/generation. Otherwise rollback capture must preserve the exact current JSON mirror.
+
+### Current mirror offload candidate — PR #231
+
+The latest candidate adds an owned mirror-gate transfer into `spawn_blocking` and a bounded Store-revision-pinned retry loop. Preserve both. The remaining unresolved case is persistence failure on a no-pending publication: the in-memory map/cache can be updated while disk persistence fails, with no pending generation or retry marker. Also retain a retry signal when the bounded revision retry limit is exhausted. Do not claim disk convergence until failure is propagated or guaranteed to be retried.
+
+### REST regression stack budget — PR #237
+
+The canonical API test branch runs success, stale-conflict and failed-restore route tests on a dedicated 2 MiB stack rather than an 8 MiB workaround. This keeps the test budget closer to the normal runtime thread stack while avoiding the 512 KiB test-harness thread. Exact-head Rust and package qualification remains pending; rebase after #180's current head stabilizes.
+
+### qCompress boundary tests — PR #229
+
+The four-byte Qt qCompress prefix is an initial output-size hint; the application output limit remains authoritative. Tests cover size hints that differ from actual output and explicitly reject the four-byte empty Qt frame at the VPN-payload boundary. Preserve the zlib Adler-32 verification and strict trailing-input rejection.
