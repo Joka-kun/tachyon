@@ -5838,6 +5838,13 @@ mod tests {
             .unwrap();
     }
 
+    #[inline(never)]
+    fn clone_store_boxed_for_api_test(
+        store: &crate::store::RouterStoreData,
+    ) -> Box<crate::store::RouterStoreData> {
+        Box::new(store.clone())
+    }
+
     fn run_api_test_with_large_stack<F, Fut>(test: F)
     where
         F: FnOnce() -> Fut + Send + 'static,
@@ -5932,9 +5939,12 @@ mod tests {
 
             let core = CoreManager::new(Arc::clone(&state));
             core.set_manual_stop(true);
-            let mut candidate = state.data.read().await.clone();
-            candidate.settings.tun_mtu = 1380;
-            let body = serde_json::to_vec(&candidate).unwrap();
+            let body = {
+                let store = state.data.read().await;
+                let mut candidate = serde_json::to_value(&*store).unwrap();
+                candidate["settings"]["tun_mtu"] = json!(1380);
+                serde_json::to_vec(&candidate).unwrap()
+            };
 
             let response =
                 dispatch_test_api_request(&state, &core, "PUT", "/api/store", &body).await;
@@ -5946,7 +5956,7 @@ mod tests {
             let response_json: Value = serde_json::from_str(response_body).unwrap();
             assert_eq!(response_json["ok"], json!(true));
 
-            let committed = state.data.read().await.clone();
+            let committed = state.data.read().await;
             assert_eq!(committed.settings.tun_mtu, 1380);
             let expected = match crate::store::sync_store_to_json_sections(&committed, None) {
                 Value::Object(map) => map,
@@ -5990,19 +6000,30 @@ mod tests {
 
             let core = CoreManager::new(Arc::clone(&state));
             core.set_manual_stop(true);
-            let mut replacement = state.data.read().await.clone();
-            replacement.settings.tun_mtu = 1380;
-            let body = serde_json::to_vec(&replacement).unwrap();
+            let body = {
+                let store = state.data.read().await;
+                let mut replacement = serde_json::to_value(&*store).unwrap();
+                replacement["settings"]["tun_mtu"] = json!(1380);
+                serde_json::to_vec(&replacement).unwrap()
+            };
             let prepared = prepare_store_replacement(&state, &core, &body)
                 .await
                 .expect("prepare API replacement");
 
             // A normal Store transaction commits after the API captured its revision.
-            let mut concurrent = state.data.read().await.clone();
+            let mut concurrent = {
+                let store = state.data.read().await;
+                clone_store_boxed_for_api_test(&store)
+            };
             concurrent.settings.tun_mtu = 1390;
-            transaction::commit_transaction_with_source(&state, concurrent, "concurrent")
-                .await
-                .expect("concurrent Store write");
+            transaction::commit_transaction_boxed_in_history_dir(
+                &state,
+                concurrent,
+                "concurrent",
+                None,
+            )
+            .await
+            .expect("concurrent Store write");
             ubus_bridge::sync_app_state_to_json_and_cache(&state).await;
 
             let before_sections = ubus_bridge::get_json_sections_snapshot();
@@ -6056,13 +6077,16 @@ mod tests {
             ubus_bridge::set_json_sections_snapshot(baseline_sections.clone());
             let before_uci = ubus_bridge::serialize_json_sections_to_uci(&baseline_sections);
             let before_revision = state.data.revision();
-            let before_store = state.data.read().await.clone();
+            let before_store = {
+                let store = state.data.read().await;
+                serde_json::to_value(&*store).unwrap()
+            };
 
             let core = CoreManager::new(Arc::clone(&state));
             core.set_manual_stop(true);
             let mut invalid_store = before_store.clone();
-            invalid_store.sections[0].outbound_group_refs = vec!["missing_group".to_string()];
-            invalid_store.sections[0].section_refs = vec!["missing_section".to_string()];
+            invalid_store["sections"][0]["outbound_group_refs"] = json!(["missing_group"]);
+            invalid_store["sections"][0]["section_refs"] = json!(["missing_section"]);
             let body = serde_json::to_vec(&json!({
                 "format": snapshots::PROFILE_FORMAT,
                 "store_data": invalid_store,
@@ -6088,10 +6112,13 @@ mod tests {
             );
 
             assert_eq!(state.data.revision(), before_revision);
-            let after_store = state.data.read().await.clone();
+            let after_store = {
+                let store = state.data.read().await;
+                serde_json::to_value(&*store).unwrap()
+            };
             assert_eq!(
-                serde_json::to_value(&after_store).unwrap(),
-                serde_json::to_value(&before_store).unwrap(),
+                after_store,
+                before_store,
                 "a rejected restore must not mutate the canonical Store"
             );
             assert_eq!(
