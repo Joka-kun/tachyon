@@ -19132,7 +19132,7 @@ async fn capture_json_sections_seed_locked(
                 projection: crate::store::RouterStoreData::mirror_sync_projection,
                 pending: Some(seed.clone()),
                 base_sections: Arc::new(seed.base_sections().clone()),
-                publish: publish_mirror_snapshot_with_seed,
+                publish: Arc::new(publish_mirror_snapshot_with_seed),
             },
         )
         .await;
@@ -19278,11 +19278,15 @@ where
 
 const MAX_MIRROR_SYNC_REVISION_RETRIES: usize = 2;
 
-type MirrorSnapshotPublishFn = for<'a, 'b, 'c> fn(
-    &'a crate::store::RouterStoreData,
-    Option<&'b MirrorSectionsSeed>,
-    &'c Map<String, Value>,
-) -> bool;
+type MirrorSnapshotPublishFn = Arc<
+    dyn for<'a, 'b, 'c> Fn(
+            &'a crate::store::RouterStoreData,
+            Option<&'b MirrorSectionsSeed>,
+            &'c Map<String, Value>,
+        ) -> bool
+        + Send
+        + Sync,
+>;
 
 fn publish_mirror_snapshot_with_seed(
     snapshot: &crate::store::RouterStoreData,
@@ -19323,7 +19327,7 @@ async fn publish_mirror_snapshot_revision_pinned(
     loop {
         let pending_for_worker = plan.pending.clone();
         let base_for_worker = Arc::clone(&plan.base_sections);
-        let publish = plan.publish;
+        let publish = Arc::clone(&plan.publish);
         let result = run_mirror_sync_blocking(move || {
             let published = publish(
                 &snapshot,
@@ -19383,7 +19387,7 @@ async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState) {
             projection: crate::store::RouterStoreData::mirror_sync_projection,
             pending,
             base_sections: Arc::new(base_sections),
-            publish: publish_mirror_snapshot_with_seed,
+            publish: Arc::new(publish_mirror_snapshot_with_seed),
         },
     )
     .await;
@@ -19443,7 +19447,7 @@ async fn sync_app_state_section_cache_with_guard(
             projection,
             pending,
             base_sections: Arc::new(Map::new()),
-            publish: publish_mirror_section_cache_or_seed,
+            publish: Arc::new(publish_mirror_section_cache_or_seed),
         },
     )
     .await;
@@ -24822,6 +24826,45 @@ mod mirror_sync_snapshot_tests {
     use super::*;
     use std::sync::Arc;
 
+    fn delayed_mirror_publish_hook() -> (
+        MirrorSnapshotPublishFn,
+        tokio::sync::oneshot::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        struct HookState {
+            started: Option<tokio::sync::oneshot::Sender<()>>,
+            release: Option<std::sync::mpsc::Receiver<()>>,
+            first_call: bool,
+        }
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let hook = Arc::new(std::sync::Mutex::new(HookState {
+            started: Some(started_tx),
+            release: Some(release_rx),
+            first_call: true,
+        }));
+        let publish: MirrorSnapshotPublishFn = Arc::new(move |snapshot, pending, base| {
+            if let Ok(mut state) = hook.lock()
+                && state.first_call
+            {
+                state.first_call = false;
+                state.started
+                    .take()
+                    .expect("publish start sender")
+                    .send(())
+                    .expect("signal blocking publish");
+                state.release
+                    .take()
+                    .expect("publish release receiver")
+                    .recv()
+                    .expect("release blocking publish");
+            }
+            sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+        });
+        (publish, started_rx, release_tx)
+    }
+
     #[test]
     fn no_pending_seed_rebases_store_fields_and_preserves_json_extensions() {
         let mut store = crate::store::RouterStoreData::default();
@@ -25065,29 +25108,7 @@ mod mirror_sync_snapshot_tests {
 
         let (mirror_guard, revision, snapshot, base_sections) =
             capture_mirror_sync_snapshot(&state).await;
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let mut started_tx = Some(started_tx);
-        let mut release_rx = Some(release_rx);
-        let mut first_call = true;
-        let publish = move |snapshot: &crate::store::RouterStoreData,
-                            pending: Option<&MirrorSectionsSeed>,
-                            base: &Map<String, Value>| {
-            if first_call {
-                first_call = false;
-                started_tx
-                    .take()
-                    .expect("first publish start sender")
-                    .send(())
-                    .expect("signal first blocking publish");
-                release_rx
-                    .take()
-                    .expect("first publish release receiver")
-                    .recv()
-                    .expect("release first blocking publish");
-            }
-            sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
-        };
+        let (publish, started_rx, release_tx) = delayed_mirror_publish_hook();
         let publisher_state = Arc::clone(&state);
         let publisher = tokio::spawn(async move {
             publish_mirror_snapshot_revision_pinned(
@@ -25172,29 +25193,7 @@ mod mirror_sync_snapshot_tests {
         let snapshot = store.mirror_sync_projection();
         drop(store);
 
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let mut started_tx = Some(started_tx);
-        let mut release_rx = Some(release_rx);
-        let mut first_call = true;
-        let publish = move |snapshot: &crate::store::RouterStoreData,
-                            pending: Option<&MirrorSectionsSeed>,
-                            base: &Map<String, Value>| {
-            if first_call {
-                first_call = false;
-                started_tx
-                    .take()
-                    .expect("first pending-seed publish sender")
-                    .send(())
-                    .expect("signal first pending-seed publish");
-                release_rx
-                    .take()
-                    .expect("first pending-seed release receiver")
-                    .recv()
-                    .expect("release first pending-seed publish");
-            }
-            sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
-        };
+        let (publish, started_rx, release_tx) = delayed_mirror_publish_hook();
 
         let publisher_state = Arc::clone(&state);
         let publish_seed = seed.clone();
@@ -25885,7 +25884,7 @@ mod json_mirror_merge_tests {
                 projection: crate::store::RouterStoreData::mirror_sync_projection,
                 pending: None,
                 base_sections: Arc::new(base_sections),
-                publish: publish_mirror_snapshot_with_seed,
+                publish: Arc::new(publish_mirror_snapshot_with_seed),
             },
         )
         .await
