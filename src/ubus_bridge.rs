@@ -6252,7 +6252,6 @@ async fn get_metadata_cached_json(state: &AppState, kind: u8, section: &str) -> 
     let (actual_gen, serialized): (u64, Arc<str>) = {
         let d = state.data.read().await;
         let gen_now = state.store_generation();
-        #[cfg(test)]
         let s = if kind == 0 {
             let val = read_pure_rust_outbound_metadata(&d, section);
             serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string())
