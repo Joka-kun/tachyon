@@ -22582,8 +22582,7 @@ tls=TLSv1.3
         })
         .to_string();
         let args = ["trace_rules".to_string(), payload];
-        let (code, stdout, stderr) =
-            Box::pin(execute_tachyon_cli(&args, &state, &core)).await;
+        let (code, stdout, stderr) = Box::pin(execute_tachyon_cli(&args, &state, &core)).await;
         assert_eq!(code, 0, "stderr={stderr}");
         let parsed: Value = serde_json::from_str(stdout.trim()).expect("valid json");
         assert_eq!(parsed["ok"], true);
