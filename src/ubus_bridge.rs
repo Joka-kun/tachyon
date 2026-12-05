@@ -256,7 +256,7 @@ fn apply_user_domains_to_json_obj(
 }
 
 /// Synchronize a section's (and optionally its linked condition's) `user_domains` back into `config_sections.json`.
-#[cfg(feature = "smart-detect")]
+#[cfg(all(feature = "smart-detect", test))]
 pub fn sync_section_user_domains_to_json(
     section_id: &str,
     domains: &[String],
@@ -280,7 +280,7 @@ pub fn sync_section_user_domains_to_json(
 }
 
 /// Synchronize `settings.smart_detect_exclude` back into `config_sections.json`.
-#[cfg(feature = "smart-detect")]
+#[cfg(all(feature = "smart-detect", test))]
 pub fn sync_smart_detect_exclude_to_json(excludes: &[String]) {
     if let Ok(mut store) = json_sections_store().write()
         && let Some(set_obj) = store.get_mut("settings").and_then(Value::as_object_mut)
@@ -288,6 +288,70 @@ pub fn sync_smart_detect_exclude_to_json(excludes: &[String]) {
         let val = Value::Array(excludes.iter().cloned().map(Value::String).collect());
         if set_obj.get("smart_detect_exclude") != Some(&val) {
             set_obj.insert("smart_detect_exclude".to_string(), val);
+            persist_json_sections(&store);
+        }
+    }
+}
+
+#[cfg(feature = "smart-detect")]
+pub(crate) async fn sync_app_state_detected_domains_to_json(
+    state: &AppState,
+    updates: &[(String, (Vec<String>, Option<String>, Option<Vec<String>>))],
+) {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    if let Ok(mut store) = json_sections_store().write() {
+        let mut changed = false;
+        for (section_id, (domains, condition_id, condition_domains)) in updates {
+            if let Some(section) = store.get_mut(section_id).and_then(Value::as_object_mut) {
+                changed |= apply_user_domains_to_json_obj(section, domains);
+            }
+            if let (Some(condition_id), Some(condition_domains)) =
+                (condition_id.as_deref(), condition_domains.as_deref())
+                && let Some(condition) = store
+                    .get_mut(condition_id)
+                    .and_then(Value::as_object_mut)
+            {
+                changed |= apply_user_domains_to_json_obj(condition, condition_domains);
+            }
+        }
+        if changed {
+            persist_json_sections(&store);
+        }
+    }
+}
+
+#[cfg(feature = "smart-detect")]
+pub(crate) async fn sync_app_state_smart_detect_to_json(
+    state: &AppState,
+    section_update: Option<(&str, &[String], Option<&str>, Option<&[String]>)>,
+    excludes: Option<&[String]>,
+) {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    if let Ok(mut store) = json_sections_store().write() {
+        let mut changed = false;
+        if let Some((section_id, domains, condition_id, condition_domains)) = section_update {
+            if let Some(section) = store.get_mut(section_id).and_then(Value::as_object_mut) {
+                changed |= apply_user_domains_to_json_obj(section, domains);
+            }
+            if let (Some(condition_id), Some(condition_domains)) =
+                (condition_id, condition_domains)
+                && let Some(condition) = store
+                    .get_mut(condition_id)
+                    .and_then(Value::as_object_mut)
+            {
+                changed |= apply_user_domains_to_json_obj(condition, condition_domains);
+            }
+        }
+        if let Some(excludes) = excludes
+            && let Some(settings) = store.get_mut("settings").and_then(Value::as_object_mut)
+        {
+            let value = Value::Array(excludes.iter().cloned().map(Value::String).collect());
+            if settings.get("smart_detect_exclude") != Some(&value) {
+                settings.insert("smart_detect_exclude".to_string(), value);
+                changed = true;
+            }
+        }
+        if changed {
             persist_json_sections(&store);
         }
     }
@@ -24325,6 +24389,166 @@ mod mirror_sync_snapshot_tests {
             .expect("capture task should complete");
         assert_eq!(store.settings.listen_port, 18082);
         assert_eq!(seed["settings"]["ui_prefs_json"], json!("committed-seed"));
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "smart-detect")]
+    #[tokio::test]
+    async fn smart_detect_partial_writers_share_the_mirror_gate() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-smart-detect-mirror-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+
+        let mut settings = Map::new();
+        settings.insert(".type".to_string(), json!("settings"));
+        settings.insert(".name".to_string(), json!("settings"));
+        let mut game = Map::new();
+        game.insert(".type".to_string(), json!("section"));
+        game.insert(".name".to_string(), json!("game"));
+        let mut initial = Map::new();
+        initial.insert("settings".to_string(), Value::Object(settings));
+        initial.insert("game".to_string(), Value::Object(game));
+        set_json_sections_snapshot(initial);
+
+        let (publisher_guard, snapshot) = capture_mirror_sync_snapshot(&state).await;
+        sync_from_store_to_json_and_cache_with_existing(
+            &snapshot,
+            get_json_sections_snapshot(),
+        );
+
+        let detected_state = Arc::clone(&state);
+        let detected = tokio::spawn(async move {
+            let updates = vec![(
+                "game".to_string(),
+                (vec!["learned.example".to_string()], None, None),
+            )];
+            sync_app_state_detected_domains_to_json(&detected_state, &updates).await;
+        });
+
+        let smart_detect_state = Arc::clone(&state);
+        let smart_detect = tokio::spawn(async move {
+            let excludes = vec!["blocked.example".to_string()];
+            sync_app_state_smart_detect_to_json(
+                &smart_detect_state,
+                None,
+                Some(&excludes),
+            )
+            .await;
+        });
+
+        tokio::task::yield_now().await;
+        assert!(
+            !detected.is_finished() && !smart_detect.is_finished(),
+            "Smart Detect JSON patches must wait for the active mirror publisher"
+        );
+
+        drop(publisher_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), detected)
+            .await
+            .expect("detected-domain patch should acquire the mirror gate")
+            .expect("detected-domain patch task should complete");
+        tokio::time::timeout(std::time::Duration::from_secs(2), smart_detect)
+            .await
+            .expect("Smart Detect exclusion patch should acquire the mirror gate")
+            .expect("Smart Detect exclusion task should complete");
+
+        let sections = get_json_sections_snapshot();
+        assert_eq!(sections["game"]["user_domains"], json!(["learned.example"]));
+        assert_eq!(
+            sections["settings"]["smart_detect_exclude"],
+            json!(["blocked.example"])
+        );
+        let uci = serialize_json_sections_to_uci(&sections);
+        assert!(uci.contains("list user_domains 'learned.example'"));
+        assert!(uci.contains("list smart_detect_exclude 'blocked.example'"));
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn uci_rollback_restores_frontend_json_sections_after_newer_publication() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-json-rollback-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+
+        let mut settings = Map::new();
+        settings.insert(".type".to_string(), json!("settings"));
+        settings.insert(".name".to_string(), json!("settings"));
+        settings.insert("ui_prefs_json".to_string(), json!("baseline-prefs"));
+        let mut game = Map::new();
+        game.insert(".type".to_string(), json!("section"));
+        game.insert(".name".to_string(), json!("game"));
+        game.insert("ui_custom_note".to_string(), json!("baseline-note"));
+        let mut baseline_map = Map::new();
+        baseline_map.insert("settings".to_string(), Value::Object(settings));
+        baseline_map.insert("game".to_string(), Value::Object(game));
+        set_json_sections_snapshot(baseline_map);
+
+        let (baseline_store, baseline_seed) =
+            capture_store_and_json_sections_seed(&state).await;
+        let baseline_port = baseline_store.settings.listen_port;
+
+        let mut applied_store = baseline_store.clone();
+        applied_store.settings.core_config_path =
+            dir.join("tachyon-core-config.json").to_string_lossy().into_owned();
+        applied_store.settings.tun_inet4 = "172.19.0.1/30".into();
+        applied_store.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        applied_store.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        applied_store.settings.fakeip_inet6_range = "fc00::/18".into();
+        applied_store.settings.listen_port = baseline_port.saturating_add(1);
+        applied_store.base_revision = state.data.revision();
+
+        let mut applied_sections = (*baseline_seed).clone();
+        applied_sections["settings"]["ui_prefs_json"] = json!("applied-prefs");
+        applied_sections["game"]["ui_custom_note"] = json!("applied-note");
+        let applied_seed = baseline_seed.clone().with_sections(applied_sections);
+        transaction::commit_transaction_with_source_and_mirror_seed(
+            &state,
+            applied_store,
+            "uci_apply",
+            applied_seed,
+        )
+        .await
+        .expect("UCI apply transaction should commit");
+        sync_app_state_to_json_and_cache(&state).await;
+
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["ui_prefs_json"],
+            json!("applied-prefs")
+        );
+
+        let mut rollback_store = baseline_store;
+        rollback_store.base_revision = state.data.revision();
+        transaction::commit_transaction_with_source_and_mirror_seed(
+            &state,
+            rollback_store,
+            "uci_rollback",
+            baseline_seed,
+        )
+        .await
+        .expect("UCI rollback transaction should commit");
+        sync_app_state_to_json_and_cache(&state).await;
+
+        let restored = get_json_sections_snapshot();
+        assert_eq!(state.data.read().await.settings.listen_port, baseline_port);
+        assert_eq!(restored["settings"]["ui_prefs_json"], json!("baseline-prefs"));
+        assert_eq!(restored["game"]["ui_custom_note"], json!("baseline-note"));
+        let uci = serialize_json_sections_to_uci(&restored);
+        assert!(uci.contains("option ui_prefs_json 'baseline-prefs'"));
+        assert!(uci.contains("option ui_custom_note 'baseline-note'"));
 
         set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
