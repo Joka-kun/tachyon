@@ -2553,12 +2553,16 @@ mod tests {
         assert!(code.starts_with("tachyon://rs2/routes/"));
 
         // Inspect transfer code
-        let inspect =
-            match snapshot_import(&state, state.new_mirror_sections_seed(Map::new()), Some(&format!("code-inspect:{code}")) ).await
-            {
-                ImportOutcome::ResponseOnly(v) => v,
-                ImportOutcome::AppliedState { response, .. } => response,
-            };
+        let inspect = match snapshot_import(
+            &state,
+            state.new_mirror_sections_seed(Map::new()),
+            Some(&format!("code-inspect:{code}")),
+        )
+        .await
+        {
+            ImportOutcome::ResponseOnly(v) => v,
+            ImportOutcome::AppliedState { response, .. } => response,
+        };
         assert_eq!(inspect.get("success").and_then(Value::as_bool), Some(true));
         assert_eq!(inspect.get("scope").and_then(Value::as_str), Some("routes"));
 
@@ -2668,9 +2672,10 @@ mod tests {
                     Value::Object(m) => m,
                     _ => Map::new(),
                 };
-            let (resp, _default_secs) = reset_settings_to_defaults(&state, state.new_mirror_sections_seed(cur_secs))
-                .await
-                .expect("reset");
+            let (resp, _default_secs) =
+                reset_settings_to_defaults(&state, state.new_mirror_sections_seed(cur_secs))
+                    .await
+                    .expect("reset");
             assert_eq!(resp.get("success").and_then(Value::as_bool), Some(true));
             let after = state.data.read().await;
             let expected = RouterStoreData::factory_defaults();
