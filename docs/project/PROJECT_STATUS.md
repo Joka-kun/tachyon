@@ -269,3 +269,11 @@ Routes-only profiles avoid cloning the full Store before filtering, and use `emp
 A recursive tracked-tree audit found 637 files and no obvious tracked build outputs, caches, temporary files, backups, logs or editor swap files. Two identical locale/catalog blob pairs exist in the separate frontend and LuCI packaging trees; they are retained because removing or linking them has not been proven safe for both consumers. No tracked files or dependencies were deleted.
 
 No PR was merged, no package was promoted, and no installation, service restart, router change or deployment was performed. Keep all new PRs Draft until exact-head CI and parent-stack review are complete.
+
+
+## Follow-up — 2026-12-05 09:31 UTC (projection qualification rerun)
+
+- PR #267 remains on `4c0adc42b4ef3ddbd9bb203f9770a8678d5f730c`. Formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32 atomic compatibility and musl cross-compilation have passed. Real ARMv6/ARMv7 release packaging is still running.
+- PR #273 advanced to `40ec7f38e8fe49b7f328126a07ee8994bb251d4f`. ShellCheck passed; Frontend/Locale CI is running, and Rust qualification will follow.
+- The previous #273 test attempt exposed a pre-existing concurrency flaw in `test_metadata_cache_hits_and_invalidates_on_store_generation_bump`: it asserted an exact delta of a process-global atomic counter, which other parallel tests could increment. The test now verifies `Arc` pointer reuse for cache hits and pointer replacement after Store generation changes. The test-only counter and its hot-path atomic increment were removed.
+- Keep #273 Draft until the exact new head passes Full/Light tests, Clippy, cross-compilation and ARM packaging. Do not waive the failed earlier run; qualify only the new exact head.
