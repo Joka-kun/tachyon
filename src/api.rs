@@ -754,11 +754,8 @@ async fn handle_conn(
     .await
 }
 
-async fn sync_committed_store_to_json(
-    state: &Arc<AppState>,
-    replacement_sections: Option<crate::store::MirrorSectionsSeed>,
-) {
-    ubus_bridge::sync_app_state_to_json_and_cache(state, replacement_sections).await;
+async fn sync_committed_store_to_json(state: &Arc<AppState>) {
+    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
 }
 
 async fn commit_and_sync(
@@ -766,7 +763,7 @@ async fn commit_and_sync(
     candidate: RouterStoreData,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
     let plan = transaction::commit_transaction(state, candidate).await?;
-    sync_committed_store_to_json(state, None).await;
+    sync_committed_store_to_json(state).await;
     Ok(plan)
 }
 
@@ -793,7 +790,7 @@ async fn commit_and_sync_replacement(
                 .await?
         }
     };
-    sync_committed_store_to_json(state, replacement_sections).await;
+    sync_committed_store_to_json(state).await;
     Ok(plan)
 }
 
@@ -1237,7 +1234,7 @@ async fn dispatch_api(
                 .unwrap_or("");
             match core.select_section_node(section_id, tag).await {
                 Ok(()) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state, None).await;
+                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     send_json(stream, 200, &json!({"ok": true})).await
                 }
                 Err(e) => {
@@ -1413,7 +1410,7 @@ async fn dispatch_api(
                 .unwrap_or_default();
             match core.refresh_subscription_source(&id).await {
                 Ok(cnt) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state, None).await;
+                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     send_json(stream, 200, &json!({"ok": true, "updated": cnt})).await
                 }
                 Err(e) => {
@@ -1423,7 +1420,7 @@ async fn dispatch_api(
         }
         ("POST", "/api/sources/warp-register") => match core.register_warp_source().await {
             Ok(val) => {
-                ubus_bridge::sync_app_state_to_json_and_cache(state, None).await;
+                ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                 send_json(stream, 200, &val).await
             }
             Err(e) => send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await,
@@ -2445,7 +2442,7 @@ async fn dispatch_api(
         ("POST", "/api/diagnostics/known-good/rollback") | ("POST", "/api/lkg/rollback") => {
             match diagnostics::apply_quick_fix(state, core, "rollback_known_good").await {
                 Ok(msg) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state, None).await;
+                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     send_json(stream, 200, &json!({"ok": true, "message": msg})).await
                 }
                 Err(e) => {
@@ -2611,7 +2608,7 @@ async fn dispatch_api(
             let file_arg = val.get("file").and_then(Value::as_str).unwrap_or("");
             match snapshots::snapshot_restore(state, file_arg).await {
                 Ok((prof, restored_secs)) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state, Some(restored_secs)).await;
+                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = core.apply_or_reload().await;
                     send_json(
                         stream,
@@ -2665,7 +2662,7 @@ async fn dispatch_api(
                     response,
                     new_sections,
                 } => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state, Some(new_sections)).await;
+                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &response).await
                 }
@@ -2688,7 +2685,7 @@ async fn dispatch_api(
                     response,
                     new_sections,
                 } => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state, Some(new_sections)).await;
+                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &response).await
                 }
@@ -2743,7 +2740,7 @@ async fn dispatch_api(
         ("POST", "/api/settings/reset") => {
             match snapshots::reset_settings_to_defaults(state).await {
                 Ok((resp, default_secs)) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state, Some(default_secs)).await;
+                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = core.apply_or_reload().await;
                     send_json(stream, 200, &resp).await
                 }
@@ -4858,7 +4855,7 @@ fn validate_source_proxy_links(proxy_links: &[String]) -> Result<(), String> {
 
 #[inline(never)]
 async fn sync_uci_snapshot_after_rollback(state: &Arc<AppState>) {
-    ubus_bridge::sync_app_state_to_json_and_cache(state, None).await;
+    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
 }
 
 #[inline(never)]
