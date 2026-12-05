@@ -19370,6 +19370,16 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
     sync_app_state_to_json_and_cache_uci_locked(state).await;
 }
 
+/// Queue a mirror refresh for Store changes made by CoreManager while its reload lock
+/// is held. Never await this from a reload path: the detached task acquires UCI -> mirror
+/// and does not acquire the Core reload lock, so it cannot invert the UCI/Core lock order.
+pub(crate) fn schedule_app_state_mirror_sync(state: &Arc<AppState>) {
+    let state = Arc::clone(state);
+    let _ = tokio::spawn(async move {
+        sync_app_state_to_json_and_cache(&state).await;
+    });
+}
+
 /// Publish while the caller already holds the global UCI transaction gate.
 async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState) {
     let (mirror_guard, revision, snapshot, base_sections) =
@@ -26338,6 +26348,70 @@ mod ubus_mutation_cancellation_tests {
         assert_eq!(get_json_sections_snapshot()["settings"]["tun_mtu"], "1380");
 
         clear_uci_rollback_baseline();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+
+#[cfg(test)]
+mod scheduled_mirror_refresh_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn scheduled_refresh_waits_for_uci_gate_then_publishes_latest_store() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-scheduled-mirror-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).expect("load Store");
+        let original_sections = get_json_sections_snapshot();
+        let initial_store = state.data.read().await.clone();
+        let initial_sections = match crate::store::sync_store_to_json_sections(&initial_store, None)
+        {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        let section_id = initial_store
+            .sections
+            .first()
+            .expect("default section")
+            .id
+            .clone();
+        set_json_sections_snapshot(initial_sections);
+
+        {
+            let mut store = state.data.write().await;
+            store.sections[0].active_selected_tag = "ScheduledNode".to_string();
+        }
+
+        // A Core reload path may request publication while a UCI apply owns the
+        // transaction gate. Scheduling must return immediately; the publisher waits.
+        let uci_guard = uci_mutex().lock().await;
+        schedule_app_state_mirror_sync(&state);
+        tokio::task::yield_now().await;
+        assert_ne!(
+            get_json_sections_snapshot()[&section_id]["active_selected_tag"],
+            json!("ScheduledNode"),
+            "background publisher must not bypass an active UCI transaction"
+        );
+        drop(uci_guard);
+
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                if get_json_sections_snapshot()[&section_id]["active_selected_tag"]
+                    == json!("ScheduledNode")
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("scheduled publisher should publish the latest Store selector");
+
+        set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
