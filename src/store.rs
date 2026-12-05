@@ -11980,6 +11980,9 @@ impl MirrorSectionsSeed {
         Arc::clone(&self.sections)
     }
 
+    pub fn into_sections(self) -> Map<String, Value> {
+        Arc::try_unwrap(self.sections).unwrap_or_else(|sections| (*sections).clone())
+    }
 }
 
 impl Deref for MirrorSectionsSeed {
