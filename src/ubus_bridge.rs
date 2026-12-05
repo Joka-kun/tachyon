@@ -24477,6 +24477,152 @@ mod mirror_sync_snapshot_tests {
     }
 
     #[tokio::test]
+    async fn full_mirror_publisher_waits_for_uci_transaction_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+
+        let uci_guard = uci_mutex().lock().await;
+        let publisher_state = Arc::clone(&state);
+        let publisher = tokio::spawn(async move {
+            sync_app_state_to_json_and_cache(&publisher_state).await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !publisher.is_finished(),
+            "a full mirror publisher must wait for an in-flight UCI transaction"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), publisher)
+            .await
+            .expect("publisher should acquire the UCI gate")
+            .expect("publisher task should complete");
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn store_and_json_capture_waits_for_uci_transaction_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-capture-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+
+        let uci_guard = uci_mutex().lock().await;
+        let capture_state = Arc::clone(&state);
+        let capture = tokio::spawn(async move {
+            capture_store_and_json_sections_seed(&capture_state).await
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !capture.is_finished(),
+            "snapshot imports must not capture JSON halfway through a UCI transaction"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), capture)
+            .await
+            .expect("capture should acquire the UCI gate")
+            .expect("capture task should complete");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cache_only_refresh_does_not_wait_for_uci_gate_without_pending_seed() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-cache-only-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+
+        let uci_guard = uci_mutex().lock().await;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sync_app_state_section_cache(&state),
+        )
+        .await
+        .expect("cache-only refresh must not acquire the global UCI gate");
+        drop(uci_guard);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn pending_seed_cache_refresh_waits_for_uci_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-pending-cache-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        let mut sections = Map::new();
+        sections.insert(
+            "settings".to_string(),
+            json!({ ".type": "settings", ".name": "settings", "ui_prefs_json": "pending" }),
+        );
+        let seed = state
+            .new_mirror_sections_seed(sections.clone())
+            .with_sections(sections);
+        state.register_mirror_sections_seed(seed);
+
+        let uci_guard = uci_mutex().lock().await;
+        let refresh_state = Arc::clone(&state);
+        let refresh = tokio::spawn(async move {
+            sync_app_state_section_cache(&refresh_state).await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !refresh.is_finished(),
+            "a pending seed refresh publishes JSON and must wait for UCI serialization"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), refresh)
+            .await
+            .expect("pending seed refresh should acquire the UCI gate")
+            .expect("refresh task should complete");
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn uci_locked_publisher_does_not_reacquire_uci_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-uci-locked-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let _uci_guard = uci_mutex().lock().await;
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sync_app_state_to_json_and_cache_uci_locked(&state),
+        )
+        .await
+        .expect("UCI-locked publisher must not recursively acquire UCI");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn store_and_json_seed_capture_share_the_mirror_gate() {
         let _test_uci_guard = test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
