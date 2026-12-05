@@ -19598,7 +19598,7 @@ mod tests {
 ";
         assert_eq!(parse_wan6_iface_from_proc(rt6, "", ""), "wan6");
 
-        let mut store = crate::store::RouterStoreData::default();
+        let mut store = crate::store::RouterStoreData::empty_base();
         store.settings.ipv6_mode = "auto".to_string();
         store.settings.dns_strategy = "prefer_ipv6".to_string();
         store.settings.fakeip_enabled = true;
@@ -24404,6 +24404,69 @@ mod mirror_sync_snapshot_tests {
     }
 
     #[tokio::test]
+    async fn mirror_publisher_waits_for_complete_uci_map_to_store_handoff() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-uci-handoff-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        set_json_sections_snapshot(Map::new());
+
+        let uci_guard = uci_mutex().lock().await;
+        let task_state = Arc::clone(&state);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let publisher = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            sync_app_state_to_json_and_cache(&task_state).await;
+        });
+        started_rx.await.expect("publisher task should start");
+        tokio::task::yield_now().await;
+        assert!(
+            !publisher.is_finished(),
+            "a mirror publisher must wait while a UCI mutation batch owns the handoff lock"
+        );
+
+        {
+            let mut current = state.data.write().await;
+            current.settings.lang = "en".to_string();
+        }
+        if let Ok(mut sections) = json_sections_store().write() {
+            let settings = sections
+                .entry("settings".to_string())
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .expect("settings section object");
+            settings.insert("ui_prefs_json".to_string(), json!("preserve-me"));
+            persist_json_sections(&sections);
+        }
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), publisher)
+            .await
+            .expect("publisher should proceed after the UCI batch")
+            .expect("publisher task should complete");
+
+        let published = get_json_sections_snapshot();
+        assert_eq!(published["settings"]["ui_prefs_json"], json!("preserve-me"));
+        assert_eq!(
+            published,
+            merge_json_sections_for_store(
+                &state.data.read().await,
+                serde_json::from_value(json!({
+                    "settings": { "ui_prefs_json": "preserve-me" }
+                }))
+                .unwrap()
+            )
+        );
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn mirror_publisher_rechecks_store_revision_before_json_publication() {
         let _test_uci_guard = test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
@@ -24576,7 +24639,7 @@ mod json_mirror_merge_tests {
     }
 
     #[test]
-    fn atomic_map_publication_merges_latest_partial_fields_before_store_projection() {
+    fn three_way_seed_merge_preserves_partial_fields_before_store_projection() {
         let mut store = crate::store::RouterStoreData::default();
         store.settings.listen_port = 18081;
 
