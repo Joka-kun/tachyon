@@ -12408,16 +12408,23 @@ mod tests {
     fn network_stack_projection_keeps_firewall_inputs_and_omits_ui_state() {
         let mut store = RouterStoreData::empty_base();
         store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.fakeip_enabled = true;
         store.sections.push(RoutingSection {
             id: "route-section".to_string(),
+            action: "bypass".to_string(),
+            domains: vec!["example.org".to_string()],
             ..Default::default()
         });
         store.conditions.push(TrafficCondition {
             id: "route-condition".to_string(),
+            enabled: true,
+            domains: vec!["example.net".to_string()],
             ..Default::default()
         });
         store.outbound_sources.push(OutboundSource {
             id: "route-source".to_string(),
+            enabled: true,
+            source_type: "fptn".to_string(),
             ..Default::default()
         });
         store.device_registry.insert(
@@ -12437,6 +12444,17 @@ mod tests {
         assert!(projection.balancers.is_empty());
         assert!(projection.outbound_groups.is_empty());
         assert!(projection.schedules.is_empty());
+
+        let full_nft =
+            crate::net_stack::compile_nftables_ruleset_with_wan6(&store, false, &[]);
+        let projected_nft =
+            crate::net_stack::compile_nftables_ruleset_with_wan6(&projection, false, &[]);
+        assert_eq!(projected_nft, full_nft);
+
+        let full_iptables = crate::net_stack_iptables::compile_iptables_preview(&store);
+        let projected_iptables =
+            crate::net_stack_iptables::compile_iptables_preview(&projection);
+        assert_eq!(projected_iptables, full_iptables);
     }
 
     #[test]
