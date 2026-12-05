@@ -25373,7 +25373,7 @@ mod mirror_sync_snapshot_tests {
         }
         state.save().await.expect("save initial Store");
         set_json_sections_snapshot(Map::new());
-        let initial = state.data.read().await.clone();
+        let initial = state.data.read().await;
         sync_from_store_to_json_and_cache(&initial);
         assert_eq!(
             get_json_sections_snapshot()["Main"]["active_selected_tag"],
