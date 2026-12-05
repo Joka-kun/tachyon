@@ -765,19 +765,16 @@ fn insert_domain_into_section_and_linked_condition(
 fn stage_detected_domains_batch(
     candidate: &mut RouterStoreData,
     items: &[(String, String)],
-) -> anyhow::Result<Vec<String>> {
-    let mut touched_order = Vec::new();
+) -> anyhow::Result<usize> {
     let mut touched = HashSet::new();
 
     for (section_id, domain_rule) in items {
-        if insert_domain_into_section_and_linked_condition(candidate, section_id, domain_rule)?
-            && touched.insert(section_id.clone())
-        {
-            touched_order.push(section_id.clone());
+        if insert_domain_into_section_and_linked_condition(candidate, section_id, domain_rule)? {
+            touched.insert(section_id.as_str());
         }
     }
 
-    Ok(touched_order)
+    Ok(touched.len())
 }
 
 pub(crate) async fn apply_detected_domains_batch(
@@ -1939,7 +1936,7 @@ mod tests {
             ],
         )
         .expect("batch staging succeeds");
-        assert_eq!(batch.len(), 2);
+        assert_eq!(batch, 2);
         assert!(
             candidate
                 .sections
