@@ -24498,37 +24498,82 @@ mod cli_store_independent_route_state_tests {
         let state = Arc::new(AppState::load_or_create(dir.join("store.json")).unwrap());
         let core = Arc::new(CoreManager::new(Arc::clone(&state)));
 
-        state.live.write().await.node_latencies_ms.insert("Main-out".to_string(), 42);
+        state
+            .live
+            .write()
+            .await
+            .node_latencies_ms
+            .insert("Main-out".to_string(), 42);
         let reset = execute_cli_store_independent_routes_state_methods(
-            "server_stats_reset", &[], &state, &core,
-        ).await.expect("server_stats_reset must not require a Store snapshot");
+            "server_stats_reset",
+            &[],
+            &state,
+            &core,
+        )
+        .await
+        .expect("server_stats_reset must not require a Store snapshot");
         let reset_json: Value = serde_json::from_str(reset.1.trim()).unwrap();
         assert_eq!(reset_json["success"], json!(true));
         assert!(state.live.read().await.node_latencies_ms.is_empty());
 
+        let resolved = execute_cli_store_independent_routes_state_methods(
+            "resolve_domain",
+            &["127.0.0.1".to_string()],
+            &state,
+            &core,
+        )
+        .await
+        .expect("resolve_domain must not require a Store snapshot");
+        let resolved_json: Value = serde_json::from_str(resolved.1.trim()).unwrap();
+        assert!(
+            resolved_json["addresses"]
+                .as_array()
+                .is_some_and(|ips| ips.iter().any(|ip| ip == "127.0.0.1"))
+        );
+
         let known_good_path = state.lkg_path.clone();
         std::fs::write(&known_good_path, b"temporary-known-good").unwrap();
         let cleared = execute_cli_store_independent_routes_state_methods(
-            "known_good_clear", &[], &state, &core,
-        ).await.expect("known_good_clear must not require a Store snapshot");
+            "known_good_clear",
+            &[],
+            &state,
+            &core,
+        )
+        .await
+        .expect("known_good_clear must not require a Store snapshot");
         let cleared_json: Value = serde_json::from_str(cleared.1.trim()).unwrap();
         assert_eq!(cleared_json["success"], json!(true));
         assert!(!known_good_path.exists());
 
         let status = execute_cli_store_independent_routes_state_methods(
-            "known_good_list", &[], &state, &core,
-        ).await.expect("known_good_list must not require a Store snapshot");
+            "known_good_list",
+            &[],
+            &state,
+            &core,
+        )
+        .await
+        .expect("known_good_list must not require a Store snapshot");
         let status_json: Value = serde_json::from_str(status.1.trim()).unwrap();
         assert_eq!(status_json["has_known_good"], json!(false));
 
         let snapshots = execute_cli_store_independent_routes_state_methods(
-            "snapshot_list", &[], &state, &core,
-        ).await.expect("snapshot_list must not require a Store snapshot");
+            "snapshot_list",
+            &[],
+            &state,
+            &core,
+        )
+        .await
+        .expect("snapshot_list must not require a Store snapshot");
         let _: Value = serde_json::from_str(snapshots.1.trim()).unwrap();
 
         let restore = execute_cli_store_independent_routes_state_methods(
-            "known_good_restore", &[], &state, &core,
-        ).await.expect("known_good_restore must not require a detached Store snapshot");
+            "known_good_restore",
+            &[],
+            &state,
+            &core,
+        )
+        .await
+        .expect("known_good_restore must not require a detached Store snapshot");
         let restore_json: Value = serde_json::from_str(restore.1.trim()).unwrap();
         assert_eq!(restore_json["success"], json!(false));
 
