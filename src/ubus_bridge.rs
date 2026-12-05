@@ -18856,11 +18856,13 @@ async fn capture_json_sections_seed_locked(
             mirror_guard,
             store_revision,
             snapshot,
-            crate::store::RouterStoreData::mirror_sync_projection,
-            Some(seed.clone()),
-            Arc::new(seed.base_sections().clone()),
-            |snapshot, pending, base| {
-                sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+            MirrorSnapshotPublishPlan {
+                projection: crate::store::RouterStoreData::mirror_sync_projection,
+                pending: Some(seed.clone()),
+                base_sections: Arc::new(seed.base_sections().clone()),
+                publish: |snapshot, pending, base| {
+                    sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+                },
             },
         )
         .await;
@@ -18919,8 +18921,7 @@ pub(crate) async fn capture_store_and_json_sections_seed(
     let snapshot = store_guard.mirror_sync_projection();
     drop(store_guard);
     let sections =
-        capture_json_sections_seed_locked(state, mirror_guard, Some(&snapshot), revision, false)
-            .await;
+        capture_json_sections_seed_locked(state, mirror_guard, &snapshot, revision, false).await;
     (store, sections)
 }
 
@@ -24759,10 +24760,12 @@ mod mirror_sync_snapshot_tests {
                 mirror_guard,
                 revision,
                 snapshot,
-                crate::store::RouterStoreData::mirror_sync_projection,
-                None,
-                Arc::new(base_sections),
-                publish,
+                MirrorSnapshotPublishPlan {
+                    projection: crate::store::RouterStoreData::mirror_sync_projection,
+                    pending: None,
+                    base_sections: Arc::new(base_sections),
+                    publish,
+                },
             )
             .await
         });
@@ -24866,10 +24869,12 @@ mod mirror_sync_snapshot_tests {
                 mirror_guard,
                 revision,
                 snapshot,
-                crate::store::RouterStoreData::mirror_sync_projection,
-                Some(publish_seed.clone()),
-                Arc::new(publish_seed.base_sections().clone()),
-                publish,
+                MirrorSnapshotPublishPlan {
+                    projection: crate::store::RouterStoreData::mirror_sync_projection,
+                    pending: Some(publish_seed.clone()),
+                    base_sections: Arc::new(publish_seed.base_sections().clone()),
+                    publish,
+                },
             )
             .await
         });
