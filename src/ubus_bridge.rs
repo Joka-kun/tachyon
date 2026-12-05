@@ -18830,17 +18830,19 @@ async fn capture_json_sections_seed_locked(
             None => state.data.read().await.mirror_sync_projection(),
         };
         let publish_seed = seed.clone();
-        if run_mirror_sync_blocking(move || {
-            sync_from_store_to_json_and_cache_with_seed(
+        let published_sections = run_mirror_sync_blocking(move || {
+            let published = sync_from_store_to_json_and_cache_with_seed(
                 &snapshot,
                 Some(&publish_seed),
                 publish_seed.base_sections(),
-            )
+            );
+            let sections = published.then(|| Arc::new(get_json_sections_snapshot()));
+            (published, sections)
         })
-        .await
-        {
+        .await;
+        if let Some((true, Some(sections))) = published_sections {
             state.mark_mirror_sections_published(seed.generation);
-            return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
+            return MirrorSectionsSeed::payload_shared(sections);
         }
         return MirrorSectionsSeed::payload_from_seed(&seed);
     }
@@ -18885,15 +18887,16 @@ async fn capture_mirror_sync_snapshot<'a>(
     (mirror_guard, snapshot, base_sections)
 }
 
-async fn run_mirror_sync_blocking<F>(work: F) -> bool
+async fn run_mirror_sync_blocking<F, T>(work: F) -> Option<T>
 where
-    F: FnOnce() -> bool + Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
 {
     match tokio::task::spawn_blocking(work).await {
-        Ok(published) => published,
+        Ok(result) => Some(result),
         Err(error) => {
             eprintln!("[tachyon] mirror synchronization task failed: {error}");
-            false
+            None
         }
     }
 }
@@ -18907,7 +18910,8 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
     let published = run_mirror_sync_blocking(move || {
         sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
     })
-    .await;
+    .await
+    .unwrap_or(false);
     if published && let Some(generation) = pending_generation {
         state.mark_mirror_sections_published(generation);
     }
@@ -18932,7 +18936,8 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
             true
         }
     })
-    .await;
+    .await
+    .unwrap_or(false);
     if published && let Some(generation) = pending_generation {
         state.mark_mirror_sections_published(generation);
     }
@@ -24305,6 +24310,15 @@ tls=TLSv1.3
 mod mirror_sync_snapshot_tests {
     use super::*;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn mirror_sync_work_runs_on_blocking_pool() {
+        let runtime_thread = std::thread::current().id();
+        let blocking_thread = run_mirror_sync_blocking(|| std::thread::current().id())
+            .await
+            .expect("blocking worker should complete");
+        assert_ne!(runtime_thread, blocking_thread);
+    }
 
     #[test]
     fn three_way_mirror_merge_preserves_concurrent_partial_json_writes() {
