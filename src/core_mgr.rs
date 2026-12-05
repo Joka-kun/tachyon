@@ -9307,8 +9307,11 @@ mod core_mgr_tests {
         concurrent_store.outbound_sources[0].sub_download_bytes = 600;
         concurrent_store.outbound_sources[0].sub_last_error = "newer concurrent status".to_string();
 
-        let applied =
-            apply_subscription_memory_only_updates_to_data(&mut concurrent_store, &snapshot, &plan.updates);
+        let applied = apply_subscription_memory_only_updates_to_data(
+            &mut concurrent_store,
+            &snapshot,
+            &plan.updates,
+        );
         assert_eq!(applied, vec!["sub-main".to_string()]);
         assert_eq!(concurrent_store.settings.listen_port, 1081);
         assert_eq!(concurrent_store.outbound_sources[0].sub_upload_bytes, 500);
@@ -9325,8 +9328,11 @@ mod core_mgr_tests {
         let mut edited_store = store.clone();
         edited_store.outbound_sources[0].subscription_urls =
             vec!["https://example.net/edited".to_string()];
-        let skipped =
-            apply_subscription_memory_only_updates_to_data(&mut edited_store, &snapshot, &plan.updates);
+        let skipped = apply_subscription_memory_only_updates_to_data(
+            &mut edited_store,
+            &snapshot,
+            &plan.updates,
+        );
         assert!(skipped.is_empty());
         assert_eq!(
             edited_store.outbound_sources[0].sub_upload_bytes,
