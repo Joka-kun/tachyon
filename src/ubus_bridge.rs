@@ -15936,13 +15936,13 @@ pub async fn handle_uci_http_action(
     let core = Arc::clone(core);
     tokio::spawn(async move { handle_uci_http_action_inner(&action, &state, &core).await })
         .await
-    .unwrap_or_else(|error| {
-        eprintln!("[tachyon] detached UCI HTTP action failed: {error}");
-        (
-            500,
-            Some(json!({ "success": false, "error": "UCI action task failed" })),
-        )
-    })
+        .unwrap_or_else(|error| {
+            eprintln!("[tachyon] detached UCI HTTP action failed: {error}");
+            (
+                500,
+                Some(json!({ "success": false, "error": "UCI action task failed" })),
+            )
+        })
 }
 
 async fn handle_uci_http_action_inner(
