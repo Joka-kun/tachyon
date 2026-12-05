@@ -6028,6 +6028,13 @@ mod tests {
         let response_body = response.split_once("\r\n\r\n").unwrap().1;
         let response_json: Value = serde_json::from_str(response_body).unwrap();
         assert_eq!(response_json["ok"], json!(false));
+        assert!(
+            response_json["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Transaction validation failed"),
+            "restore must reach transaction validation: {response}"
+        );
 
         assert_eq!(state.data.revision(), before_revision);
         let after_store = state.data.read().await.clone();
