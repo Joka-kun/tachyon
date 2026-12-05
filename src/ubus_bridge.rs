@@ -11920,10 +11920,8 @@ async fn execute_cli_part_early(
             })
         }
         "check_inbounds" => {
-            let d = d?;
             #[cfg(not(feature = "server-inbounds"))]
             {
-                let _ = d;
                 json!({
                     "success": true,
                     "enabled_count": 0,
@@ -11933,6 +11931,7 @@ async fn execute_cli_part_early(
             }
             #[cfg(feature = "server-inbounds")]
             {
+                let d = d?;
                 let d_clone = Box::new(d.clone());
                 tokio::task::spawn_blocking(move || build_check_inbounds_result(&d_clone))
                     .await
@@ -12720,7 +12719,6 @@ fn cli_early_store_requirement(method: &str) -> Option<bool> {
         | "check_nft"
         | "check_nft_rules"
         | "check_inbounds_config"
-        | "check_inbounds"
         | "get_wdtt_status"
         | "get_olcrtc_status"
         | "get_fptn_status"
@@ -12729,6 +12727,10 @@ fn cli_early_store_requirement(method: &str) -> Option<bool> {
         | "engine_plan"
         | "latency_test_async"
         | "latency_test_start" => Some(true),
+        #[cfg(feature = "server-inbounds")]
+        "check_inbounds" => Some(true),
+        #[cfg(not(feature = "server-inbounds"))]
+        "check_inbounds" => Some(false),
         "check_zapret_runtime"
         | "check_zapret2_runtime"
         | "check_byedpi_runtime"
@@ -12742,12 +12744,6 @@ fn cli_early_store_requirement(method: &str) -> Option<bool> {
         | "service_action_start"
         | "service_action_status"
         | "latency_test_status"
-        | "engine_status"
-        | "engine_apply"
-        | "engine_reload"
-        | "config_validate"
-        | "diagnose_json"
-        | "config_import"
         | "ui_action_ack"
         | "component_action_ack" => Some(false),
         _ => None,
@@ -24196,7 +24192,6 @@ mod cli_early_store_snapshot_tests {
             "check_nft",
             "check_nft_rules",
             "check_inbounds_config",
-            "check_inbounds",
             "get_wdtt_status",
             "get_olcrtc_status",
             "get_fptn_status",
@@ -24227,12 +24222,6 @@ mod cli_early_store_snapshot_tests {
             "service_action_start",
             "service_action_status",
             "latency_test_status",
-            "engine_status",
-            "engine_apply",
-            "engine_reload",
-            "config_validate",
-            "diagnose_json",
-            "config_import",
             "ui_action_ack",
             "component_action_ack",
         ] {
@@ -24243,10 +24232,29 @@ mod cli_early_store_snapshot_tests {
             );
         }
 
+        #[cfg(feature = "server-inbounds")]
+        assert_eq!(
+            cli_early_store_requirement("check_inbounds"),
+            Some(true),
+            "check_inbounds reads the Store when server-inbounds is enabled"
+        );
+        #[cfg(not(feature = "server-inbounds"))]
+        assert_eq!(
+            cli_early_store_requirement("check_inbounds"),
+            Some(false),
+            "check_inbounds is a static response without server-inbounds"
+        );
+
         for method in [
             "job_list",
             "subscription_update",
             "component_action",
+            "engine_status",
+            "engine_apply",
+            "engine_reload",
+            "config_validate",
+            "diagnose_json",
+            "config_import",
             "unknown",
         ] {
             assert_eq!(
