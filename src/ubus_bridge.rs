@@ -24426,7 +24426,10 @@ mod mirror_sync_snapshot_tests {
         // fixture's current map equal to its captured base, otherwise the three-way
         // merge correctly interprets the missing current section as a concurrent delete.
         set_json_sections_snapshot(sections.clone());
-        state.register_mirror_sections_seed(state.new_mirror_sections_seed(sections));
+        let seed = state
+            .new_mirror_sections_seed(Map::new())
+            .with_sections(sections);
+        state.register_mirror_sections_seed(seed);
 
         {
             let mut store = state.data.write().await;
