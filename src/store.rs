@@ -12439,7 +12439,6 @@ mod tests {
         assert!(projection.settings.session_secret.is_empty());
     }
 
-
     #[test]
     fn global_settings_default_still_generates_runtime_credentials() {
         let settings = GlobalSettings::default();
