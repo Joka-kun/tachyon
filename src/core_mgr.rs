@@ -8390,19 +8390,21 @@ struct SubscriptionRefreshSnapshot {
     download_lists_via_proxy_section: String,
 }
 
-fn apply_subscription_memory_only_updates_to_data(
-    store: &mut crate::store::RouterStoreData,
-    snapshot: &SubscriptionRefreshSnapshot,
-    updates: &[SubscriptionRefreshPlannedUpdate],
-) -> (Vec<String>, bool) {
+type PlannedSubscriptionMemoryOnlyUpdate<'a> = (
+    usize,
+    &'a SubscriptionRefreshPlannedUpdate,
+    &'a crate::store::OutboundSource,
+    bool,
+);
+
+fn plan_subscription_memory_only_updates<'a>(
+    store: &crate::store::RouterStoreData,
+    snapshot: &'a SubscriptionRefreshSnapshot,
+    updates: &'a [SubscriptionRefreshPlannedUpdate],
+) -> Vec<PlannedSubscriptionMemoryOnlyUpdate<'a>> {
     // Match each response to the exact source whose request produced it. An
     // unrelated Store revision must not discard a valid telemetry-only refresh.
-    let applicable: Vec<(
-        usize,
-        &SubscriptionRefreshPlannedUpdate,
-        &crate::store::OutboundSource,
-        bool,
-    )> = updates
+    updates
         .iter()
         .filter_map(|update| {
             let original = snapshot
@@ -8428,12 +8430,13 @@ fn apply_subscription_memory_only_updates_to_data(
                         != update.result.updated_src.sub_preferred_user_agent);
             Some((index, update, original.as_ref(), has_store_change))
         })
-        .collect();
+        .collect()
+}
 
-    if applicable.is_empty() {
-        return (Vec::new(), false);
-    }
-
+fn apply_subscription_memory_only_updates_plan(
+    store: &mut crate::store::RouterStoreData,
+    applicable: Vec<PlannedSubscriptionMemoryOnlyUpdate<'_>>,
+) -> (Vec<String>, bool) {
     let mut attempted_ids = Vec::with_capacity(applicable.len());
     let mut store_changed = false;
     for (index, update, original, has_store_change) in applicable {
@@ -8468,12 +8471,38 @@ fn apply_subscription_memory_only_updates_to_data(
     }
     (attempted_ids, store_changed)
 }
+
+fn apply_subscription_memory_only_updates_to_data(
+    store: &mut crate::store::RouterStoreData,
+    snapshot: &SubscriptionRefreshSnapshot,
+    updates: &[SubscriptionRefreshPlannedUpdate],
+) -> (Vec<String>, bool) {
+    let applicable = plan_subscription_memory_only_updates(store, snapshot, updates);
+    apply_subscription_memory_only_updates_plan(store, applicable)
+}
+
 fn apply_subscription_memory_only_updates(
     store: &mut crate::store::StoreDataWriteGuard<'_>,
     snapshot: &SubscriptionRefreshSnapshot,
     updates: &[SubscriptionRefreshPlannedUpdate],
 ) -> (Vec<String>, bool) {
-    apply_subscription_memory_only_updates_to_data(&mut **store, snapshot, updates)
+    // Preflight through Deref (shared access) first: DerefMut marks the guard as
+    // mutated even when the update plan contains only no-op telemetry.
+    let applicable = plan_subscription_memory_only_updates(store, snapshot, updates);
+    if !applicable
+        .iter()
+        .any(|(_, _, _, has_store_change)| *has_store_change)
+    {
+        return (
+            applicable
+                .into_iter()
+                .map(|(_, update, _, _)| update.result.id.clone())
+                .collect(),
+            false,
+        );
+    }
+
+    apply_subscription_memory_only_updates_plan(store, applicable)
 }
 
 fn build_subscription_refresh_commit_plan(
