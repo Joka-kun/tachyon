@@ -31,6 +31,7 @@ static TRANSLATIONS_RU_ETAG: OnceLock<String> = OnceLock::new();
 static PURE_UCI_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static JSON_SECTIONS_STORE: OnceLock<RwLock<Map<String, Value>>> = OnceLock::new();
 static JSON_SYNC_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static JSON_SYNC_ORDER_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static LAST_UCI_MTIME_NS: PortableAtomicU64 = PortableAtomicU64::new(0);
 static DAEMON_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PENDING_CORE_RELOAD: std::sync::atomic::AtomicBool =
@@ -18695,6 +18696,10 @@ fn json_sync_lock() -> &'static Mutex<()> {
     JSON_SYNC_LOCK.get_or_init(|| Mutex::new(()))
 }
 
+fn json_sync_order_lock() -> &'static tokio::sync::Mutex<()> {
+    JSON_SYNC_ORDER_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 /// Snapshot the configuration read model, then perform CPU-heavy JSON/cache generation
 /// and filesystem writes on Tokio's blocking pool without holding the Store lock.
 pub async fn sync_from_state_to_json_and_cache(state: &Arc<AppState>) {
@@ -18706,6 +18711,7 @@ pub async fn sync_from_state_to_json_and_cache_with_sections(
     state: &Arc<AppState>,
     replacement_sections: Option<Map<String, Value>>,
 ) {
+    let _order_guard = json_sync_order_lock().lock().await;
     let snapshot = {
         let store = state.data.read().await;
         store.json_sync_projection()
