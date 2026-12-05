@@ -191,7 +191,7 @@ The module falls from 419 to 196 lines; the dependency graph grows by one direct
 
 ## Narrow section-cache and config-plan read models
 
-- PR #197's section-cache projection is limited to `sections`, `outbound_sources`, `outbound_groups` and `balancers`, matching the audited transitive builder inputs. Its current base is 85 commits behind #180; rebase and rerun the parity test against the final mirror parent.
+- PR #197's four-field section-cache projection candidate is closed and is not integrated into #180. Do not assume cache-only refreshes use that narrow projection.
 - PR #203 builds borrowed source/group/balancer indexes once per config-plan analysis. Preserve duplicate semantics: first matching group wins; balancer existence accepts any enabled match. Exact-head run 47495027498 is in progress. Structural O(n) index construction and average O(1) lookup are not a measured runtime speedup.
 
 ## Mirror follow-up branch freshness
@@ -211,11 +211,17 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - PR #182 passed exact-head run 47450522505, including ARM64 package qualification; PR #181 passed exact-head run 47450409223.
 - PR #186 passed exact-head run 47452570319 across Frontend/Locale, ShellCheck, Full/Light format, Clippy, the 4 MiB allocation guard, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
 - PR #183 passed exact-head run 47453039003 across Frontend/Locale, ShellCheck, Full/Light format, Clippy, deep-nesting/parity tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
-- PR #180 is the canonical mirror-publication candidate; current head `0347ef6e` is under exact-head run 47495609516. Frontend/Locale and ShellCheck/Packager passed; Rust Full/Light formatting, Clippy, tests and target qualification are still running. The no-pending-seed path must use the production mirror helper, not the `#[cfg(test)]` wrapper.
+- PR #180 is the canonical mirror-publication candidate; current head `5e8d1a4d` is under exact-head run 47497358194. ShellCheck passed; Frontend/Locale and Rust/target qualification are still running. The publisher remains synchronous.
 - PR #190's exact-head run 47454064849 passed Frontend/Locale and ShellCheck; Rust target qualification is in progress. PR #178's runs 47453815616/47454133408 passed Frontend/Locale and ShellCheck; Rust tests and target qualification are in progress.
 - PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot PR. The architecture/roadmap content from PR #150 has been consolidated into this canonical documentation tree through PR #189; PR #150 is closed.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
+
+## DEFLATE implementation evaluation — PR #228
+
+PR #228 is a Draft alternative backend stacked on #214. It uses `miniz_oxide 0.9.1`'s low-level bounded streaming API rather than the convenience Vec helper, because exact input consumption is needed to reject trailing bytes. The adapter uses a power-of-two ring buffer sized from zlib CINFO, retains Qt framing and exact declared length, checks Adler-32 through zlib-header parsing, and enforces the application output limit.
+
+The implementation reduces the decoder module from 419 to 196 lines but adds one direct dependency and two lock packages (`miniz_oxide`, `adler2`). The ring buffer is additional memory (up to 32 KiB) alongside the output Vec. Exact-head run 47497097068 has Frontend/Locale and ShellCheck passed while Rust Full/Light remains in progress. Do not call it faster or more memory-efficient until the same target router and payload corpus are used to compare decode p50/p95, CPU, peak RSS, allocations and release binary size. Keep it as an alternative to #216, never merge both backends.
 
 ## Ready-made DEFLATE alternative assessment
 
