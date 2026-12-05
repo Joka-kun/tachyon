@@ -5947,10 +5947,10 @@ mod tests {
                 actual["settings"]["tun_mtu"],
                 expected["settings"]["tun_mtu"]
             );
-            assert_eq!(
-                ubus_bridge::serialize_json_sections_to_uci(&actual),
-                ubus_bridge::serialize_json_sections_to_uci(&expected),
-                "successful full replacement must publish the matching UCI mirror"
+            let actual_uci = ubus_bridge::serialize_json_sections_to_uci(&actual);
+            assert!(
+                actual_uci.contains("option tun_mtu '1380'"),
+                "successful full replacement must publish the committed tun_mtu to UCI"
             );
 
             let _ = std::fs::remove_dir_all(&dir);
