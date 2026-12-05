@@ -22,13 +22,17 @@ Use ordinary checked transactions for partial mutations cloned from `state.data`
 
 ## JSON/UCI mirror publication
 
-Publishing a detached clone after releasing the store guard permits this ordering bug: an older commit clones revision N, a newer commit publishes N+1, then the old clone publishes N over the mirror.
+A detached clone can publish stale JSON/UCI state after a newer transaction. The mirror gate now serializes publishers and seeded replacement commits. A seeded transaction releases the global commit gate before waiting for the mirror gate, then reacquires the commit gate and rechecks the Store revision under the final write guard. It registers the replacement seed before releasing the mirror gate.
 
-State-aware publication should read the current committed store and keep its read guard through synchronous JSON/UCI map and section-cache publication. This prevents a newer store write from interleaving between snapshot selection and mirror publication. Avoid cloning the full store solely to sync the mirror.
+State-aware publication captures only `mirror_sync_projection` under a short Store read guard. Serialization, persistent JSON/UCI writes and section-cache generation happen after the Store guard is released, while the mirror gate remains held. This allows ordinary Store writers to proceed during file/cache work without allowing two publishers to reorder their snapshots.
 
-External section maps from restore/import/reset must be published only after the store transaction succeeds and while the committed store is guarded. A failed transaction must leave the existing JSON/UCI mirror untouched.
+Snapshot/profile import and UCI synchronization use `capture_store_and_json_sections_seed` to capture a Store candidate and its extension-field map under the same mirror gate. A concurrent seeded commit therefore cannot make the candidate combine one Store revision with another mirror revision. Ticket import is a normal checked partial transaction and does not carry a redundant replacement seed.
 
-Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_json_and_cache` callers. Test-only helpers may continue using detached fixtures; production callers should use a current guarded store snapshot.
+UCI rollback baselines capture Store and JSON/UCI sections together. The baseline revision is advanced only when it exactly matches the pre-commit revision of the UCI transaction; otherwise rollback remains stale and is rejected rather than erasing an intervening writer.
+
+Replacement seeds are registered only by the transaction that commits them. The canonical mirror flush accepts no detached seed argument, so REST, UBUS and Telegram callers cannot re-register an old seed after a newer commit. A failed transaction leaves the pending mirror seed untouched.
+
+The raw JSON snapshot setter is private. The detached Store-to-JSON helper is test-only; production callers use the state-aware publisher. Continue auditing direct JSON-section mutators and ensure their updates are not lost to a concurrent publication.
 
 ## Constrained async stack
 
