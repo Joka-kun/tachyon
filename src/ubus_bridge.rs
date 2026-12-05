@@ -24422,6 +24422,10 @@ mod mirror_sync_snapshot_tests {
         settings.insert("ui_prefs_json".to_string(), json!("committed-seed"));
         let mut sections = Map::new();
         sections.insert("settings".to_string(), Value::Object(settings));
+        // The pending seed is a replacement against the current mirror. Keep the
+        // fixture's current map equal to its captured base, otherwise the three-way
+        // merge correctly interprets the missing current section as a concurrent delete.
+        set_json_sections_snapshot(sections.clone());
         state.register_mirror_sections_seed(state.new_mirror_sections_seed(sections));
 
         {
