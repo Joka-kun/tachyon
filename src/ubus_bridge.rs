@@ -18825,15 +18825,20 @@ async fn capture_json_sections_seed_locked(
     store: Option<&crate::store::RouterStoreData>,
 ) -> MirrorSectionsSeed {
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        let captured_store;
-        let store = match store {
-            Some(store) => store,
-            None => {
-                captured_store = state.data.read().await.mirror_sync_projection();
-                &captured_store
-            }
+        let snapshot = match store {
+            Some(store) => store.mirror_sync_projection(),
+            None => state.data.read().await.mirror_sync_projection(),
         };
-        if sync_from_store_to_json_and_cache_with_seed(store, Some(&seed), seed.base_sections()) {
+        let publish_seed = seed.clone();
+        if run_mirror_sync_blocking(move || {
+            sync_from_store_to_json_and_cache_with_seed(
+                &snapshot,
+                Some(&publish_seed),
+                publish_seed.base_sections(),
+            )
+        })
+        .await
+        {
             state.mark_mirror_sections_published(seed.generation);
             return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
         }
@@ -18874,63 +18879,64 @@ async fn capture_mirror_sync_snapshot<'a>(
     } else {
         Map::new()
     };
-    // Keep the Store read lock only for the ownership copy. Cache work and file I/O
-    // run after the guard has been released.
+    // The Store read guard is held only while creating the owned projection. The caller
+    // retains the mirror gate through publication so no newer seed can overtake this one.
     let snapshot = state.data.read().await.mirror_sync_projection();
     (mirror_guard, snapshot, base_sections)
 }
 
+async fn run_mirror_sync_blocking<F>(work: F) -> bool
+where
+    F: FnOnce() -> bool + Send + 'static,
+{
+    match tokio::task::spawn_blocking(work).await {
+        Ok(published) => published,
+        Err(error) => {
+            eprintln!("[tachyon] mirror synchronization task failed: {error}");
+            false
+        }
+    }
+}
+
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    // Keep the mirror gate held until the blocking worker finishes. Store read locks
-    // are already released by capture_mirror_sync_snapshot before filesystem work begins.
+    // Keep the mirror gate held until the blocking worker finishes. The Store read
+    // guard has already been released before filesystem and cache work begins.
     let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
-    match tokio::task::spawn_blocking(move || {
+    let published = run_mirror_sync_blocking(move || {
         sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
     })
-    .await
-    {
-        Ok(true) => {
-            if let Some(generation) = pending_generation {
-                state.mark_mirror_sections_published(generation);
-            }
-        }
-        Ok(false) => {}
-        Err(error) => {
-            eprintln!("[tachyon] JSON/UCI mirror publication task failed: {error}");
-        }
+    .await;
+    if published && let Some(generation) = pending_generation {
+        state.mark_mirror_sections_published(generation);
     }
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    // Cache-only refreshes need four Store collections, not the wider mirror projection.
+    // Keep the mirror gate across publication, but copy only the fields needed by
+    // section-cache generation when no replacement seed is pending.
     let _mirror_guard = state.mirror_sync_lock.lock().await;
-    if let Some(seed) = state.pending_mirror_sections_seed() {
-        let generation = seed.generation;
-        let snapshot = state.data.read().await.mirror_sync_projection();
-        let empty_base = Map::new();
-        match tokio::task::spawn_blocking(move || {
-            sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), &empty_base)
-        })
-        .await
-        {
-            Ok(true) => state.mark_mirror_sections_published(generation),
-            Ok(false) => {}
-            Err(error) => {
-                eprintln!("[tachyon] JSON/UCI mirror publication task failed: {error}");
-            }
-        }
+    let pending = state.pending_mirror_sections_seed();
+    let pending_generation = pending.as_ref().map(|seed| seed.generation);
+    let snapshot = if pending.is_some() {
+        state.data.read().await.mirror_sync_projection()
     } else {
-        let snapshot = state.data.read().await.section_cache_projection();
-        if let Err(error) =
-            tokio::task::spawn_blocking(move || sync_section_cache(&snapshot)).await
-        {
-            eprintln!("[tachyon] section cache publication task failed: {error}");
+        state.data.read().await.section_cache_projection()
+    };
+    let published = run_mirror_sync_blocking(move || {
+        if let Some(seed) = pending.as_ref() {
+            sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(seed), &Map::new())
+        } else {
+            sync_section_cache(&snapshot);
+            true
         }
+    })
+    .await;
+    if published && let Some(generation) = pending_generation {
+        state.mark_mirror_sections_published(generation);
     }
 }
-
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
     if message == "timeout" {
         return json!({
