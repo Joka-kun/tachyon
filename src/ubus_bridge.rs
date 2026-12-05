@@ -18845,15 +18845,43 @@ async fn capture_json_sections_seed_locked(
     MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
 }
 
+/// Lock order for every operation that reads or writes the JSON/UCI mirror:
+/// global UCI transaction gate, then the per-AppState mirror gate.
+async fn lock_json_mirror_guards<'a>(
+    state: &'a AppState,
+) -> (
+    tokio::sync::MutexGuard<'static, ()>,
+    tokio::sync::MutexGuard<'a, ()>,
+) {
+    let uci_guard = uci_mutex().lock().await;
+    let mirror_guard = state.mirror_sync_lock.lock().await;
+    (uci_guard, mirror_guard)
+}
+
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
+    let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
+    capture_json_sections_seed_locked(state, None).await
+}
+
+/// Variant for callers that already hold the global UCI transaction gate.
+async fn capture_json_sections_seed_uci_locked(state: &AppState) -> MirrorSectionsSeed {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
     capture_json_sections_seed_locked(state, None).await
 }
 
-/// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
-/// Seeded transactions take the same gate before committing, so the pair cannot straddle
-/// a replacement commit and produce a mixed-revision candidate.
+/// Capture the canonical Store and its JSON/UCI extension fields under the same
+/// UCI -> mirror lock order. Seeded transactions use the mirror gate at commit.
 pub(crate) async fn capture_store_and_json_sections_seed(
+    state: &AppState,
+) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
+    let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
+    let store = state.data.read().await.clone();
+    let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
+    (store, sections)
+}
+
+/// Variant for UCI handlers that already hold the global UCI transaction gate.
+async fn capture_store_and_json_sections_seed_uci_locked(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
@@ -18870,20 +18898,24 @@ async fn capture_mirror_sync_snapshot<'a>(
     Map<String, Value>,
 ) {
     let mirror_guard = state.mirror_sync_lock.lock().await;
-    // Capture the JSON base before Store projection. If a Store writer commits and
-    // its partial mirror update follows, three-way publication can preserve it.
+    // Capture the JSON base before Store projection. UCI writers are serialized
+    // by the outer UCI gate; the mirror gate serializes Store-backed publishers.
     let base_sections = if state.pending_mirror_sections_seed().is_none() {
         get_json_sections_snapshot()
     } else {
         Map::new()
     };
-    // Keep the Store read lock only for the ownership copy. Cache work and file I/O
-    // run after the guard has been released.
     let snapshot = state.data.read().await.mirror_sync_projection();
     (mirror_guard, snapshot, base_sections)
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
+    let _uci_guard = uci_mutex().lock().await;
+    sync_app_state_to_json_and_cache_uci_locked(state).await;
+}
+
+/// Publish while the caller already holds the global UCI transaction gate.
+async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState) {
     let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
     if sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
@@ -18894,12 +18926,38 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
+    if state.pending_mirror_sections_seed().is_some() {
+        let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
+        sync_app_state_section_cache_locked(state).await;
+        return;
+    }
+
+    let mirror_guard = state.mirror_sync_lock.lock().await;
+    // Recheck after acquiring the mirror gate. A seeded transaction can only
+    // register a new pending seed while holding this same gate.
+    if state.pending_mirror_sections_seed().is_some() {
+        drop(mirror_guard);
+        let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
+        sync_app_state_section_cache_locked(state).await;
+        return;
+    }
+    let snapshot = state.data.read().await.section_cache_projection();
+    sync_section_cache(&snapshot);
+}
+
+async fn sync_app_state_section_cache_uci_locked(state: &AppState) {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    sync_app_state_section_cache_locked(state).await;
+}
+
+async fn sync_app_state_section_cache_locked(state: &AppState) {
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), &base_sections) {
+        let snapshot = state.data.read().await.mirror_sync_projection();
+        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), seed.base_sections()) {
             state.mark_mirror_sections_published(seed.generation);
         }
     } else {
+        let snapshot = state.data.read().await.section_cache_projection();
         sync_section_cache(&snapshot);
     }
 }
