@@ -18821,11 +18821,11 @@ async fn capture_json_sections_seed_locked(
             seed.base_sections(),
         ) {
             state.mark_mirror_sections_published(seed.generation);
-            return state.new_mirror_sections_seed(get_json_sections_snapshot());
+            return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
         }
-        return state.reseed_mirror_sections_seed(&seed);
+        return MirrorSectionsSeed::payload_from_seed(&seed);
     }
-    state.new_mirror_sections_seed(get_json_sections_snapshot())
+    MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
 }
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
