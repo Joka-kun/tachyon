@@ -11424,7 +11424,11 @@ async fn execute_cli_store_independent_methods(
             let severity = rest.get(2).map(String::as_str).unwrap_or("info");
             let source = rest.get(3).map(String::as_str).unwrap_or("tachyon");
             let message = rest.get(4).map(String::as_str).unwrap_or(event_name);
-            state.live.write().await.push_event(severity, source, message);
+            state
+                .live
+                .write()
+                .await
+                .push_event(severity, source, message);
             Some(cli_json_exec_output(json!({
                 "id": format!("evt-{now}"),
                 "ts": now,
@@ -19401,13 +19405,9 @@ mod tests {
         assert_eq!(recorded_json["event"], json!("custom.created"));
         assert_eq!(recorded_json["severity"], json!("warn"));
 
-        let tail = execute_cli_store_independent_methods(
-            "event_tail",
-            &["1".to_string()],
-            &state,
-        )
-        .await
-        .expect("event_tail must not require a Store snapshot");
+        let tail = execute_cli_store_independent_methods("event_tail", &["1".to_string()], &state)
+            .await
+            .expect("event_tail must not require a Store snapshot");
         let tail_json: Value = serde_json::from_str(tail.1.trim()).unwrap();
         assert_eq!(tail_json.as_array().unwrap().len(), 1);
         assert_eq!(tail_json[0]["message"], json!("created"));
@@ -19425,13 +19425,10 @@ mod tests {
         assert_eq!(jobs_json.as_array().unwrap().len(), 1);
         assert_eq!(jobs_json[0]["id"], json!("job-1"));
 
-        let job = execute_cli_store_independent_methods(
-            "job_query",
-            &["job-1".to_string()],
-            &state,
-        )
-        .await
-        .expect("job_query must not require a Store snapshot");
+        let job =
+            execute_cli_store_independent_methods("job_query", &["job-1".to_string()], &state)
+                .await
+                .expect("job_query must not require a Store snapshot");
         let job_json: Value = serde_json::from_str(job.1.trim()).unwrap();
         assert_eq!(job_json["found"], json!(true));
         assert_eq!(job_json["logs"][0], json!("started"));
