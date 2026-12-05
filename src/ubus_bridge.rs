@@ -24618,14 +24618,14 @@ mod mirror_sync_snapshot_tests {
             .get_mut("settings")
             .and_then(Value::as_object_mut)
             .expect("settings section")
-            .insert("listen_port".to_string(), json!(18080));
+            .insert("listen_port".to_string(), json!("18080"));
         set_json_sections_snapshot(stale_sections);
 
         let (store, seed) = capture_store_and_json_sections_seed(&state).await;
         assert_eq!(store.settings.listen_port, 18083);
         assert_eq!(
             get_json_sections_snapshot()["settings"]["listen_port"],
-            json!(18083),
+            json!("18083"),
             "empty-seed capture must rebuild managed JSON fields from its Store snapshot"
         );
         assert_eq!(seed["settings"]["listen_port"], json!(18083));
