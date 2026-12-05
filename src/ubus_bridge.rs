@@ -1532,7 +1532,7 @@ pub async fn handle_ubus_post(
         });
     };
 
-    if ubus_request_requires_cancellation_safe_uci(&parsed) {
+    if ubus_request_requires_cancellation_safe_mutation(&parsed) {
         // Detach mutating UCI requests from the HTTP caller. If the client
         // disconnects after JSON mutation but before Store import, the task
         // continues while retaining the UCI gate through the complete import.
@@ -1546,7 +1546,7 @@ pub async fn handle_ubus_post(
         {
             Ok(response) => response,
             Err(error) => {
-                eprintln!("[tachyon] detached UCI ubus task failed: {error}");
+                eprintln!("[tachyon] detached mutating UBUS task failed: {error}");
                 fallback
             }
         };
@@ -1555,7 +1555,7 @@ pub async fn handle_ubus_post(
     handle_parsed_ubus_post(parsed, state, core).await
 }
 
-fn ubus_item_requires_cancellation_safe_uci(item: &Value) -> bool {
+fn ubus_item_requires_cancellation_safe_mutation(item: &Value) -> bool {
     if item.get("method").and_then(Value::as_str) != Some("call") {
         return false;
     }
@@ -1566,22 +1566,17 @@ fn ubus_item_requires_cancellation_safe_uci(item: &Value) -> bool {
     let method = params.get(2).and_then(Value::as_str).unwrap_or("");
     match object {
         "uci" => !matches!(method, "get" | "changes"),
-        "file" if method == "exec" => {
-            let command = params
-                .get(3)
-                .and_then(|args| args.get("command"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            matches!(command, "uci" | "/sbin/uci" | "/bin/uci")
-        }
+        // file.exec is async and can run UCI or Tachyon CLI mutations. Keep
+        // the request alive until the command and any resulting mirror sync finish.
+        "file" => method == "exec",
         _ => false,
     }
 }
 
-fn ubus_request_requires_cancellation_safe_uci(parsed: &Value) -> bool {
+fn ubus_request_requires_cancellation_safe_mutation(parsed: &Value) -> bool {
     match parsed {
-        Value::Array(items) => items.iter().any(ubus_item_requires_cancellation_safe_uci),
-        Value::Object(_) => ubus_item_requires_cancellation_safe_uci(parsed),
+        Value::Array(items) => items.iter().any(ubus_item_requires_cancellation_safe_mutation),
+        Value::Object(_) => ubus_item_requires_cancellation_safe_mutation(parsed),
         _ => false,
     }
 }
@@ -26094,7 +26089,7 @@ mod section_cache_projection_tests {
 }
 
 #[cfg(test)]
-mod uci_cancellation_safety_tests {
+mod ubus_mutation_cancellation_tests {
     use super::*;
     use std::time::Duration;
 
@@ -26130,6 +26125,44 @@ mod uci_cancellation_safety_tests {
         })
         .await
         .expect("detached UCI transaction should release its gate");
+    }
+
+    #[test]
+    fn mutating_file_exec_is_detached_with_uci_and_tachyon_commands() {
+        let file_exec = |command: &str| {
+            json!({
+                "method": "call",
+                "params": [
+                    "00000000000000000000000000000000",
+                    "file",
+                    "exec",
+                    { "command": command, "params": ["clash", "set_group_proxy"] }
+                ]
+            })
+        };
+        let uci_set = json!({
+            "method": "call",
+            "params": [
+                "00000000000000000000000000000000",
+                "uci",
+                "set",
+                { "config": "tachyon", "section": "settings", "values": { "tun_mtu": "1380" } }
+            ]
+        });
+        let uci_get = json!({
+            "method": "call",
+            "params": [
+                "00000000000000000000000000000000",
+                "uci",
+                "get",
+                { "config": "tachyon", "section": "settings" }
+            ]
+        });
+
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec("uci")));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec("tachyon")));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&uci_set));
+        assert!(!ubus_item_requires_cancellation_safe_mutation(&uci_get));
     }
 
     #[tokio::test]
