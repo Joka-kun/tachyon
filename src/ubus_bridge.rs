@@ -16077,9 +16077,19 @@ async fn sync_uci_to_rust_store_inner(
     trigger_reload: bool,
     log_on_err: bool,
 ) -> Result<(), String> {
+    let _uci_guard = uci_mutex().lock().await;
+    sync_uci_to_rust_store_inner_uci_locked(state, core, trigger_reload, log_on_err).await
+}
+
+async fn sync_uci_to_rust_store_inner_uci_locked(
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    trigger_reload: bool,
+    log_on_err: bool,
+) -> Result<(), String> {
     Box::pin(async move {
         let (mut candidate, sections_seed) =
-            capture_store_and_json_sections_seed(state).await;
+            capture_store_and_json_sections_seed_uci_locked(state).await;
         let current_val = serde_json::to_value(&candidate).ok();
         let snapshot = sections_seed.into_sections();
         let prev_active_tags: std::collections::HashMap<String, String> = candidate
@@ -16196,7 +16206,7 @@ async fn sync_uci_to_rust_store_inner(
                     persist_json_sections(&store);
                 }
             }
-            sync_app_state_section_cache(state).await;
+            sync_app_state_section_cache_uci_locked(state).await;
             #[cfg(feature = "tg-bot")]
             if tg_changed {
                 crate::tg_bot::set_runtime_override(None);
