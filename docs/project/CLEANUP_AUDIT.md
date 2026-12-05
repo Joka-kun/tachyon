@@ -92,4 +92,4 @@ Repeat this audit after:
 
 - The exact #119 architecture branch does not contain root `tmp_msg.txt`; the similarly named file remains only on the legacy `main` branch, which is not the active product baseline. Do not remove it from legacy `main` as part of this work.
 - No newly identified unreferenced source, configuration, migration, test or generated asset is safe to delete from the active #119 baseline. No files were removed.
-- Draft PR #228 adds one direct dependency and two locked packages on an experimental child branch. Re-run the dependency and package-footprint audit if that backend is selected; do not count it as part of the current #119 baseline.
+- Draft PR #229 adds one direct dependency (`miniz_oxide`) and two locked packages (`miniz_oxide`, `adler2`) on an experimental alternative branch. Re-run the dependency and package-footprint audit if that backend is selected; do not count it as part of the current #119 baseline. PR #228's initial non-wrapping prototype is closed and superseded.
