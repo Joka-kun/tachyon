@@ -216,3 +216,14 @@ The current lockfile has 56 packages and contains neither `flate2` nor `miniz_ox
 3. Complete exact-head Full/Light and package qualification for #229; compare direct `miniz_oxide` with the qualified custom decoder on the same target hardware before choosing one. Do not merge both implementations.
 4. Complete exact-head Full/Light and package qualification for #230; retain #220/#230 as a stacked CLI optimization.
 5. Keep all candidates Draft until exact-head checks pass. No merge, package promotion or deployment is implied by a green subset of checks.
+
+
+## 2026-12-05 08:22 UTC — qualification update
+
+- PR #180 exact head `5e8d1a4d806d8676f1536fcb8c745790781c0c21` now has all four required checks SUCCESS: Frontend/Locale, ShellCheck/Packager, Rust Check/Test/Pure-Rust Audit, and Qualified product ARM64 package. The Rust job passed formatting, Clippy, tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32 atomic compatibility and target checks; ARMv6/ARMv7 release packaging also completed. Treat #180 as technically qualified at this exact head, not merged or deployed.
+- The earlier `store_and_json_seed_capture_share_the_mirror_gate` failure was a fixture mismatch: the pending seed's base was empty while the current mirror contained the replacement sections. The fixture now captures the current sections as the seed base, and the exact-head Rust job passed.
+- PR #226 latest branch commit `3141b5be287ff5ab0a2d96a5c21280c6eaa76476`; workflow `47498689469` is pending. The 2 MiB test-stack and rustfmt corrections are in place. Its PR base still points to the older #180 head; after the pending run passes, rebase it onto the fully qualified #180 head and rerun the complete matrix.
+- PR #229 latest observed head `d203ca4fc462c6b264b26d77a1215c6015dd7661`; ShellCheck passed and Frontend/Locale was running. The bad Adler-32 fixture and rustfmt issue have been corrected; exact-head Rust and package checks remain pending.
+- PR #230 exact head `c9d16974866b7d833e51be526ca8eaf0cbc75d72`; ShellCheck and Frontend/Locale passed, Rust checks were running. A stale test reference after renaming the Store-independent dispatcher was corrected.
+- Keep #180 Draft pending review. Technical qualification is not merge authorization. Do not deploy or promote packages.
+
