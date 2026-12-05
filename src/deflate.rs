@@ -198,6 +198,21 @@ mod tests {
     }
 
     #[test]
+    fn empty_qcompress_payload_is_rejected_at_the_vpn_payload_boundary() {
+        let empty_header = [0u8; 4];
+        assert!(!looks_like_zlib_or_qt(&empty_header));
+        assert!(inflate_zlib_bounded(&empty_header, 1024).is_none());
+
+        // A complete zlib encoding of an empty payload is also rejected when
+        // wrapped in Qt's four-byte size header.
+        let empty_stream = [0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
+        let mut framed = empty_header.to_vec();
+        framed.extend_from_slice(&empty_stream);
+        assert!(looks_like_zlib_or_qt(&framed));
+        assert!(inflate_zlib_bounded(&framed, 1024).is_none());
+    }
+
+    #[test]
     fn qt_qcompress_size_hint_is_not_an_exact_output_limit() {
         for hint in [0u32, 11, 12, 13, 255, u32::MAX] {
             let mut framed = hint.to_be_bytes().to_vec();
