@@ -154,12 +154,16 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 
 ## Single mirror/cache publication gate — 2026-12-05 review
 
-The canonical publisher candidate is PR #180's per-`AppState` `mirror_sync_lock`. Do not add a second process-global order mutex for the same JSON/UCI and derived-cache publication domain.
+The canonical ordering boundary is PR #180's per-`AppState` `mirror_sync_lock`. PR #219 is its only active offload child. Do not add a second process-global order mutex for the same JSON/UCI and derived-cache publication domain.
 
-- Every state-aware full publisher, replacement-seed publisher, cache-only refresh and direct partial JSON writer must either acquire the same per-AppState gate or use a documented protocol that is proven to commute with it.
-- A detached projection plus `spawn_blocking` is acceptable only if the projection is captured under the canonical gate and publication order remains protected until both JSON/UCI and derived caches are complete.
-- A global JSON-map mutex protects map mutation/persistence, but it is not a substitute for the per-AppState ordering gate: it does not by itself serialize the Store snapshot selection with the subsequent section-cache writes.
+- Full mirror publication, pending-seed publication and pending-seed capture use `spawn_blocking`; the mirror gate remains held until the blocking work completes.
+- Store read guards are released after creating owned projections and before serialization, JSON/UCI persistence or section-cache generation.
+- Cache-only refresh without a pending seed uses `section_cache_projection`, containing only sections, outbound sources, outbound groups and balancers. Pending-seed publication uses the wider `mirror_sync_projection`.
+- The generic blocking helper reports `JoinError` without panicking. Pending generations are marked published only after the worker reports successful persistence; a failed worker leaves the seed retryable.
+- Snapshot cloning of the JSON map after a pending-seed publication is also performed on the blocking worker, rather than copying the map back on a Tokio worker.
+- `MirrorSectionsSeed::payload_from_seed` belongs in the #219 child, where it is used as the retry fallback. Keep it out of #180 so the parent does not carry a dead-code helper solely for a child feature.
 - Direct `sync_section_cache` callsites must be audited individually. A cache-only writer that bypasses the ordering gate can publish revision N after a state-aware publisher has already published N+1.
-- Do not combine PR #217's independent `JSON_SYNC_ORDER_LOCK` with PR #180 unchanged. Rebase and reuse one gate, or redesign the publication protocol explicitly.
 - Required regression: pause a publisher after it captures revision N; commit N+1 and run every relevant direct cache/partial-map writer; resume the delayed publisher; assert the final JSON/UCI map and every derived cache match N+1 and retain unrelated extension fields.
+- PR #197's four-field projection has been consolidated into #219. PR #217/#221/#222/#224 are superseded; do not reintroduce their competing publisher variants.
 - Keep the Store read lock short. The operation-order gate may span serialization and file/cache publication; data-lock and operation-lock scopes have different purposes and must not be conflated.
+
