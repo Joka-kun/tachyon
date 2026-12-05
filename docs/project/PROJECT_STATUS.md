@@ -21,16 +21,26 @@ Last updated: 2026-12-05
 - Reordered snapshot/import/reset mirror publication so the JSON/UCI map and derived section cache are updated while the committed store is guarded.
 - Preserved stable IP-based Telegram device callback identity and fail-closed behavior.
 
-## Latest integration CI blocker — AI Doctor stack
+## Latest integration CI — exact parent head green
 
-- Parent PR #119 workflow run `47447294930` passed Frontend CI, ShellCheck/packager checks, Full/Light Clippy and Full/Light test compilation.
-- The full unit-test run then aborted with a stack overflow in `ai_doctor::tests::test_ai_doctor_v4_tool_calling_loop_and_redaction_against_mock_server` under `RUST_MIN_STACK=524288`.
-- The AI Doctor v4 entry future is now heap-boxed at the public wrapper and direct async test call sites. This reduces future storage on the constrained stack without increasing the stack size or skipping the test.
-- The new exact-head CI run is pending; no passing test result is claimed yet.
+- Parent PR #119 exact HEAD `e3a85107fab63ae4a9b634c5e530ef191bdbb419` passed workflow run [47448913835](https://github.com/Joka-kun/tachyon/actions/runs/47448913835).
+- Frontend/Locale, ShellCheck/Packager, Full/Light Clippy, Full/Light unit tests, musl/MIPS32 checks, ARMv6/ARMv7 package builds and qualified ARM64 package all completed successfully on that exact head.
+- An earlier run exposed an AI Doctor v4 stack overflow under `RUST_MIN_STACK=524288`. The async analysis future was heap-boxed; the subsequent exact-head full test run passed without increasing the stack size or skipping the regression test.
+- This qualifies PR #119's current head only; it does not qualify stacked follow-up branches or later commits.
+
+## Mirror publication follow-up — PR #180 and this branch
+
+- Parent PR #180 introduces a per-AppState mirror mutex, captures a Store snapshot under a short read lock, and moves section-cache generation/file I/O outside the Store lock.
+- Parent run [47452362255](https://github.com/Joka-kun/tachyon/actions/runs/47452362255) failed Clippy on two test-only `field_reassign_with_default` cases. The latest parent head `79066c8ff10c2906b3c14a4f1bf281570c264048` includes those fixes.
+- Follow-up branch: `qualification/product-upstream-mirror-map-atomic-publication-20261205`, based on that exact parent head.
+- The follow-up prevents a stale Store snapshot from overwriting newer managed fields: it rechecks `base_revision` under a fresh read guard and retries if a writer committed after snapshot capture.
+- It merges the JSON/UCI map against the latest map while holding the global section-map write lock, so partial UCI/UI writes cannot be lost between read and replacement. The Store lock is released before section-cache generation and per-section file I/O.
+- Two focused tests cover latest-map preservation and explicit restore-seed semantics. Exact-head CI is pending; no runtime performance claim is made.
+- PR #174's narrower guarded-publication implementation overlaps this more complete mirror path; reconcile it rather than merging both independently.
 
 ## Qualification state
 
-- No local build or benchmark result is claimed by this pass.
+- No local build or benchmark result is claimed by this pass. PR #119 has a green exact-head CI run; follow-up branches remain separately unqualified.
 - The latest observed CI runs before this documentation commit were still running; they do not qualify the final tree after documentation changes.
 - Documentation commits also require the repository's normal CI/doc checks to complete.
 - Keep PR #119 Draft until all exact-head checks pass and the stacked parent is reconciled.
