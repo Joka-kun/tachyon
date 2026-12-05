@@ -8397,10 +8397,10 @@ fn apply_subscription_memory_only_updates(
     snapshot: &SubscriptionRefreshSnapshot,
     updates: &[SubscriptionRefreshPlannedUpdate],
 ) -> anyhow::Result<Vec<String>> {
-    if base_revision != store.current_revision() {
+    if base_revision != store.base_revision {
         anyhow::bail!(
             "Transaction conflict: subscription state changed during fetch (candidate revision {base_revision}, current revision {})",
-            store.current_revision()
+            store.base_revision
         );
     }
 
@@ -9309,7 +9309,7 @@ mod core_mgr_tests {
         assert!(
             apply_subscription_memory_only_updates(
                 &mut store,
-                store.current_revision(),
+                store.base_revision,
                 &removed_snapshot,
                 &removed_plan.updates,
             )
