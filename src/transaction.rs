@@ -324,9 +324,6 @@ pub struct ConfigPlanReport {
     pub summary: Value,
 }
 
-/// Validate semantic integrity of `RouterStoreData` (port collisions, dangling references,
-/// rule shadowing, and server section cascade invariants) and return the compiled core JSON
-/// when compilation succeeds so callers do not have to recompile the identical snapshot.
 /// Build a first-match index for outbound groups, preserving the planner's existing
 /// `iter().find(|group| group.id == id)` semantics when malformed input contains duplicate IDs.
 fn build_group_enabled_index(groups: &[crate::store::OutboundGroup]) -> HashMap<&str, bool> {
@@ -348,6 +345,9 @@ fn build_balancer_enabled_index(balancers: &[crate::store::BalancerConfig]) -> H
     index
 }
 
+/// Validate semantic integrity of `RouterStoreData` (port collisions, dangling references,
+/// rule shadowing, and server section cascade invariants) and return the compiled core JSON
+/// when compilation succeeds so callers do not have to recompile the identical snapshot.
 pub(crate) fn analyze_config_plan_with_compiled(
     candidate: &RouterStoreData,
 ) -> (ConfigPlanReport, Option<Value>) {
