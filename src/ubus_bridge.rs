@@ -18972,15 +18972,19 @@ where
 
 const MAX_MIRROR_SYNC_REVISION_RETRIES: usize = 2;
 
+struct MirrorSnapshotPublishPlan<F> {
+    projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData,
+    pending: Option<MirrorSectionsSeed>,
+    base_sections: Arc<Map<String, Value>>,
+    publish: F,
+}
+
 async fn publish_mirror_snapshot_revision_pinned<F>(
     state: &AppState,
     mut mirror_guard: tokio::sync::OwnedMutexGuard<()>,
     mut revision: u64,
     mut snapshot: crate::store::RouterStoreData,
-    projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData,
-    mut pending: Option<MirrorSectionsSeed>,
-    mut base_sections: Arc<Map<String, Value>>,
-    mut publish: F,
+    mut plan: MirrorSnapshotPublishPlan<F>,
 ) -> Option<(bool, bool, tokio::sync::OwnedMutexGuard<()>)>
 where
     F: FnMut(
@@ -18993,8 +18997,9 @@ where
 {
     let mut retries = 0usize;
     loop {
-        let pending_for_worker = pending.clone();
-        let base_for_worker = Arc::clone(&base_sections);
+        let pending_for_worker = plan.pending.clone();
+        let base_for_worker = Arc::clone(&plan.base_sections);
+        let publish = plan.publish;
         let result = run_mirror_sync_blocking(move || {
             let published = publish(
                 &snapshot,
@@ -19006,7 +19011,7 @@ where
         .await?;
         let (published, returned_guard, returned_publish) = result;
         mirror_guard = returned_guard;
-        publish = returned_publish;
+        plan.publish = returned_publish;
 
         if state.data.revision() == revision {
             return Some((published, true, mirror_guard));
@@ -19022,12 +19027,14 @@ where
         // that result as the new merge baseline; otherwise three-way merge would
         // mistake our own stale publication for a concurrent user edit and keep it.
         let current_sections = Arc::new(get_json_sections_snapshot());
-        base_sections = Arc::clone(&current_sections);
-        pending = pending.map(|seed| seed.with_current_baseline(current_sections));
+        plan.base_sections = Arc::clone(&current_sections);
+        plan.pending = plan
+            .pending
+            .map(|seed| seed.with_current_baseline(current_sections));
 
         let current = state.data.read().await;
         revision = current.base_revision;
-        snapshot = projection(&current);
+        snapshot = (plan.projection)(&current);
         drop(current);
         retries += 1;
     }
@@ -19043,11 +19050,13 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
         mirror_guard,
         revision,
         snapshot,
-        crate::store::RouterStoreData::mirror_sync_projection,
-        pending,
-        Arc::new(base_sections),
-        |snapshot, pending, base| {
-            sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+        MirrorSnapshotPublishPlan {
+            projection: crate::store::RouterStoreData::mirror_sync_projection,
+            pending,
+            base_sections: Arc::new(base_sections),
+            publish: |snapshot, pending, base| {
+                sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+            },
         },
     )
     .await;
@@ -19077,16 +19086,18 @@ pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
         mirror_guard,
         revision,
         snapshot,
-        projection,
-        pending,
-        Arc::new(Map::new()),
-        |snapshot, pending, _base| {
-            if let Some(seed) = pending {
-                sync_from_store_to_json_and_cache_with_seed(snapshot, Some(seed), &Map::new())
-            } else {
-                sync_section_cache(snapshot);
-                true
-            }
+        MirrorSnapshotPublishPlan {
+            projection,
+            pending,
+            base_sections: Arc::new(Map::new()),
+            publish: |snapshot, pending, _base| {
+                if let Some(seed) = pending {
+                    sync_from_store_to_json_and_cache_with_seed(snapshot, Some(seed), &Map::new())
+                } else {
+                    sync_section_cache(snapshot);
+                    true
+                }
+            },
         },
     )
     .await;
