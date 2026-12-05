@@ -102,3 +102,12 @@ Repeat this audit after:
 - `num-bigint` is used by `config_gen.rs` for elliptic-curve scalar/field arithmetic; `x25519-dalek` is used by crypto and diagnostics paths.
 - The two locked `syn` versions are not removable duplicates: `curve25519-dalek-derive`, `zerocopy-derive` and `zeroize_derive` use `syn 2.0.119`, while `serde_derive` and `tokio-macros` use `syn 3.0.10`.
 - No direct dependency was removed and no safe version unification is established. Complete `cargo tree -i`, feature-specific dependency-path review and Full/Light verification before proposing any dependency removal.
+
+
+## Exact-tree path audit — PR #271 head
+
+- Audited tree for PR #271 head `9e235f7a715951b25a3eb3f9736b56900a60874f` (tree `c69ff5a3399fb1300086a9748d62de6320556517`): 637 tracked blobs, 33 Rust source files, complete recursive tree response.
+- No tracked paths matched temporary/backup/old/unused/deprecated/scratch/test-output/coverage naming patterns. The only broad-name matches were intentional `.github/workflows/build.yml`, `build.rs` and `build.sh`.
+- Root `tmp_msg.txt` is absent. PR #243 remains closed unmerged; its user-facing latency-failure-reason requirement remains in the diagnostics/test work, not as an orphan file.
+- PR #271 changes existing `src/store.rs` and `src/ubus_bridge.rs`; it adds no new path. No deletion candidate is established by this path scan.
+- Keep tests, fixtures, locale assets, generated frontend outputs, platform adapters, build scripts and packaging files until source/generator/Full-Light/package/downstream-consumer checks prove a specific path unused. No tracked file was deleted in this continuation.
