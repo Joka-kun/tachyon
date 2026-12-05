@@ -5918,13 +5918,19 @@ impl CoreManager {
             });
         }
 
+        // No fetched source means there is no state to commit or publish.
+        if fetched_results.is_empty() {
+            return Ok(0);
+        }
+
         // Re-read fresh state right before committing so concurrent config edits are preserved.
         let finish_ts = unix_now_secs().max(now);
         let mut candidate = Box::new(self.state.data.read().await.clone());
+        let candidate_revision = candidate.base_revision;
         let mut updated_sources = 0usize;
         let mut persist_needed = false;
         let mut core_reload_needed = false;
-        let mut mem_updates: Vec<(String, i64, String, u64, u64, String)> = Vec::new();
+        let mut mem_updates: Vec<SubscriptionMemoryUpdate> = Vec::new();
 
         for res in fetched_results {
             let Some(src) = candidate
@@ -5998,38 +6004,26 @@ impl CoreManager {
                     "Не удалось загрузить или разобрать узлы подписки".to_string()
                 });
             }
-            mem_updates.push((
-                src.id.clone(),
-                src.last_updated_unix,
-                src.sub_last_error.clone(),
-                src.sub_upload_bytes,
-                src.sub_download_bytes,
-                src.sub_preferred_user_agent.clone(),
-            ));
+            mem_updates.push(SubscriptionMemoryUpdate {
+                id: src.id.clone(),
+                last_updated_unix: src.last_updated_unix,
+                last_error: src.sub_last_error.clone(),
+                upload_bytes: src.sub_upload_bytes,
+                download_bytes: src.sub_download_bytes,
+                preferred_user_agent: src.sub_preferred_user_agent.clone(),
+            });
         }
 
-        // A discarded response must not delay the next refresh of the edited source.
-        {
-            let mut attempts = self.sub_last_attempt.lock().await;
-            for (id, ..) in &mem_updates {
-                attempts.insert(id.clone(), finish_ts);
-            }
-        }
-
+        let mut applied_attempts = Vec::new();
         if persist_needed {
-            if let Err(e) = boxed_fut(|| {
-                transaction::commit_transaction_with_source(
-                    &self.state,
-                    (*candidate).clone(),
-                    "subscription",
-                )
-            })
-            .await
+            applied_attempts.extend(mem_updates.iter().map(|update| update.id.clone()));
+            if let Err(e) =
+                transaction::commit_transaction_boxed(&self.state, candidate, "subscription").await
             {
                 self.state.live.write().await.push_event(
                     "warn",
                     "subscription",
-                    &format!("Subscription state commit skipped (in-memory timestamp kept): {e:#}"),
+                    &format!("Subscription state commit skipped (attempt timestamp not advanced): {e:#}"),
                 );
                 return Err(e);
             }
@@ -6046,27 +6040,21 @@ impl CoreManager {
                 );
             }
         } else if !mem_updates.is_empty() {
-            let mut d = self.state.data.write().await;
-            for (id, ts, err, up, down, pref_ua) in mem_updates {
-                if let Some(src) = d
-                    .outbound_sources
-                    .iter_mut()
-                    .find(|s| s.id == id && s.source_type == "subscription")
-                    && snapshot
-                        .sources
-                        .iter()
-                        .any(|original| subscription_request_unchanged(original.as_ref(), src))
-                {
-                    src.last_updated_unix = ts;
-                    src.sub_last_error = err;
-                    src.sub_upload_bytes = up;
-                    src.sub_download_bytes = down;
-                    src.sub_preferred_user_agent = pref_ua;
-                }
+            let mut store = self.state.data.write().await;
+            applied_attempts =
+                apply_subscription_memory_updates(&mut store, candidate_revision, mem_updates)?;
+            drop(store);
+            if !applied_attempts.is_empty() {
+                self.state.bump_generation();
+                crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
             }
-            drop(d);
-            self.state.bump_generation();
-            crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
+        }
+
+        if !applied_attempts.is_empty() {
+            let mut attempts = self.sub_last_attempt.lock().await;
+            for id in applied_attempts {
+                attempts.insert(id, finish_ts);
+            }
         }
         Ok(updated_sources)
     }
@@ -8422,6 +8410,46 @@ struct SubscriptionRefreshSnapshot {
     section_proxy_ports: HashMap<String, u16>,
     download_lists_via_proxy: bool,
     download_lists_via_proxy_section: String,
+}
+
+#[derive(Clone, Debug)]
+struct SubscriptionMemoryUpdate {
+    id: String,
+    last_updated_unix: i64,
+    last_error: String,
+    upload_bytes: u64,
+    download_bytes: u64,
+    preferred_user_agent: String,
+}
+
+fn apply_subscription_memory_updates(
+    store: &mut crate::store::RouterStoreData,
+    candidate_revision: u64,
+    updates: Vec<SubscriptionMemoryUpdate>,
+) -> anyhow::Result<Vec<String>> {
+    if candidate_revision != store.current_revision() {
+        anyhow::bail!(
+            "Transaction conflict: subscription state changed during fetch (candidate revision {candidate_revision}, current revision {})",
+            store.current_revision()
+        );
+    }
+
+    let mut applied = Vec::new();
+    for update in updates {
+        if let Some(source) = store
+            .outbound_sources
+            .iter_mut()
+            .find(|source| source.id == update.id && source.source_type == "subscription")
+        {
+            source.last_updated_unix = update.last_updated_unix;
+            source.sub_last_error = update.last_error;
+            source.sub_upload_bytes = update.upload_bytes;
+            source.sub_download_bytes = update.download_bytes;
+            source.sub_preferred_user_agent = update.preferred_user_agent;
+            applied.push(update.id);
+        }
+    }
+    Ok(applied)
 }
 
 /// Copy only the fields used by the subscription fetch and stale-request guard.
