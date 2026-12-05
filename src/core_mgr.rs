@@ -6015,12 +6015,8 @@ impl CoreManager {
         let mut applied_attempts = Vec::new();
         if persist_needed {
             applied_attempts.extend(mem_updates.iter().map(|(id, ..)| id.clone()));
-            if let Err(e) = transaction::commit_transaction_boxed(
-                &self.state,
-                candidate,
-                "subscription",
-            )
-            .await
+            if let Err(e) =
+                transaction::commit_transaction_boxed(&self.state, candidate, "subscription").await
             {
                 self.state.live.write().await.push_event(
                     "warn",
