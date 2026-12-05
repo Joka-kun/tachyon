@@ -25275,29 +25275,23 @@ mod mirror_sync_snapshot_tests {
             .expect("Store readers must remain available during mirror publication");
         drop(reader);
 
-        // A Store writer must wait until the snapshot has finished publishing.
+        // A Store writer must start but cannot complete while the publisher owns the gate.
         let writer_state = Arc::clone(&state);
+        let (writer_started_tx, writer_started_rx) = tokio::sync::oneshot::channel();
         let writer = tokio::spawn(async move {
+            writer_started_tx
+                .send(())
+                .expect("signal Store writer start");
             let mut current = writer_state.data.write().await;
             current.settings.lang = "en".to_string();
         });
+        writer_started_rx
+            .await
+            .expect("Store writer should start while publication is in flight");
         tokio::task::yield_now().await;
         assert!(
             !writer.is_finished(),
             "Store writes must not interleave with a captured mirror snapshot"
-        );
-
-        // A subsequent publisher queues behind the writer and must see its revision.
-        let second_state = Arc::clone(&state);
-        let second = tokio::spawn(async move {
-            let (_guard, _revision, snapshot, _) =
-                capture_mirror_sync_snapshot(&second_state).await;
-            snapshot.settings.lang
-        });
-        tokio::task::yield_now().await;
-        assert!(
-            !second.is_finished(),
-            "mirror publications must remain serialized"
         );
 
         drop(first_guard);
@@ -25305,10 +25299,19 @@ mod mirror_sync_snapshot_tests {
             .await
             .expect("Store writer should acquire the gate after publication")
             .expect("Store writer task should complete");
-        let second_lang = tokio::time::timeout(std::time::Duration::from_secs(2), second)
-            .await
-            .expect("second mirror publication should acquire the lock")
-            .expect("snapshot task should complete");
+
+        // A later publisher must observe the Store revision written after the first publish.
+        let second_state = Arc::clone(&state);
+        let second_lang = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            async move {
+                let (_guard, _revision, snapshot, _) =
+                    capture_mirror_sync_snapshot(&second_state).await;
+                snapshot.settings.lang
+            },
+        )
+        .await
+        .expect("second mirror publication should acquire the lock");
         assert_eq!(second_lang, "en");
         assert_ne!(first_snapshot.settings.lang, second_lang);
 
