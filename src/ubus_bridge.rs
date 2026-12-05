@@ -205,14 +205,16 @@ fn persist_json_sections(map: &Map<String, Value>) -> bool {
     {
         return false;
     }
-    let mut persisted = crypto_gen::write_json_if_changed(&path, &Value::Object(map.clone())).is_ok();
+    let mut persisted =
+        crypto_gen::write_json_if_changed(&path, &Value::Object(map.clone())).is_ok();
     if cfg!(target_os = "linux")
         && !crate::platform::is_entware()
         && Path::new("/etc/config").exists()
     {
         let legacy_path = Path::new("/etc/config/tachyon");
         let uci_text = serialize_json_sections_to_uci(map);
-        let uci_persisted = crypto_gen::write_file_if_changed(legacy_path, uci_text.as_bytes()).is_ok();
+        let uci_persisted =
+            crypto_gen::write_file_if_changed(legacy_path, uci_text.as_bytes()).is_ok();
         LAST_UCI_MTIME_NS.store(
             file_mtime_ns(legacy_path),
             std::sync::atomic::Ordering::Relaxed,
@@ -15512,16 +15514,9 @@ fn expected_uci_post_commit_revision(base_revision: u64, current_revision: u64) 
     (current_revision == expected_revision).then_some(expected_revision)
 }
 
-fn refresh_uci_rollback_baseline_revision(
-    expected_base_revision: u64,
-    committed_revision: u64,
-) {
+fn refresh_uci_rollback_baseline_revision(expected_base_revision: u64, committed_revision: u64) {
     if let Ok(mut saved) = uci_rollback_slot().lock() {
-        stamp_uci_rollback_store_revision(
-            &mut saved,
-            expected_base_revision,
-            committed_revision,
-        );
+        stamp_uci_rollback_store_revision(&mut saved, expected_base_revision, committed_revision);
     }
 }
 
@@ -15607,21 +15602,18 @@ mod uci_rollback_revision_tests {
         }
         state.save().await.expect("persist baseline Store");
 
-        let mut baseline_map = match crate::store::sync_store_to_json_sections(
-            &state.data.read().await,
-            None,
-        ) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
+        let mut baseline_map =
+            match crate::store::sync_store_to_json_sections(&state.data.read().await, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
         baseline_map
             .get_mut("settings")
             .and_then(Value::as_object_mut)
             .expect("settings section")
             .insert("ui_prefs_json".to_string(), json!("before-uci"));
         set_json_sections_snapshot(baseline_map.clone());
-        let (baseline_store, baseline_seed) =
-            capture_store_and_json_sections_seed(&state).await;
+        let (baseline_store, baseline_seed) = capture_store_and_json_sections_seed(&state).await;
         let original_port = baseline_store.settings.listen_port;
 
         let mut applied_store = baseline_store.clone();
@@ -15649,8 +15641,7 @@ mod uci_rollback_revision_tests {
 
         // Rebase the historical JSON baseline on the current post-apply mirror.
         let current_seed = capture_json_sections_seed(&state).await;
-        let rollback_seed =
-            current_seed.with_shared_sections(baseline_seed.shared_sections());
+        let rollback_seed = current_seed.with_shared_sections(baseline_seed.shared_sections());
         let mut rollback_store = baseline_store;
         rollback_store.base_revision = state.data.revision();
         transaction::commit_transaction_with_source_and_mirror_seed(
@@ -16109,8 +16100,7 @@ async fn sync_uci_to_rust_store_inner(
     log_on_err: bool,
 ) -> Result<(), String> {
     Box::pin(async move {
-        let (mut candidate, sections_seed) =
-            capture_store_and_json_sections_seed(state).await;
+        let (mut candidate, sections_seed) = capture_store_and_json_sections_seed(state).await;
         // MirrorSectionsSeed shares its map through Arc; borrow it instead of cloning
         // the complete JSON/UCI section map into a second owned allocation.
         let current_val = serde_json::to_value(&candidate).ok();
@@ -18741,11 +18731,9 @@ fn merge_json_object_three_way(
 
     let mut merged = Map::new();
     for key in keys {
-        if let Some(value) = merge_json_value_three_way(
-            base.get(&key),
-            replacement.get(&key),
-            current.get(&key),
-        ) {
+        if let Some(value) =
+            merge_json_value_three_way(base.get(&key), replacement.get(&key), current.get(&key))
+        {
             merged.insert(key, value);
         }
     }
@@ -18761,8 +18749,7 @@ fn merge_json_value_three_way(
     let replacement_object = replacement.and_then(Value::as_object);
     let current_object = current.and_then(Value::as_object);
 
-    if let (Some(replacement_object), Some(current_object)) =
-        (replacement_object, current_object)
+    if let (Some(replacement_object), Some(current_object)) = (replacement_object, current_object)
         && (base.is_none() || base_object.is_some())
     {
         let empty = Map::new();
@@ -18845,11 +18832,7 @@ async fn capture_json_sections_seed_locked(
     };
 
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        if sync_from_store_to_json_and_cache_with_seed(
-            store,
-            Some(&seed),
-            seed.base_sections(),
-        ) {
+        if sync_from_store_to_json_and_cache_with_seed(store, Some(&seed), seed.base_sections()) {
             state.mark_mirror_sections_published(seed.generation);
             return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
         }
@@ -18905,11 +18888,8 @@ async fn capture_mirror_sync_snapshot<'a>(
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
     let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
-    if sync_from_store_to_json_and_cache_with_seed(
-        &snapshot,
-        pending.as_ref(),
-        &base_sections,
-    ) && let Some(seed) = pending
+    if sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
+        && let Some(seed) = pending
     {
         state.mark_mirror_sections_published(seed.generation);
     }
@@ -18918,11 +18898,7 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
     let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        if sync_from_store_to_json_and_cache_with_seed(
-            &snapshot,
-            Some(&seed),
-            &base_sections,
-        ) {
+        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), &base_sections) {
             state.mark_mirror_sections_published(seed.generation);
         }
     } else {
@@ -24353,10 +24329,7 @@ mod mirror_sync_snapshot_tests {
             merged["settings"]["frontend_extension"],
             json!("updated-by-ui")
         );
-        assert_eq!(
-            merged["settings"]["concurrent_extension"],
-            json!("keep")
-        );
+        assert_eq!(merged["settings"]["concurrent_extension"], json!("keep"));
         assert_eq!(merged["Main"]["name"], json!("Renamed"));
         assert_eq!(merged["Main"]["managed_option"], json!("new"));
         assert_eq!(merged["Main"]["ui_only"], json!("keep"));
@@ -24451,7 +24424,10 @@ mod mirror_sync_snapshot_tests {
         let mut sections = Map::new();
         sections.insert("settings".to_string(), Value::Object(settings));
         let payload_seed = state.new_mirror_sections_seed(sections);
-        assert_eq!(payload_seed.generation, 0, "capture seeds do not reserve commit order");
+        assert_eq!(
+            payload_seed.generation, 0,
+            "capture seeds do not reserve commit order"
+        );
         state.register_mirror_sections_seed(state.reseed_mirror_sections_seed(&payload_seed));
 
         {
@@ -24460,9 +24436,8 @@ mod mirror_sync_snapshot_tests {
         }
 
         let capture_state = Arc::clone(&state);
-        let capture = tokio::spawn(async move {
-            capture_store_and_json_sections_seed(&capture_state).await
-        });
+        let capture =
+            tokio::spawn(async move { capture_store_and_json_sections_seed(&capture_state).await });
         tokio::task::yield_now().await;
         assert!(
             !capture.is_finished(),
@@ -24497,13 +24472,11 @@ mod mirror_sync_snapshot_tests {
             let mut store = state.data.write().await;
             store.settings.listen_port = 18083;
         }
-        let mut stale_sections = match crate::store::sync_store_to_json_sections(
-            &state.data.read().await,
-            None,
-        ) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
+        let mut stale_sections =
+            match crate::store::sync_store_to_json_sections(&state.data.read().await, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
         stale_sections
             .get_mut("settings")
             .and_then(Value::as_object_mut)
@@ -24539,18 +24512,19 @@ mod mirror_sync_snapshot_tests {
         let section_id = {
             let mut store = state.data.write().await;
             let section_id = store.sections.first().expect("default section").id.clone();
-            store.sections.first_mut().expect("default section").user_domains =
-                vec!["old.example".to_string()];
+            store
+                .sections
+                .first_mut()
+                .expect("default section")
+                .user_domains = vec!["old.example".to_string()];
             store.settings.smart_detect_exclude = vec!["old.exclude".to_string()];
             section_id
         };
-        let mut base_sections = match crate::store::sync_store_to_json_sections(
-            &state.data.read().await,
-            None,
-        ) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
+        let mut base_sections =
+            match crate::store::sync_store_to_json_sections(&state.data.read().await, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
         base_sections
             .get_mut("settings")
             .and_then(Value::as_object_mut)
@@ -24575,21 +24549,19 @@ mod mirror_sync_snapshot_tests {
         let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
         let publisher_state = Arc::clone(&state);
         let publisher = tokio::spawn(async move {
-            let (_guard, snapshot, base) =
-                capture_mirror_sync_snapshot(&publisher_state).await;
+            let (_guard, snapshot, base) = capture_mirror_sync_snapshot(&publisher_state).await;
             captured_tx.send(()).expect("signal captured snapshot");
             resume_rx.await.expect("resume delayed publisher");
             let pending = publisher_state.pending_mirror_sections_seed();
-            if sync_from_store_to_json_and_cache_with_seed(
-                &snapshot,
-                pending.as_ref(),
-                &base,
-            ) && let Some(seed) = pending
+            if sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base)
+                && let Some(seed) = pending
             {
                 publisher_state.mark_mirror_sections_published(seed.generation);
             }
         });
-        captured_rx.await.expect("publisher captured Store snapshot");
+        captured_rx
+            .await
+            .expect("publisher captured Store snapshot");
 
         let new_domains = vec!["new.example".to_string()];
         let new_excludes = vec!["new.exclude".to_string()];
@@ -24613,7 +24585,10 @@ mod mirror_sync_snapshot_tests {
                 .get_mut("settings")
                 .and_then(Value::as_object_mut)
                 .expect("settings section")
-                .insert("smart_detect_exclude".to_string(), json!(new_excludes.clone()));
+                .insert(
+                    "smart_detect_exclude".to_string(),
+                    json!(new_excludes.clone()),
+                );
             let _ = persist_json_sections(&sections);
         }
         resume_tx.send(()).expect("resume publisher");
