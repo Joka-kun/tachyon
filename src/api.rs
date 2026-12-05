@@ -605,32 +605,35 @@ async fn handle_conn(
         }
         #[cfg(feature = "server-inbounds")]
         {
-            let d = state.data.read().await;
-            if !d.settings.server_subscription_enabled {
-                return send_json(
-                    &mut stream,
-                    404,
-                    &json!({"error": "subscriptions disabled"}),
-                )
-                .await;
+            let response = {
+                let d = state.data.read().await;
+                if !d.settings.server_subscription_enabled {
+                    Err((404, "subscriptions disabled"))
+                } else if !is_router_sub_authorized(
+                    sub_tok,
+                    &d.settings.server_subscription_token,
+                ) {
+                    Err((401, "invalid subscription token"))
+                } else {
+                    let app_param = query.split('&').find_map(|kv| {
+                        kv.strip_prefix("app=")
+                            .or_else(|| kv.strip_prefix("format="))
+                    });
+                    let fmt = app_param.unwrap_or(&d.settings.server_subscription_format);
+                    let eff_host = resolve_effective_sub_host(&d, host_hdr);
+                    Ok(config_gen::build_router_subscription_payload(
+                        &d,
+                        eff_host.as_deref(),
+                        fmt,
+                    ))
+                }
+            };
+            match response {
+                Ok(payload) => return send_plain(&mut stream, &payload).await,
+                Err((status, message)) => {
+                    return send_json(&mut stream, status, &json!({"error": message})).await;
+                }
             }
-            if !is_router_sub_authorized(sub_tok, &d.settings.server_subscription_token) {
-                return send_json(
-                    &mut stream,
-                    401,
-                    &json!({"error": "invalid subscription token"}),
-                )
-                .await;
-            }
-            let app_param = query.split('&').find_map(|kv| {
-                kv.strip_prefix("app=")
-                    .or_else(|| kv.strip_prefix("format="))
-            });
-            let fmt = app_param.unwrap_or(&d.settings.server_subscription_format);
-            let eff_host = resolve_effective_sub_host(&d, host_hdr);
-            let payload =
-                config_gen::build_router_subscription_payload(&d, eff_host.as_deref(), fmt);
-            return send_plain(&mut stream, &payload).await;
         }
     }
 
@@ -895,16 +898,14 @@ async fn dispatch_api(
         ("GET", "/api/telemetry") => {
             state.touch_telemetry_access();
             let sys = sys_info::collect_host_info();
-            let live = state.live.read().await;
-            send_json(
-                stream,
-                200,
-                &json!({
+            let response = {
+                let live = state.live.read().await;
+                json!({
                     "system": sys,
-                    "live": *live,
-                }),
-            )
-            .await
+                    "live": &*live,
+                })
+            };
+            send_json(stream, 200, &response).await
         }
         ("GET", "/api/status") => {
             state.touch_telemetry_access();
@@ -1228,8 +1229,10 @@ async fn dispatch_api(
                 .unwrap_or("");
             match core.select_section_node(section_id, tag).await {
                 Ok(()) => {
-                    let cur = state.data.read().await;
-                    ubus_bridge::sync_from_store_to_json_and_cache(&cur);
+                    {
+                        let cur = state.data.read().await;
+                        ubus_bridge::sync_from_store_to_json_and_cache(&cur);
+                    }
                     send_json(stream, 200, &json!({"ok": true})).await
                 }
                 Err(e) => {
@@ -1405,8 +1408,10 @@ async fn dispatch_api(
                 .unwrap_or_default();
             match core.refresh_subscription_source(&id).await {
                 Ok(cnt) => {
-                    let cur = state.data.read().await;
-                    ubus_bridge::sync_from_store_to_json_and_cache(&cur);
+                    {
+                        let cur = state.data.read().await;
+                        ubus_bridge::sync_from_store_to_json_and_cache(&cur);
+                    }
                     send_json(stream, 200, &json!({"ok": true, "updated": cnt})).await
                 }
                 Err(e) => {
@@ -1416,8 +1421,10 @@ async fn dispatch_api(
         }
         ("POST", "/api/sources/warp-register") => match core.register_warp_source().await {
             Ok(val) => {
-                let cur = state.data.read().await;
-                ubus_bridge::sync_from_store_to_json_and_cache(&cur);
+                {
+                    let cur = state.data.read().await;
+                    ubus_bridge::sync_from_store_to_json_and_cache(&cur);
+                }
                 send_json(stream, 200, &val).await
             }
             Err(e) => send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await,
@@ -1586,31 +1593,31 @@ async fn dispatch_api(
                     .split('&')
                     .find_map(|p| p.strip_prefix("id="))
                     .unwrap_or("");
-                let d = state.data.read().await;
-                let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
-                    return send_json(stream, 404, &json!({"error": "server not found"})).await;
+                let response = {
+                    let d = state.data.read().await;
+                    d.servers.iter().find(|s| s.id == srv_id).map(|srv| {
+                        let eff_host = resolve_effective_sub_host(&d, host_hdr);
+                        let uri = config_gen::build_server_share_uri(srv, eff_host.as_deref());
+                        let wg_conf = if srv.protocol == "awg" || srv.protocol == "wireguard" {
+                            config_gen::build_server_wg_conf(srv, eff_host.as_deref())
+                        } else {
+                            String::new()
+                        };
+                        json!({
+                            "ok": true,
+                            "id": srv.id,
+                            "label": srv.label,
+                            "protocol": srv.protocol,
+                            "uri": uri,
+                            "wg_conf": wg_conf,
+                            "sub_url": format!("/sub/{}", d.settings.server_subscription_token),
+                        })
+                    })
                 };
-                let eff_host = resolve_effective_sub_host(&d, host_hdr);
-                let uri = config_gen::build_server_share_uri(srv, eff_host.as_deref());
-                let wg_conf = if srv.protocol == "awg" || srv.protocol == "wireguard" {
-                    config_gen::build_server_wg_conf(srv, eff_host.as_deref())
-                } else {
-                    String::new()
-                };
-                send_json(
-                    stream,
-                    200,
-                    &json!({
-                        "ok": true,
-                        "id": srv.id,
-                        "label": srv.label,
-                        "protocol": srv.protocol,
-                        "uri": uri,
-                        "wg_conf": wg_conf,
-                        "sub_url": format!("/sub/{}", d.settings.server_subscription_token),
-                    }),
-                )
-                .await
+                match response {
+                    Some(payload) => send_json(stream, 200, &payload).await,
+                    None => send_json(stream, 404, &json!({"error": "server not found"})).await,
+                }
             }
         }
         ("POST", "/api/servers/auto-configure") => {
@@ -2385,20 +2392,18 @@ async fn dispatch_api(
         }
         ("GET", "/api/diagnostics/known-good") | ("GET", "/api/agent/v1/known-good") => {
             let exists = state.lkg_path.exists();
-            let live = state.live.read().await;
-            send_json(
-                stream,
-                200,
-                &json!({
+            let response = {
+                let live = state.live.read().await;
+                json!({
                     "ok": true,
                     "exists": exists,
                     "path": state.lkg_path.to_string_lossy(),
                     "observing": live.lkg_observing,
                     "remaining_secs": live.lkg_remaining_secs,
                     "events": live.events,
-                }),
-            )
-            .await
+                })
+            };
+            send_json(stream, 200, &response).await
         }
         ("POST", "/api/diagnostics/known-good/promote") | ("POST", "/api/lkg/confirm") => {
             let promote_res = {
@@ -2441,8 +2446,10 @@ async fn dispatch_api(
         ("POST", "/api/diagnostics/known-good/rollback") | ("POST", "/api/lkg/rollback") => {
             match diagnostics::apply_quick_fix(state, core, "rollback_known_good").await {
                 Ok(msg) => {
-                    let cur = state.data.read().await;
-                    ubus_bridge::sync_from_store_to_json_and_cache(&cur);
+                    {
+                        let cur = state.data.read().await;
+                        ubus_bridge::sync_from_store_to_json_and_cache(&cur);
+                    }
                     send_json(stream, 200, &json!({"ok": true, "message": msg})).await
                 }
                 Err(e) => {
@@ -3032,18 +3039,16 @@ async fn dispatch_api(
         }
         // Agent REST v1 read endpoints (`13_REST_API_AND_MCP_SPECIFICATION.md`)
         ("GET", "/api/agent/v1/health") => {
-            let live = state.live.read().await;
-            send_json(
-                stream,
-                200,
-                &json!({
+            let response = {
+                let live = state.live.read().await;
+                json!({
                     "ok": live.core_running,
                     "core_running": live.core_running,
                     "core_pid": live.core_pid,
                     "uptime_secs": live.core_uptime_secs,
-                }),
-            )
-            .await
+                })
+            };
+            send_json(stream, 200, &response).await
         }
         ("GET", "/api/agent/v1/snapshot") => {
             let bundle = diagnostics::build_support_bundle_with_core(state, core).await;
@@ -3106,16 +3111,14 @@ async fn dispatch_api(
             }
         }
         ("GET", "/api/agent/v1/logs") => {
-            let live = state.live.read().await;
-            send_json(
-                stream,
-                200,
-                &json!({
+            let response = {
+                let live = state.live.read().await;
+                json!({
                     "logs": live.recent_logs,
                     "events": live.events,
-                }),
-            )
-            .await
+                })
+            };
+            send_json(stream, 200, &response).await
         }
         ("GET", "/api/agent/v1/config") => {
             let mut v = {
