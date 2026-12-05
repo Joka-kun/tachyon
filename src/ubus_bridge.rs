@@ -11527,6 +11527,271 @@ async fn execute_cli_store_independent_methods(
     }
 }
 
+
+
+/// Route/state commands that operate through AppState or LiveTelemetry directly.
+/// Keep them ahead of the detached RouterStoreData clone in the CLI dispatcher.
+async fn execute_cli_store_independent_routes_state_methods(
+    method: &str,
+    rest: &[String],
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> Option<CliExecOutput> {
+    let out_val = match method {
+        "resolve_domain" => {
+            let domain = rest
+                .iter()
+                .find(|s| !s.starts_with('-'))
+                .map(String::as_str)
+                .unwrap_or("example.com");
+            let start = std::time::Instant::now();
+            let mut addresses = Vec::new();
+            if let Ok(iter) = tokio::net::lookup_host((domain, 443)).await {
+                for sock in iter {
+                    let ip_str = sock.ip().to_string();
+                    if !addresses.contains(&ip_str) {
+                        addresses.push(ip_str);
+                    }
+                }
+            }
+            let latency_ms = start.elapsed().as_millis() as u64;
+            let records: Vec<Value> = addresses
+                .iter()
+                .map(|ip| {
+                    json!({
+                        "type": if ip.contains(':') { "AAAA" } else { "A" },
+                        "address": ip,
+                        "ttl": 300
+                    })
+                })
+                .collect();
+            json!({
+                "success": true,
+                "domain": domain,
+                "resolved": !addresses.is_empty(),
+                "addresses": addresses,
+                "ips": addresses,
+                "records": records,
+                "latency_ms": latency_ms.max(2)
+            })
+        }
+        "hosts_list_update" => {
+            #[cfg(not(feature = "adguard-hosts"))]
+            {
+                requires_full_json()
+            }
+            #[cfg(feature = "adguard-hosts")]
+            match Box::pin(crate::adguard_hosts::update_hosts_lists(state, core, true)).await {
+                Ok(val) => val,
+                Err(e) => json!({
+                    "ok": false,
+                    "success": false,
+                    "status": "error",
+                    "running": false,
+                    "completed": true,
+                    "error": e.to_string(),
+                }),
+            }
+        }
+        "wan_failover_status" => Box::pin(crate::watchdog::wan_failover_status(state)).await,
+        "wan_failover_check" => Box::pin(crate::watchdog::wan_failover_check_now(core)).await,
+        "snapshot_list" => crate::snapshots::snapshot_list(state),
+        "snapshot_save" => {
+            let name = rest
+                .first()
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("manual");
+            let cur_secs = get_json_sections_snapshot();
+            Box::pin(crate::snapshots::snapshot_save(state, &cur_secs, name)).await
+        }
+        "snapshot_restore" => {
+            let file_arg = rest.first().map(String::as_str).unwrap_or("");
+            match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
+                Ok((prof, restored_secs)) => {
+                    {
+                        let cur = state.data.read().await;
+                        set_json_sections_snapshot(restored_secs);
+                        sync_section_cache(&cur);
+                    }
+                    let _ = Box::pin(core.apply_or_reload()).await;
+                    state.live.write().await.push_event(
+                        "info",
+                        "snapshots",
+                        &format!("Восстановлен снапшот '{}' ({})", prof.name, prof.stamp),
+                    );
+                    json!({
+                        "success": true,
+                        "name": prof.name,
+                        "stamp": prof.stamp,
+                        "counts": prof.counts
+                    })
+                }
+                Err(e) => json!({
+                    "success": false,
+                    "message": format!("{e}")
+                }),
+            }
+        }
+        "snapshot_delete" => {
+            let file_arg = rest.first().map(String::as_str).unwrap_or("");
+            crate::snapshots::snapshot_delete(state, file_arg)
+        }
+        "snapshot_diff" => {
+            let file_arg = rest.first().map(String::as_str).unwrap_or("");
+            let cur_secs = get_json_sections_snapshot();
+            Box::pin(crate::snapshots::snapshot_diff(state, &cur_secs, file_arg)).await
+        }
+        "snapshot_export" => {
+            let cur_secs = get_json_sections_snapshot();
+            Box::pin(crate::snapshots::snapshot_export(
+                state,
+                &cur_secs,
+                rest.first().map(String::as_str),
+            ))
+            .await
+        }
+        "snapshot_import" => {
+            let cur_secs = get_json_sections_snapshot();
+            match Box::pin(crate::snapshots::snapshot_import(
+                state,
+                &cur_secs,
+                rest.first().map(String::as_str),
+            ))
+            .await
+            {
+                crate::snapshots::ImportOutcome::ResponseOnly(v) => v,
+                crate::snapshots::ImportOutcome::AppliedState {
+                    response,
+                    new_sections,
+                } => {
+                    {
+                        let cur = state.data.read().await;
+                        set_json_sections_snapshot(new_sections);
+                        sync_section_cache(&cur);
+                    }
+                    let _ = Box::pin(core.apply_or_reload()).await;
+                    state.live.write().await.push_event(
+                        "info",
+                        "snapshots",
+                        "Применён код переноса конфигурации",
+                    );
+                    response
+                }
+            }
+        }
+        "reset_settings" => {
+            let cur_secs = get_json_sections_snapshot();
+            match Box::pin(crate::snapshots::reset_settings_to_defaults(
+                state, &cur_secs,
+            ))
+            .await
+            {
+                Ok((resp, default_secs)) => {
+                    {
+                        let cur = state.data.read().await;
+                        set_json_sections_snapshot(default_secs);
+                        sync_section_cache(&cur);
+                    }
+                    let _ = Box::pin(core.apply_or_reload()).await;
+                    state.live.write().await.push_event(
+                        "warn",
+                        "settings",
+                        "Настройки сброшены к заводским значениям",
+                    );
+                    resp
+                }
+                Err(e) => json!({
+                    "success": false,
+                    "message": format!("{e}")
+                }),
+            }
+        }
+        "known_good" | "known_good_list" => {
+            let live = {
+                let live = state.live.read().await;
+                CliRouteLiveSnapshot::capture(&live, method, rest)
+            };
+            let now = crate::store::unix_now_secs();
+            let has_lkg = state.lkg_path.is_file();
+            let lkg_bytes = std::fs::read(&state.lkg_path).unwrap_or_default();
+            let cur_bytes = std::fs::read(&state.path).unwrap_or_default();
+            let lkg_sha = if has_lkg {
+                crypto_gen::sha256_bytes_hex(&lkg_bytes)
+            } else {
+                String::new()
+            };
+            let is_same = has_lkg && lkg_bytes == cur_bytes;
+            let mtime = std::fs::metadata(&state.lkg_path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(now);
+            let checks_passed = u32::from(has_lkg)
+                + u32::from(live.core_running)
+                + u32::from(live.nft_table_active)
+                + u32::from(!live.lkg_observing)
+                + u32::from(is_same);
+            json!({
+                "has_known_good": has_lkg,
+                "is_active_config_known_good": is_same,
+                "history_count": usize::from(has_lkg),
+                "manifest": {
+                    "promoted_at": mtime,
+                    "promoted_at_iso": crate::snapshots::unix_secs_to_stamp(mtime),
+                    "promotion_reason": "verified_runtime",
+                    "engine": "tachyon-core",
+                    "sha256": lkg_sha
+                },
+                "observation": {
+                    "status": if live.lkg_observing { "observing" } else if live.core_running { "healthy" } else { "degraded" },
+                    "reason": if live.lkg_observing { "observation_window" } else if live.core_running { "all_probes_passed" } else { "core_stopped" },
+                    "started_at": now.saturating_sub(60),
+                    "window_seconds": live.lkg_remaining_secs.max(120),
+                    "remaining_seconds": live.lkg_remaining_secs,
+                    "checks_passed": checks_passed,
+                    "all_passed": !live.lkg_observing && live.core_running && live.nft_table_active
+                }
+            })
+        }
+        "known_good_restore" => {
+            let base_revision = state.data.revision();
+            if let Ok(restored) = transaction::load_known_good(&state.lkg_path) {
+                if let Err(e) = transaction::commit_transaction_replacement(
+                    state,
+                    restored,
+                    base_revision,
+                    "rollback",
+                )
+                .await
+                {
+                    json!({ "success": false, "ok": false, "error": format!("{e:#}") })
+                } else {
+                    {
+                        let cur = state.data.read().await;
+                        sync_from_store_to_json_and_cache(&cur);
+                    }
+                    let _ = Box::pin(core.apply_or_reload()).await;
+                    json!({ "success": true, "ok": true })
+                }
+            } else {
+                json!({ "success": false, "ok": false, "error": "Снимок Last Known Good не найден" })
+            }
+        }
+        "known_good_clear" => {
+            let _ = std::fs::remove_file(&state.lkg_path);
+            json!({ "success": true, "ok": true })
+        }
+        "server_stats_reset" => {
+            state.live.write().await.node_latencies_ms.clear();
+            json!({ "success": true })
+        }
+        _ => return None,
+    };
+    Some(cli_json_exec_output(out_val))
+}
+
 async fn execute_pure_rust_tachyon_cli(
     method: &str,
     rest: &[String],
@@ -11534,6 +11799,11 @@ async fn execute_pure_rust_tachyon_cli(
     core: &Arc<CoreManager>,
 ) -> CliExecOutput {
     if let Some(res) = execute_cli_store_independent_methods(method, rest, state).await {
+        return res;
+    }
+    if let Some(res) =
+        execute_cli_store_independent_routes_state_methods(method, rest, state, core).await
+    {
         return res;
     }
     // Resolve commands that do not need store/live state before allocating snapshots.
@@ -14907,61 +15177,6 @@ async fn execute_cli_part_routes_state(
                 }
             }
         }
-        "resolve_domain" => {
-            let domain = rest
-                .iter()
-                .find(|s| !s.starts_with('-'))
-                .map(String::as_str)
-                .unwrap_or("example.com");
-            let start = std::time::Instant::now();
-            let mut addresses = Vec::new();
-            if let Ok(iter) = tokio::net::lookup_host((domain, 443)).await {
-                for sock in iter {
-                    let ip_str = sock.ip().to_string();
-                    if !addresses.contains(&ip_str) {
-                        addresses.push(ip_str);
-                    }
-                }
-            }
-            let latency_ms = start.elapsed().as_millis() as u64;
-            let records: Vec<Value> = addresses
-                .iter()
-                .map(|ip| {
-                    json!({
-                        "type": if ip.contains(':') { "AAAA" } else { "A" },
-                        "address": ip,
-                        "ttl": 300
-                    })
-                })
-                .collect();
-            json!({
-                "success": true,
-                "domain": domain,
-                "resolved": !addresses.is_empty(),
-                "addresses": addresses,
-                "ips": addresses,
-                "records": records,
-                "latency_ms": latency_ms.max(2)
-            })
-        }
-        "hosts_list_update" => {
-            #[cfg(not(feature = "adguard-hosts"))]
-            {
-                requires_full_json()
-            }
-            #[cfg(feature = "adguard-hosts")]
-            match Box::pin(crate::adguard_hosts::update_hosts_lists(state, core, true)).await {
-                Ok(val) => val,
-                Err(e) => json!({
-                    "ok": false,
-                    "success": false,
-                    "status": "error",
-                    "running": false,
-                    "completed": true,
-                    "error": e.to_string(),
-                }),
-            }
-        }
         "hosts_list_status" => {
             #[cfg(not(feature = "adguard-hosts"))]
             {
@@ -15027,8 +15242,6 @@ async fn execute_cli_part_routes_state(
         "watchdog" | "watchdog_start" | "watchdog_stop" => {
             Box::pin(handle_watchdog_command(method, d, state, core)).await
         }
-        "wan_failover_status" => Box::pin(crate::watchdog::wan_failover_status(state)).await,
-        "wan_failover_check" => Box::pin(crate::watchdog::wan_failover_check_now(core)).await,
         "telegram" | "telegram_status" | "telegram_start" | "telegram_stop"
         | "telegram_diagnose" | "telegram_test" | "telegram_set_lang" => {
             #[cfg(not(feature = "tg-bot"))]
@@ -15166,162 +15379,6 @@ async fn execute_cli_part_routes_state(
                 }
             }
         }
-        "snapshot_list" => crate::snapshots::snapshot_list(state),
-        "snapshot_save" => {
-            let name = rest
-                .first()
-                .map(String::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("manual");
-            let cur_secs = get_json_sections_snapshot();
-            Box::pin(crate::snapshots::snapshot_save(state, &cur_secs, name)).await
-        }
-        "snapshot_restore" => {
-            let file_arg = rest.first().map(String::as_str).unwrap_or("");
-            match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
-                Ok((prof, restored_secs)) => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(restored_secs);
-                        sync_section_cache(&cur);
-                    }
-                    let _ = Box::pin(core.apply_or_reload()).await;
-                    state.live.write().await.push_event(
-                        "info",
-                        "snapshots",
-                        &format!("Восстановлен снапшот '{}' ({})", prof.name, prof.stamp),
-                    );
-                    json!({
-                        "success": true,
-                        "name": prof.name,
-                        "stamp": prof.stamp,
-                        "counts": prof.counts
-                    })
-                }
-                Err(e) => json!({
-                    "success": false,
-                    "message": format!("{e}")
-                }),
-            }
-        }
-        "snapshot_delete" => {
-            let file_arg = rest.first().map(String::as_str).unwrap_or("");
-            crate::snapshots::snapshot_delete(state, file_arg)
-        }
-        "snapshot_diff" => {
-            let file_arg = rest.first().map(String::as_str).unwrap_or("");
-            let cur_secs = get_json_sections_snapshot();
-            Box::pin(crate::snapshots::snapshot_diff(state, &cur_secs, file_arg)).await
-        }
-        "snapshot_export" => {
-            let cur_secs = get_json_sections_snapshot();
-            Box::pin(crate::snapshots::snapshot_export(
-                state,
-                &cur_secs,
-                rest.first().map(String::as_str),
-            ))
-            .await
-        }
-        "snapshot_import" => {
-            let cur_secs = get_json_sections_snapshot();
-            match Box::pin(crate::snapshots::snapshot_import(
-                state,
-                &cur_secs,
-                rest.first().map(String::as_str),
-            ))
-            .await
-            {
-                crate::snapshots::ImportOutcome::ResponseOnly(v) => v,
-                crate::snapshots::ImportOutcome::AppliedState {
-                    response,
-                    new_sections,
-                } => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(new_sections);
-                        sync_section_cache(&cur);
-                    }
-                    let _ = Box::pin(core.apply_or_reload()).await;
-                    state.live.write().await.push_event(
-                        "info",
-                        "snapshots",
-                        "Применён код переноса конфигурации",
-                    );
-                    response
-                }
-            }
-        }
-        "reset_settings" => {
-            let cur_secs = get_json_sections_snapshot();
-            match Box::pin(crate::snapshots::reset_settings_to_defaults(
-                state, &cur_secs,
-            ))
-            .await
-            {
-                Ok((resp, default_secs)) => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(default_secs);
-                        sync_section_cache(&cur);
-                    }
-                    let _ = Box::pin(core.apply_or_reload()).await;
-                    state.live.write().await.push_event(
-                        "warn",
-                        "settings",
-                        "Настройки сброшены к заводским значениям",
-                    );
-                    resp
-                }
-                Err(e) => json!({
-                    "success": false,
-                    "message": format!("{e}")
-                }),
-            }
-        }
-        "known_good" | "known_good_list" => {
-            let now = crate::store::unix_now_secs();
-            let has_lkg = state.lkg_path.is_file();
-            let lkg_bytes = std::fs::read(&state.lkg_path).unwrap_or_default();
-            let cur_bytes = std::fs::read(&state.path).unwrap_or_default();
-            let lkg_sha = if has_lkg {
-                crypto_gen::sha256_bytes_hex(&lkg_bytes)
-            } else {
-                String::new()
-            };
-            let is_same = has_lkg && lkg_bytes == cur_bytes;
-            let mtime = std::fs::metadata(&state.lkg_path)
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(now);
-            let checks_passed = u32::from(has_lkg)
-                + u32::from(live.core_running)
-                + u32::from(live.nft_table_active)
-                + u32::from(!live.lkg_observing)
-                + u32::from(is_same);
-            json!({
-                "has_known_good": has_lkg,
-                "is_active_config_known_good": is_same,
-                "history_count": usize::from(has_lkg),
-                "manifest": {
-                    "promoted_at": mtime,
-                    "promoted_at_iso": crate::snapshots::unix_secs_to_stamp(mtime),
-                    "promotion_reason": "verified_runtime",
-                    "engine": "tachyon-core",
-                    "sha256": lkg_sha
-                },
-                "observation": {
-                    "status": if live.lkg_observing { "observing" } else if live.core_running { "healthy" } else { "degraded" },
-                    "reason": if live.lkg_observing { "observation_window" } else if live.core_running { "all_probes_passed" } else { "core_stopped" },
-                    "started_at": now.saturating_sub(60),
-                    "window_seconds": live.lkg_remaining_secs.max(120),
-                    "remaining_seconds": live.lkg_remaining_secs,
-                    "checks_passed": checks_passed,
-                    "all_passed": !live.lkg_observing && live.core_running && live.nft_table_active
-                }
-            })
-        }
         "known_good_promote" | "known_good_save" => {
             let ok = transaction::promote_to_known_good(&state.lkg_path, d).is_ok();
             if ok {
@@ -15351,34 +15408,6 @@ async fn execute_cli_part_routes_state(
                 );
             }
             json!({ "success": ok, "ok": ok })
-        }
-        "known_good_restore" => {
-            let base_revision = state.data.revision();
-            if let Ok(restored) = transaction::load_known_good(&state.lkg_path) {
-                if let Err(e) = transaction::commit_transaction_replacement(
-                    state,
-                    restored,
-                    base_revision,
-                    "rollback",
-                )
-                .await
-                {
-                    json!({ "success": false, "ok": false, "error": format!("{e:#}") })
-                } else {
-                    {
-                        let cur = state.data.read().await;
-                        sync_from_store_to_json_and_cache(&cur);
-                    }
-                    let _ = Box::pin(core.apply_or_reload()).await;
-                    json!({ "success": true, "ok": true })
-                }
-            } else {
-                json!({ "success": false, "ok": false, "error": "Снимок Last Known Good не найден" })
-            }
-        }
-        "known_good_clear" => {
-            let _ = std::fs::remove_file(&state.lkg_path);
-            json!({ "success": true, "ok": true })
         }
         "escalation_status" => {
             let mut reasons = Vec::new();
@@ -15670,10 +15699,6 @@ async fn execute_cli_part_routes_state(
                 "failed": count.saturating_sub(ok_count),
                 "results": results
             })
-        }
-        "server_stats_reset" => {
-            state.live.write().await.node_latencies_ms.clear();
-            json!({ "success": true })
         }
         "stability_report" | "stability_status" => {
             let now = crate::store::unix_now_secs();
@@ -24453,6 +24478,59 @@ tls=TLSv1.3
             .expect("sn meta");
         assert_eq!(ps1_meta["nodeCount"], json!(7));
         assert_eq!(sn_meta["nodeCount"], json!(2));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+
+#[cfg(test)]
+mod cli_store_independent_route_state_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn live_and_snapshot_state_commands_run_without_a_detached_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-cli-state-only-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = Arc::new(AppState::load_or_create(dir.join("store.json")).unwrap());
+        let core = Arc::new(CoreManager::new(Arc::clone(&state)));
+
+        state.live.write().await.node_latencies_ms.insert("Main-out".to_string(), 42);
+        let reset = execute_cli_store_independent_routes_state_methods(
+            "server_stats_reset", &[], &state, &core,
+        ).await.expect("server_stats_reset must not require a Store snapshot");
+        let reset_json: Value = serde_json::from_str(reset.1.trim()).unwrap();
+        assert_eq!(reset_json["success"], json!(true));
+        assert!(state.live.read().await.node_latencies_ms.is_empty());
+
+        let known_good_path = state.lkg_path.clone();
+        std::fs::write(&known_good_path, b"temporary-known-good").unwrap();
+        let cleared = execute_cli_store_independent_routes_state_methods(
+            "known_good_clear", &[], &state, &core,
+        ).await.expect("known_good_clear must not require a Store snapshot");
+        let cleared_json: Value = serde_json::from_str(cleared.1.trim()).unwrap();
+        assert_eq!(cleared_json["success"], json!(true));
+        assert!(!known_good_path.exists());
+
+        let status = execute_cli_store_independent_routes_state_methods(
+            "known_good_list", &[], &state, &core,
+        ).await.expect("known_good_list must not require a Store snapshot");
+        let status_json: Value = serde_json::from_str(status.1.trim()).unwrap();
+        assert_eq!(status_json["has_known_good"], json!(false));
+
+        let snapshots = execute_cli_store_independent_routes_state_methods(
+            "snapshot_list", &[], &state, &core,
+        ).await.expect("snapshot_list must not require a Store snapshot");
+        let _: Value = serde_json::from_str(snapshots.1.trim()).unwrap();
+
+        let restore = execute_cli_store_independent_routes_state_methods(
+            "known_good_restore", &[], &state, &core,
+        ).await.expect("known_good_restore must not require a detached Store snapshot");
+        let restore_json: Value = serde_json::from_str(restore.1.trim()).unwrap();
+        assert_eq!(restore_json["success"], json!(false));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
