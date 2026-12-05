@@ -501,7 +501,7 @@ fn main() -> anyhow::Result<()> {
                 Ok(())
             }
             "reconcile-net" | "reconcile_net" => {
-                let d = state.data.read().await.clone();
+                let d = state.data.read().await.network_stack_projection();
                 net_stack::reconcile_network_stack(&d).await?;
                 Ok(())
             }
