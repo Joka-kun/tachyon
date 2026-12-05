@@ -25316,6 +25316,7 @@ mod mirror_blocking_publisher_tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
     #[tokio::test(flavor = "current_thread")]
     async fn blocking_worker_retains_mirror_gate_after_waiter_cancellation() {
         let gate = Arc::new(tokio::sync::Mutex::new(()));
