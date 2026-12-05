@@ -25378,7 +25378,6 @@ mod json_mirror_merge_tests {
         set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }
 
 #[cfg(test)]
