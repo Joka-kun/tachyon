@@ -1073,7 +1073,6 @@ pub async fn snapshot_restore(
     // The publication layer rebases these extension fields against the current store.
     // Avoid cloning and serializing the full store after the transaction.
     let sections = MirrorSectionsSeed::new(mirror_generation, prof.config_sections.clone());
-    state.register_mirror_sections_seed(sections.clone());
     Ok((prof, sections))
 }
 
@@ -1777,7 +1776,6 @@ pub async fn snapshot_import(
 
         restore_certs(state, &prof.certs);
         let new_sections = current_sections.with_sections(next_sections);
-        state.register_mirror_sections_seed(new_sections.clone());
         return ImportOutcome::AppliedState {
             response: json!({
                 "success": true,
@@ -1904,7 +1902,6 @@ pub async fn reset_settings_to_defaults(
     // No extension fields are carried through a factory reset. The caller rebuilds
     // managed fields from the current committed store while publishing.
     let default_sections = current_sections.with_sections(Map::new());
-    state.register_mirror_sections_seed(default_sections.clone());
 
     let resp = json!({
         "success": true,
