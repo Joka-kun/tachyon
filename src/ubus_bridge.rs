@@ -23962,3 +23962,33 @@ mod mirror_sync_snapshot_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+
+#[cfg(test)]
+mod json_mirror_merge_tests {
+    use super::merge_json_sections_for_store;
+    use serde_json::{Map, Value, json};
+
+    #[test]
+    fn current_store_wins_for_managed_fields_and_frontend_fields_survive() {
+        let mut current = crate::store::RouterStoreData::default();
+        current.settings.listen_port = 18081;
+
+        let mut settings = Map::new();
+        settings.insert(".type".to_string(), json!("settings"));
+        settings.insert(".name".to_string(), json!("settings"));
+        settings.insert("listen_port".to_string(), json!("9999"));
+        settings.insert("ui_prefs_json".to_string(), json!(r#"{"theme":"dark"}"#));
+
+        let mut existing = Map::new();
+        existing.insert("settings".to_string(), Value::Object(settings));
+
+        let merged = merge_json_sections_for_store(&current, existing);
+        assert_eq!(merged["settings"]["listen_port"], json!("18081"));
+        assert_eq!(
+            merged["settings"]["ui_prefs_json"],
+            json!(r#"{"theme":"dark"}"#),
+            "frontend-only fields must survive mirror rebasing"
+        );
+    }
+}
