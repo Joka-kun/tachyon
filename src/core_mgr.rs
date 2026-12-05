@@ -8413,19 +8413,17 @@ fn apply_subscription_memory_only_updates(
                     && subscription_request_unchanged(original.as_ref(), source)
             })?;
             let current = &store.outbound_sources[index];
-            let has_applicable_change =
-                (current.last_updated_unix == original.last_updated_unix
-                    && current.last_updated_unix != update.last_updated_unix)
-                    || (current.sub_last_error == original.sub_last_error
-                        && current.sub_last_error != update.last_error)
-                    || (current.sub_upload_bytes == original.sub_upload_bytes
-                        && current.sub_upload_bytes != update.result.updated_src.sub_upload_bytes)
-                    || (current.sub_download_bytes == original.sub_download_bytes
-                        && current.sub_download_bytes
-                            != update.result.updated_src.sub_download_bytes)
-                    || (current.sub_preferred_user_agent == original.sub_preferred_user_agent
-                        && current.sub_preferred_user_agent
-                            != update.result.updated_src.sub_preferred_user_agent);
+            let has_applicable_change = (current.last_updated_unix == original.last_updated_unix
+                && current.last_updated_unix != update.last_updated_unix)
+                || (current.sub_last_error == original.sub_last_error
+                    && current.sub_last_error != update.last_error)
+                || (current.sub_upload_bytes == original.sub_upload_bytes
+                    && current.sub_upload_bytes != update.result.updated_src.sub_upload_bytes)
+                || (current.sub_download_bytes == original.sub_download_bytes
+                    && current.sub_download_bytes != update.result.updated_src.sub_download_bytes)
+                || (current.sub_preferred_user_agent == original.sub_preferred_user_agent
+                    && current.sub_preferred_user_agent
+                        != update.result.updated_src.sub_preferred_user_agent);
             has_applicable_change.then_some((index, update, original.as_ref()))
         })
         .collect();
@@ -9301,11 +9299,8 @@ mod core_mgr_tests {
         concurrent_store.outbound_sources[0].sub_download_bytes = 600;
         concurrent_store.outbound_sources[0].sub_last_error = "newer concurrent status".to_string();
 
-        let applied = apply_subscription_memory_only_updates(
-            &mut concurrent_store,
-            &snapshot,
-            &plan.updates,
-        );
+        let applied =
+            apply_subscription_memory_only_updates(&mut concurrent_store, &snapshot, &plan.updates);
         assert_eq!(applied, vec!["sub-main".to_string()]);
         assert_eq!(concurrent_store.settings.listen_port, 1081);
         assert_eq!(concurrent_store.outbound_sources[0].sub_upload_bytes, 500);
@@ -9314,16 +9309,16 @@ mod core_mgr_tests {
             concurrent_store.outbound_sources[0].sub_last_error,
             "newer concurrent status"
         );
-        assert_eq!(concurrent_store.outbound_sources[0].last_updated_unix, 9_999);
+        assert_eq!(
+            concurrent_store.outbound_sources[0].last_updated_unix,
+            9_999
+        );
 
         let mut edited_store = store.clone();
         edited_store.outbound_sources[0].subscription_urls =
             vec!["https://example.net/edited".to_string()];
-        let skipped = apply_subscription_memory_only_updates(
-            &mut edited_store,
-            &snapshot,
-            &plan.updates,
-        );
+        let skipped =
+            apply_subscription_memory_only_updates(&mut edited_store, &snapshot, &plan.updates);
         assert!(skipped.is_empty());
         assert_eq!(
             edited_store.outbound_sources[0].sub_upload_bytes,
@@ -12557,7 +12552,8 @@ mod subscription_memory_update_tests {
         assert_eq!(lock.revision(), revision);
 
         let removed_lock = StoreDataLock::new(RouterStoreData::default());
-        let removed_snapshot = build_subscription_refresh_snapshot(&RouterStoreData::default(), "removed-source");
+        let removed_snapshot =
+            build_subscription_refresh_snapshot(&RouterStoreData::default(), "removed-source");
         let mut removed_store = removed_lock.write().await;
         let removed_revision = removed_store.current_revision();
         let applied = apply_subscription_memory_only_updates(
@@ -12570,4 +12566,3 @@ mod subscription_memory_update_tests {
         assert_eq!(removed_lock.revision(), removed_revision);
     }
 }
-
