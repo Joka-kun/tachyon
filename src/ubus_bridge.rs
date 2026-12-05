@@ -11918,7 +11918,7 @@ async fn execute_cli_part_early(
                 "success": true,
                 "enabled_count": d.preserved_servers_counts().1,
             })
-        },
+        }
         "check_inbounds" => {
             let d = d?;
             #[cfg(not(feature = "server-inbounds"))]
@@ -24244,7 +24244,12 @@ mod cli_early_store_snapshot_tests {
             );
         }
 
-        for method in ["job_list", "subscription_update", "component_action", "unknown"] {
+        for method in [
+            "job_list",
+            "subscription_update",
+            "component_action",
+            "unknown",
+        ] {
             assert_eq!(
                 cli_early_store_requirement(method),
                 None,
