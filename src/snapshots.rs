@@ -1052,7 +1052,6 @@ pub async fn snapshot_restore(
     state: &std::sync::Arc<AppState>,
     file_arg: &str,
 ) -> anyhow::Result<(TachyonProfileV1, MirrorSectionsSeed)> {
-    let mirror_generation = state.next_mirror_sections_generation();
     let dir = snapshots_dir(state);
     let path = resolve_snapshot_path(&dir, file_arg)
         .ok_or_else(|| anyhow::anyhow!("Снапшот '{file_arg}' не найден"))?;
@@ -1072,7 +1071,7 @@ pub async fn snapshot_restore(
     restore_certs(state, &prof.certs);
     // The publication layer rebases these extension fields against the current store.
     // Avoid cloning and serializing the full store after the transaction.
-    let sections = MirrorSectionsSeed::new(mirror_generation, prof.config_sections.clone());
+    let sections = state.new_mirror_sections_seed(prof.config_sections.clone());
     state.register_mirror_sections_seed(sections.clone());
     Ok((prof, sections))
 }
@@ -1776,7 +1775,7 @@ pub async fn snapshot_import(
         }
 
         restore_certs(state, &prof.certs);
-        let new_sections = current_sections.with_sections(next_sections);
+        let new_sections = state.new_mirror_sections_seed(next_sections);
         state.register_mirror_sections_seed(new_sections.clone());
         return ImportOutcome::AppliedState {
             response: json!({
@@ -1903,7 +1902,7 @@ pub async fn reset_settings_to_defaults(
 
     // No extension fields are carried through a factory reset. The caller rebuilds
     // managed fields from the current committed store while publishing.
-    let default_sections = current_sections.with_sections(Map::new());
+    let default_sections = state.new_mirror_sections_seed(Map::new());
     state.register_mirror_sections_seed(default_sections.clone());
 
     let resp = json!({
@@ -2417,7 +2416,8 @@ pub async fn import_client_transfer_ticket(
 
     // Reuse the captured section snapshot; the mirror publisher rebases it against
     // the latest committed store and rejects it if a newer seed has already won.
-    let new_sections = current_sections;
+    let new_sections =
+        state.new_mirror_sections_seed_shared(current_sections.shared_sections());
     state.register_mirror_sections_seed(new_sections.clone());
 
     ImportOutcome::AppliedState {
