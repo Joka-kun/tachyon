@@ -135,6 +135,25 @@ The transaction planner builds borrowed ID indexes once per planning call. Reuse
 - Treat data-lock-across-await or data-lock-across-I/O as a correctness and latency hazard. Distinguish shared-state data locks from operation-serialization mutexes that intentionally span an operation: Core `reload_lock`, subscription `sub_refresh_lock`, AdGuard `update_lock`, `DNSMASQ_INIT_LOCK` and Fuzzer `start_gate` require explicit ordering/idempotency rationale and race tests.
 - These source changes reduce copied state or lock hold duration structurally. Do not claim a numeric speedup until same-device before/after measurements include lock wait/hold, p50/p95 latency, CPU, RSS and allocations.
 
+## JSON/cache synchronization projection and blocking-pool boundary
+
+PR #217 adds a detached `json_sync_projection()` for the transitive inputs of Store-to-JSON serialization and section-cache generation: settings, sections, conditions, outbound sources, balancers, outbound groups, servers, profiles, schedules, guest mode, Telegram and applied migration markers. It deliberately excludes device registry and the process-local revision. The parity test compares projected and full-store JSON section exports.
+
+The state-backed path captures the projection under a short Store read guard, releases that guard, then runs synchronous JSON/cache generation and file writes through `spawn_blocking`. An async ordering mutex serializes state-backed publishers; a separate synchronous mutex protects the JSON map and persistence. Before promotion, verify every production writer uses a compatible lock order, no path holds the synchronous JSON mutex while awaiting the async ordering mutex, and UCI/partial writers cannot interleave with a full publication. The current helper uses `.expect("store JSON/cache sync task panicked")` on the blocking-task join result; decide whether this failure should be surfaced/logged without panicking the request task. Exact-head run 47495661479 is in progress on head `2ea84244`.
+
+## Bounded DEFLATE decoder and fixed tables
+
+PR #214 extracts the bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qCompress` decoder into `src/deflate.rs`. Preserve the output limit, exact Qt length, zlib header/window validation and Adler-32 check. LZ77 back-references use bulk `Vec::extend_from_within` copies; overlapping distances 1, 2 and 3 and invalid distances have focused tests. PR #216 caches the fixed Huffman tables with `OnceLock` and separates dynamic-table construction. Its previous head failed with E0597 because the fixed-table fallback borrowed a local binding; current head `aac6fa99` uses explicit dynamic/fixed selection and awaits run 47495667741. No dependency or unsafe-code additions; do not claim a speedup without target benchmarks.
+
+## Narrow section-cache and config-plan read models
+
+- PR #197's section-cache projection is limited to `sections`, `outbound_sources`, `outbound_groups` and `balancers`, matching the audited transitive builder inputs. Its current base is 85 commits behind #180; rebase and rerun the parity test against the final mirror parent.
+- PR #203 builds borrowed source/group/balancer indexes once per config-plan analysis. Preserve duplicate semantics: first matching group wins; balancer existence accepts any enabled match. Exact-head run 47495027498 is in progress. Structural O(n) index construction and average O(1) lookup are not a measured runtime speedup.
+
+## Mirror follow-up branch freshness
+
+PR #194's base is 106 commits behind current #180; PR #197's base is 85 commits behind; PR #213 and #215 still target #180 head `3501a90f`, one commit behind current `0347ef6e`. PR #194's current CI failed on stale mirror-test APIs, #213's failed Rust formatting, and #215 is currently non-mergeable. Do not repair these by merging overlapping publishers or by trusting GitHub's mergeable flag. Rebase only after #180 has one stable green exact-head run, then review each complete diff and rerun Full/Light checks and package provenance.
+
 ## Cleanup policy
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
@@ -148,7 +167,7 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - PR #182 passed exact-head run 47450522505, including ARM64 package qualification; PR #181 passed exact-head run 47450409223.
 - PR #186 passed exact-head run 47452570319 across Frontend/Locale, ShellCheck, Full/Light format, Clippy, the 4 MiB allocation guard, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
 - PR #183 passed exact-head run 47453039003 across Frontend/Locale, ShellCheck, Full/Light format, Clippy, deep-nesting/parity tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
-- PR #180 is the canonical mirror-publication candidate; current head `1815b8ca` has ShellCheck passed, Frontend/Locale running and Rust qualification pending in run 47455309151. The no-pending-seed path must use the production mirror helper, not the `#[cfg(test)]` wrapper.
+- PR #180 is the canonical mirror-publication candidate; current head `0347ef6e` is under exact-head run 47495609516. Frontend/Locale and ShellCheck/Packager passed; Rust Full/Light formatting, Clippy, tests and target qualification are still running. The no-pending-seed path must use the production mirror helper, not the `#[cfg(test)]` wrapper.
 - PR #190's exact-head run 47454064849 passed Frontend/Locale and ShellCheck; Rust target qualification is in progress. PR #178's runs 47453815616/47454133408 passed Frontend/Locale and ShellCheck; Rust tests and target qualification are in progress.
 - PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot PR. The architecture/roadmap content from PR #150 has been consolidated into this canonical documentation tree through PR #189; PR #150 is closed.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
