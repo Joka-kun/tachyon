@@ -173,7 +173,7 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - No tracked source or asset file was deleted in this update. Root `tmp_msg.txt` is absent; `copyToClipboard.ts` has live modal/dashboard consumers; LuCI PO/POT copies are generated packaging targets.
 - The recursive source tree contains 637 tracked files; obvious temporary/backup/unused filename candidates were audited, but no safe deletion was identified.
 - PO/POT sources, generated Full/Light LuCI assets, package scripts, install/uninstall hooks, fixtures and platform adapters remain protected until a complete consumer/build/package audit proves otherwise.
-- Draft PR #228 introduces a dependency candidate (`miniz_oxide` plus `adler2`); it is not merged or part of the production dependency set. Other active branches do not add production dependencies.
+- Draft PR #229 introduces a dependency candidate (`miniz_oxide` plus `adler2`); it is not merged or part of the production dependency set. PR #228 is closed/superseded.
 - Performance improvements remain qualitative until same-device before/after measurements include latency, CPU, RSS, allocations and lock wait/hold.
 
 
@@ -198,3 +198,13 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - PR #227 is the active documentation branch.
 - No PR was merged; no package was promoted; no install, service restart, Core/router modification or deployment was performed.
 - No file was deleted. The #119 cleanup audit found no safe deletion candidate.
+
+
+## 2026-12-05 08:18 UTC — current PR stack
+
+- #180 remains canonical and synchronous at head `5e8d1a4d`; exact-head run 47497358194 is still running.
+- #234 is the baseline rebase child of #180 (head `266fc8d2`, run 47498359700 in progress). Review is open on ignored JSON/UCI persistence failure: the in-memory map can be updated while disk remains stale without a retry marker.
+- #231 is now correctly stacked on #234 (head `29e4f059`, base `7c1e6b09`, run 47498259683 in progress). It offloads the no-pending rebase and mirror/cache publication using an owned per-AppState gate. It is not integrated.
+- #229 supersedes closed #228. It uses `miniz_oxide 0.9.1`, a bounded CINFO-sized ring buffer and explicit Adler-32 computation (head `2f57d7f1`, run 47498285649 in progress). Benchmarking is still required; no performance winner is established.
+- #214 and #216 have passed their exact-head CI runs. #220 and #226 remain under qualification.
+- No PR merged, no deployment, no package promotion and no file deletion.
