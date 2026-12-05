@@ -235,3 +235,49 @@ The current lockfile has 56 packages and contains neither `flate2` nor `miniz_ox
 - PR #194 current head `aa0cde01ff16fed7f3968b61c325b982b9a016fc`, run `47498623438` is in progress. The previous run `47497599858` failed Rust qualification; the test-only JSON-section path now points to a writable temporary file. The current implementation retries on Store revision changes but the loop is unbounded and its JSON/cache work remains synchronous on Tokio workers.
 - PR #215, #219 and #222 are closed unmerged. The owned-gate blocking-pool work from #219 is not in #180. Do not treat the old offload branch as accepted.
 - Merge gate: combine revision-safe publication, UCI writer serialization and cancellation-safe ordering into one protocol; add deterministic interleaving tests. A green build alone does not close the Store-writer race.
+
+
+## Latest continuation — 2026-12-05 08:42 UTC
+
+### Canonical mirror and consistency work
+
+| PR | Current state | Exact-head evidence / next gate |
+|---|---|---|
+| #180 | Canonical per-AppState mirror-ordering parent. | Last fully green head `5e8d1a4d`. Current head `a36063fc`; run [47499619665](https://github.com/Joka-kun/tachyon/actions/runs/47499619665): Frontend/Locale and ShellCheck passed, Rust Full/Light in progress. |
+| #257 | Preferred consolidated mirror candidate: cancellation-safe owned gate, blocking-pool publication, bounded Store-revision retries, pending-seed retry, and distinct UCI-import/rollback-baseline semantics. | Head `1ecb7b4b`, based on current #180 head `a36063fc`; run [47500075885](https://github.com/Joka-kun/tachyon/actions/runs/47500075885) queued. Draft; no merge. |
+| #253 | Complementary global UCI transaction gate → per-AppState mirror gate. | Head `93fd3ac6`; run [47499821734](https://github.com/Joka-kun/tachyon/actions/runs/47499821734): Frontend/Locale and ShellCheck passed, Rust queued. Base is stale (#180 head `5e8d1a4d`); rebase and integrate into #257 before promotion. |
+| #256 | Subscription memory-only refresh revision guard. | Head `38610652`; run [47499847695](https://github.com/Joka-kun/tachyon/actions/runs/47499847695): ShellCheck passed, Frontend/Locale in progress, Rust pending. Currently based on superseded #231; rebase onto #257 or incorporate there. |
+| #237 | REST replacement/restore regressions: success parity, stale-revision HTTP 400 with unchanged JSON/UCI mirrors, failed-restore non-mutation. | Head `60b23b06`; run [47499700072](https://github.com/Joka-kun/tachyon/actions/runs/47499700072): Frontend/Locale and ShellCheck passed, Rust in progress. Base is older #180 head `5e8d1a4d`; rebase before merge. |
+
+PR #231 is superseded by #257. PRs #234, #242, #244, #247, #248 and #252 are closed/superseded alternatives; do not merge them separately. The #253 lock order and #256 subscription guard are complementary correctness requirements, not additional publisher implementations. Reconcile them into one tested stack with #257.
+
+### DEFLATE backend decision
+
+| PR | Current state | Exact-head evidence / next gate |
+|---|---|---|
+| #214 | Custom bounded decoder with bulk LZ77 match copy. Qt's four-byte prefix is a bounded initial-capacity hint (max 64 KiB), not an exact output length; Qt framing is detected at offset four even for nonzero-leading hints. | Head `67555e11`; run [47499989070](https://github.com/Joka-kun/tachyon/actions/runs/47499989070): ShellCheck passed, Frontend/Locale in progress, Rust pending. |
+| #216 | Custom decoder with cached fixed-Huffman tables; carries #214's Qt size-hint/header fixes. | Head `27f3250b`; run [47499993333](https://github.com/Joka-kun/tachyon/actions/runs/47499993333) queued. |
+| #229 | Ready-made bounded `miniz_oxide 0.9.1` alternative with CINFO-sized wrapping history, Adler-32 and exact input-consumption checks. | Head `01d0fe0e`; run [47499970401](https://github.com/Joka-kun/tachyon/actions/runs/47499970401) queued. |
+
+Choose either custom #214/#216 or library #229, never both. The initial #229 failure was an incorrect Adler-32 fixture (`0x1b650419` instead of `0x1b650413`); the fixture was corrected. No backend has a measured performance advantage yet.
+
+### CLI snapshot optimization stacks
+
+- #220 → #230 → #236 → #254 narrows LiveTelemetry projections and moves live/filesystem/state-only routes before the full Store clone.
+- #182 → #233 extends optional Store snapshots to early CLI dispatch while retaining a Store-required fallback.
+- Preserve exact response/side-effect parity. Lock-held timeout tests must prove Store-independent methods do not wait for a detached Store clone. Never pass placeholder Store data to a Store-dependent handler.
+
+### Cleanup and safety
+
+- The active #119 baseline has no root `tmp_msg.txt`. PR #243 to remove the legacy-main copy was closed unmerged; no file was deleted. Its actionable requirement is preserved in diagnostics/tests in PR #103.
+- The historical recursive audit on #231 head `d7de9e1e` found no safe deletion candidate, but it predates #257 and the current CLI branches. Repeat against the final integrated tree before deleting anything.
+- No PR was merged, no package was promoted, no tracked file was deleted, and no Core/router/service/deployment action was performed.
+
+### Next execution order
+
+1. Finish exact-head qualification of #180 current head `a36063fc`.
+2. Rebase #253 and integrate its UCI → mirror lock order into #257; keep the per-AppState gate cancellation-safe when transferred to the blocking worker.
+3. Rebase #256 and #237 onto the same final mirror parent; qualify subscription conflicts, full replacement, stale conflicts and restore failure.
+4. Qualify the CLI stacks #220 → #230 → #236 → #254 and #182 → #233 with exact-head Full/Light, Clippy, tests and package checks.
+5. Qualify #214/#216 versus #229, then benchmark only on the same target router and corpus: package/binary size, decode/publication p50/p95, CPU, peak RSS, allocations and lock wait/hold.
+6. Re-audit the exact integrated tree; remove only files proven unused by source, generator, build, package and downstream-consumer evidence.
