@@ -213,3 +213,16 @@ The current #180 parent remains unchanged by these review comments. Do not copy 
 - The previous #219 offload branch was closed unmerged. The current #180 publisher still performs its derived JSON/cache work synchronously from async call paths.
 - A future blocking-pool implementation must transfer an `OwnedMutexGuard` into the blocking closure and return it to the async caller only after publication, so cancellation cannot release the per-AppState mirror gate early and generation marking cannot be overtaken.
 - Apply the same ownership rule to pending-seed capture, not only the ordinary full publisher and cache-only path. Keep the gate until `mark_mirror_sections_published` completes. Preserve the corrected seed rebase/deferred-generation semantics already present in the current #180 parent.
+
+
+## Repository cleanup audit — 2026-12-05
+
+A tracked-tree scan of the current #180 branch found 637 blobs and no obvious transient build/cache artifacts (`target/`, `node_modules/`, `dist/`, `__pycache__/`, `.pyc`, `.tmp`, `.bak`, editor swap files or OS metadata).
+
+Two byte-identical locale pairs are intentional distribution outputs, not safe deletion candidates:
+- `fe-app-tachyon/locales/tachyon.pot` is the canonical source copied by `fe-app-tachyon/distribute-locales.js` to `luci-app-tachyon/po/templates/tachyon.pot`.
+- `fe-app-tachyon/locales/tachyon.ru.po` is copied to `luci-app-tachyon/po/ru/tachyon.po`.
+
+The 2.19 MB `luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/main.js` is a tracked runtime UI bundle; removing it without changing the packaging/build contract would break the LuCI application. Keep it until the build pipeline proves it is regenerated and included in every package.
+
+No tracked files were deleted. A useful follow-up is a CI parity check for `locales:distribute`, so generated PO/POT copies cannot drift from their canonical sources.
