@@ -42,16 +42,6 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 - Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
 - Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
 
-## JSON redaction should be iterative
-
-Redaction can run on large diagnostic and support-bundle JSON trees. Recursive traversal makes stack usage proportional to JSON nesting depth and can overflow on deeply nested input.
-
-- Use an explicit `Vec<&mut Value>` work stack for in-place traversal of objects and arrays.
-- Preserve the existing sensitive-key behavior: redact the value (or each array element) without descending into its contents; recurse iteratively only through non-sensitive values.
-- When the caller already owns the JSON context, call `redact_json_value_in_place` directly rather than building a second redacted tree.
-- Keep the borrowed `redact_json_value` API unchanged for callers that cannot transfer ownership; use the iterative in-place helper when the caller already owns the value, as AI Doctor now does.
-- Keep a deep-nesting regression test and verify behavior parity with the existing redaction fixtures.
-
 ## Cleanup policy
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
