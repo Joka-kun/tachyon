@@ -217,9 +217,9 @@ pub(crate) fn apply_desync_strategy_to_section(sec: &mut RoutingSection, args_st
 
 type BoxOpsFuture<'a> = Pin<Box<dyn Future<Output = BotReply> + Send + 'a>>;
 
-fn sync_tg_store_json_and_cache(store: &RouterStoreData) {
+async fn sync_tg_store_json_and_cache(state: &Arc<AppState>) {
     if std::env::var_os("TACHYON_DATA_DIR").is_some() || cfg!(not(test)) {
-        crate::ubus_bridge::sync_from_store_to_json_and_cache(store);
+        crate::ubus_bridge::sync_from_state_to_json_and_cache(state).await;
     }
 }
 
@@ -234,8 +234,7 @@ async fn commit_tx_boxed_store(
         ))
         .await
         .map(|_| ())?;
-        let saved = state.data.read().await;
-        sync_tg_store_json_and_cache(&saved);
+        sync_tg_store_json_and_cache(&state).await;
         Ok(())
     })
     .await
@@ -3452,7 +3451,7 @@ async fn toggle_feature_setting_reply(
     let notice = match save_res {
         Ok(_report) => {
             let saved = Box::new(state.data.read().await.clone());
-            sync_tg_store_json_and_cache(&saved);
+            sync_tg_store_json_and_cache(state).await;
             let apply_warn = match apply_kind {
                 ToggleApplyKind::Reload => Box::pin(core.apply_or_reload())
                     .await
