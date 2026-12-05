@@ -24349,6 +24349,7 @@ mod mirror_sync_snapshot_tests {
             .expect("capture should acquire the mirror gate")
             .expect("capture task should complete");
         assert_eq!(store.settings.listen_port, 18082);
+        assert_eq!(seed.generation, 0, "captured seeds are payload-only");
         assert_eq!(seed["settings"]["ui_prefs_json"], json!("committed-seed"));
 
         set_json_sections_snapshot(original_sections);
