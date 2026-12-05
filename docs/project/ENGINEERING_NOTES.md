@@ -179,6 +179,16 @@ The current #180 branch has no production direct `sync_from_store_to_json_and_ca
 
 No numeric CPU, RSS or latency improvement is established by moving work to a blocking pool; measure p50/p95, lock wait/hold, CPU, RSS and allocations on the same supported device and dataset.
 
+## JSON/UCI writer serialization — PR #253
+
+The direct JSON/UCI writer audit found a race between a full Store-backed publisher and a UCI operation that has changed the JSON map but has not yet imported the matching Store state. A publisher could capture that intermediate map as its baseline and overwrite the UCI edit with the old Store revision.
+
+PR #253 establishes one lock order: **global UCI transaction gate -> per-AppState mirror gate**. Public seed captures and full publishers acquire both. UCI handlers use private `*_uci_locked` variants to avoid recursive acquisition. Fast UI preferences, lite mode, language, DNS recommendation, desync strategy and watchdog writes retain UCI serialization through JSON persistence and Store synchronization. A cache-only refresh with no pending replacement seed remains mirror-only and uses the narrow projection; a pending-seed refresh is treated as a publisher and takes both gates.
+
+The regression suite verifies that full publication and Store/JSON capture wait behind UCI, pending-seed refresh waits, cache-only refresh does not wait when no seed is pending, and the already-UCI-locked publisher does not reacquire the global gate.
+
+**Scope limit:** this protects JSON/UCI operations against in-flight UCI transactions. It does not serialize every non-UCI Store commit. Revision-pinned publication for those writers remains a separate required invariant (#194/#252). PR #253 is currently a sibling of the #231 offload stack; integrate/rebase it into the selected mirror stack rather than maintaining competing publisher protocols.
+
 ## Bounded DEFLATE decoder and backend comparison
 
 PR #214 extracts the custom bounded RFC 1950 zlib / RFC 1951 DEFLATE / Qt `qCompress` decoder into `src/deflate.rs`. It bulk-copies overlapping LZ77 matches, treats Qt's four-byte prefix as a bounded capacity hint (max 64 KiB, not exact output length), recognizes Qt framing at offset four even for nonzero-leading hints, and preserves the independent output cap, zlib window validation, Adler-32 and malformed/truncated-input checks. New exact-head CI is pending; run 47494954777 predates these compatibility fixes.
