@@ -21,9 +21,9 @@ Last updated: 2026-12-05 (UTC)
 | #160 — snapshot metadata fast path + streaming envelope | `336bbc6c` | Run 47451954344 in progress; previous attempts included a formatting-only failure, now corrected | Draft; based on current parent |
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 in progress; current branch is rebased onto e3a8510 | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `63f729bd` | Run 47450664210: formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation passed; ARM package qualification was still running at last check | Draft; independent hardening on current parent |
-| #184 — canonical documentation consolidation | `bfcdc7ff` | Not yet opened as a PR | Working branch; consolidates architecture and roadmap documents |
+| #189 — canonical documentation consolidation | `dbb167c6` | Documentation PR opened; exact-head CI pending | Draft; consolidates architecture, roadmap and engineering notes |
 
-PR #177 was closed as superseded after its streaming MapAccess visitor and regression coverage were consolidated into PR #160. The older documentation PR #150 is being superseded by PR #189 after its unique architecture material is migrated into the canonical docs.
+PR #177 was closed as superseded after its streaming MapAccess visitor and regression coverage were consolidated into PR #160. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
 
 ## Implemented in the parent baseline
 
