@@ -7,6 +7,7 @@ Last updated: 2026-12-05 (UTC)
 Keep the Tachyon 2.0 fork small, reliable, easy to update and inexpensive to maintain. Preserve essential behavior while removing avoidable copies, duplicate implementations, unnecessary dependencies and unneeded operational layers.
 
 The source repository and exact branch commits are authoritative. Documentation, PR descriptions and previous design decisions are hypotheses until checked against the actual source.
+- The installed HomeLab deployment is not the architectural source of truth; the target is our own Tachyon system, derived from this repository/upstream and independently verified.
 
 ## Guardrails
 
@@ -53,7 +54,7 @@ The source repository and exact branch commits are authoritative. Documentation,
 | PR | Area | Current scope | Qualification / dependency |
 |---|---|---|---|
 | #182 | Lazy Store snapshot in component CLI dispatch | Dispatch component commands that do not need RouterStoreData before cloning the full store; preserve snapshot fallback for commands that do need it | Exact-head CI run [47450522505](https://github.com/Joka-kun/tachyon/actions/runs/47450522505) passed Frontend/Locale, ShellCheck, Rust tests, Pure-Rust audit and ARM64 package qualification |
-| #160 | Snapshot-list metadata fast path with streaming envelope | Parse native snapshot metadata without materializing large store/config payloads; use a streaming MapAccess visitor for direct and wrapped profiles; retain legacy compatibility parser | Current exact-head run 47453009478: Frontend/Locale, ShellCheck, Full/Light format, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation passed; ARMv6/ARMv7 packaging in progress, ARM64 pending |
+| #186 | Streaming snapshot metadata listing | Parse native snapshot metadata without materializing large store/config payloads; use a streaming MapAccess visitor for direct and wrapped profiles; retain legacy compatibility parser | Exact-head run 47452570319: Frontend/Locale, ShellCheck, format, Clippy, tests (including 4 MiB allocation guard), Pure-Rust, MIPS32 and musl passed; ARMv6/ARMv7 packaging in progress |
 | #170 | Test-only Store lock accessor visibility | Keep blocking_read/write behind cfg(test) and narrow to pub(crate) | Exact-head run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, unit tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload |
 | #183 | Iterative JSON redaction | Use an explicit work stack for in-place redaction and redact AI Doctor's owned context without a second full-tree copy | Independent hardening, not the AI Doctor future-stack fix; run 47453039003 passed Frontend/Locale, ShellCheck, Full/Light format, Clippy, tests (including deep nesting), Pure-Rust, MIPS32 and musl cross-compilation; ARM package jobs in progress |
 | #178 | Config-validation settings projection | Copy only the 77 settings fields read by config validation/compilation from the 229-field `GlobalSettings` | Draft; exact-head run 47453815616 is in progress |
