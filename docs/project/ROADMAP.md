@@ -111,7 +111,7 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 | 2026-12-05 | Restored the Store lock helpers for tests and narrowed their visibility. | Parent uses cfg(test); isolated PR #170 further narrows to pub(crate). |
 | 2026-12-05 | Consolidated the streaming snapshot-header visitor into the metadata fast-path branch after confirming untagged Content buffering. | PR #160 now carries both changes; duplicate PR #177 is superseded and closed. |
 | 2026-12-05 | Reworked owned AI Doctor context redaction to use iterative in-place traversal. | PR #183 is stacked on #119; it is independent hardening, and its deep-nesting/parity tests passed in the current Rust CI run. |
-| 2026-12-05 | Consolidated the architecture map and canonical engineering-document structure. | PR #184 replaces the superseded duplicate documentation layout from PR #150. |
+| 2026-12-05 | Consolidated the architecture map and canonical engineering-document structure. | PR #189 replaces the superseded duplicate documentation layout from PR #150. |
 | 2026-12-05 | Audited obvious temporary/backup file candidates. | No safe deletion candidate found; no file deleted. |
 
 ## Definition of done
