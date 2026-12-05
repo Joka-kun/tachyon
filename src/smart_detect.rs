@@ -722,13 +722,11 @@ fn delay_from_batch(resp: &Value, tag: &str) -> Option<u64> {
         .filter(|&ms| ms > 0)
 }
 
-type DomainInsertOutcome = (Vec<String>, Option<String>, Option<Vec<String>>);
-
 fn insert_domain_into_section_and_linked_condition(
     candidate: &mut RouterStoreData,
     section_id: &str,
     domain_rule: &str,
-) -> anyhow::Result<Option<DomainInsertOutcome>> {
+) -> anyhow::Result<bool> {
     let Some(sec) = candidate.sections.iter_mut().find(|s| s.id == section_id) else {
         anyhow::bail!("Целевая секция '{section_id}' не найдена");
     };
@@ -746,66 +744,40 @@ fn insert_domain_into_section_and_linked_condition(
         sec.user_domains.push(domain_rule.to_string());
         changed = true;
     }
-    let updated_sec_domains = sec.user_domains.clone();
     let linked_cond_id = sec.condition_refs.first().cloned();
-    let mut updated_cond_domains: Option<Vec<String>> = None;
-    let mut sync_cond_id: Option<String> = None;
 
     if let Some(ref cid) = linked_cond_id
         && let Some(cond) = candidate.conditions.iter_mut().find(|c| c.id == *cid)
         && !cond.is_composite()
-    {
-        if !cond
+        && !cond
             .domains
             .iter()
             .chain(cond.user_domains.iter())
             .any(|d| d.eq_ignore_ascii_case(domain_rule))
-        {
-            cond.user_domains.push(domain_rule.to_string());
-            changed = true;
-        }
-        sync_cond_id = Some(cid.clone());
-        updated_cond_domains = Some(cond.user_domains.clone());
+    {
+        cond.user_domains.push(domain_rule.to_string());
+        changed = true;
     }
 
-    if !changed {
-        return Ok(None);
-    }
-
-    Ok(Some((
-        updated_sec_domains,
-        sync_cond_id,
-        updated_cond_domains,
-    )))
+    Ok(changed)
 }
 
 fn stage_detected_domains_batch(
     candidate: &mut RouterStoreData,
     items: &[(String, String)],
-) -> anyhow::Result<Vec<(String, DomainInsertOutcome)>> {
-    let mut touched_order: Vec<String> = Vec::new();
-    let mut outcomes: HashMap<String, DomainInsertOutcome> = HashMap::new();
-    let mut added_count = 0usize;
+) -> anyhow::Result<Vec<String>> {
+    let mut touched_order = Vec::new();
+    let mut touched = HashSet::new();
 
     for (section_id, domain_rule) in items {
-        if let Some(res) =
-            insert_domain_into_section_and_linked_condition(candidate, section_id, domain_rule)?
+        if insert_domain_into_section_and_linked_condition(candidate, section_id, domain_rule)?
+            && touched.insert(section_id.clone())
         {
-            added_count += 1;
-            if !outcomes.contains_key(section_id) {
-                touched_order.push(section_id.clone());
-            }
-            outcomes.insert(section_id.clone(), res);
+            touched_order.push(section_id.clone());
         }
     }
 
-    if added_count == 0 {
-        return Ok(Vec::new());
-    }
-    Ok(touched_order
-        .into_iter()
-        .filter_map(|id| outcomes.remove(&id).map(|o| (id, o)))
-        .collect())
+    Ok(touched_order)
 }
 
 pub(crate) async fn apply_detected_domains_batch(
@@ -823,14 +795,7 @@ pub(crate) async fn apply_detected_domains_batch(
     }
 
     transaction::commit_transaction_with_source(state, candidate, "smart_detect").await?;
-    for (sec_id, (updated_sec_domains, sync_cond_id, updated_cond_domains)) in &sync_list {
-        ubus_bridge::sync_section_user_domains_to_json(
-            sec_id,
-            updated_sec_domains,
-            sync_cond_id.as_deref(),
-            updated_cond_domains.as_deref(),
-        );
-    }
+    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
     if let Err(err) = core.apply_or_reload().await {
         eprintln!("[tachyon] smart_detect apply_or_reload failed: {err:#}");
         state.live.write().await.push_event(
@@ -1108,19 +1073,17 @@ pub async fn remove_detected_domain(
 
     let mut candidate = state.data.read().await.clone();
     let mut removed = false;
-    let mut updated_sec_domains: Option<Vec<String>> = None;
-    let mut linked_cond_id: Option<String> = None;
-    let mut updated_cond_domains: Option<Vec<String>> = None;
+    let linked_cond_id = candidate
+        .sections
+        .iter()
+        .find(|s| s.id == section_id)
+        .and_then(|s| s.condition_refs.first().cloned());
 
     if let Some(sec) = candidate.sections.iter_mut().find(|s| s.id == section_id) {
         let before = sec.user_domains.len();
         sec.user_domains
             .retain(|d| !d.trim().eq_ignore_ascii_case(&target_dom));
-        if sec.user_domains.len() != before {
-            removed = true;
-        }
-        updated_sec_domains = Some(sec.user_domains.clone());
-        linked_cond_id = sec.condition_refs.first().cloned();
+        removed |= sec.user_domains.len() != before;
     }
 
     if let Some(ref cid) = linked_cond_id
@@ -1129,14 +1092,10 @@ pub async fn remove_detected_domain(
         let before = cond.user_domains.len();
         cond.user_domains
             .retain(|d| !d.trim().eq_ignore_ascii_case(&target_dom));
-        if cond.user_domains.len() != before {
-            removed = true;
-        }
-        updated_cond_domains = Some(cond.user_domains.clone());
+        removed |= cond.user_domains.len() != before;
     }
 
     let mut excluded_added = false;
-    let mut updated_excludes: Option<Vec<String>> = None;
     if add_to_exclude {
         let rule = expand_to_registrable_domain(
             &target_dom,
@@ -1152,22 +1111,11 @@ pub async fn remove_detected_domain(
             candidate.settings.smart_detect_exclude.push(rule);
             excluded_added = true;
         }
-        updated_excludes = Some(candidate.settings.smart_detect_exclude.clone());
     }
 
     if removed || excluded_added {
         transaction::commit_transaction_with_source(state, candidate, "smart_detect").await?;
-        if let Some(ref sdoms) = updated_sec_domains {
-            ubus_bridge::sync_section_user_domains_to_json(
-                section_id,
-                sdoms,
-                linked_cond_id.as_deref(),
-                updated_cond_domains.as_deref(),
-            );
-        }
-        if let Some(ref excl) = updated_excludes {
-            ubus_bridge::sync_smart_detect_exclude_to_json(excl);
-        }
+        ubus_bridge::sync_app_state_to_json_and_cache(state).await;
         if let Err(err) = core.apply_or_reload().await {
             eprintln!("[tachyon] smart_detect apply_or_reload failed: {err:#}");
             state.live.write().await.push_event(
@@ -1964,14 +1912,14 @@ mod tests {
         );
 
         // Plain atomic condition still mirrors the domain
-        let atomic_outcome = insert_domain_into_section_and_linked_condition(
-            &mut candidate,
-            "sec_atomic",
-            "atomic.example",
-        )
-        .expect("insert into atomic-linked section")
-        .expect("changed");
-        assert_eq!(atomic_outcome.1.as_deref(), Some("cond_atomic"));
+        assert!(
+            insert_domain_into_section_and_linked_condition(
+                &mut candidate,
+                "sec_atomic",
+                "atomic.example",
+            )
+            .expect("insert into atomic-linked section")
+        );
         assert_eq!(
             candidate
                 .conditions
