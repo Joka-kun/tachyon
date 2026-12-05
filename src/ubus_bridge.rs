@@ -15563,16 +15563,9 @@ fn expected_uci_post_commit_revision(base_revision: u64, current_revision: u64) 
     (current_revision == expected_revision).then_some(expected_revision)
 }
 
-fn refresh_uci_rollback_baseline_revision(
-    expected_base_revision: u64,
-    committed_revision: u64,
-) {
+fn refresh_uci_rollback_baseline_revision(expected_base_revision: u64, committed_revision: u64) {
     if let Ok(mut saved) = uci_rollback_slot().lock() {
-        stamp_uci_rollback_store_revision(
-            &mut saved,
-            expected_base_revision,
-            committed_revision,
-        );
+        stamp_uci_rollback_store_revision(&mut saved, expected_base_revision, committed_revision);
     }
 }
 
@@ -16065,8 +16058,7 @@ async fn sync_uci_to_rust_store_inner(
     log_on_err: bool,
 ) -> Result<(), String> {
     Box::pin(async move {
-        let (mut candidate, sections_seed) =
-            capture_store_and_json_sections_seed(state).await;
+        let (mut candidate, sections_seed) = capture_store_and_json_sections_seed(state).await;
         let current_val = serde_json::to_value(&candidate).ok();
         let snapshot = sections_seed.into_sections();
         let prev_active_tags: std::collections::HashMap<String, String> = candidate
