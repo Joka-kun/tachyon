@@ -1071,7 +1071,10 @@ pub async fn snapshot_restore(
     restore_certs(state, &prof.certs);
     // The publication layer rebases these extension fields against the current store.
     // Avoid cloning and serializing the full store after the transaction.
-    let sections = state.new_mirror_sections_seed(prof.config_sections.clone());
+    let sections = state.mirror_sections_seed_for_revision(
+        base_revision.saturating_add(1),
+        prof.config_sections.clone(),
+    );
     state.register_mirror_sections_seed(sections.clone());
     Ok((prof, sections))
 }
@@ -1757,6 +1760,7 @@ pub async fn snapshot_import(
         let _ = snapshot_save(state, &current_sections, "pre-transfer").await;
 
         let current_store = state.data.read().await.clone();
+        let committed_revision = current_store.base_revision.saturating_add(1);
         let (mut next_store, next_sections) =
             apply_profile_to_state_data(&current_store, &current_sections, &prof, mode);
         next_store.base_revision = current_store.base_revision;
@@ -1775,7 +1779,8 @@ pub async fn snapshot_import(
         }
 
         restore_certs(state, &prof.certs);
-        let new_sections = state.new_mirror_sections_seed(next_sections);
+        let new_sections =
+            state.mirror_sections_seed_for_revision(committed_revision, next_sections);
         state.register_mirror_sections_seed(new_sections.clone());
         return ImportOutcome::AppliedState {
             response: json!({
@@ -1902,7 +1907,8 @@ pub async fn reset_settings_to_defaults(
 
     // No extension fields are carried through a factory reset. The caller rebuilds
     // managed fields from the current committed store while publishing.
-    let default_sections = state.new_mirror_sections_seed(Map::new());
+    let default_sections =
+        state.mirror_sections_seed_for_revision(base_revision.saturating_add(1), Map::new());
     state.register_mirror_sections_seed(default_sections.clone());
 
     let resp = json!({
@@ -2314,6 +2320,7 @@ pub async fn import_client_transfer_ticket(
     };
 
     let mut next_store = state.data.read().await.clone();
+    let committed_revision = next_store.base_revision.saturating_add(1);
     let mut added_subs = 0usize;
     let mut added_nodes = 0usize;
 
@@ -2416,8 +2423,10 @@ pub async fn import_client_transfer_ticket(
 
     // Reuse the captured section snapshot; the mirror publisher rebases it against
     // the latest committed store and rejects it if a newer seed has already won.
-    let new_sections =
-        state.new_mirror_sections_seed_shared(current_sections.shared_sections());
+    let new_sections = state.mirror_sections_seed_shared_for_revision(
+        committed_revision,
+        current_sections.shared_sections(),
+    );
     state.register_mirror_sections_seed(new_sections.clone());
 
     ImportOutcome::AppliedState {
