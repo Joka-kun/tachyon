@@ -3867,7 +3867,7 @@ Static direct-call counts at #119 head `34c6637`:
 
 - The Full unit-test run on #119 head `377f8a4` reached the AI Doctor v4 tool-loop test and aborted with stack overflow under `RUST_MIN_STACK=524288`. Formatting and both Clippy configurations had passed; test compilation also passed.
 - Fix commit `693d4140f87ca9ac110dde23dd5e491ffca542f4` heap-boxes the large `run_ai_doctor_v4_with_endpoint` future at the public `run_ai_doctor_v4` wrapper and direct test call sites (tool-loop, no-key fallback and HTTP-error fallback). This keeps the constrained stack unchanged and moves the large future to the heap.
-- Exact-head run `47448913835` on `e3a8510` is the retest after formatting. ShellCheck/Packager and Frontend/Locale passed; Rust/Clippy/tests plus cross-target and ARM64 qualification remain pending. Do not claim the stack fix is verified until the test completes.
+- Exact-head run `47448913835` on `e3a8510` completed Frontend/Locale, ShellCheck/Packager and Rust Check/Test/Pure-Rust Audit successfully. The AI Doctor test passed with the 512 KiB stack limit unchanged. Qualified product ARM64 package provenance is still in progress; do not claim complete qualification until it finishes.
 
 
 ## 2026-12-05 — mirror publication lock review
