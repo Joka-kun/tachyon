@@ -208,3 +208,12 @@ The current #231 branch still calls `capture_store_and_rebased_json_sections_see
 - **#236:** head `427919928e48526a3c5240f4259f6be9b23f3ac8`, child of #230; Rust in progress after Frontend and ShellCheck passed.
 - **#237:** head `60b23b069f240e7847cbf8d1dd9578608e92961d`, based on old #180 head; Rust in progress. Rebase onto final #180 head before final qualification.
 - **#229:** head `01d0fe0e301306a6010e060c04eb0b73fd1581d4`; Qt qCompress hint/empty-frame tests present; new Frontend and ShellCheck runs queued, Rust/package pending.
+
+
+### Mirror offload — current PR #259 (supersedes #231)
+
+- PR #231 is superseded; current candidate is PR #259, head `ed32923cfa11631057d057484f02eab5ebb0ce52`, based on current #180 head `a36063fc`.
+- Retains cancellation-safe owned mirror gate, `spawn_blocking` JSON/UCI/cache work, narrow section-cache projection and revision-pinned retry for the main publisher.
+- ShellCheck passed; Frontend/Locale was running; Rust and package qualification pending.
+- Not yet ready for qualification: (1) pending-seed capture still bypasses revision-pinned retry and can pair a newer seed with an older Store snapshot; (2) rollback-only no-pending rebase may lose unapplied UCI edits when rollback is actually applied; (3) no-seed persistence failure has no guaranteed retry marker/error propagation.
+- #231 is superseded. #234 remains closed after its UCI edit regression; the same rollback semantics must be tested directly in #259.
