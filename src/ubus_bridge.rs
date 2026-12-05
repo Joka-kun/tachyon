@@ -1587,7 +1587,9 @@ pub async fn handle_ubus_post(
                             });
                         if !is_explicit_uci_apply_or_revert {
                             let _guard = uci_mutex().lock().await;
-                            let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                            let _ =
+                                sync_uci_to_rust_store_inner_uci_locked(state, core, false, false)
+                                    .await;
                         }
                         pending_tachyon_uci_sync = false;
                     }
@@ -1600,7 +1602,8 @@ pub async fn handle_ubus_post(
                 }
                 if pending_tachyon_uci_sync {
                     let _guard = uci_mutex().lock().await;
-                    let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                    let _ =
+                        sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                 }
                 return Value::Array(out);
             }
@@ -2364,7 +2367,7 @@ async fn execute_pure_rust_uci_cli(
                 persist_json_sections(&store);
                 name
             };
-            let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+            let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             (0, format!("{sname}\n"), String::new())
         }
         "reorder" => {
@@ -2407,7 +2410,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                 return (0, String::new(), String::new());
             }
             (1, String::new(), "Invalid reorder argument\n".to_string())
@@ -2436,7 +2439,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                 return (0, String::new(), String::new());
             }
             (1, String::new(), "Invalid rename argument\n".to_string())
@@ -2506,7 +2509,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             (0, String::new(), String::new())
         }
@@ -2539,7 +2542,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             (0, String::new(), String::new())
         }
@@ -2561,7 +2564,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             (0, String::new(), String::new())
         }
@@ -2578,7 +2581,7 @@ async fn execute_pure_rust_uci_cli(
                 }
                 persist_json_sections(&store);
             }
-            let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+            let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             (0, String::new(), String::new())
         }
         "commit" | "apply" => {
@@ -2586,7 +2589,8 @@ async fn execute_pure_rust_uci_cli(
             if let Ok(store) = json_sections_store().read() {
                 persist_json_sections(&store);
             }
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+            {
                 return (1, String::new(), format!("{err}\n"));
             }
             (0, String::new(), String::new())
@@ -3949,6 +3953,7 @@ async fn try_fast_ui_and_settings(
             if let Some(patch_str) = rest.first()
                 && let Ok(patch) = serde_json::from_str::<Value>(patch_str)
             {
+                let _uci_guard = uci_mutex().lock().await;
                 let merged = write_uci_ui_prefs(&patch);
                 {
                     let mut d = state.data.write().await;
@@ -3975,7 +3980,7 @@ async fn try_fast_ui_and_settings(
                 }
                 let s = serde_json::to_string(&json!({ "success": true, "ui_prefs": merged }))
                     .unwrap_or_else(|_| "{}".to_string());
-                sync_app_state_to_json_and_cache(state).await;
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
                 return Some((0, format!("{s}\n"), String::new()));
             }
             Some((0, "{\"success\":true}\n".to_string(), String::new()))
@@ -3990,6 +3995,7 @@ async fn try_fast_ui_and_settings(
             Some((0, format!("{s}\n"), String::new()))
         }
         "set_lite_mode" => {
+            let _uci_guard = uci_mutex().lock().await;
             let en = rest
                 .first()
                 .map(|v| v == "1" || v == "true")
@@ -4032,6 +4038,7 @@ async fn try_fast_ui_and_settings(
                 "lite_mode": i32::from(en)
             }))
             .unwrap_or_else(|_| "{}".to_string());
+            sync_app_state_to_json_and_cache_uci_locked(state).await;
             Some((0, format!("{s}\n"), String::new()))
         }
         "get_outbound_metadata" => {
@@ -12575,6 +12582,7 @@ async fn execute_cli_part_components(
             if act == "set_language"
                 && let Some(raw_lang) = variant
             {
+                let _uci_guard = uci_mutex().lock().await;
                 let lang = if raw_lang.trim().eq_ignore_ascii_case("en") {
                     "en"
                 } else {
@@ -12594,6 +12602,8 @@ async fn execute_cli_part_components(
                     }
                     persist_json_sections(&store);
                 }
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
+                drop(_uci_guard);
                 let job_id = format!("rust-lang-{lang}");
                 let job_payload = json!({
                     "success": true,
@@ -13840,6 +13850,7 @@ async fn execute_cli_part_dns_fuzzer(
                 "dns_fallback_server": ["77.88.8.8", "9.9.9.9"],
                 "reason": "Минимальная задержка отклика и 0% потерь пакетов при прямой проверке с роутера"
             });
+            let _uci_guard = uci_mutex().lock().await;
             if let Ok(mut store) = json_sections_store().write() {
                 if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
                     sec.insert("dns_type".to_string(), json!(dtype));
@@ -13855,7 +13866,8 @@ async fn execute_cli_part_dns_fuzzer(
                 }
                 persist_json_sections(&store);
             }
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+            {
                 json!({
                     "success": false,
                     "error": err
@@ -14066,16 +14078,17 @@ async fn execute_cli_part_dns_fuzzer(
                         Err("Внутренняя блокировка хранилища секций".to_string())
                     }
                 };
-                drop(_uci_guard);
-
                 match apply_res {
                     Ok(applied_section) => {
-                        if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+                        if let Err(err) =
+                            sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+                        {
                             json!({
                                 "success": false,
                                 "error": err
                             })
                         } else {
+                            drop(_uci_guard);
                             let _ = Box::pin(core.apply_or_reload()).await;
 
                             json!({
@@ -14483,7 +14496,7 @@ async fn execute_cli_part_routes_state(
             }
         }
         "watchdog" | "watchdog_start" | "watchdog_stop" => {
-            Box::pin(handle_watchdog_command(method, d, state, core)).await
+            Box::pin(handle_watchdog_command(method, state, core)).await
         }
         "wan_failover_status" => Box::pin(crate::watchdog::wan_failover_status(state)).await,
         "wan_failover_check" => Box::pin(crate::watchdog::wan_failover_check_now(core)).await,
@@ -15544,7 +15557,7 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let (store_snap, sections) = capture_store_and_json_sections_seed(state).await;
+    let (store_snap, sections) = capture_store_and_json_sections_seed_uci_locked(state).await;
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
         && guard.is_none()
@@ -15567,7 +15580,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
     if let Some((_token, pre_sections, pre_store)) = saved {
         // Rebase the historical baseline against the current post-UCI mirror so
         // rollback restores it with a fresh commit generation.
-        let current_sections = capture_json_sections_seed(state).await;
+        let current_sections = capture_json_sections_seed_uci_locked(state).await;
         let rollback_sections =
             current_sections.with_shared_sections(pre_sections.shared_sections());
         if let Err(error) = transaction::commit_transaction_with_source_and_mirror_seed(
@@ -15581,7 +15594,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        sync_app_state_to_json_and_cache(state).await;
+        sync_app_state_to_json_and_cache_uci_locked(state).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -15728,7 +15741,8 @@ pub async fn handle_uci_http_action(
                 .ok()
                 .and_then(|g| g.as_ref().map(|(t, _, _)| t.clone()))
                 .unwrap_or_else(|| crypto_gen::generate_hex(16));
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+            {
                 clear_uci_rollback_baseline();
                 return (400, Some(json!({ "error": err })));
             }
@@ -15736,7 +15750,9 @@ pub async fn handle_uci_http_action(
         }
         "apply_unchecked" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store_with_reload(state, core, false).await {
+            if let Err(err) =
+                sync_uci_to_rust_store_inner_uci_locked(state, core, false, true).await
+            {
                 return (400, Some(json!({ "success": false, "error": err })));
             }
             let has_empty_sub = {
@@ -15855,30 +15871,38 @@ async fn handle_service_action_async(
 
 async fn handle_watchdog_command(
     method: &str,
-    d: &crate::store::RouterStoreData,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> Value {
     let enabled = if method == "watchdog_start" || method == "watchdog_stop" {
+        let _uci_guard = uci_mutex().lock().await;
         let target = method == "watchdog_start";
-        let mut candidate = d.clone();
+        let mut candidate = state.data.read().await.clone();
         candidate.settings.enable_watchdog = target;
-        let _ = transaction::commit_transaction(state, candidate).await;
-        if target {
+        let committed = transaction::commit_transaction(state, candidate)
+            .await
+            .is_ok();
+        let enabled = if committed {
+            target
+        } else {
+            state.data.read().await.settings.enable_watchdog
+        };
+        if committed && target {
             core.set_manual_stop(false);
         }
+        let _mirror_guard = state.mirror_sync_lock.lock().await;
         if let Ok(mut store) = json_sections_store().write() {
             if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
                 sec.insert(
                     "watchdog_enable".to_string(),
-                    json!(if target { "1" } else { "0" }),
+                    json!(if enabled { "1" } else { "0" }),
                 );
             }
             persist_json_sections(&store);
         }
-        target
+        enabled
     } else {
-        d.settings.enable_watchdog
+        state.data.read().await.settings.enable_watchdog
     };
     let running = enabled && !core.is_manually_stopped();
     json!({
@@ -16077,7 +16101,8 @@ pub async fn sync_uci_to_rust_store(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> Result<(), String> {
-    sync_uci_to_rust_store_inner(state, core, true, true).await
+    let _uci_guard = uci_mutex().lock().await;
+    sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
 }
 
 pub async fn sync_uci_to_rust_store_with_reload(
@@ -16085,7 +16110,8 @@ pub async fn sync_uci_to_rust_store_with_reload(
     core: &Arc<CoreManager>,
     trigger_reload: bool,
 ) -> Result<(), String> {
-    sync_uci_to_rust_store_inner(state, core, trigger_reload, true).await
+    let _uci_guard = uci_mutex().lock().await;
+    sync_uci_to_rust_store_inner_uci_locked(state, core, trigger_reload, true).await
 }
 
 fn apply_entware_dns_from_json_sections(
@@ -16110,14 +16136,26 @@ fn apply_entware_dns_from_json_sections(
     }
 }
 
+#[cfg(test)]
 async fn sync_uci_to_rust_store_inner(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     trigger_reload: bool,
     log_on_err: bool,
 ) -> Result<(), String> {
+    let _uci_guard = uci_mutex().lock().await;
+    sync_uci_to_rust_store_inner_uci_locked(state, core, trigger_reload, log_on_err).await
+}
+
+async fn sync_uci_to_rust_store_inner_uci_locked(
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    trigger_reload: bool,
+    log_on_err: bool,
+) -> Result<(), String> {
     Box::pin(async move {
-        let (mut candidate, sections_seed) = capture_store_and_json_sections_seed(state).await;
+        let (mut candidate, sections_seed) =
+            capture_store_and_json_sections_seed_uci_locked(state).await;
         // MirrorSectionsSeed shares its map through Arc; borrow it instead of cloning
         // the complete JSON/UCI section map into a second owned allocation.
         let current_val = serde_json::to_value(&candidate).ok();
@@ -16234,7 +16272,7 @@ async fn sync_uci_to_rust_store_inner(
                     persist_json_sections(&store);
                 }
             }
-            sync_app_state_section_cache(state).await;
+            sync_app_state_section_cache_uci_locked(state).await;
             #[cfg(feature = "tg-bot")]
             if tg_changed {
                 crate::tg_bot::set_runtime_override(None);
@@ -16697,7 +16735,7 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                sync_app_state_to_json_and_cache(state).await;
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
             }
             let rt_tags = {
                 let d = state.data.read().await;
@@ -16771,7 +16809,7 @@ async fn handle_pure_rust_uci_with_sync(
                 name
             };
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0, { "section": sname }])
         }
@@ -16812,7 +16850,7 @@ async fn handle_pure_rust_uci_with_sync(
                 persist_json_sections(&store);
             }
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0])
         }
@@ -16862,7 +16900,7 @@ async fn handle_pure_rust_uci_with_sync(
                 persist_json_sections(&store);
             }
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0])
         }
@@ -16888,14 +16926,15 @@ async fn handle_pure_rust_uci_with_sync(
                 persist_json_sections(&store);
             }
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0])
         }
         "changes" => json!([0, { "changes": {} }]),
         "apply" | "commit" | "confirm" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store(state, core).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+            {
                 return json!([5, { "error": err }]);
             }
             json!([0])
@@ -18861,15 +18900,43 @@ async fn capture_json_sections_seed_locked(
     MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
 }
 
+/// Lock order for every operation that reads or writes the JSON/UCI mirror:
+/// global UCI transaction gate, then the per-AppState mirror gate.
+async fn lock_json_mirror_guards<'a>(
+    state: &'a AppState,
+) -> (
+    tokio::sync::MutexGuard<'static, ()>,
+    tokio::sync::MutexGuard<'a, ()>,
+) {
+    let uci_guard = uci_mutex().lock().await;
+    let mirror_guard = state.mirror_sync_lock.lock().await;
+    (uci_guard, mirror_guard)
+}
+
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
+    let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
+    capture_json_sections_seed_locked(state, None).await
+}
+
+/// Variant for callers that already hold the global UCI transaction gate.
+async fn capture_json_sections_seed_uci_locked(state: &AppState) -> MirrorSectionsSeed {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
     capture_json_sections_seed_locked(state, None).await
 }
 
-/// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
-/// Seeded transactions take the same gate before committing, so the pair cannot straddle
-/// a replacement commit and produce a mixed-revision candidate.
+/// Capture the canonical Store and its JSON/UCI extension fields under the same
+/// UCI -> mirror lock order. Seeded transactions use the mirror gate at commit.
 pub(crate) async fn capture_store_and_json_sections_seed(
+    state: &AppState,
+) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
+    let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
+    let store = state.data.read().await.clone();
+    let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
+    (store, sections)
+}
+
+/// Variant for UCI handlers that already hold the global UCI transaction gate.
+async fn capture_store_and_json_sections_seed_uci_locked(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let _mirror_guard = state.mirror_sync_lock.lock().await;
@@ -18886,20 +18953,24 @@ async fn capture_mirror_sync_snapshot<'a>(
     Map<String, Value>,
 ) {
     let mirror_guard = state.mirror_sync_lock.lock().await;
-    // Capture the JSON base before Store projection. If a Store writer commits and
-    // its partial mirror update follows, three-way publication can preserve it.
+    // Capture the JSON base before Store projection. UCI writers are serialized
+    // by the outer UCI gate; the mirror gate serializes Store-backed publishers.
     let base_sections = if state.pending_mirror_sections_seed().is_none() {
         get_json_sections_snapshot()
     } else {
         Map::new()
     };
-    // Keep the Store read lock only for the ownership copy. Cache work and file I/O
-    // run after the guard has been released.
     let snapshot = state.data.read().await.mirror_sync_projection();
     (mirror_guard, snapshot, base_sections)
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
+    let _uci_guard = uci_mutex().lock().await;
+    sync_app_state_to_json_and_cache_uci_locked(state).await;
+}
+
+/// Publish while the caller already holds the global UCI transaction gate.
+async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState) {
     let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
     let pending = state.pending_mirror_sections_seed();
     if sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
@@ -18910,12 +18981,41 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state).await;
+    if state.pending_mirror_sections_seed().is_some() {
+        let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
+        sync_app_state_section_cache_locked(state).await;
+        return;
+    }
+
+    let mirror_guard = state.mirror_sync_lock.lock().await;
+    // Recheck after acquiring the mirror gate. A seeded transaction can only
+    // register a new pending seed while holding this same gate.
+    if state.pending_mirror_sections_seed().is_some() {
+        drop(mirror_guard);
+        let (_uci_guard, _mirror_guard) = lock_json_mirror_guards(state).await;
+        sync_app_state_section_cache_locked(state).await;
+        return;
+    }
+    let store = state.data.read().await;
+    let snapshot = crate::store::RouterStoreData::section_cache_projection(&store);
+    sync_section_cache(&snapshot);
+}
+
+async fn sync_app_state_section_cache_uci_locked(state: &AppState) {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    sync_app_state_section_cache_locked(state).await;
+}
+
+async fn sync_app_state_section_cache_locked(state: &AppState) {
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), &base_sections) {
+        let snapshot = state.data.read().await.mirror_sync_projection();
+        if sync_from_store_to_json_and_cache_with_seed(&snapshot, Some(&seed), seed.base_sections())
+        {
             state.mark_mirror_sections_published(seed.generation);
         }
     } else {
+        let store = state.data.read().await;
+        let snapshot = crate::store::RouterStoreData::section_cache_projection(&store);
         sync_section_cache(&snapshot);
     }
 }
@@ -20349,8 +20449,7 @@ mod tests {
         assert!(core.is_manually_stopped());
         assert!(!core.is_watchdog_effectively_running().await);
 
-        let d_snap = state.data.read().await.clone();
-        let wjson = Box::pin(handle_watchdog_command("watchdog", &d_snap, &state, &core)).await;
+        let wjson = Box::pin(handle_watchdog_command("watchdog", &state, &core)).await;
         assert_eq!(wjson["running"], false);
         assert_eq!(wjson["status"], "stopped");
 
@@ -24419,6 +24518,163 @@ mod mirror_sync_snapshot_tests {
     }
 
     #[tokio::test]
+    async fn full_mirror_publisher_waits_for_uci_transaction_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+
+        let uci_guard = uci_mutex().lock().await;
+        let publisher_state = Arc::clone(&state);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let publisher = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            sync_app_state_to_json_and_cache(&publisher_state).await;
+        });
+        started_rx.await.expect("publisher task should start");
+        tokio::task::yield_now().await;
+        assert!(
+            !publisher.is_finished(),
+            "a full mirror publisher must wait for an in-flight UCI transaction"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), publisher)
+            .await
+            .expect("publisher should acquire the UCI gate")
+            .expect("publisher task should complete");
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn store_and_json_capture_waits_for_uci_transaction_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-capture-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+
+        let uci_guard = uci_mutex().lock().await;
+        let capture_state = Arc::clone(&state);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let capture = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            capture_store_and_json_sections_seed(&capture_state).await
+        });
+        started_rx.await.expect("capture task should start");
+        tokio::task::yield_now().await;
+        assert!(
+            !capture.is_finished(),
+            "snapshot imports must not capture JSON halfway through a UCI transaction"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), capture)
+            .await
+            .expect("capture should acquire the UCI gate")
+            .expect("capture task should complete");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cache_only_refresh_does_not_wait_for_uci_gate_without_pending_seed() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-cache-only-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+
+        let uci_guard = uci_mutex().lock().await;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sync_app_state_section_cache(&state),
+        )
+        .await
+        .expect("cache-only refresh must not acquire the global UCI gate");
+        drop(uci_guard);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn pending_seed_cache_refresh_waits_for_uci_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-pending-cache-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        let mut sections = Map::new();
+        sections.insert(
+            "settings".to_string(),
+            json!({ ".type": "settings", ".name": "settings", "ui_prefs_json": "pending" }),
+        );
+        let seed = state
+            .new_mirror_sections_seed(sections.clone())
+            .with_sections(sections);
+        let mirror_guard = state.mirror_sync_lock.lock().await;
+        state.register_mirror_sections_seed(seed);
+        drop(mirror_guard);
+
+        let uci_guard = uci_mutex().lock().await;
+        let refresh_state = Arc::clone(&state);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let refresh = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            sync_app_state_section_cache(&refresh_state).await;
+        });
+        started_rx.await.expect("refresh task should start");
+        tokio::task::yield_now().await;
+        assert!(
+            !refresh.is_finished(),
+            "a pending seed refresh publishes JSON and must wait for UCI serialization"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), refresh)
+            .await
+            .expect("pending seed refresh should acquire the UCI gate")
+            .expect("refresh task should complete");
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn uci_locked_publisher_does_not_reacquire_uci_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-uci-locked-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let _uci_guard = uci_mutex().lock().await;
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sync_app_state_to_json_and_cache_uci_locked(&state),
+        )
+        .await
+        .expect("UCI-locked publisher must not recursively acquire UCI");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn store_and_json_seed_capture_share_the_mirror_gate() {
         let _test_uci_guard = test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
@@ -24659,6 +24915,143 @@ mod json_mirror_merge_tests {
             merged["settings"]["ui_prefs_json"],
             json!(r#"{"theme":"dark"}"#),
             "frontend-only fields must survive mirror rebasing"
+        );
+    }
+}
+
+#[cfg(test)]
+mod section_cache_projection_tests {
+    use super::*;
+
+    #[test]
+    fn section_cache_projection_matches_full_store_builders() {
+        let mut store = crate::store::RouterStoreData {
+            outbound_sources: vec![crate::store::OutboundSource {
+                id: "sub_cache_projection".to_string(),
+                enabled: true,
+                name: "Cache Projection Sub".to_string(),
+                source_type: "subscription".to_string(),
+                subscription_urls: vec!["https://example.invalid/cache.txt".to_string()],
+                ..Default::default()
+            }],
+            outbound_groups: vec![crate::store::OutboundGroup {
+                id: "group_cache".to_string(),
+                enabled: true,
+                name: "Cache Group".to_string(),
+                primary_refs: vec!["DE-Cache1".to_string()],
+                ..Default::default()
+            }],
+            balancers: vec![crate::store::BalancerConfig {
+                id: "bal_cache".to_string(),
+                enabled: true,
+                name: "Cache Balancer".to_string(),
+                balancer_type: "urltest".to_string(),
+                mode: "least_test".to_string(),
+                ..Default::default()
+            }],
+            sections: vec![crate::store::RoutingSection {
+                id: "CacheMain".to_string(),
+                enabled: true,
+                label: "CacheMain".to_string(),
+                connection_type: "proxy".to_string(),
+                action: "proxy".to_string(),
+                outbound_source_refs: vec!["sub_cache_projection".to_string()],
+                outbound_group_refs: vec!["group_cache".to_string()],
+                balancer_refs: vec!["bal_cache".to_string()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        store.device_registry.insert(
+            "192.0.2.60".to_string(),
+            crate::store::DeviceMeta {
+                ip: "192.0.2.60".to_string(),
+                custom_name: "must-not-be-copied".to_string(),
+                ..Default::default()
+            },
+        );
+        store
+            .applied_migrations
+            .push("not-a-cache-input".to_string());
+
+        let projection = store.section_cache_projection();
+        assert_eq!(projection.sections.len(), store.sections.len());
+        assert_eq!(
+            projection.outbound_sources.len(),
+            store.outbound_sources.len()
+        );
+        assert_eq!(
+            projection.outbound_groups.len(),
+            store.outbound_groups.len()
+        );
+        assert_eq!(projection.balancers.len(), store.balancers.len());
+        assert!(projection.conditions.is_empty());
+        assert!(projection.servers.is_empty());
+        assert!(projection.profiles.is_empty());
+        assert!(projection.schedules.is_empty());
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+
+        let full_prepared = crate::config_gen::PreparedSources::build(&store);
+        let projected_prepared = crate::config_gen::PreparedSources::build(&projection);
+        assert_eq!(full_prepared.all_built, projected_prepared.all_built);
+        assert_eq!(
+            full_prepared.raw_source_tag_map,
+            projected_prepared.raw_source_tag_map
+        );
+        assert_eq!(
+            full_prepared.raw_group_tag_map,
+            projected_prepared.raw_group_tag_map
+        );
+        assert_eq!(
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &store,
+                &full_prepared
+            ),
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &projection,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links_with_prepared(
+                &store,
+                "CacheMain",
+                true,
+                &full_prepared
+            ),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "CacheMain",
+                true,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links_with_prepared(
+                &store,
+                "_sources",
+                true,
+                &full_prepared
+            ),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "_sources",
+                true,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            read_pure_rust_subscription_metadata_with_prepared(
+                &store,
+                "CacheMain",
+                Some(&full_prepared)
+            ),
+            read_pure_rust_subscription_metadata_with_prepared(
+                &projection,
+                "CacheMain",
+                Some(&projected_prepared)
+            )
         );
     }
 }

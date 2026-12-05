@@ -56,3 +56,19 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - PR #143 is superseded by #119; do not duplicate its implementation.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
+
+## JSON/UCI mirror serialization boundary
+
+The JSON/UCI mirror is shared by UCI commands, Store-backed publishers, snapshot imports, UI preference writes and watchdog/DNS settings. These paths must not observe the intermediate state between a JSON edit and its corresponding Store commit.
+
+- Canonical lock order is **global UCI transaction gate → per-AppState mirror gate**. Never acquire the UCI gate after holding the mirror gate.
+- Public snapshot/capture and full-publish entry points acquire both gates. Private `*_uci_locked` helpers are only for callers that already own the UCI gate; they acquire the mirror gate but never recursively acquire UCI.
+- UCI command handlers, UCI HTTP actions, UI preferences, lite mode, language changes, DNS recommendation apply, desync strategy and watchdog mutations retain the UCI gate across JSON persistence and Store synchronization.
+- A cache-only refresh with no pending replacement seed acquires only the mirror gate and uses the narrow section-cache projection. If a pending seed exists, it is a JSON publisher and must acquire UCI then mirror.
+- Store read guards are released after creating the owned projection; JSON serialization, persistence and cache generation do not retain the Store lock.
+- Regression tests cover publisher/capture waiting behind UCI, pending-seed refresh serialization, the cache-only fast path, and the already-UCI-locked publisher path.
+
+This closes the stale-base window where a full Store publisher could capture the new JSON map after a UCI edit but before the matching Store import, then overwrite the edit with the old Store revision.
+
+
+**Boundary of this change:** the UCI gate serializes JSON/UCI writers and captures against in-flight UCI transactions. It does not serialize every non-UCI Store commit. Revision-pinned publication for those Store writers remains a separate requirement (tracked by #194); do not treat this PR as a substitute for that work or claim that all stale-snapshot races are closed.
