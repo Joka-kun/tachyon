@@ -12413,6 +12413,215 @@ async fn execute_cli_store_projection_methods(
     Some(cli_json_exec_output(out_val))
 }
 
+async fn execute_cli_store_independent_early_methods(
+    method: &str,
+    rest: &[String],
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    live: &CliEarlyLiveSnapshot,
+) -> Option<CliExecOutput> {
+    let value = match method {
+        "check_zapret_runtime"
+        | "check_zapret2_runtime"
+        | "check_byedpi_runtime"
+        | "get_zapret_status"
+        | "get_zapret2_status"
+        | "get_byedpi_status" => json!({
+            "installed": 0,
+            "running": 0,
+            "not_applicable": 1,
+        }),
+        "get_wdtt_status" => {
+            let active = {
+                let store = state.data.read().await;
+                store.outbound_sources.iter().any(|source| {
+                    source.enabled
+                        && matches!(source.source_type.as_str(), "wdtt" | "csqtt" | "qwdtt")
+                })
+            };
+            let core_running = state.live.read().await.core_running;
+            json!({
+                "installed": 1,
+                "native": true,
+                "running": i32::from(active && core_running),
+                "enabled": i32::from(active),
+            })
+        }
+        "get_olcrtc_status" => {
+            let active = {
+                let store = state.data.read().await;
+                store
+                    .outbound_sources
+                    .iter()
+                    .any(|source| source.enabled && source.source_type == "olcrtc")
+            };
+            let core_running = state.live.read().await.core_running;
+            json!({
+                "installed": 1,
+                "native": true,
+                "running": i32::from(active && core_running),
+                "enabled": i32::from(active),
+            })
+        }
+        "get_fptn_status" => {
+            let active = {
+                let store = state.data.read().await;
+                store
+                    .outbound_sources
+                    .iter()
+                    .any(|source| source.enabled && matches!(source.source_type.as_str(), "fptn" | "fptnb"))
+                    || store
+                        .sections
+                        .iter()
+                        .any(|section| section.enabled && section.connection_type == "fptn")
+            };
+            let core_running = state.live.read().await.core_running;
+            json!({
+                "installed": 1,
+                "native": true,
+                "running": i32::from(active && core_running),
+                "enabled": i32::from(active),
+            })
+        }
+        "get_tailscale_peers" | "get_tailscale_status" => {
+            let (enabled, native) = {
+                let store = state.data.read().await;
+                (
+                    net_stack::is_tailscale_enabled(&store),
+                    net_stack::native_tailscale_enabled(&store),
+                )
+            };
+            let ts = Box::pin(core.get_tailscale_status()).await;
+            let core_running = state.live.read().await.core_running;
+            json!({
+                "success": true,
+                "enabled": enabled,
+                "native": native,
+                "running": core_running && enabled,
+                "status": ts,
+                "peers": ts.get("peers").cloned().unwrap_or_else(|| json!([])),
+            })
+        }
+        "get_engine_info" | "engine_info" => {
+            let installed = tachyon_core_binary_installed();
+            json!({
+                "active": "tachyon-core",
+                "installed": installed,
+                "running": live.core_running,
+                "version": live.core_version,
+                "engines": [{
+                    "name": "tachyon-core",
+                    "known": true,
+                    "installed": installed,
+                    "active": true
+                }]
+            })
+        }
+        "set_engine" => {
+            let target = rest.first().map(String::as_str).unwrap_or("tachyon-core");
+            if target != "tachyon-core" && target != "native" {
+                json!({
+                    "success": false,
+                    "active": "tachyon-core",
+                    "switched": false,
+                    "error": format!("Unsupported engine: {target}")
+                })
+            } else {
+                json!({
+                    "success": true,
+                    "active": "tachyon-core",
+                    "switched": true
+                })
+            }
+        }
+        "service_action_async" | "service_action_start" => {
+            let action = rest.first().map(String::as_str).unwrap_or("reload");
+            Box::pin(handle_service_action_async(action, state, core)).await
+        }
+        "service_action_status" => {
+            let job_id = rest.first().cloned().unwrap_or_default();
+            tokio::task::spawn_blocking(move || {
+                let found = if is_safe_sub_job_id(&job_id) {
+                    let job_path = crate::store::runtime_state_dir()
+                        .join("service-jobs")
+                        .join(format!("{job_id}.json"));
+                    std::fs::read_to_string(job_path)
+                        .ok()
+                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                } else {
+                    None
+                };
+                found.unwrap_or_else(|| json!({
+                    "success": false,
+                    "job_id": job_id,
+                    "kind": "service",
+                    "status": "not_found",
+                    "running": false,
+                    "completed": false,
+                    "exit_code": 1,
+                    "error": "Service job not found"
+                }))
+            })
+            .await
+            .unwrap_or_else(|error| json!({
+                "success": false,
+                "error": format!("Service job status worker failed: {error}")
+            }))
+        }
+        "latency_test_status" => {
+            let job_id = rest.first().cloned().unwrap_or_else(|| "rust-lat-Main".to_string());
+            tokio::task::spawn_blocking(move || {
+                let found = if is_safe_sub_job_id(&job_id) {
+                    let job_path = crate::store::runtime_state_dir()
+                        .join("latency-jobs")
+                        .join(format!("{job_id}.json"));
+                    std::fs::read_to_string(job_path)
+                        .ok()
+                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                } else {
+                    None
+                };
+                found.unwrap_or_else(|| json!({
+                    "success": false,
+                    "job_id": job_id,
+                    "kind": "latency",
+                    "status": "not_found",
+                    "running": false,
+                    "completed": false,
+                    "exit_code": 1,
+                    "error": "Latency job not found"
+                }))
+            })
+            .await
+            .unwrap_or_else(|error| json!({
+                "success": false,
+                "error": format!("Latency job status worker failed: {error}")
+            }))
+        }
+        "ui_action_ack" | "component_action_ack" => {
+            let subscription_job = rest.first().map(String::as_str) == Some("subscription");
+            let job_id = rest.get(1).cloned().unwrap_or_default();
+            let _ = tokio::task::spawn_blocking(move || {
+                if subscription_job && is_safe_sub_job_id(&job_id) {
+                    let job_path = crate::store::runtime_state_dir()
+                        .join("subscription-jobs")
+                        .join(format!("{job_id}.json"));
+                    if let Ok(raw) = std::fs::read_to_string(&job_path)
+                        && let Ok(value) = serde_json::from_str::<Value>(&raw)
+                        && value.get("running").and_then(Value::as_bool) != Some(true)
+                    {
+                        let _ = std::fs::remove_file(job_path);
+                    }
+                }
+            })
+            .await;
+            json!({ "success": true })
+        }
+        _ => return None,
+    };
+    Some(cli_json_exec_output(value))
+}
+
 async fn execute_pure_rust_tachyon_cli(
     method: &str,
     rest: &[String],
@@ -12434,9 +12643,7 @@ async fn execute_pure_rust_tachyon_cli(
     if let Some(res) = execute_cli_part_dns_fuzzer_boxed(method, rest, state, core).await {
         return res;
     }
-
-    let d = Box::new(state.data.read().await.clone());
-    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, &d).await {
+    if let Some(res) = execute_cli_engine_commands(method, rest, state, core).await {
         return res;
     }
 
@@ -12447,6 +12654,17 @@ async fn execute_pure_rust_tachyon_cli(
             core_version: live.core_version.clone(),
         }
     };
+    if let Some(res) =
+        execute_cli_store_independent_early_methods(method, rest, state, core, &early_live).await
+    {
+        return res;
+    }
+
+    let d = Box::new(state.data.read().await.clone());
+    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, &d).await {
+        return res;
+    }
+
     if let Some(res) =
         execute_cli_part_early_boxed(method, rest, state, core, &d, &early_live).await
     {
@@ -13174,81 +13392,6 @@ async fn execute_cli_part_early(
                     .unwrap_or_else(|e| json!({ "success": false, "error": e.to_string() }))
             }
         }
-        "check_zapret_runtime"
-        | "check_zapret2_runtime"
-        | "check_byedpi_runtime"
-        | "get_zapret_status"
-        | "get_zapret2_status"
-        | "get_byedpi_status" => json!({
-            "installed": 0,
-            "running": 0,
-            "not_applicable": 1,
-        }),
-        "get_wdtt_status" => {
-            let active = d
-                .outbound_sources
-                .iter()
-                .any(|s| s.enabled && matches!(s.source_type.as_str(), "wdtt" | "csqtt" | "qwdtt"));
-            json!({
-                "installed": 1,
-                "native": true,
-                "running": i32::from(active && live.core_running),
-                "enabled": i32::from(active),
-            })
-        }
-        "get_olcrtc_status" => {
-            let active = d
-                .outbound_sources
-                .iter()
-                .any(|s| s.enabled && s.source_type == "olcrtc");
-            json!({
-                "installed": 1,
-                "native": true,
-                "running": i32::from(active && live.core_running),
-                "enabled": i32::from(active),
-            })
-        }
-        "get_fptn_status" => {
-            let active = d
-                .outbound_sources
-                .iter()
-                .any(|s| s.enabled && (s.source_type == "fptn" || s.source_type == "fptnb"))
-                || d.sections
-                    .iter()
-                    .any(|s| s.enabled && s.connection_type == "fptn");
-            json!({
-                "installed": 1,
-                "native": true,
-                "running": i32::from(active && live.core_running),
-                "enabled": i32::from(active),
-            })
-        }
-        "get_tailscale_peers" | "get_tailscale_status" => {
-            let ts = Box::pin(core.get_tailscale_status()).await;
-            let enabled = net_stack::is_tailscale_enabled(d);
-            json!({
-                "success": true,
-                "enabled": enabled,
-                "native": net_stack::native_tailscale_enabled(d),
-                "running": live.core_running && enabled,
-                "status": ts,
-                "peers": ts.get("peers").cloned().unwrap_or_else(|| json!([])),
-            })
-        }
-        "get_engine_info" | "engine_info" => json!({
-            "active": "tachyon-core",
-            "installed": tachyon_core_binary_installed(),
-            "running": live.core_running,
-            "version": live.core_version,
-            "engines": [
-                {
-                    "name": "tachyon-core",
-                    "known": true,
-                    "installed": tachyon_core_binary_installed(),
-                    "active": true
-                }
-            ]
-        }),
         "engine_plan" => {
             let plan = transaction::analyze_config_plan(d);
             json!({
@@ -13257,53 +13400,6 @@ async fn execute_cli_part_early(
                 "target_engine": d.settings.engine_variant,
                 "switch_required": false,
                 "plan": plan,
-            })
-        }
-        "set_engine" => {
-            let target = rest.first().map(String::as_str).unwrap_or("tachyon-core");
-            if target != "tachyon-core" && target != "native" {
-                json!({
-                    "success": false,
-                    "active": "tachyon-core",
-                    "switched": false,
-                    "error": format!("Unsupported engine: {target}")
-                })
-            } else {
-                json!({
-                    "success": true,
-                    "active": "tachyon-core",
-                    "switched": true
-                })
-            }
-        }
-        "service_action_async" | "service_action_start" => {
-            let act = rest.first().map(String::as_str).unwrap_or("reload");
-            Box::pin(handle_service_action_async(act, state, core)).await
-        }
-        "service_action_status" => {
-            let job_id = rest.first().map(String::as_str).unwrap_or("");
-            let mut found: Option<Value> = None;
-            if is_safe_sub_job_id(job_id) {
-                let job_path = crate::store::runtime_state_dir()
-                    .join("service-jobs")
-                    .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(v) = serde_json::from_str::<Value>(&raw)
-                {
-                    found = Some(v);
-                }
-            }
-            found.unwrap_or_else(|| {
-                json!({
-                    "success": false,
-                    "job_id": job_id,
-                    "kind": "service",
-                    "status": "not_found",
-                    "running": false,
-                    "completed": false,
-                    "exit_code": 1,
-                    "error": "Service job not found"
-                })
             })
         }
         "latency_test_async" | "latency_test_start" => {
@@ -13530,51 +13626,6 @@ async fn execute_cli_part_early(
                 worker_fut.await
             }
         }
-        "latency_test_status" => {
-            let job_id = rest.first().map(String::as_str).unwrap_or("rust-lat-Main");
-            let mut found: Option<Value> = None;
-            if is_safe_sub_job_id(job_id) {
-                let job_path = crate::store::runtime_state_dir()
-                    .join("latency-jobs")
-                    .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(v) = serde_json::from_str::<Value>(&raw)
-                {
-                    found = Some(v);
-                }
-            }
-            found.unwrap_or_else(|| {
-                json!({
-                    "success": false,
-                    "job_id": job_id,
-                    "kind": "latency",
-                    "status": "not_found",
-                    "running": false,
-                    "completed": false,
-                    "exit_code": 1,
-                    "error": "Latency job not found"
-                })
-            })
-        }
-        "ui_action_ack" | "component_action_ack" => {
-            if rest.first().map(String::as_str) == Some("subscription")
-                && let Some(job_id) = rest.get(1).map(String::as_str)
-                && is_safe_sub_job_id(job_id)
-            {
-                let job_path = crate::store::runtime_state_dir()
-                    .join("subscription-jobs")
-                    .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(val) = serde_json::from_str::<Value>(&raw)
-                    && val.get("running").and_then(Value::as_bool) != Some(true)
-                {
-                    let _ = std::fs::remove_file(&job_path);
-                }
-            }
-            json!({
-                "success": true
-            })
-        }
         _ => return None,
     };
     let s = serde_json::to_string(&out_val).unwrap_or_else(|_| "{}".to_string());
@@ -13681,7 +13732,6 @@ async fn handle_config_import(
         "balancers": counts.3,
     })
 }
-
 async fn handle_reload_with_disk_sync(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
     let mut reloaded_from_disk = false;
     if state.is_disk_modified_externally() {
@@ -24821,6 +24871,86 @@ mod cli_server_projection_tests {
         let stability_json: Value = serde_json::from_str(stability.1.trim()).unwrap();
         assert_eq!(stability_json["total_servers"], json!(expected_total));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod cli_early_store_independent_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn early_status_and_job_methods_skip_the_detached_store_snapshot() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-cli-early-no-store-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = Arc::new(AppState::load_or_create(dir.join("store.json")).unwrap());
+        let core = Arc::new(CoreManager::new(Arc::clone(&state)));
+        let store_guard = state.data.write().await;
+
+        let service = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            execute_pure_rust_tachyon_cli(
+                "service_action_status",
+                &["missing-service-job".to_string()],
+                &state,
+                &core,
+            ),
+        )
+        .await
+        .expect("service status must not wait for a detached Store snapshot");
+        let service_json: Value = serde_json::from_str(service.1.trim()).unwrap();
+        assert_eq!(service_json["status"], json!("not_found"));
+
+        let latency = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            execute_pure_rust_tachyon_cli(
+                "latency_test_status",
+                &["missing-latency-job".to_string()],
+                &state,
+                &core,
+            ),
+        )
+        .await
+        .expect("latency status must not wait for a detached Store snapshot");
+        let latency_json: Value = serde_json::from_str(latency.1.trim()).unwrap();
+        assert_eq!(latency_json["status"], json!("not_found"));
+
+        let ack = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            execute_pure_rust_tachyon_cli("ui_action_ack", &[], &state, &core),
+        )
+        .await
+        .expect("UI acknowledgement must not wait for a detached Store snapshot");
+        let ack_json: Value = serde_json::from_str(ack.1.trim()).unwrap();
+        assert_eq!(ack_json["success"], json!(true));
+
+        let engine = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            execute_pure_rust_tachyon_cli("get_engine_info", &[], &state, &core),
+        )
+        .await
+        .expect("engine info must not wait for a detached Store snapshot");
+        let engine_json: Value = serde_json::from_str(engine.1.trim()).unwrap();
+        assert_eq!(engine_json["active"], json!("tachyon-core"));
+
+        let set_engine = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            execute_pure_rust_tachyon_cli(
+                "set_engine",
+                &["native".to_string()],
+                &state,
+                &core,
+            ),
+        )
+        .await
+        .expect("set_engine must not wait for a detached Store snapshot");
+        let set_engine_json: Value = serde_json::from_str(set_engine.1.trim()).unwrap();
+        assert_eq!(set_engine_json["success"], json!(true));
+
+        drop(store_guard);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
