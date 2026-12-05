@@ -3051,7 +3051,7 @@ impl CoreManager {
         if mark_manual_stop {
             self.set_manual_stop(true);
         }
-        let store_snapshot = { self.state.data.read().await.clone() };
+        let store_snapshot = self.state.data.read().await.network_stack_projection();
         let keep_fail_closed = if !Self::service_autostart_enabled() {
             net_stack::remove_kill_switch().await;
             false
