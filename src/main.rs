@@ -501,7 +501,7 @@ fn main() -> anyhow::Result<()> {
                 Ok(())
             }
             "reconcile-net" | "reconcile_net" => {
-                let d = state.data.read().await.clone();
+                let d = state.data.read().await.network_stack_projection();
                 net_stack::reconcile_network_stack(&d).await?;
                 Ok(())
             }
@@ -679,7 +679,7 @@ fn main() -> anyhow::Result<()> {
                     } else {
                         eprintln!("[tachyon] attached to running tachyon-core (PID {ext_pid})");
                         let identity = sys_info::capture_process_identity(ext_pid);
-                        let store_snapshot = { state.data.read().await.clone() };
+                        let store_snapshot = state.data.read().await.network_stack_projection();
                         if let Err(e) = net_stack::apply_network_stack(&store_snapshot).await {
                             eprintln!("[tachyon] net_stack apply on attach failed: {e:#}");
                         }

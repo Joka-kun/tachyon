@@ -3700,7 +3700,7 @@ async fn apply_quick_fix_single(
         }
         "heal_network_stack" | "rebuild_rules" | "reset_firewall" | "reconcile_nftables"
         | "reconcile_firewall" => {
-            let snap = Box::new(state.data.read().await.clone());
+            let snap = Box::new(state.data.read().await.network_stack_projection());
             qf_apply_net_stack(&snap).await?;
             state.live.write().await.nft_table_active = net_stack::check_nft_table_active().await;
             if crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables {
@@ -3864,7 +3864,7 @@ async fn apply_quick_fix_single(
             }
             let (wan_ok, rtt_ms) =
                 watchdog::probe_wan_health(&watchdog::default_wan_targets()).await;
-            let snap = Box::new(state.data.read().await.clone());
+            let snap = Box::new(state.data.read().await.network_stack_projection());
             if snap.settings.proxy_mode == "tproxy" {
                 let _ = qf_apply_net_stack(&snap).await;
             }

@@ -3051,7 +3051,7 @@ impl CoreManager {
         if mark_manual_stop {
             self.set_manual_stop(true);
         }
-        let store_snapshot = { self.state.data.read().await.clone() };
+        let store_snapshot = self.state.data.read().await.network_stack_projection();
         let keep_fail_closed = if !Self::service_autostart_enabled() {
             net_stack::remove_kill_switch().await;
             false
@@ -8061,7 +8061,7 @@ impl CoreManager {
                 }
             }
             if !core_alive && prev_core_pid.is_some() && !self.is_manually_stopped() {
-                let d_snap = self.state.data.read().await.clone();
+                let d_snap = self.state.data.read().await.network_stack_projection();
                 let _ = net_stack::hold_kill_switch(&d_snap).await;
             }
             crate::watchdog::check_and_repair_nft_drift_boxed(

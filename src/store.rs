@@ -4050,6 +4050,25 @@ impl RouterStoreData {
         projection
     }
 
+    /// Detached inputs consumed by nftables/iptables reconciliation.
+    ///
+    /// The firewall compiler reads settings, sections, conditions, sources,
+    /// profiles, servers and guest-mode rules. It does not need UI-only device
+    /// metadata, migration markers, Telegram state, balancers or schedules.
+    pub(crate) fn network_stack_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.settings.clone_from(&self.settings);
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.profiles.clone_from(&self.profiles);
+        projection.servers.clone_from(&self.servers);
+        projection.guest_mode.clone_from(&self.guest_mode);
+        projection
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
@@ -12383,6 +12402,58 @@ mod tests {
         assert!(store.settings.core_bin_path.is_empty());
         assert!(store.settings.core_config_path.is_empty());
         assert!(store.settings.rulesets_dir.is_empty());
+    }
+
+    #[test]
+    fn network_stack_projection_keeps_firewall_inputs_and_omits_ui_state() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.fakeip_enabled = true;
+        store.sections.push(RoutingSection {
+            id: "route-section".to_string(),
+            action: "bypass".to_string(),
+            domains: vec!["example.org".to_string()],
+            ..Default::default()
+        });
+        store.conditions.push(TrafficCondition {
+            id: "route-condition".to_string(),
+            enabled: true,
+            domains: vec!["example.net".to_string()],
+            ..Default::default()
+        });
+        store.outbound_sources.push(OutboundSource {
+            id: "route-source".to_string(),
+            enabled: true,
+            source_type: "fptn".to_string(),
+            ..Default::default()
+        });
+        store
+            .device_registry
+            .insert("192.0.2.10".to_string(), DeviceMeta::default());
+        store
+            .applied_migrations
+            .push("ui-only-migration".to_string());
+
+        let projection = store.network_stack_projection();
+
+        assert_eq!(projection.settings.proxy_mode, "tproxy");
+        assert_eq!(projection.sections[0].id, "route-section");
+        assert_eq!(projection.conditions[0].id, "route-condition");
+        assert_eq!(projection.outbound_sources[0].id, "route-source");
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert!(projection.balancers.is_empty());
+        assert!(projection.outbound_groups.is_empty());
+        assert!(projection.schedules.is_empty());
+
+        let full_nft = crate::net_stack::compile_nftables_ruleset_with_wan6(&store, false, &[]);
+        let projected_nft =
+            crate::net_stack::compile_nftables_ruleset_with_wan6(&projection, false, &[]);
+        assert_eq!(projected_nft, full_nft);
+
+        let full_iptables = crate::net_stack_iptables::compile_iptables_preview(&store);
+        let projected_iptables = crate::net_stack_iptables::compile_iptables_preview(&projection);
+        assert_eq!(projected_iptables, full_iptables);
     }
 
     #[test]
