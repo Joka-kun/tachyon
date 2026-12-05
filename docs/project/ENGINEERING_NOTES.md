@@ -22,13 +22,21 @@ Use ordinary checked transactions for partial mutations cloned from `state.data`
 
 ## JSON/UCI mirror publication
 
-Publishing a detached clone after releasing the store guard permits this ordering bug: an older commit clones revision N, a newer commit publishes N+1, then the old clone publishes N over the mirror.
+A detached Store snapshot is useful for moving expensive section-cache generation and filesystem I/O outside the Store lock, but it must not be published blindly: a newer Store writer may commit after the snapshot is captured.
 
-State-aware publication should read the current committed store and keep its read guard through synchronous JSON/UCI map and section-cache publication. This prevents a newer store write from interleaving between snapshot selection and mirror publication. Avoid cloning the full store solely to sync the mirror.
+The canonical full-sync path follows this order:
 
-External section maps from restore/import/reset must be published only after the store transaction succeeds and while the committed store is guarded. A failed transaction must leave the existing JSON/UCI mirror untouched.
+1. Acquire the per-AppState `mirror_sync_lock` so full mirror/cache publications are serialized.
+2. Capture an owned Store snapshot and its `base_revision` under a short read guard; release that guard.
+3. Reacquire the Store read guard immediately before JSON publication. If `base_revision` changed, replace the owned snapshot with the new revision and retry.
+4. While the matching revision is pinned, acquire the global `json_sections_store` write lock, merge managed fields from the committed Store with the latest map (or an explicit restore/import seed), and persist the merged map.
+5. Release the Store and global map locks before building per-section caches and performing their filesystem I/O. Keep the per-AppState mirror mutex until cache publication finishes.
 
-Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_json_and_cache` callers. Test-only helpers may continue using detached fixtures; production callers should use a current guarded store snapshot.
+This gives two distinct guarantees: the revision check prevents an older Store snapshot from overwriting newer managed values; the global map write lock makes the read/merge/replace operation atomic with partial UCI/UI map writers. Ordinary syncs merge against the latest map. Explicit restore/import/reset maps remain authoritative seeds for extension fields, while managed fields are regenerated from the current committed Store.
+
+Do not hold the Store read guard through section-cache generation or per-section file I/O. Do not split map read and replacement into separate lock scopes. A failed Store transaction must never publish a supplied restore/import map.
+
+Test-only detached sync helpers may remain behind `#[cfg(test)]`; production publication should go through `sync_app_state_to_json_and_cache` or the cache-only variant. Continue auditing all partial map writers and every commit path that needs a full mirror refresh versus a cache-only refresh.
 
 ## Constrained async stack
 

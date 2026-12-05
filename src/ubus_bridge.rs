@@ -225,6 +225,7 @@ pub fn get_json_sections_snapshot() -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 fn set_json_sections_snapshot(map: Map<String, Value>) {
     if let Ok(mut store) = json_sections_store().write() {
         *store = map;
@@ -18583,44 +18584,90 @@ fn merge_json_sections_for_store(
     }
 }
 
+fn merge_json_sections_snapshot(
+    store: &crate::store::RouterStoreData,
+    current_sections: &mut Map<String, Value>,
+    replacement_sections: Option<Map<String, Value>>,
+) {
+    // The caller holds the global JSON-section write lock. For ordinary syncs,
+    // merge against the latest map while locked so concurrent UCI/UI partial writes
+    // cannot be lost between a detached read and the subsequent replacement.
+    let existing_sections = replacement_sections.unwrap_or_else(|| current_sections.clone());
+    *current_sections = merge_json_sections_for_store(store, existing_sections);
+}
+
+fn publish_json_sections_snapshot(
+    store: &crate::store::RouterStoreData,
+    replacement_sections: Option<Map<String, Value>>,
+) {
+    if let Ok(mut current_sections) = json_sections_store().write() {
+        merge_json_sections_snapshot(store, &mut current_sections, replacement_sections);
+        persist_json_sections(&current_sections);
+    }
+}
+
+#[cfg(test)]
 fn sync_from_store_to_json_and_cache_with_existing(
     store: &crate::store::RouterStoreData,
-    existing_sections: Map<String, Value>,
+    replacement_sections: Option<Map<String, Value>>,
 ) {
-    let new_map = merge_json_sections_for_store(store, existing_sections);
-    set_json_sections_snapshot(new_map);
+    publish_json_sections_snapshot(store, replacement_sections);
     sync_section_cache(store);
 }
 
 #[cfg(test)]
 fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
-    sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
+    sync_from_store_to_json_and_cache_with_existing(store, None);
 }
 
 async fn capture_mirror_sync_snapshot<'a>(
     state: &'a AppState,
 ) -> (
     tokio::sync::MutexGuard<'a, ()>,
+    u64,
     crate::store::RouterStoreData,
 ) {
     let mirror_guard = state.mirror_sync_lock.lock().await;
     // Keep the Store read lock only for the ownership copy. Cache work and file I/O
     // run after the guard has been released.
-    let snapshot = state.data.read().await.clone();
-    (mirror_guard, snapshot)
+    let store = state.data.read().await;
+    let revision = store.base_revision;
+    let snapshot = store.clone();
+    (mirror_guard, revision, snapshot)
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(
     state: &AppState,
     replacement_sections: Option<Map<String, Value>>,
 ) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    let existing_sections = replacement_sections.unwrap_or_else(get_json_sections_snapshot);
-    sync_from_store_to_json_and_cache_with_existing(&snapshot, existing_sections);
+    let (_mirror_guard, mut revision, mut snapshot) =
+        capture_mirror_sync_snapshot(state).await;
+    let mut replacement_sections = replacement_sections;
+
+    loop {
+        // A writer may commit after the initial ownership copy. Recheck under a
+        // fresh read guard before publishing managed fields, otherwise an older
+        // snapshot could overwrite a newer UCI mirror.
+        let committed = state.data.read().await;
+        if committed.base_revision != revision {
+            revision = committed.base_revision;
+            snapshot = committed.clone();
+            drop(committed);
+            continue;
+        }
+
+        // Publish the JSON map while this revision is pinned, but release the
+        // Store guard before the more expensive per-section cache/file work.
+        publish_json_sections_snapshot(&committed, replacement_sections.take());
+        drop(committed);
+        break;
+    }
+
+    sync_section_cache(&snapshot);
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
+    let (_mirror_guard, _revision, snapshot) = capture_mirror_sync_snapshot(state).await;
     sync_section_cache(&snapshot);
 }
 
@@ -23936,7 +23983,8 @@ mod mirror_sync_snapshot_tests {
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
         // Simulate a publisher that has captured revision N and is still writing caches.
-        let (first_guard, first_snapshot) = capture_mirror_sync_snapshot(&state).await;
+        let (first_guard, first_revision, first_snapshot) =
+            capture_mirror_sync_snapshot(&state).await;
 
         // A store writer must proceed while the first publisher retains only the mirror lock.
         let writer_state = Arc::clone(&state);
@@ -23950,7 +23998,8 @@ mod mirror_sync_snapshot_tests {
         // A second publisher waits for the first, then captures the latest revision.
         let second_state = Arc::clone(&state);
         let second = tokio::spawn(async move {
-            let (_guard, snapshot) = capture_mirror_sync_snapshot(&second_state).await;
+            let (_guard, _revision, snapshot) =
+                capture_mirror_sync_snapshot(&second_state).await;
             snapshot.settings.lang
         });
         tokio::task::yield_now().await;
@@ -23966,6 +24015,7 @@ mod mirror_sync_snapshot_tests {
             .expect("snapshot task should complete");
         assert_eq!(second_lang, "en");
         assert_ne!(first_snapshot.settings.lang, second_lang);
+        assert_ne!(first_revision, state.data.revision());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -23973,13 +24023,13 @@ mod mirror_sync_snapshot_tests {
 
 #[cfg(test)]
 mod json_mirror_merge_tests {
-    use super::merge_json_sections_for_store;
+    use super::merge_json_sections_snapshot;
     use serde_json::{Map, Value, json};
 
     #[test]
     fn current_store_wins_for_managed_fields_and_frontend_fields_survive() {
-        let mut current = crate::store::RouterStoreData::default();
-        current.settings.listen_port = 18081;
+        let mut store = crate::store::RouterStoreData::default();
+        store.settings.listen_port = 18081;
 
         let mut settings = Map::new();
         settings.insert(".type".to_string(), json!("settings"));
@@ -23987,15 +24037,42 @@ mod json_mirror_merge_tests {
         settings.insert("listen_port".to_string(), json!("9999"));
         settings.insert("ui_prefs_json".to_string(), json!(r#"{"theme":"dark"}"#));
 
-        let mut existing = Map::new();
-        existing.insert("settings".to_string(), Value::Object(settings));
+        let mut current_sections = Map::new();
+        current_sections.insert("settings".to_string(), Value::Object(settings));
 
-        let merged = merge_json_sections_for_store(&current, existing);
-        assert_eq!(merged["settings"]["listen_port"], json!("18081"));
+        merge_json_sections_snapshot(&store, &mut current_sections, None);
+        assert_eq!(current_sections["settings"]["listen_port"], json!("18081"));
         assert_eq!(
-            merged["settings"]["ui_prefs_json"],
+            current_sections["settings"]["ui_prefs_json"],
             json!(r#"{"theme":"dark"}"#),
             "frontend-only fields must survive mirror rebasing"
+        );
+    }
+
+    #[test]
+    fn explicit_restore_seed_remains_authoritative_for_extension_fields() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.settings.listen_port = 18081;
+
+        let mut current_settings = Map::new();
+        current_settings.insert("ui_prefs_json".to_string(), json!(r#"{"theme":"current"}"#));
+        let mut current_sections = Map::new();
+        current_sections.insert("settings".to_string(), Value::Object(current_settings));
+
+        let mut restored_settings = Map::new();
+        restored_settings.insert(".type".to_string(), json!("settings"));
+        restored_settings.insert(".name".to_string(), json!("settings"));
+        restored_settings.insert("listen_port".to_string(), json!("9999"));
+        restored_settings.insert("ui_prefs_json".to_string(), json!(r#"{"theme":"restored"}"#));
+        let mut replacement_sections = Map::new();
+        replacement_sections.insert("settings".to_string(), Value::Object(restored_settings));
+
+        merge_json_sections_snapshot(&store, &mut current_sections, Some(replacement_sections));
+        assert_eq!(current_sections["settings"]["listen_port"], json!("18081"));
+        assert_eq!(
+            current_sections["settings"]["ui_prefs_json"],
+            json!(r#"{"theme":"restored"}"#),
+            "an explicit restore must preserve extension fields from its supplied snapshot"
         );
     }
 }

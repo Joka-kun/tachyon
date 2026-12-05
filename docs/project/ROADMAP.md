@@ -21,7 +21,7 @@ Last updated: 2026-12-05
 - [x] Add an explicit replacement transaction API for imports, snapshots, LKG, history and reset operations; require the revision to be captured before loading or parsing the replacement.
 - [x] Migrate UBUS import, LKG restore, snapshot restore/reset, diagnostics rollback and CoreManager rollback to explicit replacement semantics.
 - [x] Migrate REST `/api/store`, `/api/wizard/apply` and `/api/restore` to capture and pass the expected revision.
-- [x] Publish restored JSON/UCI sections only after a successful transaction; keep publication within the committed-store read-lock scope.
+- [x] Publish restored JSON/UCI sections only after successful commit; recheck the Store revision, merge/persist the JSON map while that revision is pinned, and release the Store lock before per-section cache generation and file I/O.
 - [x] Remove avoidable full-store clones from REST mirror synchronization and use the current committed snapshot for UBUS/CoreManager synchronization.
 - [ ] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
 - [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
@@ -37,6 +37,7 @@ Last updated: 2026-12-05
 - [x] Replace device-list index callbacks with stable IP identity and fail closed when the selected device disappears.
 - [x] Keep mutation candidates as versioned full-store snapshots; do not weaken transaction checks to optimize read-only paths.
 - [ ] Continue auditing remaining full-store clones in API, UBUS, diagnostics, subscription and Telegram paths; distinguish required mutation snapshots from read-only projections.
+- [x] Release the Store read lock before section-cache generation and per-section file I/O; keep only the short revision-pinned JSON mirror publication inside the read-lock scope.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
 
@@ -55,3 +56,12 @@ Last updated: 2026-12-05
 5. Exact-head CI and package provenance checks pass on the final integrated tree.
 6. Same-device benchmarks demonstrate any claimed CPU/RAM/allocation improvement.
 7. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.
+
+## 2026-12-05 — revision-safe mirror publication
+
+- Parent: PR #180 (`qualification/product-upstream-mirror-sync-order-lock-r2-20261205`).
+- Follow-up branch: `qualification/product-upstream-mirror-map-atomic-publication-20261205`, based on current parent head `79066c8ff10c2906b3c14a4f1bf281570c264048`.
+- Full mirror syncs remain serialized by `AppState::mirror_sync_lock`. The initial Store clone is paired with its `base_revision`; immediately before publishing, the code reacquires a read guard and retries if the revision changed.
+- While the matching revision is pinned, the JSON section map is merged against the latest global map under its write lock and persisted. This makes partial UCI/UI writes atomic with full-map replacement.
+- The Store guard is released before expensive section-cache generation and per-section filesystem writes. The global map lock is also released before cache generation.
+- Exact-head CI is pending. No CPU/RSS/lock-time improvement is claimed until measured on target hardware.
