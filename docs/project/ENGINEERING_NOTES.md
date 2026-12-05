@@ -3843,8 +3843,7 @@ Static direct-call counts at #119 head `34c6637`:
 
 - #148: typed eight-field `FlowOffloadGuardSnapshot` for fw4 quick-fix I/O; good narrow projection candidate, but rebase onto the qualified parent before adoption.
 - #182: skip the component-CLI Store clone for commands that do not consume it; the method allowlist must remain covered by a test as handlers evolve. #159 and #167 are stale-base predecessors and are closed.
-- #160: deserialize only snapshot-list metadata and use `IgnoredAny` for large payload fields; fallback to the full parser for legacy profiles. Verify native/wrapped/legacy fixtures and large-file memory behavior.
-- #177: keep the envelope visitor streaming; do not use `#[serde(untagged)]` for the large payload envelope. Reject duplicate `profile` keys before wrapped-profile precedence is applied; test object/object and null/object duplicates.
+- #186: combine metadata-only snapshot listing with a streaming `MapAccess` envelope and `IgnoredAny` for large payload fields; retain the full parser for legacy profiles. Verify native/wrapped/legacy fixtures and large-file memory behavior. Reject duplicate `profile` keys (object/object, null/object, object/null) before wrapper precedence; keep one wrapped profile ahead of unrelated outer metadata.
 - #178: use a narrow settings projection for config validation; make the config_gen transitive read-set explicit and guard it with projection parity tests.
 - #157/#161: scoped panel-auth compare and subscription revision handling. Prefer #161's no-op early return before mutable guard dereference; avoid incrementing Store revision for a no-op edit.
 
@@ -3880,7 +3879,7 @@ Static direct-call counts at #119 head `34c6637`:
 
 - PR #181 is the current-parent replay of the node-status source projection. The older #169 branch failed compilation because three UBUS call sites still passed `&RouterStoreData`; #181 updates all three.
 - PR #182 is the current-parent replay of the CLI lazy Store snapshot. The older #167/#159 branches are closed; keep the classification regression test and four-command Store-dependent allowlist.
-- PR #177 replaces the untagged snapshot-header envelope with a streaming `MapAccess` visitor. A review note requires duplicate `profile` keys (including null/object duplicates) to fail before wrapped-profile precedence is returned.
+- PR #186 is the current-parent combined snapshot metadata candidate. It replaces the untagged snapshot-header envelope with a streaming `MapAccess` visitor and rejects duplicate `profile` keys before wrapped-profile precedence; the branch contains only the intended `src/snapshots.rs` delta.
 - PR #178 narrows the config-validation settings projection. Keep the transitive compiler read-set documented and prevent its copy inventory/test inventory from drifting together.
 - PR #173 was closed after the parent adopted direct future boxing at the production wrapper and three test call sites; the parent exact-head run remains the verification gate.
 
@@ -3890,5 +3889,5 @@ Static direct-call counts at #119 head `34c6637`:
 - Exact parent run `47448913835` on `e3a85107fab63ae4a9b634c5e530ef191bdbb419` completed all four jobs successfully, including Full/Light Rust tests, Clippy, Pure-Rust/musl dependency audit, MIPS32 atomic compatibility, musl cross-compilation, ARMv6/ARMv7 package builds and the qualified ARM64 package.
 - Keep the parent Draft until the user authorizes merge; CI qualification is not merge authorization.
 - Current-parent child PRs #181 and #182 have Frontend/ShellCheck PASS and have passed formatting, Clippy, unit tests, service-probe, Pure-Rust and MIPS32 checks; ARMv6/ARMv7 package steps are still running.
-- #177 now rejects duplicate wrapped `profile` keys (including null/object sequences) and adds regression tests; its exact-head run is pending.
+- #160 and #177 were closed as superseded by #186, which includes the duplicate-profile regression tests and is based on current parent `e3a8510`.
 - #178's narrow config-validation settings projection has Frontend/ShellCheck PASS and Rust/Clippy in progress.
