@@ -204,3 +204,14 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 7. Re-audit the exact integrated tree before any tracked-file deletion.
 
 No PR was merged, no package was promoted, no files were deleted, and no Core/router/service/deployment action was performed.
+
+
+## 2026-12-05 08:26 UTC — latest review gates
+
+- PR #180 remains the canonical synchronous publisher at head `5e8d1a4d`; exact-head run [47497358194](https://github.com/Joka-kun/tachyon/actions/runs/47497358194) is still in progress.
+- PR #234 is the focused no-pending Store-to-JSON baseline rebase candidate at head `266fc8d2`; run [47498359700](https://github.com/Joka-kun/tachyon/actions/runs/47498359700) is in progress. Review remains open on ignored `persist_json_sections` failure: in-memory state may be updated while the disk mirror remains stale without a guaranteed retry.
+- PR #231 is the current combined offload candidate at head `2e531c0e`, based on #180 head `5e8d1a4d`; run [47498553350](https://github.com/Joka-kun/tachyon/actions/runs/47498553350) is pending. It includes the no-pending baseline rebase and cancellation-safe worker-owned mirror gate. It still needs the revision-before/after retry invariant from closed #194 ported inside the blocking worker; a single captured Store projection can become stale if an unseeded writer commits during JSON/cache work. Also resolve persistence-failure retry semantics before promotion.
+- PR #194 is closed; its revision retry implementation is reference material only, not a branch to revive. Port the invariant, not its async implementation.
+- PR #229 is the active bounded `miniz_oxide 0.9.1` alternative at head `2f57d7f1`; run [47498285649](https://github.com/Joka-kun/tachyon/actions/runs/47498285649) is in progress. The Qt 4-byte qCompress field is an initial-size hint (confirmed against Qt source), not an exact-length assertion; retain the application output cap. The empty four-byte Qt frame is intentionally rejected at the VPN-payload boundary and should have an explicit test. No performance claim until matched-device CPU/RSS/throughput/allocation/binary-size measurements.
+- PR #228 is closed/superseded by #229. Older offload variants #217/#218/#219/#221/#222/#224 and seed branch #215 are closed.
+- PR #214 and #216 passed exact-head CI. PR #226 remains under exact-head test at head `01de1607`; PR #220 remains pending at head `8a427812`.
