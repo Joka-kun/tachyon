@@ -24190,7 +24190,8 @@ mod mirror_sync_snapshot_tests {
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
         // Simulate a publisher that has captured revision N and is still writing caches.
-        let (first_guard, first_snapshot) = capture_mirror_sync_snapshot(&state).await;
+        let (first_guard, first_revision, first_snapshot) =
+            capture_mirror_sync_snapshot(&state).await;
 
         // A store writer must proceed while the first publisher retains only the mirror lock.
         let writer_state = Arc::clone(&state);
@@ -24201,10 +24202,24 @@ mod mirror_sync_snapshot_tests {
         .await
         .expect("mirror publication must not retain the Store read lock");
 
+        // A publisher that observes a newer revision must refresh its owned projection.
+        let current = state.data.read().await;
+        let mut refreshed_revision = first_revision;
+        let mut refreshed_snapshot = first_snapshot.clone();
+        assert!(refresh_mirror_snapshot_if_stale(
+            &current,
+            &mut refreshed_revision,
+            &mut refreshed_snapshot
+        ));
+        assert_eq!(refreshed_revision, current.base_revision);
+        assert_eq!(refreshed_snapshot.settings.lang, "en");
+        drop(current);
+
         // A second publisher waits for the first, then captures the latest revision.
         let second_state = Arc::clone(&state);
         let second = tokio::spawn(async move {
-            let (_guard, snapshot) = capture_mirror_sync_snapshot(&second_state).await;
+            let (_guard, _revision, snapshot) =
+                capture_mirror_sync_snapshot(&second_state).await;
             snapshot.settings.lang
         });
         tokio::task::yield_now().await;
