@@ -1150,12 +1150,14 @@ pub async fn remove_detected_domain(
 
     if removed || excluded_added {
         transaction::commit_transaction_with_source(state, candidate, "smart_detect").await?;
-        let section_update = updated_sec_domains.as_deref().map(|domains| (
-            section_id,
-            domains,
-            linked_cond_id.as_deref(),
-            updated_cond_domains.as_deref(),
-        ));
+        let section_update = updated_sec_domains.as_deref().map(|domains| {
+            (
+                section_id,
+                domains,
+                linked_cond_id.as_deref(),
+                updated_cond_domains.as_deref(),
+            )
+        });
         ubus_bridge::sync_app_state_smart_detect_to_json(
             state,
             section_update,

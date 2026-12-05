@@ -395,9 +395,7 @@ pub(crate) async fn sync_app_state_detected_domains_to_json(
             }
             if let (Some(condition_id), Some(condition_domains)) =
                 (condition_id.as_deref(), condition_domains.as_deref())
-                && let Some(condition) = store
-                    .get_mut(condition_id)
-                    .and_then(Value::as_object_mut)
+                && let Some(condition) = store.get_mut(condition_id).and_then(Value::as_object_mut)
             {
                 changed |= apply_user_domains_to_json_obj(condition, condition_domains);
             }
@@ -421,11 +419,8 @@ pub(crate) async fn sync_app_state_smart_detect_to_json(
             if let Some(section) = store.get_mut(section_id).and_then(Value::as_object_mut) {
                 changed |= apply_user_domains_to_json_obj(section, domains);
             }
-            if let (Some(condition_id), Some(condition_domains)) =
-                (condition_id, condition_domains)
-                && let Some(condition) = store
-                    .get_mut(condition_id)
-                    .and_then(Value::as_object_mut)
+            if let (Some(condition_id), Some(condition_domains)) = (condition_id, condition_domains)
+                && let Some(condition) = store.get_mut(condition_id).and_then(Value::as_object_mut)
             {
                 changed |= apply_user_domains_to_json_obj(condition, condition_domains);
             }
@@ -444,7 +439,6 @@ pub(crate) async fn sync_app_state_smart_detect_to_json(
         }
     }
 }
-
 
 fn serialize_json_sections_to_uci(map: &Map<String, Value>) -> String {
     let mut ordered: Vec<(usize, &String, &Value)> = map
@@ -24154,7 +24148,6 @@ tls=TLSv1.3
     }
 
 }
-
 
 #[cfg(test)]
 mod mirror_sync_snapshot_tests {
