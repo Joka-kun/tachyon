@@ -19011,9 +19011,7 @@ async fn capture_json_sections_seed_locked(
                 projection: crate::store::RouterStoreData::mirror_sync_projection,
                 pending: Some(seed.clone()),
                 base_sections: Arc::new(seed.base_sections().clone()),
-                publish: |snapshot, pending, base| {
-                    sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
-                },
+                publish: publish_mirror_snapshot_with_seed,
             },
         )
         .await;
@@ -19159,29 +19157,47 @@ where
 
 const MAX_MIRROR_SYNC_REVISION_RETRIES: usize = 2;
 
-struct MirrorSnapshotPublishPlan<F> {
+type MirrorSnapshotPublishFn = for<'a, 'b, 'c> fn(
+    &'a crate::store::RouterStoreData,
+    Option<&'b MirrorSectionsSeed>,
+    &'c Map<String, Value>,
+) -> bool;
+
+fn publish_mirror_snapshot_with_seed(
+    snapshot: &crate::store::RouterStoreData,
+    pending: Option<&MirrorSectionsSeed>,
+    base: &Map<String, Value>,
+) -> bool {
+    sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+}
+
+fn publish_mirror_section_cache_or_seed(
+    snapshot: &crate::store::RouterStoreData,
+    pending: Option<&MirrorSectionsSeed>,
+    _base: &Map<String, Value>,
+) -> bool {
+    if let Some(seed) = pending {
+        sync_from_store_to_json_and_cache_with_seed(snapshot, Some(seed), &Map::new())
+    } else {
+        sync_section_cache(snapshot);
+        true
+    }
+}
+
+struct MirrorSnapshotPublishPlan {
     projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData,
     pending: Option<MirrorSectionsSeed>,
     base_sections: Arc<Map<String, Value>>,
-    publish: F,
+    publish: MirrorSnapshotPublishFn,
 }
 
-async fn publish_mirror_snapshot_revision_pinned<F>(
+async fn publish_mirror_snapshot_revision_pinned(
     state: &AppState,
     mut mirror_guard: tokio::sync::OwnedMutexGuard<()>,
     mut revision: u64,
     mut snapshot: crate::store::RouterStoreData,
-    mut plan: MirrorSnapshotPublishPlan<F>,
-) -> Option<(bool, bool, tokio::sync::OwnedMutexGuard<()>)>
-where
-    F: FnMut(
-            &crate::store::RouterStoreData,
-            Option<&MirrorSectionsSeed>,
-            &Map<String, Value>,
-        ) -> bool
-        + Send
-        + 'static,
-{
+    mut plan: MirrorSnapshotPublishPlan,
+) -> Option<(bool, bool, tokio::sync::OwnedMutexGuard<()>)> {
     let mut retries = 0usize;
     loop {
         let pending_for_worker = plan.pending.clone();
@@ -19193,12 +19209,11 @@ where
                 pending_for_worker.as_ref(),
                 base_for_worker.as_ref(),
             );
-            (published, mirror_guard, publish)
+            (published, mirror_guard)
         })
         .await?;
-        let (published, returned_guard, returned_publish) = result;
+        let (published, returned_guard) = result;
         mirror_guard = returned_guard;
-        plan.publish = returned_publish;
 
         if state.data.revision() == revision {
             return Some((published, true, mirror_guard));
@@ -19247,9 +19262,7 @@ async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState) {
             projection: crate::store::RouterStoreData::mirror_sync_projection,
             pending,
             base_sections: Arc::new(base_sections),
-            publish: |snapshot, pending, base| {
-                sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
-            },
+            publish: publish_mirror_snapshot_with_seed,
         },
     )
     .await;
@@ -19309,14 +19322,7 @@ async fn sync_app_state_section_cache_with_guard(
             projection,
             pending,
             base_sections: Arc::new(Map::new()),
-            publish: |snapshot, pending, _base| {
-                if let Some(seed) = pending {
-                    sync_from_store_to_json_and_cache_with_seed(snapshot, Some(seed), &Map::new())
-                } else {
-                    sync_section_cache(snapshot);
-                    true
-                }
-            },
+            publish: publish_mirror_section_cache_or_seed,
         },
     )
     .await;
@@ -25601,8 +25607,7 @@ mod mirror_sync_snapshot_tests {
 
 #[cfg(test)]
 mod json_mirror_merge_tests {
-    use super::merge_json_sections_for_store;
-    use serde_json::{Map, Value, json};
+    use super::*;
 
     #[test]
     fn current_store_wins_for_managed_fields_and_frontend_fields_survive() {
@@ -25697,9 +25702,7 @@ mod json_mirror_merge_tests {
                 projection: crate::store::RouterStoreData::mirror_sync_projection,
                 pending: None,
                 base_sections: Arc::new(base_sections),
-                publish: |snapshot, pending, base| {
-                    sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
-                },
+                publish: publish_mirror_snapshot_with_seed,
             },
         )
         .await
@@ -25805,143 +25808,6 @@ mod section_cache_projection_tests {
             ..Default::default()
         };
         let mut store = store;
-        store.device_registry.insert(
-            "192.0.2.60".to_string(),
-            crate::store::DeviceMeta {
-                ip: "192.0.2.60".to_string(),
-                custom_name: "must-not-be-copied".to_string(),
-                ..Default::default()
-            },
-        );
-        store
-            .applied_migrations
-            .push("not-a-cache-input".to_string());
-
-        let projection = store.section_cache_projection();
-        assert_eq!(projection.sections.len(), store.sections.len());
-        assert_eq!(
-            projection.outbound_sources.len(),
-            store.outbound_sources.len()
-        );
-        assert_eq!(
-            projection.outbound_groups.len(),
-            store.outbound_groups.len()
-        );
-        assert_eq!(projection.balancers.len(), store.balancers.len());
-        assert!(projection.conditions.is_empty());
-        assert!(projection.servers.is_empty());
-        assert!(projection.profiles.is_empty());
-        assert!(projection.schedules.is_empty());
-        assert!(projection.device_registry.is_empty());
-        assert!(projection.applied_migrations.is_empty());
-
-        let full_prepared = crate::config_gen::PreparedSources::build(&store);
-        let projected_prepared = crate::config_gen::PreparedSources::build(&projection);
-        assert_eq!(full_prepared.all_built, projected_prepared.all_built);
-        assert_eq!(
-            full_prepared.raw_source_tag_map,
-            projected_prepared.raw_source_tag_map
-        );
-        assert_eq!(
-            full_prepared.raw_group_tag_map,
-            projected_prepared.raw_group_tag_map
-        );
-        assert_eq!(
-            crate::config_gen::build_all_section_balancer_caches_with_prepared(
-                &store,
-                &full_prepared
-            ),
-            crate::config_gen::build_all_section_balancer_caches_with_prepared(
-                &projection,
-                &projected_prepared
-            )
-        );
-        assert_eq!(
-            build_outbound_metadata_and_links_with_prepared(
-                &store,
-                "CacheMain",
-                true,
-                &full_prepared
-            ),
-            build_outbound_metadata_and_links_with_prepared(
-                &projection,
-                "CacheMain",
-                true,
-                &projected_prepared
-            )
-        );
-        assert_eq!(
-            build_outbound_metadata_and_links_with_prepared(
-                &store,
-                "_sources",
-                true,
-                &full_prepared
-            ),
-            build_outbound_metadata_and_links_with_prepared(
-                &projection,
-                "_sources",
-                true,
-                &projected_prepared
-            )
-        );
-        assert_eq!(
-            read_pure_rust_subscription_metadata_with_prepared(
-                &store,
-                "CacheMain",
-                Some(&full_prepared)
-            ),
-            read_pure_rust_subscription_metadata_with_prepared(
-                &projection,
-                "CacheMain",
-                Some(&projected_prepared)
-            )
-        );
-    }
-}
-
-#[cfg(test)]
-mod section_cache_projection_tests {
-    use super::*;
-
-    #[test]
-    fn section_cache_projection_matches_full_store_builders() {
-        let mut store = crate::store::RouterStoreData {
-            outbound_sources: vec![crate::store::OutboundSource {
-                id: "sub_cache_projection".to_string(),
-                enabled: true,
-                name: "Cache Projection Sub".to_string(),
-                source_type: "subscription".to_string(),
-                subscription_urls: vec!["https://example.invalid/cache.txt".to_string()],
-                ..Default::default()
-            }],
-            outbound_groups: vec![crate::store::OutboundGroup {
-                id: "group_cache".to_string(),
-                enabled: true,
-                name: "Cache Group".to_string(),
-                primary_refs: vec!["DE-Cache1".to_string()],
-                ..Default::default()
-            }],
-            balancers: vec![crate::store::BalancerConfig {
-                id: "bal_cache".to_string(),
-                enabled: true,
-                name: "Cache Balancer".to_string(),
-                balancer_type: "urltest".to_string(),
-                mode: "least_test".to_string(),
-                ..Default::default()
-            }],
-            sections: vec![crate::store::RoutingSection {
-                id: "CacheMain".to_string(),
-                enabled: true,
-                label: "CacheMain".to_string(),
-                connection_type: "proxy".to_string(),
-                action: "proxy".to_string(),
-                outbound_source_refs: vec!["sub_cache_projection".to_string()],
-                outbound_group_refs: vec!["group_cache".to_string()],
-                balancer_refs: vec!["bal_cache".to_string()],
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
         store.device_registry.insert(
             "192.0.2.60".to_string(),
             crate::store::DeviceMeta {
