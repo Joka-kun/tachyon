@@ -8415,9 +8415,6 @@ struct SubscriptionRefreshSnapshot {
     download_lists_via_proxy_section: String,
 }
 
-/// Copy only the fields used by the subscription fetch and stale-request guard.
-/// In particular, cached_nodes is intentionally omitted: merged dependencies
-/// carry their own node snapshot, and the selected source cache is read at commit.
 fn build_subscription_refresh_commit_plan(
     store: &crate::store::RouterStoreData,
     snapshot: &SubscriptionRefreshSnapshot,
@@ -8499,6 +8496,9 @@ fn build_subscription_refresh_commit_plan(
     }
 }
 
+/// Copy only the fields used by the subscription fetch and stale-request guard.
+/// In particular, cached_nodes is intentionally omitted: merged dependencies
+/// carry their own node snapshot, and the selected source cache is read at commit.
 fn snapshot_subscription_source_for_refresh(
     src: &crate::store::OutboundSource,
 ) -> Box<crate::store::OutboundSource> {
@@ -9142,7 +9142,10 @@ mod core_mgr_tests {
         };
         let source = crate::store::OutboundSource {
             id: "sub-main".to_string(),
+            enabled: true,
             source_type: "subscription".to_string(),
+            subscription_urls: vec!["https://example.org/sub".to_string()],
+            subscription_update_enabled: true,
             sub_upload_bytes: 10,
             sub_download_bytes: 20,
             cached_nodes: vec![node.clone()],
@@ -9173,6 +9176,38 @@ mod core_mgr_tests {
         assert_eq!(plan.updates.len(), 1);
         assert_eq!(plan.updates[0].last_updated_unix, 9_999);
         assert!(plan.updates[0].last_error.is_empty());
+
+        let mut metadata_src = Box::new(source.clone());
+        metadata_src.sub_total_bytes = 300;
+        let metadata_plan = build_subscription_refresh_commit_plan(
+            &store,
+            &snapshot,
+            vec![SubscriptionFetchResult {
+                id: "sub-main".to_string(),
+                nodes: vec![node.clone()],
+                last_fetch_err: None,
+                updated_src: metadata_src,
+            }],
+            10_000,
+        );
+        assert!(metadata_plan.persist_needed);
+        assert!(!metadata_plan.core_reload_needed);
+
+        let mut changed_node = node;
+        changed_node.tag = "updated-node".to_string();
+        let node_plan = build_subscription_refresh_commit_plan(
+            &store,
+            &snapshot,
+            vec![SubscriptionFetchResult {
+                id: "sub-main".to_string(),
+                nodes: vec![changed_node],
+                last_fetch_err: None,
+                updated_src: Box::new(source),
+            }],
+            10_001,
+        );
+        assert!(node_plan.persist_needed);
+        assert!(node_plan.core_reload_needed);
     }
 
     #[test]
