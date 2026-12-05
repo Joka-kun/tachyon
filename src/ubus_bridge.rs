@@ -24349,3 +24349,57 @@ mod cli_status_file_io_tests {
         std::fs::remove_file(running).expect("remove running fixture");
     }
 }
+
+
+#[cfg(all(test, target_os = "linux"))]
+mod subprocess_timeout_tests {
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn timed_out_output_future_kills_the_direct_child() {
+        let pid_path = std::env::temp_dir().join(format!(
+            "tachyon-kill-on-drop-{}-{}.pid",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let mut command = tokio::process::Command::new("sh");
+        command
+            .args(["-c", "echo $$ > \"$TACHYON_TEST_PID_FILE\"; exec sleep 30"])
+            .env("TACHYON_TEST_PID_FILE", &pid_path)
+            .kill_on_drop(true);
+
+        let result = tokio::time::timeout(Duration::from_millis(250), command.output()).await;
+        assert!(
+            result.is_err(),
+            "the long-running child should exceed the test timeout"
+        );
+
+        let pid = tokio::fs::read_to_string(&pid_path)
+            .await
+            .expect("child should publish its pid before timeout")
+            .trim()
+            .parse::<u32>()
+            .expect("child pid should be numeric");
+        let stat_path = format!("/proc/{pid}/stat");
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let state = tokio::fs::read_to_string(&stat_path)
+                    .await
+                    .ok()
+                    .and_then(|stat| {
+                        stat.rsplit_once(')')
+                            .and_then(|(_, rest)| rest.trim_start().chars().next())
+                    });
+                if state.is_none() || state == Some('Z') {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("timed-out direct child should be killed");
+
+        let _ = tokio::fs::remove_file(pid_path).await;
+    }
+}
