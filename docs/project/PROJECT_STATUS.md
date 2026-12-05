@@ -1,51 +1,83 @@
 # Tachyon Fork — Project Status
 
-Last updated: 2026-12-05
+Last updated: 2026-12-05 (UTC)
 
-## Current integration
+## Current integration parent
 
-- Repository: `Joka-kun/tachyon`.
-- Active integration PR: #119 — Integrated architecture qualification.
-- PR state: open, Draft; it is not approved for merge or promotion.
-- Working branch: `qualification/product-upstream-architecture-stack-20261204`.
-- Parent branch: `qualification/product-upstream-telemetry-snapshot-stack-20261204`.
-- PR #143 was closed as superseded; its useful device-detail projection work is already present in #119. Do not recreate it as a duplicate PR.
+- Repository: Joka-kun/tachyon; upstream: Dushnilin/tachyon.
+- Parent PR: [#119](https://github.com/Joka-kun/tachyon/pull/119).
+- Branch: `qualification/product-upstream-architecture-stack-20261204`.
+- Exact parent HEAD: `e3a85107fab63ae4a9b634c5e530ef191bdbb419`.
+- PR #119 remains Draft and unmerged. No production deployment, router restart, Tachyon Core modification or live-system mutation has been performed.
+- Exact-head CI run [47448913835](https://github.com/Joka-kun/tachyon/actions/runs/47448913835) completed successfully: Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, unit tests, Pure-Rust audit, MIPS32 compatibility, musl cross-compilation, ARMv6/ARMv7 release builds and ARM64 package artifact qualification all passed.
+- A later rerun was cancelled; the completed successful run is tied to the same parent HEAD e3a8510.
 
-## Work completed in this pass
+## Qualification matrix
 
-- Added the explicit expected-revision path to REST full-store replacement and restore operations.
-- Captured the store revision before parsing/preparing a full replacement, so intervening writes cause a conflict rather than silent overwrite.
-- Moved profile restore JSON/UCI map publication until after successful transaction commit.
-- Kept committed-store read guards through REST mirror synchronization and removed avoidable full-store clones in the affected API paths.
-- Updated UBUS and CoreManager synchronization paths to publish from the current committed store under a read guard.
-- Reordered snapshot/import/reset mirror publication so the JSON/UCI map and derived section cache are updated while the committed store is guarded.
-- Preserved stable IP-based Telegram device callback identity and fail-closed behavior.
+| PR | Exact branch HEAD | Latest evidence | State |
+|---|---|---|---|
+| #119 — architecture parent | `e3a85107` | Run 47448913835: all qualification jobs passed | Draft; parent qualified at this exact HEAD |
+| #159 — lazy CLI Store snapshot | `ba574fc0` | Run 47449338940: all jobs passed, including ARM package qualification | Draft; based on current parent |
+| #160 — snapshot metadata fast path + streaming envelope | `336bbc6c` | Run 47451954344 in progress; previous attempts included a formatting-only failure, now corrected | Draft; based on current parent |
+| #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 in progress; current branch is rebased onto e3a8510 | Draft; one-file change in src/store.rs |
+| #183 — iterative in-place JSON redaction | `63f729bd` | Run 47450664210: formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation passed; ARM package qualification was still running at last check | Draft; independent hardening on current parent |
+| #184 — canonical documentation consolidation | `bfcdc7ff` | Not yet opened as a PR | Working branch; consolidates architecture and roadmap documents |
 
-## Latest integration CI blocker — AI Doctor stack
+PR #177 was closed as superseded after its streaming MapAccess visitor and regression coverage were consolidated into PR #160. The older documentation PR #150 is being superseded by PR #184 after its unique architecture material is migrated into the canonical docs.
 
-- Parent PR #119 workflow run `47447294930` passed Frontend CI, ShellCheck/packager checks, Full/Light Clippy and Full/Light test compilation.
-- The full unit-test run then aborted with a stack overflow in `ai_doctor::tests::test_ai_doctor_v4_tool_calling_loop_and_redaction_against_mock_server` under `RUST_MIN_STACK=524288`.
-- The AI Doctor v4 entry future is now heap-boxed at the public wrapper and direct async test call sites. This reduces future storage on the constrained stack without increasing the stack size or skipping the test.
-- The new exact-head CI run is pending; no passing test result is claimed yet.
+## Implemented in the parent baseline
 
-## Qualification state
+- Versioned Store and Live state boundaries with explicit Store-before-Live lock order.
+- Narrow read projections for API, UBUS, diagnostics and Telegram paths.
+- Compact device/diagnostic read models and observer snapshot separation.
+- Heap-boxed AI Doctor v4 provider/tool-loop future at production and test entry points; the exact parent CI run passed the AI Doctor test.
+- Synchronous blocking Store helpers are test-only under `#[cfg(test)]`; the production interface remains async.
+- Existing Full/Light behavior and compatibility checks remain part of the qualification matrix.
 
-- No local build or benchmark result is claimed by this pass.
-- The latest observed CI runs before this documentation commit were still running; they do not qualify the final tree after documentation changes.
-- Documentation commits also require the repository's normal CI/doc checks to complete.
-- Keep PR #119 Draft until all exact-head checks pass and the stacked parent is reconciled.
+## Active optimization work
 
-## Safety state
+### Component CLI dispatch — PR #159
 
-- No Tachyon Core source or binary was modified.
-- No live router configuration, service, package or deployment was changed.
-- No PR was merged and no package was promoted.
-- No files were deleted in this pass: the current integration tree contained no clearly safe temporary/backup/unused candidate.
+Component commands that do not need RouterStoreData are dispatched before cloning the full store. Commands that need store data retain the existing safe snapshot path. The current exact-head CI run passed; keep the change isolated until parent review and merge sequencing are complete.
 
-## Immediate next actions
+### Snapshot listing — PR #160
 
-1. Verify the current exact-head CI results and fix only evidence-backed failures.
-2. Add REST-level regression tests for full replacement success, concurrent-write conflict and failed-restore mirror preservation.
-3. Finish the transaction-caller and JSON/UCI publication audit.
-4. Reconcile the PR stack and re-run all required qualification gates on the final combined head.
-5. Measure CPU, memory, allocations and lock timing before claiming runtime improvements.
+The metadata fast path reads only the fields needed by list/retention operations. The streaming envelope avoids Serde's untagged `ContentVisitor` buffering, uses `IgnoredAny` for large payload fields, preserves direct and wrapped profiles, and keeps the full compatibility parser for legacy/incomplete formats. Current exact-head CI is running.
+
+### Store test API — PR #170
+
+The blocking lock accessors remain `#[cfg(test)]` and are narrowed to `pub(crate)`. The current branch is rebased on the qualified parent; the exact-head CI run is still in progress. An earlier stack-overflow failure came from a stale parent before the AI Doctor future-boxing change; the current parent passed the same test.
+
+### JSON redaction — PR #183
+
+In-place redaction uses an explicit work stack rather than recursive object/array traversal. AI Doctor now redacts its already-owned diagnostic context in place, avoiding a second complete context-tree copy. The borrowed redaction API and sensitive-key behavior remain unchanged. A 16,384-level nested-array regression test protects the iterative path. This is independent redaction hardening, not the AI Doctor future-stack fix.
+
+## Open candidates requiring reconciliation
+
+- Flow-offload quick-fix projection (#148): verify Store lock release before probes, filesystem and nftables work.
+- Telegram observer ring (#156): verify event order, notification semantics, bounded memory and lock order.
+- Subscription refresh/source revision (#153/#157): consolidate overlapping implementations.
+- Panel authentication (#154/#161): consolidate compare-and-apply and save-failure rollback.
+- JSON/UCI mirror publication (#168/#172): consolidate into one serialized publisher with a short owned-snapshot capture and no file/cache writes under the Store guard.
+- Node-status read projection (#169): rebase and verify report parity.
+
+Do not rebase or merge these candidates until the exact current parent and overlapping call paths have been reviewed.
+
+## Documentation ownership
+
+Canonical engineering documentation is under `docs/project/`:
+
+- `ARCHITECTURE.md` — source-derived architecture map and component boundaries.
+- `ROADMAP.md` — priorities, qualification gates, active PR stack and session log.
+- `PROJECT_STATUS.md` — exact current state and CI evidence.
+- `ENGINEERING_NOTES.md` — invariants, lock rules, compatibility contracts and implementation guidance.
+
+The architecture/roadmap content from superseded PR #150 is being consolidated here rather than maintaining a second root-level roadmap or duplicate architecture document.
+
+## Repository hygiene and safety
+
+- No tracked source or asset file was deleted in this update.
+- The recursive source tree contains 637 tracked files; obvious temporary/backup/unused filename candidates were audited, but no safe deletion was identified.
+- PO/POT sources, generated Full/Light LuCI assets, package scripts, install/uninstall hooks, fixtures and platform adapters remain protected until a complete consumer/build/package audit proves otherwise.
+- No new dependencies were introduced by the active optimization branches.
+- Performance improvements remain qualitative until same-device before/after measurements include latency, CPU, RSS, allocations and lock wait/hold.
