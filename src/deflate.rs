@@ -289,17 +289,17 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
     let raw_zlib_header = is_zlib_cmf_flg(data[0], data[1]);
     let qt_zlib_header = data.len() >= 12 && is_zlib_cmf_flg(data[4], data[5]);
     let (has_qt_header, size_hint, zlib_slice) = if !raw_zlib_header && qt_zlib_header {
-            let declared = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
-            // Qt treats this field as an initial output-buffer size hint, not an
-            // exact length assertion. Never trust it for an unbounded allocation.
-            (
-                true,
-                Some(declared.min(max_size).min(64 * 1024)),
-                &data[4..],
-            )
-        } else {
-            (false, None, data)
-        };
+        let declared = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
+        // Qt treats this field as an initial output-buffer size hint, not an
+        // exact length assertion. Never trust it for an unbounded allocation.
+        (
+            true,
+            Some(declared.min(max_size).min(64 * 1024)),
+            &data[4..],
+        )
+    } else {
+        (false, None, data)
+    };
 
     if zlib_slice.len() < 8 {
         return None;
