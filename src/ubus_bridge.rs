@@ -18843,15 +18843,12 @@ fn rebase_json_sections_from_store(
 async fn capture_json_sections_seed_locked(
     state: &AppState,
     mirror_guard: tokio::sync::OwnedMutexGuard<()>,
-    store: Option<&crate::store::RouterStoreData>,
+    store: &crate::store::RouterStoreData,
     store_revision: u64,
     rebase_store_managed_fields: bool,
 ) -> MirrorSectionsSeed {
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        let snapshot = match store {
-            Some(store) => store.mirror_sync_projection(),
-            None => state.data.read().await.mirror_sync_projection(),
-        };
+        let snapshot = store.mirror_sync_projection();
         // Use the same bounded revision-check loop as the normal publisher. A
         // non-seeded Store writer may commit while this blocking publication runs.
         let result = publish_mirror_snapshot_revision_pinned(
@@ -18887,10 +18884,7 @@ async fn capture_json_sections_seed_locked(
 
     // Rollback capture needs a detached baseline whose Store-managed fields match
     // the captured Store revision. Keep the live UCI mirror untouched.
-    let snapshot = match store {
-        Some(store) => store.mirror_sync_projection(),
-        None => state.data.read().await.mirror_sync_projection(),
-    };
+    let snapshot = store.mirror_sync_projection();
     let base_sections = get_json_sections_snapshot();
     let rebased = run_mirror_sync_blocking(move || {
         let sections = rebase_json_sections_from_store(&snapshot, &base_sections);
@@ -18909,7 +18903,7 @@ pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectio
     let revision = store.base_revision;
     let snapshot = store.mirror_sync_projection();
     drop(store);
-    capture_json_sections_seed_locked(state, mirror_guard, Some(&snapshot), revision, false).await
+    capture_json_sections_seed_locked(state, mirror_guard, &snapshot, revision, false).await
 }
 
 /// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
@@ -18942,7 +18936,7 @@ pub(crate) async fn capture_store_and_rebased_json_sections_seed(
     let snapshot = store_guard.mirror_sync_projection();
     drop(store_guard);
     let sections =
-        capture_json_sections_seed_locked(state, mirror_guard, Some(&snapshot), revision, true)
+        capture_json_sections_seed_locked(state, mirror_guard, &snapshot, revision, true)
             .await;
     (store, sections)
 }
