@@ -15554,9 +15554,15 @@ async fn handle_uci_call_with_sync(
     handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
 }
 
-fn stamp_uci_rollback_store_revision(saved: &mut UciRollbackSnapshot, revision: u64) {
-    if let Some((_, _, store)) = saved.as_mut() {
-        store.base_revision = revision;
+fn stamp_uci_rollback_store_revision(
+    saved: &mut UciRollbackSnapshot,
+    expected_base_revision: u64,
+    committed_revision: u64,
+) {
+    if let Some((_, _, store)) = saved.as_mut()
+        && store.base_revision == expected_base_revision
+    {
+        store.base_revision = committed_revision;
     }
 }
 
@@ -15565,9 +15571,16 @@ fn expected_uci_post_commit_revision(base_revision: u64, current_revision: u64) 
     (current_revision == expected_revision).then_some(expected_revision)
 }
 
-fn refresh_uci_rollback_baseline_revision(revision: u64) {
+fn refresh_uci_rollback_baseline_revision(
+    expected_base_revision: u64,
+    committed_revision: u64,
+) {
     if let Ok(mut saved) = uci_rollback_slot().lock() {
-        stamp_uci_rollback_store_revision(&mut saved, revision);
+        stamp_uci_rollback_store_revision(
+            &mut saved,
+            expected_base_revision,
+            committed_revision,
+        );
     }
 }
 
@@ -15579,8 +15592,7 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let sections = capture_json_sections_seed(state).await;
-    let store_snap = state.data.read().await.clone();
+    let (store_snap, sections) = capture_store_and_json_sections_seed(state).await;
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
         && guard.is_none()
@@ -15644,10 +15656,16 @@ mod uci_rollback_revision_tests {
             store,
         ));
 
-        stamp_uci_rollback_store_revision(&mut saved, 8);
-
-        let (_, _, rollback_store) = saved.expect("rollback baseline remains present");
+        stamp_uci_rollback_store_revision(&mut saved, 7, 8);
+        let (_, _, rollback_store) = saved.as_ref().expect("rollback baseline remains present");
         assert_eq!(rollback_store.base_revision, 8);
+
+        stamp_uci_rollback_store_revision(&mut saved, 6, 9);
+        let (_, _, rollback_store) = saved.expect("rollback baseline remains present");
+        assert_eq!(
+            rollback_store.base_revision, 8,
+            "do not rebase a stale pre-UCI Store over an interleaved commit"
+        );
     }
 }
 
@@ -16055,11 +16073,10 @@ async fn sync_uci_to_rust_store_inner(
     log_on_err: bool,
 ) -> Result<(), String> {
     Box::pin(async move {
-        let snapshot = get_json_sections_snapshot();
-        let (current_val, mut candidate) = {
-            let d = state.data.read().await;
-            (serde_json::to_value(&*d).ok(), d.clone())
-        };
+        let (mut candidate, sections_seed) =
+            capture_store_and_json_sections_seed(state).await;
+        let current_val = serde_json::to_value(&candidate).ok();
+        let snapshot = sections_seed.into_sections();
         let prev_active_tags: std::collections::HashMap<String, String> = candidate
             .sections
             .iter()
@@ -16134,7 +16151,7 @@ async fn sync_uci_to_rust_store_inner(
             if let Some(revision) =
                 expected_uci_post_commit_revision(base_revision, state.data.revision())
             {
-                refresh_uci_rollback_baseline_revision(revision);
+                refresh_uci_rollback_baseline_revision(base_revision, revision);
             }
             let mut updated_active_tags: Vec<(&str, &str)> = Vec::new();
             for sec in &candidate.sections {
@@ -18690,13 +18707,29 @@ fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
     sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
 }
 
-pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
-    let _mirror_guard = state.mirror_sync_lock.lock().await;
+async fn capture_json_sections_seed_locked(state: &AppState) -> MirrorSectionsSeed {
     let sections = state
         .pending_mirror_sections_seed()
         .map(|seed| seed.shared_sections())
         .unwrap_or_else(|| Arc::new(get_json_sections_snapshot()));
     state.new_mirror_sections_seed_shared(sections)
+}
+
+pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    capture_json_sections_seed_locked(state).await
+}
+
+/// Capture the canonical Store and its JSON/UCI extension fields under one mirror gate.
+/// Seeded transactions take the same gate before committing, so the pair cannot straddle
+/// a replacement commit and produce a mixed-revision candidate.
+pub(crate) async fn capture_store_and_json_sections_seed(
+    state: &AppState,
+) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    let store = state.data.read().await.clone();
+    let sections = capture_json_sections_seed_locked(state).await;
+    (store, sections)
 }
 
 async fn capture_mirror_sync_snapshot<'a>(
