@@ -263,14 +263,16 @@ Choose either custom #214/#216 or library #229, never both. The initial #229 fai
 
 ### CLI snapshot optimization stacks
 
-- #220 → #230 → #236 → #254 narrows LiveTelemetry projections and moves live/filesystem/state-only routes before the full Store clone.
-- #182 → #233 extends optional Store snapshots to early CLI dispatch while retaining a Store-required fallback.
-- Preserve exact response/side-effect parity. Lock-held timeout tests must prove Store-independent methods do not wait for a detached Store clone. Never pass placeholder Store data to a Store-dependent handler.
+- Active replacement stack: #220 → #230 → #261 → #263. PRs #236 and #254 are closed unmerged; do not describe their code as landed.
+- Parallel early-dispatch stack: #182 → #233, with #260 (job-status I/O/cache path) and #262 (subprocess timeout cancellation) as children of #233.
+- Preserve exact response/side-effect parity. Lock-held timeout tests must prove Store-independent methods do not wait on Store snapshot creation. Never pass placeholder Store data to a Store-dependent handler.
+- #261/#263 remain pending exact-head Full/Light qualification; #260 passed its exact-head four-job workflow. #262 has an expanded 33-source-file timeout audit and is requalifying after a formatting-only correction.
 
 ### Cleanup and safety
 
 - The active #119 baseline has no root `tmp_msg.txt`. PR #243 to remove the legacy-main copy was closed unmerged; no file was deleted. Its actionable requirement is preserved in diagnostics/tests in PR #103.
 - The historical recursive audit on #231 head `d7de9e1e` found no safe deletion candidate, but it predates #257 and the current CLI branches. Repeat against the final integrated tree before deleting anything.
+- A source-aware scan of all 28 top-level Rust modules found production use for all nine direct Cargo dependencies. The two locked `syn` versions have distinct proc-macro dependents; no direct dependency removal or safe unification is justified.
 - No PR was merged, no package was promoted, no tracked file was deleted, and no Core/router/service/deployment action was performed.
 
 ### Next execution order
@@ -278,6 +280,6 @@ Choose either custom #214/#216 or library #229, never both. The initial #229 fai
 1. Finish exact-head qualification of #180 current head `a36063fc`.
 2. Rebase #253 and integrate its UCI → mirror lock order into #257; keep the per-AppState gate cancellation-safe when transferred to the blocking worker.
 3. Rebase #256 and #237 onto the same final mirror parent; qualify subscription conflicts, full replacement, stale conflicts and restore failure.
-4. Qualify the CLI stacks #220 → #230 → #236 → #254 and #182 → #233 with exact-head Full/Light, Clippy, tests and package checks.
+4. Qualify the active CLI stacks #220 → #230 → #261 → #263 and #182 → #233 → #260/#262 with exact-head Full/Light, Clippy, tests and package checks.
 5. Qualify #214/#216 versus #229, then benchmark only on the same target router and corpus: package/binary size, decode/publication p50/p95, CPU, peak RSS, allocations and lock wait/hold.
 6. Re-audit the exact integrated tree; remove only files proven unused by source, generator, build, package and downstream-consumer evidence.
