@@ -18876,8 +18876,7 @@ async fn capture_mirror_sync_snapshot<'a>(
     // Capture the JSON base before Store projection only when a full publisher needs it.
     // If a Store writer commits and its partial mirror update follows, three-way
     // publication can preserve it.
-    let base_sections = if capture_base_sections && state.pending_mirror_sections_seed().is_none()
-    {
+    let base_sections = if capture_base_sections && state.pending_mirror_sections_seed().is_none() {
         get_json_sections_snapshot()
     } else {
         Map::new()
@@ -18902,8 +18901,7 @@ where
 }
 
 pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    let (_mirror_guard, snapshot, base_sections) =
-        capture_mirror_sync_snapshot(state, true).await;
+    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state, true).await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
     let published = run_mirror_sync_blocking(move || {
@@ -18916,8 +18914,7 @@ pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot, base_sections) =
-        capture_mirror_sync_snapshot(state, false).await;
+    let (_mirror_guard, snapshot, base_sections) = capture_mirror_sync_snapshot(state, false).await;
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
     let published = run_mirror_sync_blocking(move || {
@@ -24533,7 +24530,8 @@ mod mirror_sync_snapshot_tests {
         let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
         let publisher_state = Arc::clone(&state);
         let publisher = tokio::spawn(async move {
-            let (_guard, snapshot, base) = capture_mirror_sync_snapshot(&publisher_state, true).await;
+            let (_guard, snapshot, base) =
+                capture_mirror_sync_snapshot(&publisher_state, true).await;
             captured_tx.send(()).expect("signal captured snapshot");
             resume_rx.await.expect("resume delayed publisher");
             let pending = publisher_state.pending_mirror_sections_seed();
