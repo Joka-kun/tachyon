@@ -158,3 +158,18 @@ PRs #234, #194 and #241 are closed/superseded. No PR was merged, no package was 
 ### Cleanup
 
 - The active #119 baseline has no root `tmp_msg.txt`. PR #243 to remove the legacy-main copy was closed unmerged; no file was deleted. Its requirement remains captured in diagnostics/tests in PR #103.
+
+
+## Stack correction — 2026-12-05 08:43 UTC
+
+| Candidate | Exact head / run | State |
+|---|---|---|
+| #180 mirror parent | `a36063fcea12627366df3932f1f93a584b39b939` / [47497358194](https://github.com/Joka-kun/tachyon/actions/runs/47497358194) | Required CI and ARM64 qualification passed |
+| #257 integrated mirror offload + revision retry | `1ecb7b4bd7715059ae2a4694defe9ca0d45f7405` / [47500075885](https://github.com/Joka-kun/tachyon/actions/runs/47500075885) | ShellCheck passed; exact-head run queued |
+| #259 cancellation-safe offload-only alternative | `ed32923cfa11631057d057484f02eab5ebb0ce52` / [47500128242](https://github.com/Joka-kun/tachyon/actions/runs/47500128242) | ShellCheck passed; Frontend/Locale running |
+| #229 miniz_oxide decoder | `01d0fe0e301306a6010e060c04eb0b73fd1581d4` / [47499970401](https://github.com/Joka-kun/tachyon/actions/runs/47499970401) | ShellCheck and Frontend passed; Rust queued |
+| #230 live-only CLI Store bypass | `a96df4eadff0808a122690d0f27b75cc4cf1f88f` / [47500140213](https://github.com/Joka-kun/tachyon/actions/runs/47500140213) | ShellCheck passed; Frontend/Locale running |
+| #220 LiveTelemetry projection | `8a4278121077b029c626a5fa14f5c80c9f7a69ff` / [47497199540](https://github.com/Joka-kun/tachyon/actions/runs/47497199540) | Exact-head CI passed |
+| #243 temporary-file cleanup | closed without merge | No file deleted |
+
+Do not merge #257 and #259 together. Prefer one publisher implementation after exact-head qualification. PRs #231 and #242 are closed/superseded.
