@@ -25,22 +25,34 @@ Last updated: 2026-12-05 (UTC)
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: all jobs passed, including deep-nesting tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
 | #178 — config validation settings projection | `69dffbbee` | Run 47454133408: all four jobs passed, including Rust Full/Light, tests, Pure-Rust audit and ARM64 package qualification | Draft; 79/229 settings-field projection includes list-download proxy inputs; no numeric speedup claimed |
-| #180 — serialized JSON/UCI mirror publisher | `1815b8ca` | Run 47455309151: ShellCheck passed, Frontend/Locale running, Rust qualification pending | Draft; generation-ordered section seeds and per-AppState publication gate; production path no longer calls the cfg(test)-only adapter |
+| #180 — serialized JSON/UCI mirror publisher | `0c67eeca` | Run 47497056429: Frontend/Locale and ShellCheck/Packager in progress; Rust/target pending | Draft; per-AppState mirror gate, narrow projection, generation-aware seeds and three-way merge |
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
 | #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build; ARM64 pending | Draft; one-file UBUS read-path optimization |
-| #206 — config-plan reference indexes | `eb0235fd` | Run 47493218783 in progress after Clippy lifetime fix | Draft; borrowed source/group/balancer indexes replace repeated linear scans; #199 closed because branch prefix did not trigger CI |
-| #202 — UBUS Clash lookup projection | `f33a4360` | Run 47492389203: Frontend/Locale and ShellCheck passed; Rust Check/Test/Pure-Rust Audit in progress | Draft; four-collection resolver snapshot; exact-head rustfmt correction applied |
+| #206 — config-plan reference indexes | — | Closed | Duplicate candidate; active config-plan index work is PR #203 |
+| #210 — Smart Detect/LKG file I/O outside state locks | `7f165202` | Run 47493878165 in progress after rustfmt-only correction | Draft; dedicated cooldown-load gate; LKG parsing on blocking pool; expiry regression test |
+| #202 — UBUS Clash lookup projection | `f33a4360` | Run 47492389203: all four jobs passed, including Rust Full/Light, tests, Pure-Rust audit and ARM64 package qualification | Draft; four-collection resolver snapshot; no numeric speedup claimed |
 | #204 — async lock lifetime follow-up | `939625bf` | Run 47492485775: Frontend/Locale and ShellCheck passed; Rust qualification in progress | Draft; stacked on #202; no lock held across Core child check or batch probe wait |
-| #205 — REST response lock scope | `73514c23` | Run 47492623083: ShellCheck passed; Frontend/Locale in progress; Rust/package pending | Draft; independent on #119 parent; response writes moved outside read-lock scopes |
+| #205 — REST response lock scope | `02e6d883` | Exact-head run 47492965380 passed all four jobs; later rerun cancelled | Draft; response writes moved outside Store/Live read-lock scopes; the alternative #217 child is closed |
+| #197 — section-cache Store projection | `fd642e7f` | Run [47495559556](https://github.com/Joka-kun/tachyon/actions/runs/47495559556) in progress; base `0beef634` is 85 commits behind current #180 HEAD | Draft; narrow cache-only snapshot to four Store collections; rebase before promotion |
+| #203 — config-plan reference indexes | `9f9844c2` | Exact-head run [47495027498](https://github.com/Joka-kun/tachyon/actions/runs/47495027498) in progress | Draft; borrowed source/group/balancer indexes; duplicate-ID behavior explicitly preserved |
+| #220 — CLI LiveTelemetry read-model projection | `8a427812` | Previous run 47496417091 passed through musl but was cancelled during ARM qualification; run 47497252058 was cancelled by workflow concurrency; exact-head run 47497199540 is pending | Draft; one-file method-specific snapshot and regression test; no performance claim until matched-device benchmark |
+| #213 — UCI rollback baseline consistency | `5444e985` | Closed | Follow-up is tracked in PR #215; do not promote the stale branch |
+| #214 — bounded DEFLATE decoder | `c7afbad3` | Run 47494954777: all four jobs passed, including ARM64 package qualification | Draft; custom bounded RFC 1950/1951/Qt decoder and bulk LZ77 match copy; baseline for #228 comparison |
+| #215 — mirror seed generation follow-up | `27bb75ee` | Run [47496178586](https://github.com/Joka-kun/tachyon/actions/runs/47496178586) failed; base `3501a90f` is three commits behind current #180 head `ba57d518` | Draft; rebase and rerun after #180 qualifies |
+| #216 — fixed Huffman table cache | `aac6fa99` | Run 47495667741: Frontend/Locale and Rust Full/Light passed; ARM64 package qualification in progress | Draft; stacked on #214; no speedup claim before target benchmark |
+| #217 — JSON/cache synchronization alternative | `2ea84244` | Closed, unmerged | Alternative global-lock publisher; do not revive; #180 is canonical |
+| #222 — mirror cache publication offload | `1e5c8dc0` | Closed, unmerged after failed exact-head qualification | Alternative `spawn_blocking` child; not canonical; revisit only with measured need and a single publisher design |
+| #226 — REST full-store replacement regressions | `4073b230` | Run 47497117748: ShellCheck passed, Frontend/Locale in progress; Rust/target pending | Draft child of #180; tests success publication parity and stale conflict without mirror mutation |
+| #228 — `miniz_oxide` DEFLATE alternative | `e341ad13` | Run 47497097068: ShellCheck passed, Frontend/Locale in progress; Rust/target pending | Draft child of #214; alternative to custom #216 path; package-size and target benchmark required |
 | #196 — flow-offload compact snapshot | `7872df00` | Run 47454612679 passed all jobs including ARM64 package qualification | Draft; supersedes stale #148 |
 | #200 — source-save revision guard | `b0db9d3a` | Run 47492478293 in progress after rustfmt corrections | Draft; captures Store revision before async proxy-link parsing; adds stale-candidate regression test |
 | #201 — scoped panel-auth writes | `ae6f737d` | Run 47492825974 in progress; Frontend/Locale and ShellCheck passed, Clippy passed, unit tests running | Draft; compares auth-only fields and rolls back on save failure |
-| #198 — subscription refresh conflict guard | `26d87573` | Run 47491986574 failed Clippy because the branch is behind the current mirror parent API | Draft; whole-Store revision check is under review versus source-scoped fingerprint |
+| #198 — subscription refresh conflict guard | `d083087a` | Run 47497002583: ShellCheck passed, Frontend/Locale in progress; Rust/target pending | Draft; whole-Store revision check remains under review versus source-scoped fingerprint |
 | #193 — mirror seed three-way merge | `bc73d2b8` | Stacked on an older #180 head; 42 commits behind current #180 HEAD `8e4a6aca` | Draft; rebase after #180 stabilizes |
-| #194 — atomic mirror-map publication | `2316717d` | Stacked on an older #180 head; 41 commits behind current #180 HEAD `8e4a6aca` | Draft; coordinate with #193, not an independent merge |
-| #189 — canonical documentation consolidation | `3c024350` | Run 47492770893 in progress after latest status/roadmap updates | Draft; canonical architecture, roadmap and engineering notes |
+| #194 — atomic mirror-map publication | `d507a130` | Run 47496994131: ShellCheck passed, Frontend/Locale in progress; Rust/target pending | Draft; stale base must be reconciled with canonical #180 before promotion |
+| #189 — canonical documentation consolidation | `1a3f0b29` | Canonical documentation base; follow-up refreshes #207 and #211 are stacked on it | Draft; keep one canonical `docs/project/` tree |
 
-PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot implementation. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
+PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot implementation. PRs #206, #213 and #217 are closed; PR #203 is the active config-plan candidate, #215 is the mirror seed follow-up, and #222 is the canonical mirror offload candidate. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
 
 ## Implemented in the parent baseline
 
@@ -57,6 +69,12 @@ PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming 
 
 Component commands that do not need RouterStoreData are dispatched before cloning the full store. Commands that need store data retain the existing safe snapshot path. Exact-head run 47450522505 passed Frontend/Locale, ShellCheck/Packager, Rust tests, Pure-Rust audit and ARM64 package qualification; keep the change isolated until parent review and merge sequencing are complete.
 
+### CLI LiveTelemetry projection — PR #220
+
+The route/state CLI path previously cloned the entire LiveTelemetry after the Store snapshot, even when a command needed only a few scalar fields or one small read model. PR #220 captures Core/LKG scalars and selects data by command: bounded event tail, event/job aggregates, display-only job summaries, one selected job, server latency map only for server commands, and stability aggregates plus at most ten recent incidents. The Live read guard is released before the handler runs. A regression test checks method-specific capture and aggregate parity. Exact-head run 47497199540 is pending after scalar-field and empty event-tail fallback regression coverage was added; output parity and Full/Light CI remain required.
+
+**Remaining work:** this PR does not remove the earlier full `RouterStoreData` clone. `execute_pure_rust_tachyon_cli` still clones Store data before component/early/route-state dispatch. PR #182 already demonstrates the preferred pattern: a method classifier plus `Option<&RouterStoreData>`, with exact-head run 47450522505 passing. Reuse that boundary for verified route/state commands (event/job, snapshot, known-good read/restore/clear, domain resolution, host-list update and WAN failover status/check); keep Store-dependent and mixed commands on the full snapshot path.
+
 ### Snapshot listing — PR #186
 
 The code-only change in `src/snapshots.rs` reads only the fields needed by list/retention operations. The streaming envelope avoids Serde's untagged `ContentVisitor` buffering, uses `IgnoredAny` for large payload fields, preserves direct and wrapped profiles, and keeps the full compatibility parser for legacy/incomplete formats. Exact-head run 47452570319 passed all jobs, including Frontend/Locale, ShellCheck, Full/Light formatting, Clippy, the 4 MiB allocation regression, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
@@ -71,15 +89,23 @@ The 79-field projection is an explicit allow-list from the 229-field `GlobalSett
 
 ### JSON/UCI mirror publisher — PR #180
 
-PR #180 serializes publishers with a per-AppState gate, captures the latest Store snapshot under a short read guard, then builds and writes the mirror after releasing the Store lock. The transaction boundary now reissues replacement-seed generations while holding both mirror and commit gates, so delayed rollback seeds follow actual commit order. Both publishers read a cloned pending seed and mark it published only after the publication helper returns. UCI rollback baseline capture uses `capture_store_and_json_sections_seed` so Store and JSON/UCI sections are captured under one mirror gate. A regression test covers apply → publish → rollback with the original baseline seed. Current exact-head run 47493164101 is queued. The separate direct partial-writer race is still open; #193/#194 remain alternatives until the canonical pending-seed path is proven.
+PR #180 is the canonical mirror-publication candidate. Current head is `0c67eeca`; exact-head run 47497056429 has Frontend/Locale and ShellCheck/Packager in progress; Rust Full/Light and target qualification have not completed. The implementation serializes publishers per AppState, captures the audited `mirror_sync_projection` under a short Store read guard, reissues seed generations only after successful transactions, retains pending seeds until publication returns, and keeps derived cache/file work outside the Store lock. PR #222's `spawn_blocking` alternative is closed and was not adopted. PR #226 adds REST-level success and stale-conflict tests on the #180 branch. The direct partial-writer race remains a hard regression gate. Child branches #194/#197/#213/#215 must be reconciled only after this exact head qualifies.
+
+### REST full-store replacement regressions — PR #226
+
+PR #226 separates request preparation from commit/response so the real `/api/store` route can be tested across awaited subscription parsing. It covers successful full replacement and JSON/UCI parity, plus a concurrent Store write during preparation that must return HTTP 400 and leave the JSON/UCI mirror unchanged. Head `4073b230`; run 47497117748 has ShellCheck passed and Frontend/Locale in progress; Rust/target qualification pending.
+
+### DEFLATE backend comparison — PRs #214, #216 and #228
+
+PR #214's custom decoder passed all four exact-head CI jobs, including ARM64 package qualification. PR #216's Rust Full/Light and Frontend checks passed; ARM64 package qualification is still running. PR #228 is a separate `miniz_oxide 0.9.1` alternative; its ShellCheck passed and Frontend/Locale is in progress, with Rust/ARM64 pending. Do not merge #228 together with #216. Compare release size, decode latency, CPU and peak RSS on the same target hardware before selecting a backend.
 
 ### LAN client projection — PR #190
 
 The `lan_clients` path copies only the bypass-IP set under the Store read guard, then releases the guard before DHCP/ARP/Keenetic discovery. Device classification uses a HashSet while preserving exact string matching, device order and response shape. Exact-head run 47454064849 has Frontend/Locale and ShellCheck passed; Rust target qualification is in progress.
 
-### Config-plan reference indexes — PR #206
+### Config-plan reference indexes — PR #203
 
-The planner reuses the source-by-ID map for both reference validation and source lookup, and builds borrowed group/balancer enabled indexes once per planning call. Group lookup preserves first-match semantics for duplicate IDs; balancer lookup preserves the existing any-enabled semantics. A focused test protects both behaviors. This is an algorithmic complexity improvement, not a measured runtime claim. Exact-head run 47492710047 is in progress.
+The planner reuses the source-by-ID map for both reference validation and source lookup, and builds borrowed group/balancer enabled indexes once per planning call. Group lookup preserves first-match semantics for duplicate IDs; balancer lookup preserves the existing any-enabled semantics. A focused test protects both behaviors. This is an algorithmic complexity improvement, not a measured runtime claim. Exact-head run 47495027498 is in progress. PR #206 is closed as a duplicate candidate.
 
 ### JSON redaction — PR #183
 
@@ -88,6 +114,15 @@ The code-only changes in `src/ai_doctor.rs` and `src/crypto_gen.rs` use an expli
 ### API source-save revision — PR #200
 
 `POST /api/sources/save` now captures the Store revision before asynchronous proxy-link parsing, then stamps the post-parse candidate with that original revision. The transaction engine rejects the candidate if any Store writer committed during parsing. A regression test simulates that interleaving and asserts the concurrent edit survives. Exact-head run 47492174641 is in progress after a formatting-only correction.
+
+### Config-plan indexes, DEFLATE and JSON/cache offload — PRs #203–#222
+
+- **#203:** borrowed source/group/balancer indexes are being qualified on exact head `9f9844c2`; duplicate semantics remain first matching group and any enabled balancer match.
+- **#214/#216:** the bounded RFC 1950/1951/Qt decoder is extracted and overlapping LZ77 matches use bulk copy; fixed Huffman tables are cached. #214 Rust qualification is running. #216 current head is `f006331e`; its last workflow was cancelled, so a new exact-head run is required. No speedup is claimed before target benchmarks.
+- **#217:** alternative JSON/cache projection and blocking-pool path based on #205. Its global ordering/write mutexes overlap with #180's canonical per-AppState mirror gate. Do not merge it as a second publisher.
+- **#222:** canonical offload follow-up stacked directly on #180. It moves the existing seed-aware publisher and cache-only path to `spawn_blocking`, keeps the mirror gate across completion, and marks a generation only after successful persistence. Frontend/Locale and ShellCheck passed; Rust qualification is running.
+- **#197:** the four-collection section-cache projection is under exact-head CI, but its base is 85 commits behind #180 and requires rebase.
+- **#213/#215:** rollback/seed follow-ups are based on the previous #180 head; #213 previously failed formatting and #215's latest run failed rustfmt. Rebase both only after the parent is stable.
 
 ### Panel-auth compare-and-apply — PR #201
 
@@ -108,13 +143,19 @@ The branch moves retry timestamps until after a result is applied and avoids clo
 - JSON/UCI mirror publication — PR #180: verify serialized ordering, current-store merge, transaction-success gating and exact-head Full/Light CI.
 - Config-validation settings projection — PR #178: verify all 79 selected settings inputs and compiled output/error parity.
 - LAN client read projection — PR #190: verify bypass-set parity and discovery outside the Store read lock.
-- Config-plan reference indexes — PR #206: verify duplicate-ID semantics and exact-head Full/Light CI before integration.
+- Config-plan reference indexes — PR #203: verify duplicate-ID semantics and exact-head Full/Light CI before integration.
+- CLI LiveTelemetry projection — PR #220: verify output parity for event, job, server and stability commands and exact-head Full/Light CI.
 - UBUS Clash lookup and lock scope — PR #202: verify resolver parity through section/balancer/group/source fallback and Full/Light CI.
 - Async lock lifetime — PR #204: verify diagnostic/latency behavior parity and exact-head Full/Light CI; stacked on #202.
 - REST response lock scope — PR #205: verify status/payload parity for subscription, server-share, telemetry, known-good, health and logs routes.
+- Smart Detect/LKG file I/O — PR #210: verify cooldown load-once behavior on missing/corrupt files, expiry filtering, LKG error presentation and exact-head Full/Light CI.
 - Flow-offload quick-fix projection (#148) and Telegram observer ring (#156): verify lock release, ordering and bounded memory.
 
 Do not rebase or merge these candidates until the exact current parent and overlapping call paths have been reviewed.
+
+### Current branch dependency gate — 2026-12-05
+
+The exact parent PR #180 HEAD is `0347ef6e`. PR #194's base is 106 commits behind it; PR #197's base is 85 commits behind it; PR #213 and #215 still target `3501a90f`, one parent commit behind. GitHub's mergeable flag is not a qualification signal. Do not merge or manually combine these stacked candidates until each is rebased, its file-level delta is reviewed against the current parent, and exact-head Full/Light CI plus package provenance pass.
 
 ## Documentation ownership
 
@@ -132,21 +173,28 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - No tracked source or asset file was deleted in this update. Root `tmp_msg.txt` is absent; `copyToClipboard.ts` has live modal/dashboard consumers; LuCI PO/POT copies are generated packaging targets.
 - The recursive source tree contains 637 tracked files; obvious temporary/backup/unused filename candidates were audited, but no safe deletion was identified.
 - PO/POT sources, generated Full/Light LuCI assets, package scripts, install/uninstall hooks, fixtures and platform adapters remain protected until a complete consumer/build/package audit proves otherwise.
-- No new dependencies were introduced by the active optimization branches.
+- Draft PR #228 introduces a dependency candidate (`miniz_oxide` plus `adler2`); it is not merged or part of the production dependency set. Other active branches do not add production dependencies.
 - Performance improvements remain qualitative until same-device before/after measurements include latency, CPU, RSS, allocations and lock wait/hold.
 
-## Latest qualification snapshot — 2026-12-05 07:56 UTC
 
-| PR | Latest head / run | Result | Next gate |
-|---|---|---|---|
-| #180 mirror publication | `ba57d518e33cc674d536326e036ee7bf47bb1246` / `47496477821` | Parent-only unused seed helper removed; exact-head CI running | Full/Light Rust, tests, portability and package provenance |
-| #219 JSON/UCI/cache offload | `16cbdb665debfef5e1903858ca9f84620efffc39` / `47496649146` | Canonical child candidate; exact-head CI running | Rebase onto final #180 head, then qualify |
-| #216 fixed Huffman cache | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` / `47495667741` | Lifetime fix pushed; CI running | Full/Light tests, portability and package checks |
-| #220 CLI LiveTelemetry projection | `1a74d9a33e48ed9fd63dd6e02ef43aac147be82a` / `47496417091` | Clippy fixture fix pushed; CI running | Full/Light tests and package qualification |
-| #215 mirror seed baseline | `97475e6e6cabdf94eb127ff7efacf41b0996508e` | 13 ahead / 2 behind current #180 | Rebase after parent stabilizes |
+## 2026-12-05 08:08 UTC — current exact-head reconciliation
 
-PR #197 is closed as superseded because its four-field section-cache projection and parity test are now in #219. PRs #217, #221, #222 and #224 are closed as duplicate publisher implementations; PR #223 is closed as stale documentation. #219 is the only active JSON/UCI/cache offload candidate and uses the per-AppState mirror gate, not a second global ordering lock.
+### Canonical mirror publisher
 
-PR #210's recorded exact-head run `47493878165` passed all four jobs. This does not qualify a later combined tree. #214/#216 remain Draft pending exact-head target qualification.
+- PR #180 remains the only canonical JSON/UCI publisher, current head `5e8d1a4d`; run [47497358194](https://github.com/Joka-kun/tachyon/actions/runs/47497358194) has ShellCheck passed while Frontend/Locale and Rust/target qualification are still running.
+- The parent still publishes synchronously. Offload alternatives #217/#218/#219/#221/#222/#224 are closed and unmerged. Do not describe blocking-pool publication or the narrow four-field section-cache projection as production behavior.
+- PR #215 is closed without integration. Current #180 corrected the replacement-seed test fixture; no payload-only generation or `rebase_json_sections_from_store` helper is present in the parent. Reassess any remaining rollback baseline gap after exact-head tests complete.
+- PR #226 is current at head `01de1607`; run [47497430310](https://github.com/Joka-kun/tachyon/actions/runs/47497430310) is in progress. It adds route-level replacement parity and stale concurrent-write conflict coverage.
 
-No PR was merged, no package was promoted, and no install, service restart, router change or deployment was performed. No tracked file or dependency was deleted.
+### DEFLATE alternatives
+
+- PR #214 at head `c7afbad3` passed exact-head run [47494954777](https://github.com/Joka-kun/tachyon/actions/runs/47494954777), including ARM64 package qualification.
+- PR #216 at head `aac6fa99` passed exact-head run [47495667741](https://github.com/Joka-kun/tachyon/actions/runs/47495667741).
+- PR #228 is a Draft alternative to #216 at head `e341ad13`; run [47497097068](https://github.com/Joka-kun/tachyon/actions/runs/47497097068) has Frontend/Locale and ShellCheck passed while Rust Full/Light is running. It adds `miniz_oxide` and `adler2`; no speed or memory winner is established. Require same-target latency, CPU, peak RSS, allocation and binary-size comparison before choosing a backend.
+
+### Safety and next actions
+
+- PR #220 CLI LiveTelemetry projection remains pending exact-head CI at head `8a427812`.
+- PR #227 is the active documentation branch.
+- No PR was merged; no package was promoted; no install, service restart, Core/router modification or deployment was performed.
+- No file was deleted. The #119 cleanup audit found no safe deletion candidate.
