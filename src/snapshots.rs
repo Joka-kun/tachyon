@@ -2322,8 +2322,7 @@ pub async fn import_client_transfer_ticket(
         }
     };
 
-    let (mut next_store, current_sections) =
-        crate::ubus_bridge::capture_store_and_json_sections_seed(state).await;
+    let mut next_store = state.data.read().await.clone();
     let mut added_subs = 0usize;
     let mut added_nodes = 0usize;
 
@@ -2415,14 +2414,8 @@ pub async fn import_client_transfer_ticket(
         }
     }
 
-    let new_sections = current_sections;
-    if let Err(e) = transaction::commit_transaction_with_source_and_mirror_seed(
-        state,
-        next_store,
-        "ticket_import",
-        new_sections,
-    )
-    .await
+    if let Err(e) =
+        transaction::commit_transaction_with_source(state, next_store, "ticket_import").await
     {
         return ImportOutcome::ResponseOnly(json!({
             "success": false,
