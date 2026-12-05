@@ -27,8 +27,8 @@ Last updated: 2026-12-05 (UTC)
 | #178 — config validation settings projection | `69dffbbee` | Runs 47453815616/47454133408: Frontend/Locale and ShellCheck passed; Rust tests and target packaging still in progress | Draft; 79/229 settings-field projection includes list-download proxy inputs |
 | #180 — serialized JSON/UCI mirror publisher | `1815b8ca` | Run 47455309151: ShellCheck passed, Frontend/Locale running, Rust qualification pending | Draft; generation-ordered section seeds and per-AppState publication gate; production path no longer calls the cfg(test)-only adapter |
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
-| #182 — lazy CLI Store snapshot | `b66889c2` | Run 47450522505: all jobs passed, including ARM64 package qualification | Draft; one-file dispatch optimization |
 | #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build; ARM64 pending | Draft; one-file UBUS read-path optimization |
+| #199 — config-plan reference indexes | `c8c876da` | Exact-head CI pending | Draft; borrowed source/group/balancer indexes replace repeated linear scans |
 | #189 — canonical documentation consolidation | Current docs-only branch | Exact-head CI is re-running after the latest status/roadmap update | Draft; consolidates architecture, roadmap and engineering notes |
 
 PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot implementation. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
@@ -68,6 +68,10 @@ PR #180 serializes publishers with a per-AppState gate, captures the latest Stor
 
 The `lan_clients` path copies only the bypass-IP set under the Store read guard, then releases the guard before DHCP/ARP/Keenetic discovery. Device classification uses a HashSet while preserving exact string matching, device order and response shape. Exact-head run 47454064849 has Frontend/Locale and ShellCheck passed; Rust target qualification is in progress.
 
+### Config-plan reference indexes — PR #199
+
+The planner reuses the source-by-ID map for both reference validation and source lookup, and builds borrowed group/balancer enabled indexes once per planning call. Group lookup preserves first-match semantics for duplicate IDs; balancer lookup preserves the existing any-enabled semantics. A focused test protects both behaviors. This is an algorithmic complexity improvement, not a measured runtime claim. Exact-head CI is pending.
+
 ### JSON redaction — PR #183
 
 The code-only changes in `src/ai_doctor.rs` and `src/crypto_gen.rs` use an explicit work stack rather than recursive object/array traversal. AI Doctor redacts its already-owned diagnostic context in place, avoiding a second complete context-tree copy. The borrowed redaction API and sensitive-key behavior remain unchanged. A 16,384-level nested-array regression test protects the iterative path. This is independent redaction hardening, not the AI Doctor future-stack fix. Exact-head run 47453039003 passed all jobs, including Frontend/Locale, ShellCheck, Full/Light formatting, Clippy, the deep-nesting regression, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
@@ -81,6 +85,7 @@ The code-only changes in `src/ai_doctor.rs` and `src/crypto_gen.rs` use an expli
 - JSON/UCI mirror publication — PR #180: verify serialized ordering, current-store merge, transaction-success gating and exact-head Full/Light CI.
 - Config-validation settings projection — PR #178: verify all 79 selected settings inputs and compiled output/error parity.
 - LAN client read projection — PR #190: verify bypass-set parity and discovery outside the Store read lock.
+- Config-plan reference indexes — PR #199: verify duplicate-ID semantics and exact-head Full/Light CI before integration.
 - Flow-offload quick-fix projection (#148) and Telegram observer ring (#156): verify lock release, ordering and bounded memory.
 
 Do not rebase or merge these candidates until the exact current parent and overlapping call paths have been reviewed.
