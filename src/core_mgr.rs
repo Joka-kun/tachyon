@@ -5999,35 +5999,11 @@ impl CoreManager {
                 );
             }
         } else if !updates.is_empty() {
-            let mut d = self.state.data.write().await;
-            if base_revision != d.current_revision() {
-                anyhow::bail!(
-                    "Transaction conflict: subscription state changed during fetch (candidate revision {base_revision}, current revision {})",
-                    d.current_revision()
-                );
-            }
-            for update in updates {
-                let id = update.result.id;
-                if let Some(src) = d
-                    .outbound_sources
-                    .iter_mut()
-                    .find(|src| src.id == id && src.source_type == "subscription")
-                    && snapshot
-                        .sources
-                        .iter()
-                        .any(|original| subscription_request_unchanged(original.as_ref(), src))
-                {
-                    src.last_updated_unix = update.last_updated_unix;
-                    src.sub_last_error = update.last_error;
-                    src.sub_upload_bytes = update.result.updated_src.sub_upload_bytes;
-                    src.sub_download_bytes = update.result.updated_src.sub_download_bytes;
-                    src.sub_preferred_user_agent =
-                        update.result.updated_src.sub_preferred_user_agent;
-                    applied_attempts.push(id);
-                }
-            }
+            let mut store = self.state.data.write().await;
+            applied_attempts =
+                apply_subscription_memory_only_updates(&mut store, base_revision, &snapshot, &updates)?;
             if !applied_attempts.is_empty() {
-                drop(d);
+                drop(store);
                 self.state.bump_generation();
                 crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
             }
@@ -8415,6 +8391,44 @@ struct SubscriptionRefreshSnapshot {
     download_lists_via_proxy_section: String,
 }
 
+fn apply_subscription_memory_only_updates(
+    store: &mut crate::store::RouterStoreData,
+    base_revision: u64,
+    snapshot: &SubscriptionRefreshSnapshot,
+    updates: &[SubscriptionRefreshPlannedUpdate],
+) -> anyhow::Result<Vec<String>> {
+    if base_revision != store.current_revision() {
+        anyhow::bail!(
+            "Transaction conflict: subscription state changed during fetch (candidate revision {base_revision}, current revision {})",
+            store.current_revision()
+        );
+    }
+
+    let mut applied = Vec::new();
+    for update in updates {
+        let id = &update.result.id;
+        if let Some(source) = store
+            .outbound_sources
+            .iter_mut()
+            .find(|source| source.id == *id && source.source_type == "subscription")
+            && snapshot
+                .sources
+                .iter()
+                .any(|original| subscription_request_unchanged(original.as_ref(), source))
+        {
+            source.last_updated_unix = update.last_updated_unix;
+            source.sub_last_error.clone_from(&update.last_error);
+            source.sub_upload_bytes = update.result.updated_src.sub_upload_bytes;
+            source.sub_download_bytes = update.result.updated_src.sub_download_bytes;
+            source
+                .sub_preferred_user_agent
+                .clone_from(&update.result.updated_src.sub_preferred_user_agent);
+            applied.push(id.clone());
+        }
+    }
+    Ok(applied)
+}
+
 fn build_subscription_refresh_commit_plan(
     store: &crate::store::RouterStoreData,
     snapshot: &SubscriptionRefreshSnapshot,
@@ -9208,6 +9222,100 @@ mod core_mgr_tests {
         );
         assert!(node_plan.persist_needed);
         assert!(node_plan.core_reload_needed);
+    }
+
+    #[test]
+    fn subscription_memory_only_updates_reject_stale_revisions_and_skip_removed_sources() {
+        let node = ParsedProxyNode {
+            tag: "cached-node".to_string(),
+            ..Default::default()
+        };
+        let source = crate::store::OutboundSource {
+            id: "sub-main".to_string(),
+            enabled: true,
+            source_type: "subscription".to_string(),
+            subscription_urls: vec!["https://example.org/sub".to_string()],
+            subscription_update_enabled: true,
+            sub_upload_bytes: 10,
+            sub_download_bytes: 20,
+            cached_nodes: vec![node.clone()],
+            ..Default::default()
+        };
+        let mut store = crate::store::RouterStoreData {
+            outbound_sources: vec![source.clone()],
+            base_revision: 10,
+            ..Default::default()
+        };
+        let snapshot = build_subscription_refresh_snapshot(&store, "sub-main");
+        let mut updated_src = Box::new(source.clone());
+        updated_src.sub_upload_bytes = 100;
+        updated_src.sub_download_bytes = 200;
+        updated_src.sub_preferred_user_agent = "new-agent".to_string();
+
+        let plan = build_subscription_refresh_commit_plan(
+            &store,
+            &snapshot,
+            vec![SubscriptionFetchResult {
+                id: "sub-main".to_string(),
+                nodes: vec![node.clone()],
+                last_fetch_err: None,
+                updated_src,
+            }],
+            9_999,
+        );
+        assert!(!plan.persist_needed);
+
+        let mut stale_store = store.clone();
+        stale_store.base_revision = 11;
+        let err = apply_subscription_memory_only_updates(
+            &mut stale_store,
+            plan.base_revision,
+            &snapshot,
+            &plan.updates,
+        )
+        .expect_err("stale telemetry-only plan must be rejected");
+        assert!(err.to_string().contains("Transaction conflict"));
+        assert_eq!(stale_store.outbound_sources[0].sub_upload_bytes, 10);
+        assert_eq!(stale_store.outbound_sources[0].sub_download_bytes, 20);
+
+        let applied = apply_subscription_memory_only_updates(
+            &mut store,
+            plan.base_revision,
+            &snapshot,
+            &plan.updates,
+        )
+        .expect("current telemetry-only plan should apply");
+        assert_eq!(applied, vec!["sub-main".to_string()]);
+        assert_eq!(store.outbound_sources[0].sub_upload_bytes, 100);
+        assert_eq!(store.outbound_sources[0].sub_download_bytes, 200);
+        assert_eq!(
+            store.outbound_sources[0].sub_preferred_user_agent,
+            "new-agent"
+        );
+
+        let removed_snapshot = build_subscription_refresh_snapshot(&store, "removed-source");
+        let removed_plan = build_subscription_refresh_commit_plan(
+            &store,
+            &removed_snapshot,
+            vec![SubscriptionFetchResult {
+                id: "removed-source".to_string(),
+                nodes: vec![node],
+                last_fetch_err: None,
+                updated_src: Box::new(source),
+            }],
+            10_000,
+        );
+        assert!(removed_plan.updates.is_empty());
+        assert!(
+            apply_subscription_memory_only_updates(
+                &mut store,
+                store.current_revision(),
+                &removed_snapshot,
+                &removed_plan.updates,
+            )
+            .expect("removed source is a no-op")
+            .is_empty()
+        );
     }
 
     #[test]
