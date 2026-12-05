@@ -18835,15 +18835,16 @@ async fn capture_json_sections_seed_locked(
     state: &AppState,
     store: Option<&crate::store::RouterStoreData>,
 ) -> MirrorSectionsSeed {
+    let captured_store;
+    let store = match store {
+        Some(store) => store,
+        None => {
+            captured_store = state.data.read().await.mirror_sync_projection();
+            &captured_store
+        }
+    };
+
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        let captured_store;
-        let store = match store {
-            Some(store) => store,
-            None => {
-                captured_store = state.data.read().await.mirror_sync_projection();
-                &captured_store
-            }
-        };
         if sync_from_store_to_json_and_cache_with_seed(
             store,
             Some(&seed),
@@ -18854,6 +18855,12 @@ async fn capture_json_sections_seed_locked(
         }
         return MirrorSectionsSeed::payload_from_seed(&seed);
     }
+
+    // Rebuild Store-managed fields from the exact Store snapshot supplied by the
+    // caller before returning a payload seed. This prevents a stale JSON mirror
+    // from being paired with a newer Store candidate.
+    let base_sections = get_json_sections_snapshot();
+    let _ = sync_from_store_to_json_and_cache_with_seed(store, None, &base_sections);
     MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
 }
 
