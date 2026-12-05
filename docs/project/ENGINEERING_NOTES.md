@@ -226,3 +226,10 @@ Two byte-identical locale pairs are intentional distribution outputs, not safe d
 The 2.19 MB `luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/main.js` is a tracked runtime UI bundle; removing it without changing the packaging/build contract would break the LuCI application. Keep it until the build pipeline proves it is regenerated and included in every package.
 
 No tracked files were deleted. A useful follow-up is a CI parity check for `locales:distribute`, so generated PO/POT copies cannot drift from their canonical sources.
+
+
+### Exact-head qualification checkpoint — PR #180
+
+- At head `5e8d1a4d806d8676f1536fcb8c745790781c0c21`, all required CI checks passed, including ARMv6/ARMv7 package construction and the qualified ARM64 package job.
+- The seed-gate regression fixture must use the same captured JSON section map for the seed base and current mirror when asserting a replacement against the current mirror. An empty base with a non-empty current map exercises a different three-way merge (concurrent addition/deletion) and invalidates the intended gate test.
+- This is technical qualification only. Keep the PR Draft pending review; do not merge, promote or deploy without the separate approval step.
