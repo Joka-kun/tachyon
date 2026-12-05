@@ -6117,8 +6117,7 @@ mod tests {
                 serde_json::to_value(&*store).unwrap()
             };
             assert_eq!(
-                after_store,
-                before_store,
+                after_store, before_store,
                 "a rejected restore must not mutate the canonical Store"
             );
             assert_eq!(
