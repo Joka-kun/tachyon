@@ -24597,15 +24597,13 @@ mod mirror_sync_snapshot_tests {
             merge_json_object_three_way(&base, &latest_desired, &current_after_stale);
         assert_eq!(stale_retry["settings"]["listen_port"], json!("1001"));
 
-        let retry_seed =
-            MirrorSectionsSeed::new(42, base).with_current_baseline(Arc::new(current_after_stale.clone()));
-        let retried = merge_mirror_sections_seed(&retry_seed, &latest_desired, &current_after_stale);
+        let retry_seed = MirrorSectionsSeed::new(42, base)
+            .with_current_baseline(Arc::new(current_after_stale.clone()));
+        let retried =
+            merge_mirror_sections_seed(&retry_seed, &latest_desired, &current_after_stale);
         assert_eq!(retry_seed.generation, 42);
         assert_eq!(retried["settings"]["listen_port"], json!("1002"));
-        assert_eq!(
-            retried["settings"]["frontend_extension"],
-            json!("keep")
-        );
+        assert_eq!(retried["settings"]["frontend_extension"], json!("keep"));
     }
 
     #[test]
