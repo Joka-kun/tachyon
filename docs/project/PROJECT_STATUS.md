@@ -134,28 +134,27 @@ PRs #234, #194 and #241 are closed/superseded. No PR was merged, no package was 
 
 ## Current architecture decision gate
 
-### Mirror publication — mutually exclusive candidates
+### Mirror publication — consolidate on one candidate
 
-- **Qualified parent:** PR #180 head `5e8d1a4d` passed exact-head Full/Light, Frontend/Locale, ShellCheck and ARM64 package qualification.
-- **Offload stack:** PR #231 (head `aa16bbfa`) plus PR #252 (head `1f8e2772`). #231 transfers the owned per-AppState gate into a blocking worker and preserves distinct ordinary-UCI-import and rollback-baseline semantics. #252 pins Store revision by holding the Store read guard through JSON map merge/persistence, then releases it before derived-cache work. #252's current run 47499466728 has ShellCheck passed, Frontend/Locale in progress, Rust/target pending; #231 needs fresh exact-head qualification after its latest commits.
-- **Synchronous alternative:** PR #242 (head `aeb5b1d9`) plus #244 (head `51ea5ea1`) uses revision-aware projection/retry and a memory-only subscription refresh guard without the #231 blocking-pool path. Runs 47499178922 and 47499188862 are in progress/queued.
-- These are alternatives, not additive layers. Choose one after race tests and target measurements. Do not merge #231+#252 together with #242+#244.
-- **REST tests:** PR #237 (head `e74e7489`) replaces closed #226 with cleanly based success, stale-conflict and restore-failure regressions. Run 47499356483 is queued/in progress; no green exact-head qualification yet.
-- PRs #234/#247 are superseded by #231; #248 is superseded by #252; #226 is superseded by #237. Do not merge superseded branches.
+- **Qualified parent:** PR #180's last fully green exact head is `5e8d1a4d`. Current head `a36063fc` has a test-only JSON-section path change; run 47499619665 has Frontend/Locale and ShellCheck passed, Rust Full/Light in progress.
+- **Preferred candidate:** PR #257 (head `1ecb7b4b`, based on current #180 head) consolidates cancellation-safe per-AppState publication ordering, blocking-pool JSON/cache work, bounded Store-revision retries, pending-seed retry and UCI import/rollback baseline separation. Its first exact-head workflow 47500075885 is queued.
+- **Required lock-order integration:** PR #253 (head `93fd3ac6`) defines global UCI transaction gate → per-AppState mirror gate and serializes public UCI writers, seed captures and full publishers. It is complementary to #257, not a second publisher. Its base is stale (#180 head `5e8d1a4d`); rebase and integrate the lock order into #257 before promotion. Verify that owned gates remain cancellation-safe in the blocking worker and that cache-only refreshes retain the narrow mirror-only fast path.
+- **Subscription guard:** PR #256 (head `38610652`) rejects memory-only subscription results after a concurrent Store revision change and avoids unnecessary empty-result clones. It is based on superseded #231; rebase it onto #257 or incorporate the guard there before merge.
+- PR #231, #234, #242, #244, #247, #248 and #252 are superseded/closed alternatives. Do not merge them separately.
+- **REST tests:** PR #237 (head `60b23b06`) replaces closed #226 with route-level success parity, deterministic stale-revision conflict and restore-failure regressions. Run 47499700072 has Frontend/Locale and ShellCheck passed, Rust in progress; its base is older #180 head `5e8d1a4d`, so rebase before merge.
 
 ### DEFLATE backend decision
 
-- Custom #214/#216 now carry Qt qCompress size-hint semantics: bounded initial capacity (max 64 KiB), independent application output cap, and Qt framing detection at offset four even for nonzero-leading hints. Fresh exact-head CI is pending after the correction; earlier green runs predate it.
-- Ready-made #229 uses bounded low-level `miniz_oxide 0.9.1`, CINFO-sized wrapping history and exact input-consumption checks. Its latest branch adds empty-frame coverage; exact-head Full/Light and ARM package qualification remain pending.
-- Choose either custom #214/#216 or #229, never both. No performance winner is established without matched target-router benchmarks.
+- Custom #214/#216 now carry Qt qCompress size-hint semantics: bounded initial capacity (max 64 KiB), independent application output cap, and Qt framing detection at offset four even for nonzero-leading hints. Fresh exact-head CI is pending after the correction.
+- Ready-made #229 uses bounded low-level `miniz_oxide 0.9.1`, CINFO-sized wrapping history, Adler-32 and exact input-consumption checks. Head `01d0fe0e`; run 47499970401 queued. Choose either custom #214/#216 or #229, never both.
+- No backend has a measured performance advantage yet. Require matched target-router package size, decode latency, CPU and peak RSS.
+
+### CLI snapshot optimization
+
+- #220 → #230 → #236 → #254 narrows method-specific LiveTelemetry and moves filesystem/state-only routes before the full Store clone.
+- #182 → #233 extends optional Store snapshots to early CLI methods while preserving a Store-required fallback.
+- Keep the fast paths explicit and test them while the Store write lock is held; never pass a placeholder/default Store to a handler that needs canonical state.
 
 ### Cleanup
 
 - The active #119 baseline has no root `tmp_msg.txt`. PR #243 to remove the legacy-main copy was closed unmerged; no file was deleted. Its requirement remains captured in diagnostics/tests in PR #103.
-
-
-### JSON/UCI writer serialization — PR #253
-
-PR #253 closes the direct UCI/JSON writer interleaving window with one lock order: global UCI transaction gate, then per-AppState mirror gate. Public captures and full publishers use both; internal `*_uci_locked` helpers are reserved for callers that already own UCI. UI preferences, lite mode, language, DNS recommendation, desync strategy and watchdog updates now retain the UCI gate through their JSON/Store synchronization. Cache-only refreshes without a pending seed remain mirror-only; pending-seed refreshes are serialized as publishers.
-
-Exact head `93fd3ac6` has ShellCheck passed and Frontend/Locale running in 47499821734; Rust/target qualification is pending. The PR is based on the earlier #180 head `5e8d1a4d`; #180 has since advanced to `a36063fc`, so rebase only after that parent stabilizes. This does not replace revision-pinned publication for non-UCI Store commits (#194/#252).
