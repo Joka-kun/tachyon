@@ -28,8 +28,14 @@ Last updated: 2026-12-05 (UTC)
 | #180 — serialized JSON/UCI mirror publisher | `1815b8ca` | Run 47455309151: ShellCheck passed, Frontend/Locale running, Rust qualification pending | Draft; generation-ordered section seeds and per-AppState publication gate; production path no longer calls the cfg(test)-only adapter |
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
 | #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build; ARM64 pending | Draft; one-file UBUS read-path optimization |
-| #199 — config-plan reference indexes | `c8c876da` | Exact-head CI pending | Draft; borrowed source/group/balancer indexes replace repeated linear scans |
-| #189 — canonical documentation consolidation | Current docs-only branch | Exact-head CI is re-running after the latest status/roadmap update | Draft; consolidates architecture, roadmap and engineering notes |
+| #199 — config-plan reference indexes | `2d9077ce` | No exact-head workflow run/status observed | Draft; borrowed source/group/balancer indexes replace repeated linear scans |
+| #196 — flow-offload compact snapshot | `7872df00` | Run 47454612679 passed all jobs including ARM64 package qualification | Draft; supersedes stale #148 |
+| #200 — source-save revision guard | `6cfc27eb` | Run 47492174641 in progress after rustfmt correction | Draft; captures Store revision before async proxy-link parsing; adds stale-candidate regression test |
+| #201 — scoped panel-auth writes | `0ac6f18d` | Run 47492266506 in progress after rustfmt correction | Draft; compares auth-only fields and rolls back on save failure |
+| #198 — subscription refresh conflict guard | `26d87573` | Run 47491986574 failed Clippy because the branch is behind the current mirror parent API | Draft; whole-Store revision check is under review versus source-scoped fingerprint |
+| #193 — mirror seed three-way merge | `bc73d2b8` | Stacked on an older #180 head; 27 commits behind current #180 comparison | Draft; rebase after #180 stabilizes |
+| #194 — atomic mirror-map publication | `2316717d` | Stacked on an older #180 head; 26 commits behind current #180 comparison | Draft; coordinate with #193, not an independent merge |
+| #189 — canonical documentation consolidation | `457ad454` | Run 47456696723 passed all four jobs | Draft; canonical architecture, roadmap and engineering notes |
 
 PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot implementation. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
 
@@ -76,12 +82,26 @@ The planner reuses the source-by-ID map for both reference validation and source
 
 The code-only changes in `src/ai_doctor.rs` and `src/crypto_gen.rs` use an explicit work stack rather than recursive object/array traversal. AI Doctor redacts its already-owned diagnostic context in place, avoiding a second complete context-tree copy. The borrowed redaction API and sensitive-key behavior remain unchanged. A 16,384-level nested-array regression test protects the iterative path. This is independent redaction hardening, not the AI Doctor future-stack fix. Exact-head run 47453039003 passed all jobs, including Frontend/Locale, ShellCheck, Full/Light formatting, Clippy, the deep-nesting regression, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification.
 
+### API source-save revision — PR #200
+
+`POST /api/sources/save` now captures the Store revision before asynchronous proxy-link parsing, then stamps the post-parse candidate with that original revision. The transaction engine rejects the candidate if any Store writer committed during parsing. A regression test simulates that interleaving and asserts the concurrent edit survives. Exact-head run 47492174641 is in progress after a formatting-only correction.
+
+### Panel-auth compare-and-apply — PR #201
+
+Authentication verification and update preparation now share one immutable `PanelAuthFields` snapshot. The write path compares only those fields under the Store write lock, so unrelated Store edits remain valid; persistence failure restores the prior auth fields. Tests cover a concurrent credential change, save failure and an unrelated Store edit. Exact-head run 47492266506 is in progress after a formatting-only correction.
+
+### Subscription refresh — PR #198
+
+The branch moves retry timestamps until after a result is applied and avoids cloning the candidate a second time for the transaction. Its memory-only path currently adds a whole-Store revision check even though it also checks the subscription request fingerprint under the write lock. That can reject unrelated Store writes; a targeted race test should decide whether the source-scoped check is sufficient and ensure telemetry fields are merged without overwriting newer counters. The current run failed Clippy because the branch is behind the latest #180 mirror APIs; do not promote it.
+
 ## Open candidates requiring reconciliation
 
-- Flow-offload quick-fix projection (#148): verify Store lock release before probes, filesystem and nftables work.
+- API source save (#200): verify the pre-parse revision is passed unchanged through the transaction and that concurrent edits are preserved on conflict.
+- Panel authentication (#201): verify field-scoped compare-and-apply, password verification against the same snapshot, and save-failure rollback.
+- Flow-offload quick-fix projection (#196): qualified source candidate; keep isolated pending review and integration sequencing.
 - Telegram observer ring (#156): verify event order, notification semantics, bounded memory and lock order.
-- Subscription refresh/source revision (#153/#157): consolidate overlapping implementations.
-- Panel authentication (#154/#161): consolidate compare-and-apply and save-failure rollback.
+- Subscription refresh (#198): decide source-scoped versus whole-Store conflict using a deterministic race test; rebase after #180.
+- Mirror follow-ups (#193/#194): rebase and test the three-way merge plus atomic publication against the latest #180 head.
 - JSON/UCI mirror publication — PR #180: verify serialized ordering, current-store merge, transaction-success gating and exact-head Full/Light CI.
 - Config-validation settings projection — PR #178: verify all 79 selected settings inputs and compiled output/error parity.
 - LAN client read projection — PR #190: verify bypass-set parity and discovery outside the Store read lock.
