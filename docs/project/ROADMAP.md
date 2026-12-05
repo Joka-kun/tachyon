@@ -227,3 +227,11 @@ The current lockfile has 56 packages and contains neither `flate2` nor `miniz_ox
 - PR #230 exact head `c9d16974866b7d833e51be526ca8eaf0cbc75d72`; ShellCheck and Frontend/Locale passed, Rust checks were running. A stale test reference after renaming the Store-independent dispatcher was corrected.
 - Keep #180 Draft pending review. Technical qualification is not merge authorization. Do not deploy or promote packages.
 
+
+
+## Mirror publication checkpoint — 2026-12-05 08:24 UTC
+
+- PR #180 exact head `5e8d1a4d806d8676f1536fcb8c745790781c0c21` passed Frontend/Locale, ShellCheck/Packager, Rust Check/Test/Pure-Rust Audit and Qualified product ARM64 package in run `47497358194`. It is technically qualified at that exact head, but not merge-ready: review found that ordinary Store writes can commit after snapshot capture because they do not all take the mirror gate. The publisher does not recheck the Store revision before releasing the gate.
+- PR #194 current head `aa0cde01ff16fed7f3968b61c325b982b9a016fc`, run `47498623438` is in progress. The previous run `47497599858` failed Rust qualification; the test-only JSON-section path now points to a writable temporary file. The current implementation retries on Store revision changes but the loop is unbounded and its JSON/cache work remains synchronous on Tokio workers.
+- PR #215, #219 and #222 are closed unmerged. The owned-gate blocking-pool work from #219 is not in #180. Do not treat the old offload branch as accepted.
+- Merge gate: combine revision-safe publication, UCI writer serialization and cancellation-safe ordering into one protocol; add deterministic interleaving tests. A green build alone does not close the Store-writer race.
