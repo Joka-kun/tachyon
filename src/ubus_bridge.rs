@@ -12453,11 +12453,7 @@ async fn execute_pure_rust_tachyon_cli(
         return res;
     }
 
-    let live = {
-        let live = state.live.read().await;
-        Box::new(CliRouteLiveSnapshot::capture(&live, method, rest))
-    };
-    execute_cli_part_routes_state_boxed(method, rest, state, core, &d, &live).await
+    execute_cli_part_routes_state_boxed(method, rest, state, core, &d).await
 }
 
 struct CliEarlyLiveSnapshot {
@@ -12729,11 +12725,8 @@ fn execute_cli_part_routes_state_boxed<'a>(
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
     d: &'a crate::store::RouterStoreData,
-    live: &'a CliRouteLiveSnapshot,
 ) -> BoxedCliFuture<'a, CliExecOutput> {
-    Box::pin(execute_cli_part_routes_state(
-        method, rest, state, core, d, live,
-    ))
+    Box::pin(execute_cli_part_routes_state(method, rest, state, core, d))
 }
 
 fn read_log_tail(path: &Path, max_bytes: u64) -> String {
@@ -15699,7 +15692,6 @@ async fn execute_cli_part_routes_state(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     d: &crate::store::RouterStoreData,
-    live: &CliRouteLiveSnapshot,
 ) -> CliExecOutput {
     let out_val = match method {
         "trace_rules" | "route_explain" => {
