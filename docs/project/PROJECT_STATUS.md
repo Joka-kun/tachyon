@@ -188,13 +188,18 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 
 ### Decoder and architecture alternatives
 
-- PR #214 head `c7afbad3`: Frontend/Locale and ShellCheck passed; Rust qualification is in progress.
-- PR #216 current head `f006331e`: its last exact-head workflow `47495562579` was cancelled before Rust qualification; rerun required.
-- Evaluated `miniz_oxide 0.9.1` as a possible replacement for the upstream-owned bounded decoder. It is pure Rust and has a bounded zlib API, but strict input-consumption, CINFO/window, Qt framing and exact-length semantics require a custom adapter. No dependency replacement is justified without semantic parity and matched target benchmarks.
+- PR #214 head `c7afbad3`: exact-head run 47494954777 passed all four jobs, including ARM64 package qualification; this is the custom-decoder baseline.
+- PR #216 head `aac6fa99`: run 47495667741 passed Frontend/Locale and Rust Full/Light; ARM64 package qualification is in progress.
+- Draft PR #228 head `e341ad13`: `miniz_oxide 0.9.1` low-level bounded adapter; ShellCheck passed, Frontend/Locale is in progress, Rust Full/Light and ARM64 pending. It preserves zlib CINFO/window, checksum, exact input consumption, Qt framing and output cap while reducing the decoder module from 419 to 196 lines. It adds one direct dependency and two locked packages.
+- #228 is an alternative to #216, not an additive optimization. Do not merge both decoder backends; choose only after semantic CI and matched target-hardware size/latency/CPU/RSS comparison.
 
 ### Safety and next actions
 
+- PR #180 remains the canonical JSON/UCI publisher; exact head `0c67eeca` has Frontend/Locale and ShellCheck/Packager in progress, Rust/target qualification pending.
+- PR #226 head `4073b230` adds REST-level successful replacement and stale-conflict tests on #180; ShellCheck passed, Frontend/Locale in progress, Rust/target pending.
+- PR #194/#198 remain separate revision/refresh candidates and must be reconciled with #180 only after the parent contract stabilizes.
+- PR #217 and #222 are closed unmerged alternatives; do not revive either as a second publisher.
 - No local build, same-device benchmark or numerical performance result is claimed.
 - No PR was merged; no package was promoted; no install, service restart, Core/router modification or deployment was performed.
-- No file was deleted. The cleanup audit remains tied to its exact #119 baseline and found no safe deletion candidate.
-- Next: finish #180, then #222; rebase #215 after the parent stabilizes; rerun #216; qualify #214/#216 together; reconcile #217 as an alternative rather than a second publisher.
+- No file was deleted. `tmp_msg.txt` is absent from the active #119 architecture baseline; the legacy `main` branch is outside this product cleanup scope. The cleanup audit found no safe deletion candidate.
+- Next: finish #180, qualify #226, reconcile revision-pinned children, and compare #214/#216 against #228 before choosing a DEFLATE backend.
