@@ -261,3 +261,23 @@ The no-pending rebase helper updates the in-memory JSON map and calls `persist_j
 
 The four-byte big-endian qCompress prefix is an initial output-size hint, not a strict equality assertion. Qt's implementation grows the output buffer when the hint is too small; the application must still enforce its own hard decompressed-output limit. The current #229 bounded adapter follows that model and caps the allocation hint. Qt also represents an empty qCompress payload as a four-byte zero header; the VPN payload boundary intentionally rejects empty output, so retain an explicit regression test documenting that application-level choice.
 
+
+
+## Latest continuation — 2026-12-05 08:32 UTC
+
+## Combined mirror publication invariant
+
+- The current #231 candidate keeps the per-AppState mirror gate owned by the blocking worker for the entire synchronous JSON/UCI and cache operation. The guard is returned with the result, so a successful pending generation is acknowledged before another publisher can acquire the gate.
+- Capture Store revision and the required projection under a short read guard; do not hold Store locks across serialization, cache generation or disk persistence.
+- After each blocking publish, compare the atomic Store revision. If an unseeded writer committed during the operation, recapture and retry. The retry count is bounded at two retries; an unstable final result is not acknowledged, allowing the writer's queued publisher to catch up without starving later publishers.
+- The new deterministic regression pauses the first blocking publish, commits an unseeded Store write while the worker holds only the mirror gate, resumes it, and asserts the final JSON/UCI map reflects the new Store revision.
+- Normal UCI import must capture the live JSON/UCI map unchanged because it can contain external edits not yet applied to Store. Only rollback baseline capture uses a detached pure Store-to-JSON rebase; it must not mutate the live map or persist during capture.
+- The narrow section-cache projection remains limited to sections, outbound sources, outbound groups and balancers. Keep the broader mirror projection separate.
+- PR #242 is now an alternative/reference only. Its synchronous async-worker I/O and unbounded retry loop are not suitable for promotion; keep one canonical publisher after #231 qualifies.
+- No tracked file was removed: cleanup PR #243 was closed without merge. Do not delete fixtures, generated frontend assets or tracked compatibility files without a reference/dependency proof.
+
+## Decoder qualification update
+
+- PR #229 now includes a regression for the empty Qt qCompress payload boundary in addition to CINFO-sized ring-buffer wrap, output-limit, trailing-data and Adler-32 tests.
+- Keep the decompressor's zlib window bound derived from CINFO, enforce a strict application output cap independently of Qt's size hint, and reject trailing bytes and invalid checksums.
+- Backend choice remains measurement-driven. Compare #229 against #214/#216 on the same target with representative VPN payloads, recording CPU, throughput, peak RSS, allocations and binary size.
