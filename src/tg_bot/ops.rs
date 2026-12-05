@@ -219,7 +219,7 @@ type BoxOpsFuture<'a> = Pin<Box<dyn Future<Output = BotReply> + Send + 'a>>;
 
 async fn sync_tg_store_json_and_cache(state: &AppState) {
     if std::env::var_os("TACHYON_DATA_DIR").is_some() || cfg!(not(test)) {
-        crate::ubus_bridge::sync_app_state_to_json_and_cache(state, None).await;
+        crate::ubus_bridge::sync_app_state_to_json_and_cache(state).await;
     }
 }
 
@@ -457,7 +457,7 @@ async fn run_quick_fix_reply(
     let res = Box::pin(diagnostics::apply_quick_fix(state, core, fix_id)).await;
     if res.is_ok() {
         if state.data.revision() != revision_before {
-            ubus_bridge::sync_app_state_to_json_and_cache(state, None).await;
+            ubus_bridge::sync_app_state_to_json_and_cache(state).await;
         }
         notify_bot_wakeup();
     }
@@ -2267,8 +2267,8 @@ async fn restore_snapshot_reply(
         is_ru(&d)
     };
     match Box::pin(snapshots::snapshot_restore(state, file_arg.trim())).await {
-        Ok((prof, restored_secs)) => {
-            ubus_bridge::sync_app_state_to_json_and_cache(state, Some(restored_secs)).await;
+        Ok((prof, _restored_secs)) => {
+            ubus_bridge::sync_app_state_to_json_and_cache(state).await;
             notify_bot_wakeup();
             reload_core_boxed(core).await;
             BotReply::with_kb(
@@ -2460,13 +2460,9 @@ async fn import_snapshot_payload_reply(
     match Box::pin(snapshots::snapshot_import(state, None, Some(&arg_str))).await {
         snapshots::ImportOutcome::AppliedState {
             response,
-            new_sections,
+            new_sections: _,
         } => {
-            ubus_bridge::sync_app_state_to_json_and_cache(
-                state,
-                (!new_sections.is_empty()).then_some(new_sections),
-            )
-            .await;
+            ubus_bridge::sync_app_state_to_json_and_cache(state).await;
             notify_bot_wakeup();
             reload_core_boxed(core).await;
             let scope = response
