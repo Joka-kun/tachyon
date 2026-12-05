@@ -112,14 +112,14 @@ fn json_sections_path() -> PathBuf {
     #[cfg(test)]
     {
         static TEST_JSON_SECTIONS_PATH: OnceLock<PathBuf> = OnceLock::new();
-        return TEST_JSON_SECTIONS_PATH
+        TEST_JSON_SECTIONS_PATH
             .get_or_init(|| {
                 std::env::temp_dir().join(format!(
                     "tachyon-json-sections-test-{}.json",
                     std::process::id()
                 ))
             })
-            .clone();
+            .clone()
     }
 
     #[cfg(not(test))]
