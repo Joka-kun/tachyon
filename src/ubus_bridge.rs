@@ -11575,14 +11575,12 @@ async fn execute_cli_store_independent_methods(
             let _ = std::fs::remove_file(&state.lkg_path);
             Some(cli_json_exec_output(json!({ "success": true, "ok": true })))
         }
-        "snapshot_list" => Some(cli_json_exec_output(
-            crate::snapshots::snapshot_list(state),
-        )),
+        "snapshot_list" => Some(cli_json_exec_output(crate::snapshots::snapshot_list(state))),
         "snapshot_delete" => {
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
-            Some(cli_json_exec_output(
-                crate::snapshots::snapshot_delete(state, file_arg),
-            ))
+            Some(cli_json_exec_output(crate::snapshots::snapshot_delete(
+                state, file_arg,
+            )))
         }
         _ => None,
     }
@@ -19499,7 +19497,10 @@ mod tests {
             .await
             .unwrap_or_else(|_| panic!("{method} unexpectedly waited for the Store lock"));
             assert_eq!(result.0, 0, "{method} should return successfully");
-            assert!(!result.1.trim().is_empty(), "{method} should return a payload");
+            assert!(
+                !result.1.trim().is_empty(),
+                "{method} should return a payload"
+            );
             serde_json::from_str::<Value>(result.1.trim())
                 .unwrap_or_else(|_| panic!("{method} should return valid JSON"));
         }
