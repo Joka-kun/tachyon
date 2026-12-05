@@ -15541,7 +15541,8 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let (store_snap, sections) = capture_store_and_rebased_json_sections_seed_uci_locked(state).await;
+    let (store_snap, sections) =
+        capture_store_and_rebased_json_sections_seed_uci_locked(state).await;
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
         && guard.is_none()
