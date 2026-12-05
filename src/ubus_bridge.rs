@@ -15749,7 +15749,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        sync_app_state_to_json_and_cache(state, Some(pre_sections)).await;
+        sync_app_state_to_json_and_cache_uci_locked(state, Some(pre_sections)).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -16766,7 +16766,7 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                sync_app_state_to_json_and_cache(state, None).await;
+                sync_app_state_to_json_and_cache_uci_locked(state, None).await;
             }
             let rt_tags = {
                 let d = state.data.read().await;
