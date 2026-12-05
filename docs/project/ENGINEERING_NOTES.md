@@ -8,79 +8,74 @@ Last updated: 2026-12-05
 
 - `StoreDataLock` advances its revision when a mutable write guard is dropped.
 - Ordinary `commit_transaction*` rejects revision zero and rejects a candidate whose revision differs from the current store.
-- The candidate is checked before expensive validation/compilation and again under the final store write lock before publication.
+- The candidate is checked before expensive validation/compilation and again under the final Store write lock before publication.
 - `commit_transaction_replacement*` is the explicit path for externally loaded replacement data. The caller must capture the expected revision before loading or parsing the replacement and pass that exact revision through.
 - Do not stamp a replacement with the current revision immediately before commit: that would conceal writes that happened during preparation.
 
-## Replacement call-site rules
-
-Use explicit replacement semantics for REST full-store import/restore, UBUS config import, LKG/history rollback, snapshot restore, factory reset and other operations that intentionally replace the whole store.
-
-Use ordinary checked transactions for partial mutations cloned from `state.data`; the clone carries its original revision and will conflict if another writer commits first.
-
-`/api/store` and `/api/wizard/apply` capture the revision before deserialization and inline subscription parsing. `/api/restore` captures it before the pre-restore snapshot and parsing. Both profile and raw JSON restore use the explicit replacement API.
-
 ## JSON/UCI mirror publication
 
-### Serialized publication protocol
+### Current serialized publisher in PR #180
 
-State-aware mirror publication uses a per-`AppState` `mirror_sync_lock`:
+The canonical candidate is Draft PR #180. Its per-AppState mirror gate is intended to serialize publication while allowing ordinary Store writers to proceed during cache/file work:
 
-1. Acquire the mirror lock before selecting a snapshot.
-2. Read and clone the latest `RouterStoreData` under a short `state.data.read()` guard.
+1. Acquire the mirror gate before selecting the Store snapshot.
+2. Clone the latest `RouterStoreData` under a short `state.data.read()` guard.
 3. Drop the Store read guard immediately after the ownership copy.
-4. Build `PreparedSources`, per-section metadata and subscription caches, apply Telegram's compatibility serializer when enabled, and perform filesystem writes while retaining only the mirror lock.
-5. Release the mirror lock only after the JSON/UCI map and derived cache publication are complete.
+4. Rebase the JSON/UCI representation's managed fields from that snapshot while preserving extension/frontend-only fields from the supplied/current section map.
+5. Build `PreparedSources`, per-section metadata and subscription caches; apply Telegram compatibility mapping; perform filesystem writes while retaining only the mirror gate.
+6. Release the mirror gate after the map and derived caches are published.
 
-A later publisher waits for the current publisher, then re-reads the latest Store. It must not reuse a candidate or detached snapshot captured before acquiring the mirror lock. This prevents an older publisher from finishing after and overwriting a newer publication, provided every relevant state-changing path uses the state-aware helper.
+`sync_section_cache` performs real work: it prepares source indexes, renders per-section metadata, writes cache files, removes stale files and materializes subscription data. It must not run while holding the Store read lock.
 
-Production state-aware paths in REST, UBUS, CoreManager, startup/reload and Telegram Bot commit/restore/import/quick-fix now use the shared helpers. Low-level `sync_from_store_to_json_and_cache`, `sync_section_cache` and `set_json_sections_snapshot` remain implementation primitives for the helpers and local test fixtures; do not call them directly from new production paths.
+### Remaining replacement-seed ordering edge
 
-External section maps from restore/import/reset must be supplied only after the store transaction succeeds. The full publication helper applies the supplied map, regenerates the JSON/UCI representation from the latest owned Store snapshot, then publishes derived caches. A failed transaction must leave the existing mirror untouched.
+The mirror mutex orders publisher execution, but does not automatically prove that a caller-supplied replacement map is the newest map in transaction order. An older restore/import/reset operation can prepare a section map, wait for the mirror gate, then publish after a newer frontend-only map has already been published. Managed fields are regenerated from the latest Store snapshot, but extension/frontend-only fields are preserved from the older seed and could overwrite newer values.
 
-### Snapshot trade-off and next optimization
+Before describing this as fully race-proof, attach a mirror-generation/revision token to replacement seeds (or serialize the seed-producing transaction with its publication) and add a two-publisher regression: publish newer extension fields first, then attempt the older seed; the final map must retain the newer values. The `revision_before` check in Telegram quick-fix code covers that operation's own asynchronous update, not every REST/restore/import/reset seed path.
 
-The current owned snapshot is a full `RouterStoreData` clone. This bounds Store read-lock duration and gives the cache builders a consistent owned view, but it adds one full clone per mirror publication. It is an interim correctness/lock-duration trade-off, not a proven performance win.
+### Snapshot and next optimization
 
-### First-pass cache input audit
+The current mirror publisher carries a full `RouterStoreData` clone across cache generation. This bounds Store read-lock duration but adds one full clone per publication. It is a deliberate interim trade-off, not a proven CPU/RSS win.
 
-The current call graph suggests a smaller cache-only projection than `RouterStoreData`:
+First-pass `SectionCacheSnapshot` candidate fields:
 
-- `sync_section_cache` directly reads `settings` and `outbound_sources`.
-- `PreparedSources::build` reads `outbound_sources` and `outbound_groups`.
-- `collect_section_sources_with_owner` reads `sections`, `outbound_sources`, `outbound_groups` and `balancers`.
-- `build_all_section_balancer_caches_with_prepared` reads `sections`, `outbound_sources`, `outbound_groups` and `balancers`.
-- Metadata/subscription generation uses the same source/section inputs plus settings.
+- `settings`
+- `sections`
+- `outbound_sources`
+- `outbound_groups`
+- `balancers`
 
-Candidate cache projection: `settings`, `sections`, `outbound_sources`, `outbound_groups`, `balancers`. This is a first-pass field map, not a final contract; verify every transitive helper and feature-gated path.
+These are current source-level candidates only. Verify every transitive helper and feature-gated path, then add parity tests before changing the cache builder. The generic JSON/UCI map builder consumes a wider configuration surface, including Telegram, guest mode, conditions and migration metadata; do not assume the cache-only projection is sufficient for the whole map.
 
-The generic JSON/UCI map builder consumes a wider configuration surface (including settings, Telegram, guest mode, sections, conditions, sources, balancers, groups and migration metadata). The follow-up should build that owned JSON map separately under the short Store read guard, capture only the cache projection, release the guard, then persist the map and build/write caches. Apply Telegram's compatibility mapping before publishing the map. Do not deep-clone the whole store merely to carry it across filesystem work.
+## Config-validation settings projection
 
-The existing `core_config_projection` is reusable evidence but is broader than this cache-only candidate: it also copies conditions, servers, profiles, schedules and the Telegram bot-proxy field. Do not treat it as the minimal cache projection without parity tests.
+Draft PR #178 introduces a 77-field projection from the 229-field `GlobalSettings` structure for config validation. A source-level traversal from `compile_core_config_with_rt_dir` and `analyze_config_plan_with_compiled` found 69 unique settings-field reads; all those fields are included in the projection. The projection also preserves sections, conditions, outbound sources, balancers, outbound groups, servers, profiles, schedules and the Telegram bot-proxy section reference.
 
-Measure same-device CPU, peak RSS, allocations and Store/mirror lock wait/hold times before claiming improvement.
+The full `core_config_projection` is used by the `tg-bot` feature and tests; it is gated by `cfg(any(feature = "tg-bot", test))` so Light production builds do not carry an unused method. Full/Light parity and field-level projection tests remain mandatory. No dependency was added.
 
+## Read models and copy reduction
+
+- PR #181 captures outbound sources only for node-status generation rather than cloning the full Store.
+- PR #182 dispatches independent CLI component commands before taking a full Store snapshot; only Store-dependent commands should require it.
+- PR #183 makes owned JSON redaction iterative and uses in-place redaction for AI Doctor tool results and arguments, avoiding recursive traversal and extra deep copies on those paths.
+- The borrowed redaction API remains recursive because it returns a separate value. Keep it for callers that need a copy; prefer the in-place helper when the caller owns the value and no longer needs the unredacted version.
+- Telegram support-bundle code still has an owned raw bundle passed through the borrowed redaction API; review it after the mirror PR to avoid concurrent edits to `tg_bot/ops.rs`.
+- Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
 
 ## Constrained async stack
 
-AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin that future at entry points and test call sites so it does not inflate caller stack frames on targets and CI runs using a 512 KiB thread stack. Do not mask stack regressions by increasing `RUST_MIN_STACK` or ignoring the tool-loop test.
-
-## Read models and performance
-
-- Read-only diagnostics should copy only the fields required by the view, not full `RouterStoreData` or `LiveTelemetry`.
-- Telegram device lists use compact `DeviceViewEntry` rows and build detail-only indexes only for detail screens.
-- Device callbacks carry stable IP identity, not a sorted-vector index; missing devices must fail closed.
-- Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
-- Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
+AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin that future at entry points and constrained-stack test call sites so it does not inflate caller stack frames on targets and CI runs using a 512 KiB thread stack. The parent exact-head run `47448913835` passed the AI Doctor tool-loop regression at `RUST_MIN_STACK=524288`; do not mask future stack regressions by increasing the stack or skipping the test.
 
 ## Cleanup policy
 
-Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists. The latest tracked-tree scan covered 637 paths and found no obvious generated, backup, temporary or binary artifacts; retain the canonical Cargo and frontend package lockfiles.
+Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
 
-## Known qualification constraints
+The latest tracked-tree scan covered 637 paths and found no obvious generated, backup, temporary or binary artifacts. The checked candidates `tachyon.ru.lmo`, `assets/readme/divider_stream.svg`, `fe-app-tachyon/.env.example` and `tmp_msg.txt` are absent. Retain `Cargo.lock` and frontend `package-lock.json` as canonical lockfiles.
 
-- PR #119 remains Draft and stacked on an architecture parent that still requires reconciliation.
-- PR #168 and documentation PR #184 are separate Draft branches based on the current PR #119 head; neither is merged or qualified.
-- PR #143 is superseded by #119; do not duplicate its implementation.
-- A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
-- Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
+## Upstream and qualification constraints
+
+- The active qualification branch is based on upstream main `0d3109340aad4ccbbce6602b6c9bac3f1a555e13` and compares 408 commits ahead / 0 behind.
+- The fork default `main` has no common ancestor with upstream main; do not use it as the integration base.
+- Parent PR #119 exact-head CI run `47448913835` passed on `e3a85107fab63ae4a9b634c5e530ef191bdbb419`.
+- Child PRs #178, #180, #181, #182 and #183 require their own exact-head CI; parent success does not qualify their later commits.
+- Tachyon Core, the live router, service state and deployed packages remain out of scope.
