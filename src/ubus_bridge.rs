@@ -24427,7 +24427,7 @@ mod mirror_sync_snapshot_tests {
         // merge correctly interprets the missing current section as a concurrent delete.
         set_json_sections_snapshot(sections.clone());
         let seed = state
-            .new_mirror_sections_seed(Map::new())
+            .new_mirror_sections_seed(sections.clone())
             .with_sections(sections);
         state.register_mirror_sections_seed(seed);
 
