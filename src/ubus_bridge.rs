@@ -19214,7 +19214,8 @@ async fn capture_store_and_json_sections_seed_uci_locked(
     (store, sections)
 }
 
-/// Capture a detached Store-consistent JSON baseline for UCI rollback only.
+/// Capture a detached Store-consistent JSON baseline for UCI rollback tests only.
+#[cfg(test)]
 pub(crate) async fn capture_store_and_rebased_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
