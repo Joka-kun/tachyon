@@ -41,7 +41,7 @@ Replacement seeds are registered only by the transaction that commits them. The 
 
 The raw JSON snapshot setter is private. The detached Store-to-JSON helper is test-only; production callers use the state-aware publisher. Under `cfg(test)`, `json_sections_path()` uses a process-local temporary file rather than the router's configured data directory.
 
-**Boundary:** this covers UCI edits and normal Store writers that use the state-aware publication path. Direct Store mutations that bypass the transaction/publication path remain an audit target and must be routed through that boundary; do not claim that arbitrary direct writes are automatically mirrored.
+**Store-writer boundary:** production `StoreDataLock::write()` acquires the same per-AppState mirror gate used by publication, and transaction commits acquire that gate explicitly before taking the Store write lock. This prevents a Store mutation from crossing an in-flight snapshot-to-persistence window. The gate only serializes access: direct Store mutations still need their existing explicit save/mirror-publication path, and must not be described as automatically persisted or published. Synchronous `blocking_read()` remains test-only; no synchronous Store writer is exposed.
 
 ## Constrained async stack
 
