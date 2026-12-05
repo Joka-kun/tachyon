@@ -141,21 +141,20 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 | 2026-12-05 | Reviewed subscription refresh conflict handling against the mirror publisher stack. | PR #198 is not qualified; a whole-Store revision guard may reject unrelated writes and needs a targeted race test. |
 | 2026-12-05 | Reassessed mirror publication follow-ups. | PR #193/#194 are stacked on older #180 heads and must be reconciled after #180's latest head stabilizes. |
 
-## Latest continuation — 2026-12-05 07:46 UTC
+## Latest continuation — 2026-12-05 07:48 UTC
 
 ### Exact-head qualification status
 
 - PR #180 latest head: `0347ef6e8c1bb9f9d4245b40b9121acc83643128`. Run `47495609516`: Frontend/Locale and ShellCheck/Packager passed; Rust Check/Test/Pure-Rust Audit is still running. Keep Draft.
 - PR #197 latest head: `fd642e7f59f0e73c71909dfbeb0ef653aaa13c55`. The formatting-only fix is pushed. Run `47495559556`: Frontend/Locale and ShellCheck/Packager passed; Rust Check/Test/Pure-Rust Audit is still running. Its base is stale relative to current #180: comparison shows 12 commits ahead and 1 behind. Rebase onto the final #180 head only after #180 stabilizes.
-- PR #216 latest head: `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d`. The earlier E0597 lifetime issue in fixed/dynamic table selection has been corrected with an explicit match. Latest run `47495667741` is in progress; ShellCheck passed and Frontend/Locale is still running.
-- PR #217 latest head: `2ea842445b7dba247b37719cef7685ad6f119095`. Formatting corrections are pushed. Run `47495515040`: Frontend/Locale and ShellCheck passed; Rust qualification is still running. A newer duplicate run `47495661479` was cancelled; do not treat it as a pass.
+- PR #216 latest head: `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d`. The earlier E0597 lifetime issue in fixed/dynamic table selection has been corrected with an explicit match. Run `47495667741`: ShellCheck passed; Frontend/Locale is still running.
+- PR #217 is closed unmerged and superseded. Do not revive its independent process-global JSON ordering mutexes.
+- PR #219 is the canonical offload follow-up, stacked directly on PR #180 at exact base `0347ef6e8c1bb9f9d4245b40b9121acc83643128`. It changes only `src/ubus_bridge.rs`: the per-AppState mirror guard remains held until `spawn_blocking` completes; Store read guards are released before blocking serialization/cache/file work; pending generations are marked published only after successful worker completion; worker failures are logged and leave pending seeds available. Verified the branch contains no `JSON_SYNC_ORDER_LOCK` / `JSON_SYNC_LOCK`. Run `47495737663`: ShellCheck passed; Frontend/Locale is running.
 - A passing run on a prior head does not qualify the latest commit.
 
-### Mirror publication integration blocker
+### Mirror publication integration decision
 
-PR #217 is based on independent REST lock-scope branch #205, not on #180. It introduces process-global `JSON_SYNC_ORDER_LOCK` / `JSON_SYNC_LOCK`, while #180 uses the per-`AppState` `mirror_sync_lock` as its publication-order boundary. The gates are independent, and production `sync_section_cache` callsites remain outside #217's order lock. Once combined, these paths could publish JSON/UCI or derived cache data out of order.
-
-A review comment was added to #217 (comment ID `7434365666`). Keep it Draft. Before integration, rebase it onto the stabilized #180 stack, reuse one per-AppState publication gate for every state-aware publisher and cache-only writer, and add a deterministic delayed-publisher/concurrent-writer regression test. The `spawn_blocking` direction and narrow projection remain candidates; the duplicate ordering mechanism is not accepted.
+Use PR #180's per-`AppState` `mirror_sync_lock` as the only publication-order boundary. PR #219 supersedes #217 and correctly stacks on #180 rather than #205. The blocking worker is subordinate to the existing mirror gate; it does not introduce another global ordering lock. Keep #219 Draft until exact-head Full/Light Rust checks, tests, portability and package provenance pass.
 
 PR #215 is also stacked on an older #180 base. The current #180 head comparison shows it 5 commits ahead / 7 behind; rebase only after the parent protocol is stable. Treat #193/#194/#197/#213/#215 as dependent mirror work, not independent implementations to merge in parallel.
 
@@ -168,7 +167,7 @@ No tracked files or dependencies were removed in this continuation. The existing
 1. Complete exact-head CI for #180 and resolve any non-format failures before promoting its mirror protocol.
 2. Rebase and qualify #197 against the final #180 head; preserve its four-field cache projection and full-vs-projection parity tests.
 3. Complete #216 Full/Light Clippy, tests, portability and package qualification after the lifetime correction.
-4. Reconcile #217 with #180's single publication gate before any integration; cover every direct cache writer and partial JSON writer in deterministic race tests.
+4. Qualify #219 on its exact head; verify the mirror guard remains held through blocking work and pending seeds are retained on worker failure.
 5. Keep all PRs Draft and do not merge, promote packages, install, restart services or deploy.
 6. Continue same-device benchmarks for p50/p95 latency, CPU, RSS, allocations and lock wait/hold before making numeric performance claims.
 
