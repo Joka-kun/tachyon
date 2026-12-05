@@ -5102,6 +5102,14 @@ mod p5_api_contract_tests {
 mod tests {
     use super::*;
 
+    struct JsonSectionsRestore(serde_json::Map<String, Value>);
+
+    impl Drop for JsonSectionsRestore {
+        fn drop(&mut self) {
+            ubus_bridge::set_json_sections_snapshot(std::mem::take(&mut self.0));
+        }
+    }
+
     fn set_telegram_router_name(store: &mut RouterStoreData, name: &str) {
         #[cfg(feature = "tg-bot")]
         {
@@ -5905,7 +5913,7 @@ mod tests {
                 crate::crypto_gen::generate_hex(4)
             ));
             let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-            let original_sections = ubus_bridge::get_json_sections_snapshot();
+            let _json_sections_restore = JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
             ubus_bridge::set_json_sections_snapshot(serde_json::Map::new());
 
             let core = CoreManager::new(Arc::clone(&state));
@@ -5941,7 +5949,6 @@ mod tests {
                 "successful full replacement must publish the matching UCI mirror"
             );
 
-            ubus_bridge::set_json_sections_snapshot(original_sections);
             let _ = std::fs::remove_dir_all(&dir);
         });
     }
@@ -5956,7 +5963,7 @@ mod tests {
                 crate::crypto_gen::generate_hex(4)
             ));
             let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-            let original_sections = ubus_bridge::get_json_sections_snapshot();
+            let _json_sections_restore = JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
 
             let mut baseline_settings = serde_json::Map::new();
             baseline_settings.insert(".type".to_string(), json!("settings"));
@@ -6008,7 +6015,6 @@ mod tests {
                 "a rejected replacement must not rewrite the UCI mirror"
             );
 
-            ubus_bridge::set_json_sections_snapshot(original_sections);
             let _ = std::fs::remove_dir_all(&dir);
         });
     }
@@ -6023,7 +6029,7 @@ mod tests {
                 crate::crypto_gen::generate_hex(4)
             ));
             let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-            let original_sections = ubus_bridge::get_json_sections_snapshot();
+            let _json_sections_restore = JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
 
             let mut baseline_settings = serde_json::Map::new();
             baseline_settings.insert(".type".to_string(), json!("settings"));
@@ -6085,7 +6091,6 @@ mod tests {
                 "a rejected restore must not rewrite the UCI mirror"
             );
 
-            ubus_bridge::set_json_sections_snapshot(original_sections);
             let _ = std::fs::remove_dir_all(&dir);
         });
     }
