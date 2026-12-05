@@ -23573,7 +23573,7 @@ tls=TLSv1.3
             data: crate::store::StoreDataLock::new(
                 crate::store::RouterStoreData::factory_defaults(),
             ),
-            mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
@@ -23628,7 +23628,7 @@ tls=TLSv1.3
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-status-lkg-{}", std::process::id())),
             data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
-            mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
@@ -23669,7 +23669,7 @@ tls=TLSv1.3
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-engine-status-lkg-{}", std::process::id())),
             data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
-            mirror_sync_lock: tokio::sync::Mutex::new(()),
+            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
             mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
