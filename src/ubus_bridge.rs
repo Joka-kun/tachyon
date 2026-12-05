@@ -12512,6 +12512,27 @@ mod config_validate_projection_tests {
         store.settings.static_hosts = vec!["192.0.2.53 example.test".to_owned()];
         store.settings.dns_intercept_all = true;
         store.settings.dns_intercept_all_mode = "on".to_owned();
+        store.settings.download_lists_via_proxy = true;
+        store.settings.download_lists_via_proxy_section = "validation-proxy".to_owned();
+        store.sections.push(crate::store::RoutingSection {
+            id: "validation-proxy".to_owned(),
+            label: "Validation proxy".to_owned(),
+            connection_type: "proxy".to_owned(),
+            action: "proxy".to_owned(),
+            outbound_source_refs: vec!["validation-source".to_owned()],
+            ..Default::default()
+        });
+        store.outbound_sources.push(crate::store::OutboundSource {
+            id: "validation-source".to_owned(),
+            enabled: true,
+            name: "Validation source".to_owned(),
+            source_type: "proxy_links".to_owned(),
+            proxy_links: vec![
+                "vless://11111111-1111-1111-1111-111111111111@203.0.113.10:443#validation"
+                    .to_owned(),
+            ],
+            ..Default::default()
+        });
         store.sections.push(crate::store::RoutingSection {
             id: "validation-section".to_owned(),
             label: "Validation section".to_owned(),
@@ -12555,6 +12576,7 @@ mod config_validate_projection_tests {
             "desync_addr_health",
             "desync_addr_probe_attribution",
             "direct_bypass_enabled",
+            "download_lists_via_proxy",
             "dns_desync_doh_dot",
             "dns_detour_enabled",
             "dns_doq_ech",
@@ -12595,6 +12617,7 @@ mod config_validate_projection_tests {
             "clash_api_secret",
             "core_bin_path",
             "default_tunnel_section",
+            "download_lists_via_proxy_section",
             "desync_extra",
             "disable_quic_mode",
             "dns_detour_section",
