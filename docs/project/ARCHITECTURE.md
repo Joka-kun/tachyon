@@ -174,3 +174,16 @@ This is a source-derived extraction map, not a claim that modules have already b
 - `src/core_mgr.rs` combines Core process lifecycle, Core API operations, telemetry and subscription fetch/parse. Preserve the external Core process boundary; a later split can separate lifecycle from subscription transport/parsing without another service or framework.
 
 Extraction order: CLI adapter after its current read-model PRs qualify; URI parsing/compiler separation next; diagnostics after shared projections stabilize; Store and CoreManager last. Each extraction must preserve public re-exports, Full/Light behavior and exact output parity. No line-count-only refactor.
+
+
+## CLI Store-read boundaries
+
+The current CLI optimization stack separates three read costs instead of replacing the full Store with a placeholder:
+
+1. Store-independent LiveTelemetry/filesystem/AppState commands dispatch before allocating a Store snapshot.
+2. Server status and probe commands read individual settings scalars or use `RouterStoreData::server_fleet_projection()`, which copies only sections, outbound sources, outbound groups and balancers—the exact inputs consumed by server-fleet construction and section ownership lookup.
+3. Configuration-dependent and mutation commands retain the full Store snapshot fallback.
+
+The server-fleet projection deliberately excludes settings, conditions, inbounds, parental profiles/schedules, Telegram state, device metadata and migration markers. Methods that need a scalar setting must copy that scalar from the real Store separately; do not read it from `empty_base()`. Release owned projections and generated outbound maps before any network await. The `stability_status` path should not perform report-only DNSMasq/daemon probes.
+
+Current candidate stack: #220 → #230 → #261 → #263 → #271. #261/#263/#271 remain Draft until their exact-head Full/Light, Clippy, tests and target package checks pass and the stacked branches are reconciled. Preserve the explicit full-Store fallback for all unclassified methods.
