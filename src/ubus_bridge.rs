@@ -15871,7 +15871,7 @@ pub async fn handle_uci_http_action(
                 .await
                 {
                     Ok(Ok(())) => {
-                        sync_app_state_section_cache(state).await;
+                        sync_app_state_section_cache_uci_locked(state).await;
                         if has_empty_sub {
                             let core_clone = Arc::clone(core);
                             tokio::spawn(async move {
