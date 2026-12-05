@@ -5851,7 +5851,7 @@ mod tests {
                     .enable_all()
                     .build()
                     .unwrap();
-                rt.block_on(test());
+                rt.block_on(Box::pin(test()));
             })
             .unwrap()
             .join()
