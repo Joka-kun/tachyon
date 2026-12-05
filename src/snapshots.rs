@@ -2732,8 +2732,7 @@ mod tests {
 
     #[test]
     fn test_snapshot_profile_header_envelope_rejects_duplicate_profile_keys() {
-        let duplicate_objects =
-            r#"{"profile":{"name":"first"},"profile":{"name":"second"}}"#;
+        let duplicate_objects = r#"{"profile":{"name":"first"},"profile":{"name":"second"}}"#;
         let null_then_object = r#"{"profile":null,"profile":{"name":"second"}}"#;
         let object_then_null = r#"{"profile":{"name":"first"},"profile":null}"#;
 
@@ -2744,8 +2743,7 @@ mod tests {
             );
         }
 
-        let single_wrapped =
-            r#"{"name":"outer","profile":{"name":"inner"}}"#;
+        let single_wrapped = r#"{"name":"outer","profile":{"name":"inner"}}"#;
         match serde_json::from_str::<SnapshotProfileHeaderEnvelope>(single_wrapped)
             .expect("single wrapped profile")
         {
