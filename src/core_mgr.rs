@@ -9245,7 +9245,7 @@ mod core_mgr_tests {
         assert!(metadata_plan.persist_needed);
         assert!(!metadata_plan.core_reload_needed);
 
-        let mut changed_node = node;
+        let mut changed_node = node.clone();
         changed_node.tag = "updated-node".to_string();
         let node_plan = build_subscription_refresh_commit_plan(
             &store,
