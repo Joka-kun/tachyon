@@ -3949,9 +3949,11 @@ async fn try_fast_ui_and_settings(
             if let Some(patch_str) = rest.first()
                 && let Ok(patch) = serde_json::from_str::<Value>(patch_str)
             {
+                let _uci_guard = uci_mutex().lock().await;
+                let mirror_guard = state.mirror_sync_lock.lock().await;
                 let merged = write_uci_ui_prefs(&patch);
                 {
-                    let mut d = state.data.write().await;
+                    let mut d = state.data.write_under_mirror_gate().await;
                     if let Some(mode) = merged.get("ui_mode").and_then(Value::as_str) {
                         d.settings.ui_mode = crate::store::normalize_ui_mode(mode);
                     }
@@ -3975,7 +3977,8 @@ async fn try_fast_ui_and_settings(
                 }
                 let s = serde_json::to_string(&json!({ "success": true, "ui_prefs": merged }))
                     .unwrap_or_else(|_| "{}".to_string());
-                sync_app_state_to_json_and_cache(state).await;
+                drop(mirror_guard);
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
                 return Some((0, format!("{s}\n"), String::new()));
             }
             Some((0, "{\"success\":true}\n".to_string(), String::new()))
@@ -3990,12 +3993,14 @@ async fn try_fast_ui_and_settings(
             Some((0, format!("{s}\n"), String::new()))
         }
         "set_lite_mode" => {
+            let _uci_guard = uci_mutex().lock().await;
+            let mirror_guard = state.mirror_sync_lock.lock().await;
             let en = rest
                 .first()
                 .map(|v| v == "1" || v == "true")
                 .unwrap_or(false);
             let old_en = {
-                let mut d = state.data.write().await;
+                let mut d = state.data.write_under_mirror_gate().await;
                 let prev = d.settings.lite_mode;
                 d.settings.lite_mode = en;
                 prev
@@ -4032,6 +4037,8 @@ async fn try_fast_ui_and_settings(
                 "lite_mode": i32::from(en)
             }))
             .unwrap_or_else(|_| "{}".to_string());
+            drop(mirror_guard);
+            sync_app_state_to_json_and_cache_uci_locked(state).await;
             Some((0, format!("{s}\n"), String::new()))
         }
         "get_outbound_metadata" => {
