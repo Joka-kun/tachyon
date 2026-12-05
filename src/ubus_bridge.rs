@@ -14721,7 +14721,7 @@ async fn execute_cli_part_routes_state(
             let cur_secs = capture_json_sections_seed(state).await;
             match Box::pin(crate::snapshots::snapshot_import(
                 state,
-                &cur_secs,
+                cur_secs,
                 rest.first().map(String::as_str),
             ))
             .await
