@@ -1755,13 +1755,11 @@ pub async fn snapshot_import(
             }
         };
 
-        // Capture Store first, then its section mirror. If another transaction
-        // commits between these reads, the candidate revision check rejects this import.
-        let current_store = state.data.read().await.clone();
-        let current_sections = match current_sections {
-            Some(seed) => seed,
-            None => crate::ubus_bridge::capture_json_sections_seed(state).await,
-        };
+        // Capture Store and extension fields under one mirror gate. A seeded
+        // transaction cannot publish one revision while this import reads another.
+        let (current_store, captured_sections) =
+            crate::ubus_bridge::capture_store_and_json_sections_seed(state).await;
+        let current_sections = current_sections.unwrap_or(captured_sections);
         // Save automatic pre-transfer snapshot first.
         let _ = snapshot_save(state, &current_sections, "pre-transfer").await;
 
@@ -2326,8 +2324,8 @@ pub async fn import_client_transfer_ticket(
         }
     };
 
-    let mut next_store = state.data.read().await.clone();
-    let current_sections = crate::ubus_bridge::capture_json_sections_seed(state).await;
+    let (mut next_store, current_sections) =
+        crate::ubus_bridge::capture_store_and_json_sections_seed(state).await;
     let mut added_subs = 0usize;
     let mut added_nodes = 0usize;
 
