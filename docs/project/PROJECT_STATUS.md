@@ -25,7 +25,7 @@ Last updated: 2026-12-05 (UTC)
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: all jobs passed, including deep-nesting tests, Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
 | #178 — config validation settings projection | `69dffbbee` | Run 47454133408: all four jobs passed, including Rust Full/Light, tests, Pure-Rust audit and ARM64 package qualification | Draft; 79/229 settings-field projection includes list-download proxy inputs; no numeric speedup claimed |
-| #180 — serialized JSON/UCI mirror publisher | `1815b8ca` | Run 47455309151: ShellCheck passed, Frontend/Locale running, Rust qualification pending | Draft; generation-ordered section seeds and per-AppState publication gate; production path no longer calls the cfg(test)-only adapter |
+| #180 — serialized JSON/UCI mirror publisher | `5e8d1a4d` | Run 47497358194: Frontend/Locale and ShellCheck passed; Rust Check/Test/Pure-Rust Audit pending | Draft; mirror gate and generation-ordered seeds are in place, but revision pinning and direct UCI partial-writer coverage remain open |
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
 | #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build; ARM64 pending | Draft; one-file UBUS read-path optimization |
 | #206 — config-plan reference indexes | `eb0235fd` | Run 47493218783 in progress after Clippy lifetime fix | Draft; borrowed source/group/balancer indexes replace repeated linear scans; #199 closed because branch prefix did not trigger CI |
@@ -36,8 +36,12 @@ Last updated: 2026-12-05 (UTC)
 | #200 — source-save revision guard | `b0db9d3a` | Run 47492478293 in progress after rustfmt corrections | Draft; captures Store revision before async proxy-link parsing; adds stale-candidate regression test |
 | #201 — scoped panel-auth writes | `ae6f737d` | Run 47492825974 in progress; Frontend/Locale and ShellCheck passed, Clippy passed, unit tests running | Draft; compares auth-only fields and rolls back on save failure |
 | #198 — subscription refresh conflict guard | `26d87573` | Run 47491986574 failed Clippy because the branch is behind the current mirror parent API | Draft; whole-Store revision check is under review versus source-scoped fingerprint |
-| #193 — mirror seed three-way merge | `bc73d2b8` | Stacked on an older #180 head; 42 commits behind current #180 HEAD `8e4a6aca` | Draft; rebase after #180 stabilizes |
-| #194 — atomic mirror-map publication | `2316717d` | Stacked on an older #180 head; 41 commits behind current #180 HEAD `8e4a6aca` | Draft; coordinate with #193, not an independent merge |
+| #193 — mirror seed three-way merge | `bc73d2b8` | Closed unmerged | Historical candidate; do not treat as accepted implementation |
+| #194 — revision-pinned atomic mirror-map publication | `acc9fb06` | Run 47497599858: ShellCheck passed, Frontend in progress, Rust re-run pending after compile fixes | Draft; based on closed #215 branch, 30 ahead / 8 behind current #180; rebase and combine with UCI writer serialization |
+| #208 — UCI writer serialization | `247cd533` | CI cancelled; based on closed #168, 8 ahead / 127 behind #180 | Draft; port UCI → mirror lock order into current stack; stale branch is not mergeable |
+| #214 — bounded DEFLATE extraction | `c7afbad3` | Run 47494954777: all four qualification jobs passed | Draft; review and target-device benchmark pending |
+| #216 — fixed-Huffman cache / bulk-copy | `aac6fa99` | Run 47495667741: all four qualification jobs passed, including ARM64 package | Draft; review and target-device benchmark pending |
+| #219 — blocking mirror/cache offload | `5db367aa` | Closed unmerged | Experimental only; no offload accepted into #180 |
 | #189 — canonical documentation consolidation | `3c024350` | Run 47492770893 in progress after latest status/roadmap updates | Draft; canonical architecture, roadmap and engineering notes |
 
 PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot implementation. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
@@ -71,7 +75,7 @@ The 79-field projection is an explicit allow-list from the 229-field `GlobalSett
 
 ### JSON/UCI mirror publisher — PR #180
 
-PR #180 serializes publishers with a per-AppState gate, captures the latest Store snapshot under a short read guard, then builds and writes the mirror after releasing the Store lock. The transaction boundary now reissues replacement-seed generations while holding both mirror and commit gates, so delayed rollback seeds follow actual commit order. Both publishers read a cloned pending seed and mark it published only after the publication helper returns. UCI rollback baseline capture uses `capture_store_and_json_sections_seed` so Store and JSON/UCI sections are captured under one mirror gate. A regression test covers apply → publish → rollback with the original baseline seed. Current exact-head run 47493164101 is queued. The separate direct partial-writer race is still open; #193/#194 remain alternatives until the canonical pending-seed path is proven.
+PR #180 serializes state-aware publishers with a per-AppState mirror gate and generation-ordered seeds. Current head `5e8d1a4d` has Frontend/Locale and ShellCheck passed; Rust qualification is pending in run `47497358194`. Review found that the mirror gate alone does not serialize every ordinary Store commit or direct UCI partial writer. PR #194 adds revision-pinned JSON publication and retry when the Store revision changes; PR #208 proposes UCI transaction mutex → mirror gate ordering. Both branches are stale and must be reconciled into one protocol before merge. The target order is UCI mutex → mirror gate → Store lock → JSON sections lock; cache-only publication must avoid the UCI mutex and must not mutate JSON.
 
 ### LAN client projection — PR #190
 
@@ -104,8 +108,10 @@ The branch moves retry timestamps until after a result is applied and avoids clo
 - Flow-offload quick-fix projection (#196): qualified source candidate; keep isolated pending review and integration sequencing.
 - Telegram observer ring (#156): verify event order, notification semantics, bounded memory and lock order.
 - Subscription refresh (#198): decide source-scoped versus whole-Store conflict using a deterministic race test; rebase after #180.
-- Mirror follow-ups (#193/#194): rebase and test the three-way merge plus atomic publication against the latest #180 head.
-- JSON/UCI mirror publication — PR #180: verify serialized ordering, current-store merge, transaction-success gating and exact-head Full/Light CI.
+- PR #194: rebase revision-pinned publication onto the current #180 head; integrate it with UCI writer serialization and test stale-snapshot retry.
+- PR #208: port UCI transaction mutex → per-AppState mirror gate ordering from the stale #168 branch; audit every production `persist_json_sections` writer.
+- PR #180: complete exact-head Rust qualification and keep the mirror gate/seed generation contract stable.
+- PR #214/#216: review the bounded decoder and Huffman/bulk-copy optimization; run same-device ARMv6/ARMv7 benchmarks before accepting performance claims.
 - Config-validation settings projection — PR #178: verify all 79 selected settings inputs and compiled output/error parity.
 - LAN client read projection — PR #190: verify bypass-set parity and discovery outside the Store read lock.
 - Config-plan reference indexes — PR #206: verify duplicate-ID semantics and exact-head Full/Light CI before integration.
