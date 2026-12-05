@@ -147,8 +147,8 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 
 | Workstream | Exact head / state | Qualification and next action |
 |---|---|---|
-| PR #180 — canonical mirror publisher | `5e8d1a4d806d8676f1536fcb8c745790781c0c21` | Frontend/Locale and ShellCheck/Packager passed; Rust Check/Test/Pure-Rust Audit queued in run `47497358194`. Draft; 128 commits across 13 files. Complete exact-head Rust qualification before promoting the parent. |
-| PR #194 — revision-pinned JSON publication | `acc9fb0689a8fd200cffe3ba8898e575a4efe5ec` | Candidate adds Store-revision recheck/retry and holds the Store read guard only through JSON-map merge/persist, then releases it before cache generation. Latest run: ShellCheck passed, Frontend in progress; Rust re-run pending. Previous Rust run found an optional-Store mismatch and three stale tuple destructures; commit `acc9fb0` fixes them. Still based on the closed #215 branch: 30 commits ahead / 8 behind current #180. Rebase and requalify before merge. |
+| PR #180 — canonical mirror publisher | `5e8d1a4d806d8676f1536fcb8c745790781c0c21` | Frontend/Locale and ShellCheck/Packager passed; Rust Check/Test/Pure-Rust Audit still in progress in run `47497358194`. Draft; 128 commits across 13 files. Complete exact-head Rust qualification before promoting the parent. |
+| PR #194 — revision-pinned JSON publication | `acc9fb0689a8fd200cffe3ba8898e575a4efe5ec` | Candidate adds Store-revision recheck/retry and holds the Store read guard only through JSON-map merge/persist, then releases it before cache generation. Latest exact-head run `47497599858`: Frontend and ShellCheck passed; Rust Check/Test failed; ARM64 package was skipped. Compile errors from the earlier run were fixed in `acc9fb0`, but tests still fail: `mirror_publisher_retries_when_store_changes_after_snapshot_capture`, `newer_mirror_seed_wins_when_publishers_complete_out_of_order`, `store_and_json_seed_capture_share_the_mirror_gate`, `masque_node_rename_persists_active_selected_tag_across_save_and_apply_sync`, plus a stack overflow in `trace_rules_json_dispatch_uses_two_mode_analyzer`. Isolate and fix these before rebasing. Still based on the closed #215 branch: 30 commits ahead / 8 behind current #180. Rebase and requalify before merge. |
 | PR #208 — UCI writer serialization | `247cd533d75191f6ac3ec7d996420b85990a9e36` | Proposes lock order UCI transaction mutex → per-AppState mirror gate and UCI-already-held helpers. Its base PR #168 is closed; branch is 8 ahead / 127 behind current #180 and its CI was cancelled. The lock-order concept remains a required integration review, but this branch is not mergeable as-is. |
 | PR #214 — bounded DEFLATE extraction | `c7afbad3129a035d0a9cce2455822e1ace39729e` | Exact-head qualification passed 4/4 jobs. |
 | PR #216 — fixed-Huffman cache and bulk-copy optimization | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` | Exact-head qualification passed 4/4 jobs, including the ARM64 package job. Still requires target-device performance comparison before claiming a speedup. |
@@ -193,7 +193,7 @@ The current lockfile has 56 packages and contains neither `flate2` nor `miniz_ox
 ### Cleanup and next steps
 
 - The recursive source tree audit found 637 tracked files and no safe orphan deletion. No tracked files were deleted. Generated PO/POT mirrors, LuCI assets, packaging scripts and migration fixtures remain protected.
-- Complete exact-head Rust qualification for #180.
+- Complete exact-head Rust qualification for #180; the Rust job is still running.
 - Rebase #194 onto the final #180 head, then integrate the UCI → mirror lock order and revision pin as one protocol; add deterministic interleaving tests for each uncovered partial writer.
 - Keep #214/#216 Draft until review and target-device benchmarks are complete.
 - Revisit `flate2` only with a reproducible target-hardware comparison.
