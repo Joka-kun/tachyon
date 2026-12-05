@@ -14,10 +14,10 @@ pub(crate) fn looks_like_zlib_or_qt(data: &[u8]) -> bool {
     if data.len() < 6 {
         return false;
     }
-    if data[0] == 0 {
-        return data.len() >= 10 && is_zlib_cmf_flg(data[4], data[5]);
+    if is_zlib_cmf_flg(data[0], data[1]) {
+        return true;
     }
-    is_zlib_cmf_flg(data[0], data[1])
+    data.len() >= 10 && is_zlib_cmf_flg(data[4], data[5])
 }
 
 fn compute_adler32(bytes: &[u8]) -> u32 {
@@ -286,18 +286,13 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
         return None;
     }
 
-    let (has_qt_header, expected_exact_len, zlib_slice) = if data[0] == 0 {
-        if data.len() < 12 {
-            return None;
-        }
+    let raw_zlib_header = is_zlib_cmf_flg(data[0], data[1]);
+    let qt_zlib_header = data.len() >= 12 && is_zlib_cmf_flg(data[4], data[5]);
+    let (has_qt_header, size_hint, zlib_slice) = if !raw_zlib_header && qt_zlib_header {
         let declared = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
-        if declared == 0xFF {
-            (true, None, &data[4..])
-        } else if declared == 0 || declared > max_size {
-            return None;
-        } else {
-            (true, Some(declared), &data[4..])
-        }
+        // Qt treats this field as an initial output-buffer size hint, not an
+        // exact length assertion. Never trust it for an unbounded allocation.
+        (true, Some(declared.min(max_size).min(64 * 1024)), &data[4..])
     } else {
         (false, None, data)
     };
@@ -311,7 +306,7 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
         return None;
     }
     let window_size = 1usize << (usize::from(cmf >> 4) + 8);
-    let out_limit = expected_exact_len.unwrap_or(max_size);
+    let out_limit = max_size;
     let expected_adler = u32::from_be_bytes([
         zlib_slice[zlib_slice.len() - 4],
         zlib_slice[zlib_slice.len() - 3],
@@ -337,7 +332,8 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
     ];
 
     let mut reader = DeflateReader::new(deflate_bytes);
-    let mut out = Vec::with_capacity(expected_exact_len.unwrap_or_else(|| out_limit.min(4096)));
+    let initial_capacity = size_hint.unwrap_or_else(|| out_limit.min(4096));
+    let mut out = Vec::with_capacity(initial_capacity);
 
     loop {
         let bfinal = reader.read_bits(1)?;
@@ -426,11 +422,7 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
     if reader.pos != deflate_bytes.len() {
         return None;
     }
-    if let Some(exact) = expected_exact_len {
-        if out.len() != exact {
-            return None;
-        }
-    } else if has_qt_header && out.is_empty() {
+    if has_qt_header && out.is_empty() {
         return None;
     }
     if out.len() > max_size {
@@ -444,7 +436,43 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
 
 #[cfg(test)]
 mod tests {
-    use super::append_deflate_match;
+    use super::{append_deflate_match, inflate_zlib_bounded, looks_like_zlib_or_qt};
+
+
+    const ZLIB_HELLO: &[u8] = &[
+        0x78, 0x9c, 0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0xd7, 0x51, 0xa8, 0xca, 0xc9, 0x4c, 0x52, 0x04,
+        0x00, 0x1b, 0x65, 0x04, 0x13,
+    ];
+
+    #[test]
+    fn qt_qcompress_size_field_is_only_a_bounded_capacity_hint() {
+        for hint in [0u32, 11, 12, 13, 255, 0x00ff_ffff, 0x0100_0000] {
+            let mut framed = hint.to_be_bytes().to_vec();
+            framed.extend_from_slice(ZLIB_HELLO);
+            assert!(looks_like_zlib_or_qt(&framed));
+            assert_eq!(
+                inflate_zlib_bounded(&framed, 12).as_deref(),
+                Some(b"Hello, zlib!".as_slice()),
+                "Qt size hint {hint} must not be treated as an exact length"
+            );
+        }
+
+        let mut oversized_hint = 0x00ff_ffffu32.to_be_bytes().to_vec();
+        oversized_hint.extend_from_slice(ZLIB_HELLO);
+        let output = inflate_zlib_bounded(&oversized_hint, 4 * 1024 * 1024)
+            .expect("oversized Qt hint must not reject a small payload");
+        assert_eq!(output, b"Hello, zlib!");
+        assert!(output.capacity() <= 64 * 1024);
+    }
+
+    #[test]
+    fn qt_qcompress_size_hint_255_does_not_break_real_255_byte_payloads() {
+        let mut framed = vec![0, 0, 0, 0xff, 0x78, 0x01, 0x01, 0xff, 0x00, 0x00, 0xff];
+        framed.extend(std::iter::repeat(b'A').take(255));
+        framed.extend_from_slice(&[0x62, 0x5f, 0x40, 0xc0]);
+        assert_eq!(inflate_zlib_bounded(&framed, 255), Some(vec![b'A'; 255]));
+        assert!(inflate_zlib_bounded(&framed, 254).is_none());
+    }
 
     #[test]
     fn overlapping_matches_copy_in_geometric_chunks() {
