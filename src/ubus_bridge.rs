@@ -24938,7 +24938,8 @@ mod mirror_sync_snapshot_tests {
         let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
         let publisher_state = Arc::clone(&state);
         let publisher = tokio::spawn(async move {
-            let (_guard, snapshot, base) = capture_mirror_sync_snapshot(&publisher_state).await;
+            let (_guard, _revision, snapshot, base) =
+                capture_mirror_sync_snapshot(&publisher_state).await;
             captured_tx.send(()).expect("signal captured snapshot");
             resume_rx.await.expect("resume delayed publisher");
             let pending = publisher_state.pending_mirror_sections_seed();
