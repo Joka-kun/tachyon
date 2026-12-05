@@ -1622,9 +1622,7 @@ fn apply_profile_to_state_data(
 
 pub enum ImportOutcome {
     ResponseOnly(Value),
-    AppliedState {
-        response: Value,
-    },
+    AppliedState { response: Value },
 }
 
 async fn offload_import_blocking<T, F>(f: F) -> anyhow::Result<T>
@@ -1892,9 +1890,7 @@ pub async fn snapshot_import(
     }))
 }
 
-pub async fn reset_settings_to_defaults(
-    state: &std::sync::Arc<AppState>,
-) -> anyhow::Result<Value> {
+pub async fn reset_settings_to_defaults(state: &std::sync::Arc<AppState>) -> anyhow::Result<Value> {
     let base_revision = state.data.revision();
     let current_sections = crate::ubus_bridge::capture_json_sections_seed(state).await;
     let backup = snapshot_save(state, &current_sections, "pre-reset").await;
@@ -2555,10 +2551,11 @@ mod tests {
         assert!(code.starts_with("tachyon://rs2/routes/"));
 
         // Inspect transfer code
-        let inspect = match snapshot_import(&state, None, Some(&format!("code-inspect:{code}"))).await {
-            ImportOutcome::ResponseOnly(v) => v,
-            ImportOutcome::AppliedState { response, .. } => response,
-        };
+        let inspect =
+            match snapshot_import(&state, None, Some(&format!("code-inspect:{code}"))).await {
+                ImportOutcome::ResponseOnly(v) => v,
+                ImportOutcome::AppliedState { response, .. } => response,
+            };
         assert_eq!(inspect.get("success").and_then(Value::as_bool), Some(true));
         assert_eq!(inspect.get("scope").and_then(Value::as_str), Some("routes"));
 
