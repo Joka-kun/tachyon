@@ -142,7 +142,14 @@ test('real locale scripts are idempotent and propagate substantive changes', asy
 
 
 test('Light locale key extraction decodes escaped JavaScript string literals', () => {
-    const generated = String.raw\`_("Adaptive 2.0 \\u2014 Recommended"); _('e.g. \\\\|WL\\\\| or Bypass'); _("\\\"%s\\\" is not part of this section"); translate("Translated label"); tr("Русский", "English tr label"); _tr("Русский", "English _tr label");\`;
+    const generated = [
+        '_("Adaptive 2.0 \\u2014 Recommended");',
+        "_('e.g. \\\\|WL\\\\| or Bypass');",
+        '_("\\\"%s\\\" is not part of this section");',
+        'translate("Translated label");',
+        'tr("Русский", "English tr label");',
+        '_tr("Русский", "English _tr label");',
+    ].join('\n');
     const keys = extractTranslationKeys(generated);
     assert.deepEqual([...keys].sort(), [
         '"%s" is not part of this section',
