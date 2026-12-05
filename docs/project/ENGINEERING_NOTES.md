@@ -267,3 +267,18 @@ A Tokio timeout cancels the future waiting on a child process; it does not, by i
 - The 2026-12-05 audit scanned all 33 Rust source files under `src/`. Direct timeout-bounded command paths were corrected in API/UBUS authentication and neighbor lookup, nft/UCI/firewall/SQM operations, iptables diagnostics, diagnostic utilities, AI Doctor, WARP registration and WAN watchdog/route operations.
 - Preserve existing timeout values, arguments, error responses and allowlists. Do not convert an intentional long-running daemon launch into a timeout-bound child.
 - Re-run the exact-head Full/Light tests and ARM package qualification after any change to process lifecycle handling.
+
+
+## UCI request cancellation and selector-mirror audit — 2026-12-05
+
+PR #257 now detaches mutating UBUS UCI requests/batches and HTTP UCI apply actions from their HTTP callers. The detached task retains the UCI gate through JSON mutation and Store import; deterministic cancellation tests cover both UBUS and HTTP entry points. The same candidate uses the UCI transaction gate before the per-AppState mirror gate, transfers the owned mirror guard into blocking publication, bounds revision retries, and leaves cache-only/no-pending refresh on the narrow path.
+
+The Clash group-proxy selection write was also moved behind the UCI gate and now publishes Store plus JSON/cache under the same transaction boundary; a regression test proves it cannot mutate Store while another UCI transaction owns the gate.
+
+One remaining mirror audit item is intentionally unresolved: `CoreManager::restore_saved_selectors` and `sync_active_selectors_from_runtime` update `RoutingSection::active_selected_tag` while the Core reload lock is held, but do not publish the JSON mirror. Do not acquire UCI from inside those methods: UCI apply may hold UCI while awaiting Core reload, creating a lock cycle. The safe design must move publication to a post-reload-lock boundary (or otherwise make the lock order explicit) and test that the next UCI import does not restore a stale selected node. Keep #257 Draft until this is resolved or explicitly split with an accepted invariant.
+
+### Projection work with exact-head evidence
+
+- #267 narrows profile and transfer-ticket snapshots, uses inert `empty_base()` for routes-only exports, and replaces repeated vector membership scans with ordered HashSet membership. Exact-head run #47503447292 passed all four jobs. This is structural allocation/copy reduction, not a measured speedup.
+- #272 uses borrowed `Cow<str>` for unescaped query values and one percent-triplet decode/UTF-8 conversion. Exact-head run #47503621164 passed all four jobs. Compatibility tests cover malformed escapes, lossy UTF-8, whitespace and case-insensitive booleans; no numeric speedup is claimed.
+- #229's bounded `miniz_oxide 0.9.1` alternative passed exact-head run #47499970401 (all four jobs). It remains an alternative to #214/#216, not an accepted backend; target-device decode/CPU/RSS benchmarks still decide.
