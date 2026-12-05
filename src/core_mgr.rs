@@ -3491,10 +3491,7 @@ impl CoreManager {
         )
         .await?;
 
-        {
-            let committed = self.state.data.read().await;
-            crate::ubus_bridge::sync_from_store_to_json_and_cache(&committed);
-        }
+        crate::ubus_bridge::sync_from_state_to_json_and_cache(&self.state).await;
 
         let rb_rev_id = {
             let mut live = self.state.live.write().await;
@@ -6036,10 +6033,7 @@ impl CoreManager {
                 );
                 return Err(e);
             }
-            {
-                let committed = self.state.data.read().await;
-                crate::ubus_bridge::sync_from_store_to_json_and_cache(&committed);
-            }
+            crate::ubus_bridge::sync_from_state_to_json_and_cache(&self.state).await;
             if core_reload_needed
                 && !self.is_manually_stopped()
                 && let Err(err) = boxed_fut(|| self.apply_or_reload()).await
@@ -6052,27 +6046,28 @@ impl CoreManager {
                 );
             }
         } else if !mem_updates.is_empty() {
-            let mut d = self.state.data.write().await;
-            for (id, ts, err, up, down, pref_ua) in mem_updates {
-                if let Some(src) = d
-                    .outbound_sources
-                    .iter_mut()
-                    .find(|s| s.id == id && s.source_type == "subscription")
-                    && snapshot
-                        .sources
-                        .iter()
-                        .any(|original| subscription_request_unchanged(original.as_ref(), src))
-                {
-                    src.last_updated_unix = ts;
-                    src.sub_last_error = err;
-                    src.sub_upload_bytes = up;
-                    src.sub_download_bytes = down;
-                    src.sub_preferred_user_agent = pref_ua;
+            {
+                let mut d = self.state.data.write().await;
+                for (id, ts, err, up, down, pref_ua) in mem_updates {
+                    if let Some(src) = d
+                        .outbound_sources
+                        .iter_mut()
+                        .find(|s| s.id == id && s.source_type == "subscription")
+                        && snapshot
+                            .sources
+                            .iter()
+                            .any(|original| subscription_request_unchanged(original.as_ref(), src))
+                    {
+                        src.last_updated_unix = ts;
+                        src.sub_last_error = err;
+                        src.sub_upload_bytes = up;
+                        src.sub_download_bytes = down;
+                        src.sub_preferred_user_agent = pref_ua;
+                    }
                 }
             }
-            crate::ubus_bridge::sync_from_store_to_json_and_cache(&d);
-            drop(d);
             self.state.bump_generation();
+            crate::ubus_bridge::sync_from_state_to_json_and_cache(&self.state).await;
         }
         Ok(updated_sources)
     }
