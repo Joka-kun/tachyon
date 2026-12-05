@@ -9306,10 +9306,11 @@ mod core_mgr_tests {
             10_000,
         );
         assert!(removed_plan.updates.is_empty());
+        let removed_revision = store.base_revision;
         assert!(
             apply_subscription_memory_only_updates(
                 &mut store,
-                store.base_revision,
+                removed_revision,
                 &removed_snapshot,
                 &removed_plan.updates,
             )
