@@ -15529,7 +15529,7 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let (store_snap, sections) = capture_store_and_json_sections_seed(state).await;
+    let (store_snap, sections) = capture_store_and_rebased_json_sections_seed(state).await;
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
         && guard.is_none()
@@ -15615,7 +15615,8 @@ mod uci_rollback_revision_tests {
             .expect("settings section")
             .insert("ui_prefs_json".to_string(), json!("before-uci"));
         set_json_sections_snapshot(baseline_map.clone());
-        let (baseline_store, baseline_seed) = capture_store_and_json_sections_seed(&state).await;
+        let (baseline_store, baseline_seed) =
+            capture_store_and_rebased_json_sections_seed(&state).await;
         let original_port = baseline_store.settings.listen_port;
 
         let mut applied_store = baseline_store.clone();
@@ -15718,7 +15719,8 @@ mod uci_rollback_revision_tests {
         .expect("normal Store transaction should commit");
         drop(mirror_guard);
 
-        let (baseline_store, baseline_seed) = capture_store_and_json_sections_seed(&state).await;
+        let (baseline_store, baseline_seed) =
+            capture_store_and_rebased_json_sections_seed(&state).await;
         assert_eq!(baseline_store.settings.listen_port, normal_port);
         assert_eq!(
             baseline_seed["settings"]["listen_port"],
@@ -18945,42 +18947,33 @@ fn rebase_json_sections_from_store(
     store: &crate::store::RouterStoreData,
     base_sections: &Map<String, Value>,
 ) -> Map<String, Value> {
-    let Ok(mut current) = json_sections_store().write() else {
-        return base_sections.clone();
-    };
-    let desired = merge_json_sections_for_store(store, base_sections);
-    let rebased = merge_json_object_three_way(base_sections, &desired, &current);
-    *current = rebased.clone();
-    let _ = persist_json_sections(&current);
-    rebased
+    // Rollback-only projection: preserve frontend/UCI extension fields from the
+    // captured map without mutating the live mirror that may contain unapplied UCI edits.
+    merge_json_sections_for_store(store, base_sections)
 }
 
 async fn capture_json_sections_seed_locked(
     state: &AppState,
     store: Option<&crate::store::RouterStoreData>,
 ) -> MirrorSectionsSeed {
-    let captured_store;
-    let store = match store {
-        Some(store) => store,
-        None => {
-            captured_store = state.data.read().await.mirror_sync_projection();
-            &captured_store
-        }
-    };
     if let Some(seed) = state.pending_mirror_sections_seed() {
-        let persisted =
-            sync_from_store_to_json_and_cache_with_seed(store, Some(&seed), seed.base_sections());
-        if persisted {
+        let captured_store;
+        let store = match store {
+            Some(store) => store,
+            None => {
+                captured_store = state.data.read().await.mirror_sync_projection();
+                &captured_store
+            }
+        };
+        if sync_from_store_to_json_and_cache_with_seed(store, Some(&seed), seed.base_sections()) {
             state.mark_mirror_sections_published(seed.generation);
             return MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()));
         }
         return MirrorSectionsSeed::payload_from_seed(&seed);
     }
-    // Rebuild Store-managed JSON/UCI fields from the exact Store snapshot
-    // paired with this seed, without rebuilding the derived section cache.
-    let base_sections = get_json_sections_snapshot();
-    let rebased = rebase_json_sections_from_store(store, &base_sections);
-    MirrorSectionsSeed::payload_shared(Arc::new(rebased))
+    // A normal UCI import must receive the current JSON map unchanged. It can contain
+    // unapplied external UCI edits; rebuilding Store-managed fields here would erase them.
+    MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
 }
 
 pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
@@ -18998,6 +18991,22 @@ pub(crate) async fn capture_store_and_json_sections_seed(
     let store = state.data.read().await.clone();
     let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
     (store, sections)
+}
+
+/// Capture a rollback baseline whose Store-managed JSON fields match the captured Store.
+pub(crate) async fn capture_store_and_rebased_json_sections_seed(
+    state: &AppState,
+) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
+    let _mirror_guard = state.mirror_sync_lock.lock().await;
+    let store = state.data.read().await.clone();
+    let had_pending_seed = state.pending_mirror_sections_seed().is_some();
+    let sections = capture_json_sections_seed_locked(state, Some(&store)).await;
+    if had_pending_seed {
+        return (store, sections);
+    }
+    let base_sections = sections.shared_sections();
+    let rebased = rebase_json_sections_from_store(&store, &base_sections);
+    (store, MirrorSectionsSeed::payload_shared(Arc::new(rebased)))
 }
 
 async fn capture_mirror_sync_snapshot<'a>(
@@ -19029,19 +19038,25 @@ async fn publish_mirror_snapshot_revision_pinned(
     base_sections: &Map<String, Value>,
 ) -> bool {
     loop {
-        let committed = state.data.read().await;
-        if committed.base_revision != revision {
-            let next_revision = committed.base_revision;
-            let next_snapshot = committed.mirror_sync_projection();
-            drop(committed);
-            revision = next_revision;
-            snapshot = next_snapshot;
-            continue;
+        // Refresh the owned projection when a Store commit raced with capture.
+        // Never hold the Store read lock across JSON persistence or cache building.
+        if state.data.revision() != revision {
+            let current = state.data.read().await;
+            revision = current.base_revision;
+            snapshot = current.mirror_sync_projection();
         }
-        let persisted = publish_store_to_json_sections_with_seed(&committed, seed, base_sections);
-        drop(committed);
+
+        let persisted = publish_store_to_json_sections_with_seed(&snapshot, seed, base_sections);
         sync_section_cache(&snapshot);
-        return persisted;
+
+        // A writer may have committed while persistence/cache work ran. Retry with
+        // its revision before releasing the per-AppState publication gate.
+        if state.data.revision() == revision {
+            return persisted;
+        }
+        let current = state.data.read().await;
+        revision = current.base_revision;
+        snapshot = current.mirror_sync_projection();
     }
 }
 
@@ -24602,7 +24617,8 @@ mod mirror_sync_snapshot_tests {
         settings.insert("ui_prefs_json".to_string(), json!("committed-seed"));
         let mut sections = Map::new();
         sections.insert("settings".to_string(), Value::Object(settings));
-        state.register_mirror_sections_seed(state.new_mirror_sections_seed(sections));
+        let payload = state.new_mirror_sections_seed(sections);
+        state.register_mirror_sections_seed(state.reseed_mirror_sections_seed(&payload));
 
         {
             let mut store = state.data.write().await;
