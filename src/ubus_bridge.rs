@@ -14005,7 +14005,7 @@ async fn execute_cli_part_dns_fuzzer(
                     response,
                     new_sections,
                 } => {
-                    sync_app_state_to_json_and_cache(state, Some(new_sections)).await;
+                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14678,7 +14678,7 @@ async fn execute_cli_part_routes_state(
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
                 Ok((prof, restored_secs)) => {
-                    sync_app_state_to_json_and_cache(state, Some(restored_secs)).await;
+                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14729,7 +14729,7 @@ async fn execute_cli_part_routes_state(
                     response,
                     new_sections,
                 } => {
-                    sync_app_state_to_json_and_cache(state, Some(new_sections)).await;
+                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14743,7 +14743,7 @@ async fn execute_cli_part_routes_state(
         "reset_settings" => {
             match Box::pin(crate::snapshots::reset_settings_to_defaults(state)).await {
                 Ok((resp, default_secs)) => {
-                    sync_app_state_to_json_and_cache(state, Some(default_secs)).await;
+                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "warn",
@@ -15622,7 +15622,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        sync_app_state_to_json_and_cache(state, Some(pre_sections)).await;
+        sync_app_state_to_json_and_cache(state).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
