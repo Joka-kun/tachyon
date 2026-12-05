@@ -232,3 +232,40 @@ The tracked tree at the architecture-stack base contains 637 files. No obvious t
 3. Continue auditing full Store clones, prioritizing read-only operations with bounded projections. Mutation candidates retain revision checks and full data required for safe commits.
 4. Benchmark same hardware/configuration for latency, CPU, peak RSS and allocations before publishing numeric performance claims.
 5. Keep cleanup evidence-based; remove only files proven unused by build, package, migration and runtime consumers.
+
+
+## Continuation — 2026-12-05 09:24 UTC (network-stack projection)
+
+### Current exact-head qualification
+
+| PR | Head | Run | Status |
+|---|---|---|---|
+| #180 mirror publication | `a36063fcea12627366df3932f1f93a584b39b939` | `47499619665` | All four jobs passed |
+| #220 LiveTelemetry projection | `8a4278121077b029c626a5fa14f5c80c9f7a69ff` | `47497199540` | All four jobs passed |
+| #230 Store-independent CLI | `657e3cf44ba0f2d12efab54f9b7e9680b169c3ab` | `47500757550` | All four jobs passed |
+| #214 bounded DEFLATE | `2ed66c988967d89e7d799a2414b78b202365cafb` | `47501203203` | All four jobs passed, including ARM package |
+| #216 fixed Huffman cache | `56a9fb99661b05ba963e4d89dadad2ad7b9dd011` | `47501208287` | All four jobs passed, including ARM package |
+| #267 snapshot export projections | `4c0adc42b4ef3ddbd9bb203f9770a8678d5f730c` | `47503447292` | Frontend, ShellCheck, formatting, Clippy, unit tests, service-probe, Pure-Rust musl audit and MIPS32 atomic check passed; musl cross-compilation is running |
+| #273 network-stack projection | `fd0ad8e4a3ccb773a416685656bd1db46359cea5` | `47503837347` | Frontend, ShellCheck and formatting passed; Clippy is running |
+
+### Network-stack projection — PR #273
+
+A static field-use audit of `net_stack.rs` and `net_stack_iptables.rs` identified the required Store inputs: settings, sections, conditions, outbound sources, profiles, servers and guest-mode rules. Added `RouterStoreData::network_stack_projection()` with exactly those inputs.
+
+Migrated the read-only snapshots used by:
+- CLI network reconciliation and startup attach;
+- Core shutdown kill-switch decision and watchdog kill-switch guard;
+- watchdog periodic firewall reconciliation;
+- diagnostics firewall repair and WAN reconciliation.
+
+Mutation candidates and Core config compilation keep their full snapshots. Regression tests compare nftables and iptables compiler output from the full Store and its projection.
+
+### Snapshot/export projection — PR #267
+
+Routes-only profiles avoid cloning the full Store before filtering, and use `empty_base()` rather than the runtime `Default` constructor. Client transfer-ticket export copies only the fields needed by the ticket and uses ordered vectors with HashSet membership for stable, expected-linear deduplication.
+
+### Cleanup status
+
+A recursive tracked-tree audit found 637 files and no obvious tracked build outputs, caches, temporary files, backups, logs or editor swap files. Two identical locale/catalog blob pairs exist in the separate frontend and LuCI packaging trees; they are retained because removing or linking them has not been proven safe for both consumers. No tracked files or dependencies were deleted.
+
+No PR was merged, no package was promoted, and no installation, service restart, router change or deployment was performed. Keep all new PRs Draft until exact-head CI and parent-stack review are complete.
