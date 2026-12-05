@@ -18572,15 +18572,105 @@ async fn handle_probe_outbound_url_batch(
     })
 }
 
+#[cfg(feature = "tg-bot")]
+fn apply_telegram_config_to_sections_map(
+    store: &mut Map<String, Value>,
+    tg: &crate::store::TgBotConfig,
+) -> bool {
+    let next_idx = next_section_index(store);
+    let existed = store.contains_key("telegram");
+    let entry = store.entry("telegram".to_string()).or_insert_with(|| {
+        json!({
+            ".anonymous": false,
+            ".type": "telegram",
+            ".name": "telegram",
+            ".index": next_idx
+        })
+    });
+    let Some(sec) = entry.as_object_mut() else {
+        return false;
+    };
+    let mut changed = !existed;
+    if sec.get(".type").and_then(Value::as_str) != Some("telegram") {
+        sec.insert(".type".to_string(), json!("telegram"));
+        changed = true;
+    }
+    if sec.get(".name").and_then(Value::as_str) != Some("telegram") {
+        sec.insert(".name".to_string(), json!("telegram"));
+        changed = true;
+    }
+    if sec.get(".anonymous").and_then(Value::as_bool) != Some(false) {
+        sec.insert(".anonymous".to_string(), json!(false));
+        changed = true;
+    }
+
+    let admins_csv = tg
+        .admin_ids
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let b = |v: bool| if v { "1" } else { "0" };
+    let poll_str = tg.poll_interval.to_string();
+    let pairs: [(&str, &str); 26] = [
+        ("enabled", b(tg.enabled)),
+        ("bot_token", tg.bot_token.as_str()),
+        ("admin_ids", admins_csv.as_str()),
+        ("router_name", tg.router_name.as_str()),
+        ("poll_interval", poll_str.as_str()),
+        ("bot_proxy_section", tg.bot_proxy_section.as_str()),
+        ("bot_direct_fallback", b(tg.bot_direct_fallback)),
+        ("language", tg.language.as_str()),
+        ("notify_crash", b(tg.notify_crash)),
+        ("notify_restart", b(tg.notify_restart)),
+        ("notify_server_switch", b(tg.notify_server_switch)),
+        ("notify_subscription", b(tg.notify_subscription)),
+        ("notify_dns_leak", b(tg.notify_dns_leak)),
+        ("notify_cert", b(tg.notify_cert)),
+        ("notify_auto_update", b(tg.notify_auto_update)),
+        ("notify_honeypot", b(tg.notify_honeypot)),
+        ("notify_parental", b(tg.notify_parental)),
+        ("notify_smart_detect", b(tg.notify_smart_detect)),
+        ("notify_failover", b(tg.notify_failover)),
+        ("notify_wan", b(tg.notify_wan)),
+        ("notify_update_available", b(tg.notify_update_available)),
+        ("notify_route_alert", b(tg.notify_route_alert)),
+        ("quiet_hours_enabled", b(tg.quiet_hours_enabled)),
+        ("quiet_hours_start", tg.quiet_hours_start.as_str()),
+        ("quiet_hours_end", tg.quiet_hours_end.as_str()),
+        ("webhook_secret", tg.webhook_secret.as_str()),
+    ];
+    for (key, value) in pairs {
+        let new_value = Value::String(value.to_string());
+        if sec.get(key) != Some(&new_value) {
+            sec.insert(key.to_string(), new_value);
+            changed = true;
+        }
+    }
+    for legacy_key in ["allowed_chat_ids", "admin_id", "polling_interval"] {
+        if sec.remove(legacy_key).is_some() {
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn merge_json_sections_for_store(
     store: &crate::store::RouterStoreData,
     existing_sections: Map<String, Value>,
 ) -> Map<String, Value> {
     let existing = Value::Object(existing_sections);
-    match crate::store::sync_store_to_json_sections(store, Some(&existing)) {
+    let new_map = match crate::store::sync_store_to_json_sections(store, Some(&existing)) {
         Value::Object(new_map) => new_map,
         _ => existing.as_object().cloned().unwrap_or_default(),
-    }
+    };
+    #[cfg(feature = "tg-bot")]
+    let new_map = {
+        let mut new_map = new_map;
+        apply_telegram_config_to_sections_map(&mut new_map, &store.telegram);
+        new_map
+    };
+    new_map
 }
 
 fn sync_from_store_to_json_and_cache_with_existing(
@@ -19143,6 +19233,7 @@ mod tests {
         assert_eq!(store["mod_dpi_sec"]["desync_mode"], "tlsrec");
     }
 
+    #[cfg(feature = "tg-bot")]
     #[cfg(feature = "tg-bot")]
     #[test]
     fn json_section_merge_roundtrips_telegram_config() {
