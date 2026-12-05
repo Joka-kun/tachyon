@@ -12058,7 +12058,7 @@ pub struct AppState {
     pub lkg_path: PathBuf,
     pub data: StoreDataLock,
     /// Serializes publication of JSON/UCI mirrors and derived caches for this daemon.
-    pub(crate) mirror_sync_lock: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) mirror_sync_lock: tokio::sync::Mutex<()>,
     /// Monotonic publication order assigned only after a successful seeded Store commit.
     pub(crate) mirror_sections_generation: PortableAtomicU64,
     /// Highest replacement seed already published to the JSON/UCI mirror.
@@ -12501,7 +12501,7 @@ impl AppState {
             path,
             lkg_path,
             data: StoreDataLock::new(data),
-            mirror_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
+            mirror_sync_lock: tokio::sync::Mutex::new(()),
             mirror_sections_generation: PortableAtomicU64::new(0),
             mirror_published_sections_generation: PortableAtomicU64::new(0),
             pending_mirror_sections_seed: std::sync::Mutex::new(None),
