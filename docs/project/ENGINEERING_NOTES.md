@@ -50,7 +50,8 @@ Snapshot listing and retention need only a small metadata header. Large `store_d
 - Use a custom streaming `MapAccess` visitor to detect wrapped profiles without buffering the enclosing object.
 - Parse the wrapped inner header with the normal `SnapshotProfileHeader` struct deserializer. For direct profiles, retain only the small metadata fields and skip payload values.
 - Keep the full compatibility parser for legacy and incomplete formats. Direct, wrapped and legacy fixtures must preserve existing list/retention behavior.
-- Treat source-level allocation reduction as a design property, not a measured runtime improvement. Benchmark representative snapshots on the same target hardware.
+- A test-only allocation counter guards direct and wrapped reads of separate 4 MiB `store_data` and `config_sections` payloads; each metadata read must stay below 512 KiB of allocations.
+- Treat this allocation bound as a regression guard, not a complete runtime benchmark. Benchmark representative snapshots on the same target hardware.
 
 ## JSON redaction and ownership
 
@@ -72,10 +73,13 @@ Dispatch component CLI commands that do not need persistent `RouterStoreData` be
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
 
+- `copyToClipboard.ts` still has live modal/dashboard imports; do not delete it before both consumers migrate.
+- LuCI PO/POT files are generated mirrors from `fe-app-tachyon/distribute-locales.js`; retain the packaging targets unless the build pipeline is changed.
+
 ## Known qualification constraints
 
 - Parent PR #119 at HEAD `e3a85107fab63ae4a9b634c5e530ef191bdbb419` passed exact-head run 47448913835, but remains Draft and unmerged.
-- PR #159 passed exact-head run 47449338940; PR #160 and PR #170 have newer exact-head runs in progress; PR #183 is an independent redaction-hardening candidate.
-- PR #177 was closed after its streaming envelope change was consolidated into PR #160. The architecture/roadmap content from PR #150 has been consolidated into this canonical documentation tree through PR #189; PR #150 is closed.
+- PR #182 passed exact-head run 47450522505, including ARM64 package qualification. PR #186 head `66c45b30` has exact-head CI pending after reopen. PR #170 and #183 remain independent candidates.
+- PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot PR. The architecture/roadmap content from PR #150 has been consolidated into this canonical documentation tree through PR #189; PR #150 is closed.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.

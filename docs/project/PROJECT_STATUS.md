@@ -17,13 +17,13 @@ Last updated: 2026-12-05 (UTC)
 | PR | Exact branch HEAD | Latest evidence | State |
 |---|---|---|---|
 | #119 — architecture parent | `e3a85107` | Run 47448913835: all qualification jobs passed | Draft; parent qualified at this exact HEAD |
-| #159 — lazy CLI Store snapshot | `ba574fc0` | Run 47449338940: all jobs passed, including ARM package qualification | Draft; based on current parent |
+| #182 — lazy CLI Store snapshot | `b66889c2` | Run 47450522505: Frontend/Locale, ShellCheck/Packager, Rust Check/Test/Pure-Rust and ARM64 package all passed | Draft; based on current parent |
 | #160 — snapshot metadata fast path + streaming envelope | `3f9c57ba` | Run 47453009478: ShellCheck passed, frontend CI running; Rust qualification pending | Draft; code-only src/snapshots.rs; streaming envelope consolidated |
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 passed formatting, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation; ARM package qualification in progress | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: ShellCheck passed, frontend CI running; Rust qualification pending | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
 | #189 — canonical documentation consolidation | Current docs-only branch | Exact-head CI is re-running after the latest status/roadmap update | Draft; consolidates architecture, roadmap and engineering notes |
 
-PR #177 was closed as superseded after its streaming MapAccess visitor and regression coverage were consolidated into PR #160. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
+PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot implementation. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
 
 ## Implemented in the parent baseline
 
@@ -36,11 +36,11 @@ PR #177 was closed as superseded after its streaming MapAccess visitor and regre
 
 ## Active optimization work
 
-### Component CLI dispatch — PR #159
+### Component CLI dispatch — PR #182
 
-Component commands that do not need RouterStoreData are dispatched before cloning the full store. Commands that need store data retain the existing safe snapshot path. The current exact-head CI run passed; keep the change isolated until parent review and merge sequencing are complete.
+Component commands that do not need RouterStoreData are dispatched before cloning the full store. Commands that need store data retain the existing safe snapshot path. Exact-head run 47450522505 passed Frontend/Locale, ShellCheck/Packager, Rust tests, Pure-Rust audit and ARM64 package qualification; keep the change isolated until parent review and merge sequencing are complete.
 
-### Snapshot listing — PR #160
+### Snapshot listing — PR #186
 
 The code-only change in `src/snapshots.rs` reads only the fields needed by list/retention operations. The streaming envelope avoids Serde's untagged `ContentVisitor` buffering, uses `IgnoredAny` for large payload fields, preserves direct and wrapped profiles, and keeps the full compatibility parser for legacy/incomplete formats. Exact-head run 47453009478 has ShellCheck passed and frontend CI running; Rust qualification is pending.
 
@@ -76,7 +76,7 @@ The architecture/roadmap content from superseded PR #150 has been consolidated h
 
 ## Repository hygiene and safety
 
-- No tracked source or asset file was deleted in this update.
+- No tracked source or asset file was deleted in this update. Root `tmp_msg.txt` is absent; `copyToClipboard.ts` has live modal/dashboard consumers; LuCI PO/POT copies are generated packaging targets.
 - The recursive source tree contains 637 tracked files; obvious temporary/backup/unused filename candidates were audited, but no safe deletion was identified.
 - PO/POT sources, generated Full/Light LuCI assets, package scripts, install/uninstall hooks, fixtures and platform adapters remain protected until a complete consumer/build/package audit proves otherwise.
 - No new dependencies were introduced by the active optimization branches.
