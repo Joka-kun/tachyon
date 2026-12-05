@@ -2540,10 +2540,8 @@ mod tests {
     async fn test_transfer_code_inspect_apply_merge() {
         let _transfer_guard = transfer_test_lock().lock().await;
         let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
-        let tmp = std::env::temp_dir().join(format!(
-            "tachyon_xfer_apply_test_{}",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon_xfer_apply_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let state = make_test_state(&tmp);
 
@@ -2605,10 +2603,8 @@ mod tests {
     async fn test_chunked_export_reader_preserves_utf8() {
         let _transfer_guard = transfer_test_lock().lock().await;
         let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
-        let tmp = std::env::temp_dir().join(format!(
-            "tachyon_xfer_chunk_test_{}",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon_xfer_chunk_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let state = make_test_state(&tmp);
 
