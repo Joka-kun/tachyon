@@ -28,14 +28,14 @@ Last updated: 2026-12-05 (UTC)
 | #180 — serialized JSON/UCI mirror publisher | `1815b8ca` | Run 47455309151: ShellCheck passed, Frontend/Locale running, Rust qualification pending | Draft; generation-ordered section seeds and per-AppState publication gate; production path no longer calls the cfg(test)-only adapter |
 | #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
 | #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build; ARM64 pending | Draft; one-file UBUS read-path optimization |
-| #206 — config-plan reference indexes | `37201934` | Run 47492710047 in progress | Draft; borrowed source/group/balancer indexes replace repeated linear scans; #199 closed because branch prefix did not trigger CI |
+| #206 — config-plan reference indexes | `eb0235fd` | Run 47493218783 in progress after Clippy lifetime fix | Draft; borrowed source/group/balancer indexes replace repeated linear scans; #199 closed because branch prefix did not trigger CI |
 | #196 — flow-offload compact snapshot | `7872df00` | Run 47454612679 passed all jobs including ARM64 package qualification | Draft; supersedes stale #148 |
 | #200 — source-save revision guard | `b0db9d3a` | Run 47492478293 in progress after rustfmt corrections | Draft; captures Store revision before async proxy-link parsing; adds stale-candidate regression test |
-| #201 — scoped panel-auth writes | `2e519eb3` | Run 47492504890 in progress after rustfmt corrections | Draft; compares auth-only fields and rolls back on save failure |
+| #201 — scoped panel-auth writes | `ae6f737d` | Run 47492825974 in progress; Frontend/Locale and ShellCheck passed, Clippy passed, unit tests running | Draft; compares auth-only fields and rolls back on save failure |
 | #198 — subscription refresh conflict guard | `26d87573` | Run 47491986574 failed Clippy because the branch is behind the current mirror parent API | Draft; whole-Store revision check is under review versus source-scoped fingerprint |
 | #193 — mirror seed three-way merge | `bc73d2b8` | Stacked on an older #180 head; 42 commits behind current #180 HEAD `8e4a6aca` | Draft; rebase after #180 stabilizes |
 | #194 — atomic mirror-map publication | `2316717d` | Stacked on an older #180 head; 41 commits behind current #180 HEAD `8e4a6aca` | Draft; coordinate with #193, not an independent merge |
-| #189 — canonical documentation consolidation | `8d026c57` | Run 47492438580 in progress after latest status/roadmap updates | Draft; canonical architecture, roadmap and engineering notes |
+| #189 — canonical documentation consolidation | `3c024350` | Run 47492770893 in progress after latest status/roadmap updates | Draft; canonical architecture, roadmap and engineering notes |
 
 PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot implementation. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
 
@@ -68,7 +68,7 @@ The 79-field projection is an explicit allow-list from the 229-field `GlobalSett
 
 ### JSON/UCI mirror publisher — PR #180
 
-PR #180 serializes publishers with a per-AppState gate, captures the latest Store snapshot under a short read guard, then builds and writes the mirror after releasing the Store lock. The current head also fixes the no-pending-seed production path to call the production helper rather than the `#[cfg(test)]` adapter. Exact-head run 47455309151 has ShellCheck passed, Frontend/Locale running and Rust qualification pending.
+PR #180 serializes publishers with a per-AppState gate, captures the latest Store snapshot under a short read guard, then builds and writes the mirror after releasing the Store lock. The transaction boundary now reissues replacement-seed generations while holding both mirror and commit gates, so delayed rollback seeds follow actual commit order. Both publishers read a cloned pending seed and mark it published only after the publication helper returns. UCI rollback baseline capture uses `capture_store_and_json_sections_seed` so Store and JSON/UCI sections are captured under one mirror gate. A regression test covers apply → publish → rollback with the original baseline seed. Current exact-head run 47493164101 is queued. The separate direct partial-writer race is still open; #193/#194 remain alternatives until the canonical pending-seed path is proven.
 
 ### LAN client projection — PR #190
 
