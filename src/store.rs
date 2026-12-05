@@ -4077,9 +4077,7 @@ impl RouterStoreData {
         projection
             .outbound_sources
             .clone_from(&self.outbound_sources);
-        projection
-            .outbound_groups
-            .clone_from(&self.outbound_groups);
+        projection.outbound_groups.clone_from(&self.outbound_groups);
         projection.balancers.clone_from(&self.balancers);
         projection
     }
