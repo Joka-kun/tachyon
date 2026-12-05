@@ -135,43 +135,18 @@ The architecture/roadmap content from superseded PR #150 and mirror-publication 
 - No new dependencies were introduced by the active optimization branches.
 - Performance improvements remain qualitative until same-device before/after measurements include latency, CPU, RSS, allocations and lock wait/hold.
 
-## Latest qualification snapshot — 2026-12-05 07:48 UTC
+## Latest qualification snapshot — 2026-12-05 07:56 UTC
 
 | PR | Latest head / run | Result | Next gate |
 |---|---|---|---|
-| #180 | `0347ef6e8c1bb9f9d4245b40b9121acc83643128` / `47495609516` | Frontend/Locale and ShellCheck passed; Rust qualification running | Complete exact-head Full/Light tests, portability and package provenance |
-| #197 | `fd642e7f59f0e73c71909dfbeb0ef653aaa13c55` / `47495559556` | Formatting fix pushed; Frontend/Locale and ShellCheck passed; Rust qualification running | Rebase onto final #180 head before integration |
-| #216 | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` / `47495667741` | Lifetime correction pushed; ShellCheck passed; Frontend/Locale running | Complete Full/Light Clippy, tests, portability and package checks |
-| #219 | `a1c8fbc6931d6edc9d5e1483a78c6b978835526d` / `47495737663` | Stacked on exact #180 head; ShellCheck passed; Frontend/Locale running | Full/Light Rust qualification and package provenance |
-| #217 | Closed, unmerged | Superseded by #219 | Do not revive |
+| #180 mirror publication | `ba57d518e33cc674d536326e036ee7bf47bb1246` / `47496477821` | Parent-only unused seed helper removed; exact-head CI running | Full/Light Rust, tests, portability and package provenance |
+| #219 JSON/UCI/cache offload | `d08e902d4d864e540c8a3ea1235b588340e9d0c3` / `47496451333` | Canonical child candidate; exact-head CI running | Rebase onto final #180 head, then qualify |
+| #216 fixed Huffman cache | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` / `47495667741` | Lifetime fix pushed; CI running | Full/Light tests, portability and package checks |
+| #220 CLI LiveTelemetry projection | `1a74d9a33e48ed9fd63dd6e02ef43aac147be82a` / `47496417091` | Clippy fixture fix pushed; CI running | Full/Light tests and package qualification |
+| #215 mirror seed baseline | `27bb75ee675f0f3d70333b759634e91d79e6b596` | 13 ahead / 2 behind current #180 | Rebase after parent stabilizes |
 
-PR #219 is the canonical JSON/UCI/cache offload follow-up. It uses #180's per-AppState mirror gate, holds that gate while awaiting the blocking worker, releases Store read guards before file/cache work, and marks a pending seed published only after worker success. The branch does not contain a second process-global JSON ordering lock.
+PR #197 is closed as superseded because its four-field section-cache projection and parity test are now in #219. PRs #217, #221, #222 and #224 are closed as duplicate publisher implementations; PR #223 is closed as stale documentation. #219 is the only active JSON/UCI/cache offload candidate and uses the per-AppState mirror gate, not a second global ordering lock.
 
-PR #197 and #215 are based on older #180 commits. The #197 branch is 12 commits ahead / 1 behind the current parent; #215 is 5 ahead / 7 behind. Reconcile these stacks only after #180's exact head is stable.
+PR #210's recorded exact-head run `47493878165` passed all four jobs. This does not qualify a later combined tree. #214/#216 remain Draft pending exact-head target qualification.
 
 No PR was merged, no package was promoted, and no install, service restart, router change or deployment was performed. No tracked file or dependency was deleted.
-
-
-## Latest continuation — 2026-12-05 (mirror-seed regression)
-
-| PR | Exact head | Latest run | Current evidence |
-|---|---|---|---|
-| #180 mirror publication | `d3981e5b37b5acf1accdcb7d6f418f272df4ec5d` | `47496206042` | In progress; previous head passed Clippy but had 2 failing mirror/rollback tests, now fixed in this head |
-| #197 section-cache projection | `1aa9a1885dd1a5b24c00fdef023c61759443fdfa` | `47496220957` | In progress; based on the separate mirror-map atomic-publication branch, review ancestry before integration |
-| #203 config-plan indexes | `9f9844c25d637b057679d9edbae1ba1580ba5593` | `47495027498` | In progress |
-| #214 bounded DEFLATE extraction | `c7afbad3129a035d0a9cce2455822e1ace39729e` | `47494954777` | In progress; ARMv6/ARMv7 package qualification is part of the gate |
-| #215 mirror seed baseline | `27bb75ee675f0f3d70333b759634e91d79e6b596` | `47496178586` | In progress; based on an older #180 head, rebase after parent stabilizes |
-| #216 fixed Huffman cache | `aac6fa9917b10be4e45a2bfd90e27de0ab2c7e6d` | `47495667741` | In progress; child of #214 |
-| #219 JSON/UCI/cache offload | `89613767bf784798ae17c514b1ff540f9897287c` | `47496347385` | Run cancelled after branch update; based on an older #180 head, rerun after rebase |
-
-Previously qualified exact heads: #204, #205 and #210 passed their latest recorded Rust/CI runs. Their passing status does not qualify later changes or a combined tree.
-
-### Regression details
-
-The #180 run on `0347ef6` passed Clippy, then failed two unit tests: the out-of-order seed fixture had a base/current-map mismatch, and rollback captured a stale seed payload after an in-memory mirror update. Commit `d3981e5` corrects both paths; run `47496206042` is the required exact-head verification.
-
-### Architecture review
-
-The custom DEFLATE decoder in #214 is a substantial maintenance surface. A pure-Rust mature alternative exists: `flate2` with its `miniz_oxide` backend, or `miniz_oxide` directly with bounded zlib output. Preserve qCompress length checks, checksum validation, output caps and trailing-input rejection. No dependency change is approved until target-device performance and binary-size comparisons are measured.
-
-No tracked files or dependencies were deleted in this continuation. No package was promoted, no install/service restart occurred, and no router or live Tachyon Core was changed.
