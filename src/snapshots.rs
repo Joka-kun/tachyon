@@ -2531,10 +2531,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    fn transfer_test_lock() -> &'static tokio::sync::Mutex<()> {
+        static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+        LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
+
     #[tokio::test]
-    async fn test_transfer_code_inspect_apply_merge_and_chunked_export() {
+    async fn test_transfer_code_inspect_apply_merge() {
+        let _transfer_guard = transfer_test_lock().lock().await;
         let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
-        let tmp = std::env::temp_dir().join(format!("tachyon_xfer_test_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon_xfer_apply_test_{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&tmp);
         let state = make_test_state(&tmp);
 
@@ -2549,10 +2558,10 @@ mod tests {
         let code = exp
             .get("code")
             .and_then(Value::as_str)
-            .expect("transfer code");
+            .expect("transfer code")
+            .to_string();
         assert!(code.starts_with("tachyon://rs2/routes/"));
 
-        // Inspect transfer code
         let inspect = match Box::pin(snapshot_import(
             &state,
             None,
@@ -2566,7 +2575,6 @@ mod tests {
         assert_eq!(inspect.get("success").and_then(Value::as_bool), Some(true));
         assert_eq!(inspect.get("scope").and_then(Value::as_str), Some("routes"));
 
-        // Merge into existing sections
         let mut target_sections = Map::new();
         target_sections.insert(
             "Existing".to_string(),
@@ -2590,8 +2598,27 @@ mod tests {
             ImportOutcome::ResponseOnly(v) => panic!("expected AppliedState, got {v}"),
         }
 
-        // Chunked export reader preserves UTF-8 / Cyrillic names cleanly
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_chunked_export_reader_preserves_utf8() {
+        let _transfer_guard = transfer_test_lock().lock().await;
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon_xfer_chunk_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let state = make_test_state(&tmp);
+
+        let mut sections = Map::new();
+        sections.insert(
+            "Gaming".to_string(),
+            json!({ ".type": "section", ".name": "Gaming", "name": "Игровой профиль" }),
+        );
         let _ = Box::pin(snapshot_export(&state, &sections, Some("current"))).await;
+
         let mut assembled = String::new();
         let mut offset = 0usize;
         loop {
