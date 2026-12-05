@@ -111,6 +111,7 @@ All candidates remain isolated. A green run on an older base is historical evide
 - [ ] Qualify #190's LAN client projection; preserve exact IP matching and output order while keeping DHCP/ARP discovery outside the Store lock.
 - [ ] Qualify #203's config-plan indexes; verify first-match group and any-enabled balancer duplicate-ID semantics and Full/Light CI.
 - [ ] Qualify #220's method-specific CLI LiveTelemetry projection; compare event/job/server/stability output with the parent and pass exact-head Full/Light CI.
+- [ ] Audit the remaining full `RouterStoreData` clone in `execute_pure_rust_tachyon_cli`; classify route/state methods that can dispatch without Store data, preserve alias coverage and never pass partial placeholder stores.
 - [x] Reconcile #182 and #181 as isolated read-path candidates; #182 and #181 passed their recorded exact-head CI runs.
 - [x] Qualify #196's flow-offload projection; exact-head run 47454612679 passed all jobs including ARM64 package qualification.
 - [ ] Rebase #156 after parent qualification; run exact-head CI independently.
