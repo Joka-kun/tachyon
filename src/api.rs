@@ -3581,11 +3581,13 @@ async fn persist_panel_auth_edit(
     if PanelAuthFields::capture(&current.settings) != expected {
         return Ok(false);
     }
-    let changed = updated != expected;
+    if updated == expected {
+        return Ok(true);
+    }
     updated.apply(&mut current.settings);
     match state.save_locked(&current) {
         Ok(written) => {
-            if changed && !written {
+            if !written {
                 state.bump_generation();
             }
             Ok(true)
@@ -3622,16 +3624,16 @@ async fn handle_update_credentials(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
 
-    let (cur_enabled, cur_mode, stored_user) = {
+    // Verify and later compare against one coherent authentication snapshot.
+    let current_auth = {
         let d = state.data.read().await;
-        (
-            d.settings.panel_auth_enabled,
-            crate::store::normalize_panel_auth_mode(&d.settings.panel_auth_mode),
-            d.settings.admin_user.clone(),
-        )
+        PanelAuthFields::capture(&d.settings)
     };
+    let cur_enabled = current_auth.enabled;
+    let cur_mode = crate::store::normalize_panel_auth_mode(&current_auth.mode);
+    let stored_user = current_auth.user.clone();
     let cur_login_user = if cur_mode == "custom" {
-        stored_user.clone()
+        stored_user
     } else {
         state
             .session_users
@@ -3655,7 +3657,7 @@ async fn handle_update_credentials(
             )
             .await;
         };
-        if !verify_panel_credentials(state, &cur_login_user, cur_pw).await {
+        if !verify_panel_auth_fields(&current_auth, &cur_login_user, cur_pw).await {
             return send_json(
                 stream,
                 403,
@@ -3697,34 +3699,38 @@ async fn handle_update_credentials(
         }
     }
 
-    let (eff_enabled, eff_mode, eff_user) = {
-        let mut d = state.data.write().await;
-        if target_mode == "custom" {
-            if let Some(u) = requested_user {
-                d.settings.admin_user = u;
-            }
-            if let Some(pw) = requested_new_pass {
-                let salt = crypto_gen::generate_hex(8);
-                let hash = crypto_gen::hash_password(pw, &salt);
-                d.settings.admin_pass_salt = salt;
-                d.settings.admin_pass_hash = hash;
-            }
+    let mut updated_auth = current_auth.clone();
+    if target_mode == "custom" {
+        if let Some(user) = requested_user.as_ref() {
+            updated_auth.user = user.clone();
         }
-        d.settings.panel_auth_mode = target_mode.clone();
-        if let Some(en) = requested_enabled {
-            d.settings.panel_auth_enabled = en;
+        if let Some(password) = requested_new_pass {
+            let salt = crypto_gen::generate_hex(8);
+            let hash = crypto_gen::hash_password(password, &salt);
+            updated_auth.salt = salt;
+            updated_auth.hash = hash;
         }
-        (
-            d.settings.panel_auth_enabled,
-            d.settings.panel_auth_mode.clone(),
-            if d.settings.panel_auth_mode == "custom" {
-                d.settings.admin_user.clone()
-            } else {
-                cur_login_user.clone()
-            },
-        )
+    }
+    updated_auth.mode = target_mode;
+    if let Some(enabled) = requested_enabled {
+        updated_auth.enabled = enabled;
+    }
+
+    let eff_enabled = updated_auth.enabled;
+    let eff_mode = updated_auth.mode.clone();
+    let eff_user = if eff_mode == "custom" {
+        updated_auth.user.clone()
+    } else {
+        cur_login_user
     };
-    state.save().await?;
+    if !persist_panel_auth_edit(state, current_auth, updated_auth).await? {
+        return send_json(
+            stream,
+            409,
+            &json!({"ok": false, "error": "Authentication settings changed concurrently; reload and retry"}),
+        )
+        .await;
+    }
 
     {
         let mut sessions = state.sessions.write().await;
