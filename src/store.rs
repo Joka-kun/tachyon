@@ -4126,7 +4126,6 @@ impl RouterStoreData {
     /// runtime collections remain empty. Only Telegram's routing-section reference
     /// is copied; credentials and bot state stay default.
     #[cfg(any(feature = "tg-bot", test))]
-    #[cfg(any(feature = "tg-bot", test))]
     pub(crate) fn core_config_projection(&self) -> Self {
         self.projection_with_settings(self.settings.clone())
     }
