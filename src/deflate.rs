@@ -374,8 +374,10 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
                 } else {
                     None
                 };
-                let (lit_table, dist_table) =
-                    dynamic_tables.as_ref().unwrap_or_else(fixed_huffman_tables);
+                let (lit_table, dist_table) = match dynamic_tables.as_ref() {
+                    Some(tables) => tables,
+                    None => fixed_huffman_tables(),
+                };
 
                 loop {
                     let sym = lit_table.decode(&mut reader)?;
