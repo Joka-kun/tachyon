@@ -5920,7 +5920,11 @@ impl CoreManager {
 
         // Re-read fresh state right before committing so concurrent config edits are preserved.
         let finish_ts = unix_now_secs().max(now);
+        if fetched_results.is_empty() {
+            return Ok(0);
+        }
         let mut candidate = Box::new(self.state.data.read().await.clone());
+        let candidate_revision = candidate.base_revision;
         let mut updated_sources = 0usize;
         let mut persist_needed = false;
         let mut core_reload_needed = false;
@@ -6008,23 +6012,11 @@ impl CoreManager {
             ));
         }
 
-        // A discarded response must not delay the next refresh of the edited source.
-        {
-            let mut attempts = self.sub_last_attempt.lock().await;
-            for (id, ..) in &mem_updates {
-                attempts.insert(id.clone(), finish_ts);
-            }
-        }
-
+        let mut applied_attempts = Vec::new();
         if persist_needed {
-            if let Err(e) = boxed_fut(|| {
-                transaction::commit_transaction_with_source(
-                    &self.state,
-                    (*candidate).clone(),
-                    "subscription",
-                )
-            })
-            .await
+            applied_attempts.extend(mem_updates.iter().map(|(id, ..)| id.clone()));
+            if let Err(e) =
+                transaction::commit_transaction_boxed(&self.state, candidate, "subscription").await
             {
                 self.state.live.write().await.push_event(
                     "warn",
@@ -6047,6 +6039,12 @@ impl CoreManager {
             }
         } else if !mem_updates.is_empty() {
             let mut d = self.state.data.write().await;
+            if candidate_revision != d.current_revision() {
+                anyhow::bail!(
+                    "Transaction conflict: subscription state changed during fetch (candidate revision {candidate_revision}, current revision {})",
+                    d.current_revision()
+                );
+            }
             for (id, ts, err, up, down, pref_ua) in mem_updates {
                 if let Some(src) = d
                     .outbound_sources
@@ -6062,11 +6060,20 @@ impl CoreManager {
                     src.sub_upload_bytes = up;
                     src.sub_download_bytes = down;
                     src.sub_preferred_user_agent = pref_ua;
+                    applied_attempts.push(id);
                 }
             }
-            drop(d);
-            self.state.bump_generation();
-            crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
+            if !applied_attempts.is_empty() {
+                drop(d);
+                self.state.bump_generation();
+                crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
+            }
+        }
+        if !applied_attempts.is_empty() {
+            let mut attempts = self.sub_last_attempt.lock().await;
+            for id in applied_attempts {
+                attempts.insert(id, finish_ts);
+            }
         }
         Ok(updated_sources)
     }
