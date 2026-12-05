@@ -9398,7 +9398,18 @@ fn json_passthrough_section(
 }
 
 pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Value>) -> Value {
-    let existing_map = existing.and_then(Value::as_object);
+    Value::Object(sync_store_to_json_sections_map(
+        store,
+        existing.and_then(Value::as_object),
+    ))
+}
+
+/// Serialize managed Store fields while preserving fields from a borrowed JSON section map.
+/// The mirror hot path uses this form to avoid cloning the entire existing map into a Value.
+pub fn sync_store_to_json_sections_map(
+    store: &RouterStoreData,
+    existing_map: Option<&serde_json::Map<String, Value>>,
+) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     let mut idx = 0usize;
 
@@ -9930,7 +9941,7 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
         }
     }
 
-    Value::Object(out)
+    out
 }
 
 struct LegacyUciBlock {
