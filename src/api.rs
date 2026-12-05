@@ -777,9 +777,22 @@ async fn commit_and_sync_replacement(
     source: &str,
     replacement_sections: Option<crate::store::MirrorSectionsSeed>,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
-    let plan =
-        transaction::commit_transaction_replacement(state, candidate, expected_revision, source)
-            .await?;
+    let plan = match replacement_sections.as_ref() {
+        Some(seed) => {
+            transaction::commit_transaction_replacement_with_mirror_seed(
+                state,
+                candidate,
+                expected_revision,
+                source,
+                seed.clone(),
+            )
+            .await?
+        }
+        None => {
+            transaction::commit_transaction_replacement(state, candidate, expected_revision, source)
+                .await?
+        }
+    };
     sync_committed_store_to_json(state, replacement_sections).await;
     Ok(plan)
 }
@@ -2647,7 +2660,7 @@ async fn dispatch_api(
                 .or_else(|| val.get("code"))
                 .and_then(Value::as_str);
             let cur_secs = ubus_bridge::capture_json_sections_seed(state).await;
-            match snapshots::snapshot_import(state, cur_secs, spec).await {
+            match snapshots::snapshot_import(state, None, spec).await {
                 snapshots::ImportOutcome::ResponseOnly(v) => send_json(stream, 200, &v).await,
                 snapshots::ImportOutcome::AppliedState {
                     response,
@@ -2671,7 +2684,7 @@ async fn dispatch_api(
                 .and_then(Value::as_str)
                 .unwrap_or("");
             let cur_secs = ubus_bridge::capture_json_sections_seed(state).await;
-            match snapshots::import_client_transfer_ticket(state, cur_secs, raw_ticket).await {
+            match snapshots::import_client_transfer_ticket(state, raw_ticket).await {
                 snapshots::ImportOutcome::ResponseOnly(v) => send_json(stream, 200, &v).await,
                 snapshots::ImportOutcome::AppliedState {
                     response,
