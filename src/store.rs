@@ -11963,6 +11963,14 @@ pub struct MirrorSectionsSeed {
 }
 
 impl MirrorSectionsSeed {
+    pub(crate) fn payload_shared(sections: Arc<Map<String, Value>>) -> Self {
+        Self {
+            generation: 0,
+            base_sections: Arc::clone(&sections),
+            sections,
+        }
+    }
+
     pub fn new(generation: u64, sections: Map<String, Value>) -> Self {
         let sections = Arc::new(sections);
         Self {
@@ -12015,7 +12023,7 @@ pub struct AppState {
     pub data: StoreDataLock,
     /// Serializes publication of JSON/UCI mirrors and derived caches for this daemon.
     pub(crate) mirror_sync_lock: tokio::sync::Mutex<()>,
-    /// Monotonic publication order; transaction commits reissue seeds while holding both gates.
+    /// Monotonic publication order assigned only after a successful seeded Store commit.
     pub(crate) mirror_sections_generation: PortableAtomicU64,
     /// Highest replacement seed already published to the JSON/UCI mirror.
     pub(crate) mirror_published_sections_generation: PortableAtomicU64,
