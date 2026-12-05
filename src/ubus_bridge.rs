@@ -12852,10 +12852,7 @@ async fn execute_cli_part_components(
             let eff_target = resolve_subscription_cli_target(d, target, selector);
             match Box::pin(core.refresh_subscription_source(&eff_target)).await {
                 Ok(cnt) => {
-                    {
-                        let d_now = state.data.read().await;
-                        sync_section_cache(&d_now);
-                    }
+                    sync_section_cache_from_state(state, None).await;
                     json!({
                         "success": true,
                         "job_id": "rust-sub-1",
@@ -12919,10 +12916,7 @@ async fn execute_cli_part_components(
             let work = Box::pin(async move {
                 let done_payload = match core_clone.refresh_subscription_source(&eff_bg).await {
                     Ok(cnt) => {
-                        {
-                            let d_now = state_clone.data.read().await;
-                            sync_section_cache(&d_now);
-                        }
+                        sync_section_cache_from_state(&state_clone, None).await;
                         json!({
                             "success": true,
                             "job_id": job_id_bg,
@@ -12973,8 +12967,7 @@ async fn execute_cli_part_components(
             match Box::pin(core.refresh_due_subscriptions(eff_target.as_deref())).await {
                 Ok(cnt) => {
                     if cnt > 0 {
-                        let d_now = state.data.read().await;
-                        sync_section_cache(&d_now);
+                        sync_section_cache_from_state(state, None).await;
                     }
                     json!({
                         "success": true,
@@ -14108,11 +14101,7 @@ async fn execute_cli_part_dns_fuzzer(
                     response,
                     new_sections,
                 } => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(new_sections);
-                        sync_section_cache(&cur);
-                    }
+                    sync_section_cache_from_state(state, Some(new_sections)).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14781,11 +14770,7 @@ async fn execute_cli_part_routes_state(
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
                 Ok((prof, restored_secs)) => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(restored_secs);
-                        sync_section_cache(&cur);
-                    }
+                    sync_section_cache_from_state(state, Some(restored_secs)).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14837,11 +14822,7 @@ async fn execute_cli_part_routes_state(
                     response,
                     new_sections,
                 } => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(new_sections);
-                        sync_section_cache(&cur);
-                    }
+                    sync_section_cache_from_state(state, Some(new_sections)).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -14860,11 +14841,7 @@ async fn execute_cli_part_routes_state(
             .await
             {
                 Ok((resp, default_secs)) => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(default_secs);
-                        sync_section_cache(&cur);
-                    }
+                    sync_section_cache_from_state(state, Some(default_secs)).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "warn",
@@ -15727,11 +15704,7 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        {
-            let committed = state.data.read().await;
-            set_json_sections_snapshot(pre_sections);
-            sync_section_cache(&committed);
-        }
+        sync_section_cache_from_state(state, Some(pre_sections)).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -15811,8 +15784,7 @@ pub async fn handle_uci_http_action(
                 .await
                 {
                     Ok(Ok(())) => {
-                        let d_now = state.data.read().await.clone();
-                        sync_section_cache(&d_now);
+                        sync_section_cache_from_state(state, None).await;
                         if has_empty_sub {
                             let core_clone = Arc::clone(core);
                             tokio::spawn(async move {
@@ -15877,8 +15849,7 @@ async fn handle_service_action_async(
     };
     let payload = match action_res {
         Ok(()) => {
-            let d_now = state.data.read().await.clone();
-            sync_section_cache(&d_now);
+            sync_section_cache_from_state(state, None).await;
             json!({
                 "success": true,
                 "job_id": job_id,
@@ -16287,7 +16258,7 @@ async fn sync_uci_to_rust_store_inner(
                     persist_json_sections(&store);
                 }
             }
-            sync_section_cache(&candidate);
+            sync_section_cache_from_state(state, None).await;
             #[cfg(feature = "tg-bot")]
             if tg_changed {
                 crate::tg_bot::set_runtime_override(None);
@@ -18707,6 +18678,28 @@ pub async fn sync_from_state_to_json_and_cache(state: &Arc<AppState>) {
 }
 
 /// Variant used after a committed transaction that already produced replacement JSON sections.
+async fn sync_section_cache_from_state(
+    state: &Arc<AppState>,
+    replacement_sections: Option<Map<String, Value>>,
+) {
+    let _order_guard = json_sync_order_lock().lock().await;
+    let snapshot = {
+        let store = state.data.read().await;
+        store.json_sync_projection()
+    };
+    tokio::task::spawn_blocking(move || {
+        let _sync_guard = json_sync_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(sections) = replacement_sections {
+            set_json_sections_snapshot(sections);
+        }
+        sync_section_cache(&snapshot);
+    })
+    .await
+    .expect("section-cache sync task panicked");
+}
+
 pub async fn sync_from_state_to_json_and_cache_with_sections(
     state: &Arc<AppState>,
     replacement_sections: Option<Map<String, Value>>,
@@ -22556,6 +22549,23 @@ tls=TLSv1.3
         assert_eq!(projected.applied_migrations, store.applied_migrations);
         assert!(projected.device_registry.is_empty());
         assert_eq!(projected.base_revision, 0);
+    }
+
+    #[tokio::test]
+    async fn json_sync_order_lock_serializes_cache_publishers() {
+        let first = json_sync_order_lock().lock().await;
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _second = json_sync_order_lock().lock().await;
+            let _ = ready_tx.send(());
+        });
+
+        tokio::task::yield_now().await;
+        assert!(ready_rx.try_recv().is_err());
+        drop(first);
+
+        ready_rx.await.expect("second publisher acquires the order gate");
+        task.await.expect("second publisher task");
     }
 
     #[tokio::test]
