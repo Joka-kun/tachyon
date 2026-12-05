@@ -283,3 +283,14 @@ Choose either custom #214/#216 or library #229, never both. The initial #229 fai
 4. Qualify the active CLI stacks #220 → #230 → #261 → #263 and #182 → #233 → #260/#262 with exact-head Full/Light, Clippy, tests and package checks.
 5. Qualify #214/#216 versus #229, then benchmark only on the same target router and corpus: package/binary size, decode/publication p50/p95, CPU, peak RSS, allocations and lock wait/hold.
 6. Re-audit the exact integrated tree; remove only files proven unused by source, generator, build, package and downstream-consumer evidence.
+
+
+## CLI server-fleet projection continuation — 2026-12-05 09:16 UTC
+
+- #261 head `471c6d55`: ShellCheck and Frontend/Locale passed; exact-head Rust/target qualification remains in progress in runs 47502645945 and 47502638382.
+- #263 head `e439f7ce`: ShellCheck and Frontend/Locale passed; Rust ARMv6/ARMv7 package qualification remains in progress in run 47502505237. Its base branch advanced to #261 head `471c6d55`; rebase/merge the parent update before integration. GitHub currently reports the PR as non-mergeable.
+- #271 adds scalar Store reads for emergency/escalation/single-server probe commands and a four-collection `server_fleet_projection` for server statistics, multi-probe target discovery and stability reporting. It avoids report-only DNSMasq/daemon probes on `stability_status`, and releases projection/generated outbound data before network awaits in `server_probe_all`.
+- #271 head `9e235f7a`, exact-head run 47503417424: ShellCheck passed; Frontend/Locale is in progress and Rust qualification has not yet started. Draft; no measured performance claim.
+- #260 exact-head run 47500711029 passed all four jobs. Keep its job-status I/O/cache changes separate from the #261/#263/#271 snapshot stack until the parent chain is reconciled.
+
+The CLI stack still requires exact JSON/exit-code/side-effect parity, Full/Light tests, target package qualification and matched-device latency/CPU/RSS/lock measurements. No PR is accepted solely because an earlier parent run passed.
