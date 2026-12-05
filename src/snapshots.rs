@@ -455,7 +455,10 @@ pub async fn build_active_profile(
     };
     let components = collect_active_components(state, fptn_enabled, ts_enabled);
     let (sec_map, certs) = if scope == "routes" {
-        (filter_routes_only_sections(config_sections), BTreeMap::new())
+        (
+            filter_routes_only_sections(config_sections),
+            BTreeMap::new(),
+        )
     } else {
         (config_sections.clone(), collect_certs(state))
     };
@@ -2224,7 +2227,12 @@ pub async fn build_client_transfer_ticket(state: &AppState) -> Value {
             conditions,
             store.preserved_telegram_router_name(),
             store.settings.server_subscription_title.trim().to_string(),
-            store.settings.dns_servers.first().cloned().unwrap_or_default(),
+            store
+                .settings
+                .dns_servers
+                .first()
+                .cloned()
+                .unwrap_or_default(),
             store.settings.fakeip_enabled,
             store.settings.listen_port,
         )
@@ -2788,7 +2796,9 @@ mod tests {
             "192.0.2.10".to_string(),
             crate::store::DeviceMeta::default(),
         );
-        store.applied_migrations.push("private-migration-marker".to_string());
+        store
+            .applied_migrations
+            .push("private-migration-marker".to_string());
 
         let projected = filter_routes_only_store(&store);
 
@@ -2871,10 +2881,7 @@ mod tests {
         assert_eq!(decoded.subscriptions.len(), 1);
         assert_eq!(decoded.nodes.len(), 1);
         assert_eq!(decoded.trs_lists, vec!["shared", "other"]);
-        assert_eq!(
-            decoded.custom_domains,
-            vec!["custom.example".to_string()]
-        );
+        assert_eq!(decoded.custom_domains, vec!["custom.example".to_string()]);
         assert_eq!(
             decoded.bypass_domains,
             vec![
