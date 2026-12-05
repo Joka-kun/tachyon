@@ -216,7 +216,11 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
             let declared = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
             // Qt treats this field as an initial output-buffer size hint, not an
             // exact length assertion. Never trust it for an unbounded allocation.
-            (true, Some(declared.min(max_size).min(64 * 1024)), &data[4..])
+            (
+                true,
+                Some(declared.min(max_size).min(64 * 1024)),
+                &data[4..],
+            )
         } else {
             (false, None, data)
         };
@@ -413,7 +417,6 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
 #[cfg(test)]
 mod tests {
     use super::{append_deflate_match, inflate_zlib_bounded, looks_like_zlib_or_qt};
-
 
     const ZLIB_HELLO: &[u8] = &[
         0x78, 0x9c, 0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0xd7, 0x51, 0xa8, 0xca, 0xc9, 0x4c, 0x52, 0x04,
