@@ -24348,6 +24348,84 @@ mod mirror_sync_snapshot_tests {
     }
 
     #[tokio::test]
+    async fn mirror_publisher_rechecks_store_revision_before_json_publication() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-revision-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        set_json_sections_snapshot(Map::new());
+
+        let (mirror_guard, revision, snapshot) = capture_mirror_sync_snapshot(&state).await;
+        {
+            let mut current = state.data.write().await;
+            current.settings.lang = "en".to_string();
+        }
+
+        let (latest, published) =
+            publish_mirror_snapshot(&state, revision, snapshot, None).await;
+        assert!(published);
+        assert_eq!(latest.settings.lang, "en");
+        assert_eq!(
+            get_json_sections_snapshot(),
+            merge_json_sections_for_store(&latest, Map::new()),
+            "the JSON mirror must be generated from the revision rechecked under the read guard"
+        );
+
+        drop(mirror_guard);
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn failed_seeded_transaction_does_not_register_or_publish_replacement_map() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-failed-commit-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        set_json_sections_snapshot(Map::new());
+
+        let candidate = state.data.read().await.clone();
+        let expected_revision = state.data.revision().wrapping_add(1);
+        let mut replacement = Map::new();
+        replacement.insert(
+            "settings".to_string(),
+            json!({ ".type": "settings", "ui_prefs_json": "must-not-publish" }),
+        );
+        let seed = state
+            .new_mirror_sections_seed(Map::new())
+            .with_sections(replacement);
+
+        let result = crate::transaction::commit_transaction_replacement_with_mirror_seed(
+            &state,
+            candidate,
+            expected_revision,
+            "mirror-failure-test",
+            seed,
+        )
+        .await;
+        assert!(result.is_err(), "stale replacement must be rejected");
+        assert!(
+            state.pending_mirror_sections_seed().is_none(),
+            "a rejected transaction must not leave a publishable seed"
+        );
+        assert!(
+            get_json_sections_snapshot().is_empty(),
+            "a rejected transaction must not alter the JSON/UCI mirror"
+        );
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn newer_mirror_seed_wins_when_publishers_complete_out_of_order() {
         let _test_uci_guard = test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
