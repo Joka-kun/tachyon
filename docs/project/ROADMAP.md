@@ -59,12 +59,12 @@ The source repository and exact branch commits are authoritative. Documentation,
 | #183 | Iterative JSON redaction | Use an explicit work stack for in-place redaction and redact AI Doctor's owned context without a second full-tree copy | Independent hardening, not the AI Doctor future-stack fix; exact-head run 47453039003 passed Frontend/Locale, ShellCheck, Full/Light format, Clippy, tests (including deep nesting), Pure-Rust, MIPS32, musl, ARMv6/ARMv7 and ARM64 package qualification |
 | #178 | Config-validation settings projection | Copy only the 79 settings fields read by config validation/compilation from the 229-field `GlobalSettings` | Exact head `69dffbbee`; Frontend/Locale and ShellCheck passed; Rust tests and target qualification are in progress |
 | #180 | Serialized JSON/UCI mirror publication | Per-AppState publication gate, latest committed Store snapshot, generation-ordered section seeds, current-store merge, publish caches/files after releasing Store guard | Exact head `1815b8cad`; run 47455309151: ShellCheck passed, Frontend/Locale running, Rust qualification pending |
-| #190 | LAN client read projection | Capture bypass IPs into a HashSet, release Store guard before DHCP/ARP/Keenetic discovery, classify with average O(1) lookup | Draft; exact-head run 47454064849 is in progress after rustfmt cleanup |
+| #190 | LAN client read projection | Capture bypass IPs into a HashSet, release Store guard before DHCP/ARP/Keenetic discovery, classify with average O(1) lookup | Exact-head run 47454064849: Frontend/Locale and ShellCheck passed; Rust qualification is in progress at ARMv6/ARMv7 package build, ARM64 pending |
+| #199 | Config-plan reference indexes | Reuse the source ID map and replace repeated outbound-group/balancer vector scans with borrowed HashMap indexes; preserve duplicate-ID semantics | Draft; exact-head CI pending for `c8c876da` |
 | #148 | Flow-offload quick-fix projection | Capture a narrow FlowOffloadGuardSnapshot and release Store locks before probes, filesystem and nftables work | Rebase on the qualified parent; verify projection parity and lock release |
 | #156 | Telegram observer ring | Reduce observer-ring scans and full-ring clones | Recheck event ordering, notification behavior, bounded memory and Store-before-Live lock order |
 | #153 / #157 | Subscription refresh | Stale-result handling and subscription revision | Overlapping implementations; select one canonical path after reviewing full call paths |
 | #154 / #161 | Panel authentication | Source revision guard and compare-and-apply auth writes | Reconcile overlapping candidates; preserve conflict handling and save-failure rollback |
-| #180 | JSON/UCI mirror publication | Serialize publishers and prevent stale section-map publication | Canonical candidate; #168 and #174 are superseded/closed. Keep the mirror gate and current-store merge; measure snapshot copy and lock time |
 | #181 | Node-status read projection | Copy only outbound sources and required telemetry for the nodes report | Exact-head run 47450409223 passed; retain Draft pending parent integration |
 
 All candidates remain isolated. A green run on an older base is historical evidence only. Reconcile each branch with the exact current parent before promotion; do not integrate overlapping implementations independently.
@@ -89,6 +89,7 @@ All candidates remain isolated. A green run on an older base is historical evide
 - [ ] Qualify #180's serialized publisher on its exact head; verify REST/UBUS/CoreManager/startup/Telegram call sites and failed-transaction mirror preservation.
 - [ ] Review #178's 79-field settings projection for field parity and Full/Light behavior.
 - [ ] Qualify #190's LAN client projection; preserve exact IP matching and output order while keeping DHCP/ARP discovery outside the Store lock.
+- [ ] Qualify #199's config-plan indexes; verify first-match group and any-enabled balancer duplicate-ID semantics and Full/Light CI.
 - [x] Reconcile #182 and #181 as isolated read-path candidates; #182 and #181 passed their recorded exact-head CI runs.
 - [ ] Rebase #148 and #156 after parent qualification; run exact-head CI independently.
 
@@ -122,6 +123,7 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 | 2026-12-05 | Consolidated the streaming snapshot-header visitor into the metadata fast-path branch after confirming untagged Content buffering. | PR #186 is the canonical code-only streaming implementation; PRs #160 and #177 are superseded and closed. |
 | 2026-12-05 | Reworked owned AI Doctor context redaction to use iterative in-place traversal. | PR #183 is stacked on #119; it is independent hardening, and its deep-nesting/parity tests passed in the current Rust CI run. |
 | 2026-12-05 | Consolidated the architecture map and canonical engineering-document structure. | PR #189 replaces the superseded duplicate documentation layout from PR #150. |
+| 2026-12-05 | Indexed config-plan source/group/balancer references to avoid repeated linear scans. | PR #199 opened as an isolated Draft on the qualified architecture parent; exact-head CI pending. |
 | 2026-12-05 | Audited obvious temporary/backup file candidates. | No safe deletion candidate found; no file deleted. |
 
 ## Definition of done
