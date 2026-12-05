@@ -5820,6 +5820,26 @@ mod tests {
             .unwrap();
     }
 
+    fn run_api_test_with_large_stack<F, Fut>(test: F)
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + 'static,
+    {
+        std::thread::Builder::new()
+            .name("api-route-test".to_string())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(Box::pin(test()));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     async fn dispatch_test_api_request(
         state: &Arc<AppState>,
         core: &Arc<CoreManager>,
@@ -5875,8 +5895,9 @@ mod tests {
         String::from_utf8_lossy(&response).into_owned()
     }
 
-    #[tokio::test]
-    async fn api_store_put_commits_full_replacement_and_publishes_json_uci_mirror() {
+    #[test]
+    fn api_store_put_commits_full_replacement_and_publishes_json_uci_mirror() {
+        run_api_test_with_large_stack(|| async move {
         let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
             "tachyon-api-store-put-{}-{}",
@@ -5921,6 +5942,7 @@ mod tests {
 
         ubus_bridge::set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     #[tokio::test]
@@ -5986,8 +6008,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[tokio::test]
-    async fn failed_api_restore_preserves_store_json_and_uci_mirrors() {
+    #[test]
+    fn failed_api_restore_preserves_store_json_and_uci_mirrors() {
+        run_api_test_with_large_stack(|| async move {
         let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
             "tachyon-api-restore-failure-{}-{}",
@@ -6057,6 +6080,7 @@ mod tests {
 
         ubus_bridge::set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     #[test]
