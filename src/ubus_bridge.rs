@@ -25256,6 +25256,54 @@ mod json_mirror_merge_tests {
             "frontend-only fields must survive mirror rebasing"
         );
     }
+
+    #[tokio::test]
+    async fn paired_store_and_json_capture_preserves_incoming_uci_changes() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-import-seed-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load store");
+        let original_sections = get_json_sections_snapshot();
+        let store_before = state.data.read().await.clone();
+        let original_interval = store_before.settings.update_interval.clone();
+        let incoming_interval = if original_interval == "12h" {
+            "6h"
+        } else {
+            "12h"
+        };
+
+        let mut sections = match crate::store::sync_store_to_json_sections(&store_before, None) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("update_interval".to_string(), json!(incoming_interval));
+        set_json_sections_snapshot(sections);
+
+        let (captured_store, seed) = capture_store_and_json_sections_seed(&state).await;
+        assert_eq!(captured_store.settings.update_interval, original_interval);
+        assert_eq!(
+            seed["settings"]["update_interval"],
+            json!(incoming_interval),
+            "incoming UCI values must survive the paired capture for import"
+        );
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["update_interval"],
+            json!(incoming_interval),
+            "paired capture must not rewrite the live UCI mirror"
+        );
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }
 
 #[cfg(test)]
