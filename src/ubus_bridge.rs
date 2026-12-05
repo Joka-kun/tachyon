@@ -14001,10 +14001,7 @@ async fn execute_cli_part_dns_fuzzer(
             .await
             {
                 crate::snapshots::ImportOutcome::ResponseOnly(v) => v,
-                crate::snapshots::ImportOutcome::AppliedState {
-                    response,
-                    new_sections,
-                } => {
+                crate::snapshots::ImportOutcome::AppliedState { response } => {
                     sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
@@ -14677,7 +14674,7 @@ async fn execute_cli_part_routes_state(
         "snapshot_restore" => {
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
-                Ok((prof, restored_secs)) => {
+                Ok(prof) => {
                     sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
@@ -14725,10 +14722,7 @@ async fn execute_cli_part_routes_state(
             .await
             {
                 crate::snapshots::ImportOutcome::ResponseOnly(v) => v,
-                crate::snapshots::ImportOutcome::AppliedState {
-                    response,
-                    new_sections,
-                } => {
+                crate::snapshots::ImportOutcome::AppliedState { response } => {
                     sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
@@ -14742,7 +14736,7 @@ async fn execute_cli_part_routes_state(
         }
         "reset_settings" => {
             match Box::pin(crate::snapshots::reset_settings_to_defaults(state)).await {
-                Ok((resp, default_secs)) => {
+                Ok(resp) => {
                     sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
@@ -15613,9 +15607,9 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
     if let Some((_token, pre_sections, pre_store)) = saved {
         if let Err(error) = transaction::commit_transaction_with_source_and_mirror_seed(
             state,
-            pre_store.clone(),
+            pre_store,
             "save",
-            pre_sections.clone(),
+            pre_sections,
         )
         .await
         {
