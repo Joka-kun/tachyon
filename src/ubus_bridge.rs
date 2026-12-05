@@ -24450,7 +24450,9 @@ mod mirror_sync_snapshot_tests {
         settings.insert("ui_prefs_json".to_string(), json!("committed-seed"));
         let mut sections = Map::new();
         sections.insert("settings".to_string(), Value::Object(settings));
-        state.register_mirror_sections_seed(state.new_mirror_sections_seed(sections));
+        let payload_seed = state.new_mirror_sections_seed(sections);
+        assert_eq!(payload_seed.generation, 0, "capture seeds do not reserve commit order");
+        state.register_mirror_sections_seed(state.reseed_mirror_sections_seed(&payload_seed));
 
         {
             let mut store = state.data.write().await;
@@ -24475,6 +24477,48 @@ mod mirror_sync_snapshot_tests {
         assert_eq!(store.settings.listen_port, 18082);
         assert_eq!(seed.generation, 0, "captured seeds are payload-only");
         assert_eq!(seed["settings"]["ui_prefs_json"], json!("committed-seed"));
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn store_and_json_seed_capture_rebases_managed_fields_without_pending_seed() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-rebase-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+
+        {
+            let mut store = state.data.write().await;
+            store.settings.listen_port = 18083;
+        }
+        let mut stale_sections = match crate::store::sync_store_to_json_sections(
+            &state.data.read().await,
+            None,
+        ) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        stale_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("listen_port".to_string(), json!(18080));
+        set_json_sections_snapshot(stale_sections);
+
+        let (store, seed) = capture_store_and_json_sections_seed(&state).await;
+        assert_eq!(store.settings.listen_port, 18083);
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["listen_port"],
+            json!(18083),
+            "empty-seed capture must rebuild managed JSON fields from its Store snapshot"
+        );
+        assert_eq!(seed["settings"]["listen_port"], json!(18083));
 
         set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
@@ -24554,8 +24598,24 @@ mod mirror_sync_snapshot_tests {
             store.sections[0].user_domains = new_domains.clone();
             store.settings.smart_detect_exclude = new_excludes.clone();
         }
-        sync_section_user_domains_to_json(&section_id, &new_domains, None, None);
-        sync_smart_detect_exclude_to_json(&new_excludes);
+        {
+            let mut sections = json_sections_store().write().expect("JSON sections lock");
+            sections
+                .get_mut(&section_id)
+                .and_then(Value::as_object_mut)
+                .expect("section object")
+                .insert("user_domains".to_string(), json!(new_domains.clone()));
+            let _ = persist_json_sections(&sections);
+        }
+        {
+            let mut sections = json_sections_store().write().expect("JSON sections lock");
+            sections
+                .get_mut("settings")
+                .and_then(Value::as_object_mut)
+                .expect("settings section")
+                .insert("smart_detect_exclude".to_string(), json!(new_excludes.clone()));
+            let _ = persist_json_sections(&sections);
+        }
         resume_tx.send(()).expect("resume publisher");
         publisher.await.expect("publisher task");
 
@@ -24576,7 +24636,8 @@ mod mirror_sync_snapshot_tests {
             "the replacement seed must still apply fields untouched by partial writers"
         );
 
-        sync_section_cache(&state.data.read().await);
+        let current_store = state.data.read().await;
+        sync_section_cache(&current_store);
         set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -24599,7 +24660,8 @@ mod mirror_sync_snapshot_tests {
         old_settings.insert("ui_prefs_json".to_string(), json!("older"));
         let mut old_sections = Map::new();
         old_sections.insert("settings".to_string(), Value::Object(old_settings));
-        let older_seed = state.new_mirror_sections_seed(old_sections);
+        let older_payload = state.new_mirror_sections_seed(old_sections);
+        let older_seed = state.reseed_mirror_sections_seed(&older_payload);
         state.register_mirror_sections_seed(older_seed.clone());
 
         // A later operation must build on the pending seed even before its publisher runs.
