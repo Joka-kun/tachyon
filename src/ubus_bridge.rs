@@ -16003,7 +16003,7 @@ async fn handle_service_action_async(
     let act = act.to_string();
     let job_id = format!("rust-svc-{}", crate::store::unix_now_u64());
     let jobs_dir = crate::store::runtime_state_dir().join("service-jobs");
-    let _ = std::fs::create_dir_all(&jobs_dir);
+    let _ = tokio::fs::create_dir_all(&jobs_dir).await;
     let job_path = jobs_dir.join(format!("{job_id}.json"));
     let sync_err = if act == "stop" {
         core.set_manual_stop(true);
