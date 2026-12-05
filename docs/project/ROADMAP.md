@@ -1,4 +1,10 @@
-| #234 | Store-to-JSON baseline rebase | Earlier no-pending rebase implementation | Superseded by the self-contained #231 path; do not merge independently |
+| #253 | JSON/UCI writer lock order | Add global UCI transaction gate → per-AppState mirror gate; serialize public UCI writes, seed captures and full publishers | Head `93fd3ac6`; run [47499821734](https://github.com/Joka-kun/tachyon/actions/runs/47499821734): Frontend/Locale and ShellCheck passed, Rust queued. Base is older #180 head `5e8d1a4d`; rebase and integrate with #257 before promotion |
+| #256 | Subscription refresh revision guard | Reject memory-only refresh results if Store revision changed during fetch; avoid empty-result clones and commit boxed candidates directly | Head `38610652`; run [47499847695](https://github.com/Joka-kun/tachyon/actions/runs/47499847695): ShellCheck passed, Frontend/Locale in progress, Rust pending. Currently based on superseded #231; rebase onto #257 before merge |
+| #257 | Consolidated mirror publisher | Cancellation-safe per-AppState gate, blocking-pool JSON/cache work, bounded Store-revision retries, pending-seed retry and UCI import/rollback baseline separation | Head `1ecb7b4b`, based on current #180 head `a36063fc`; run [47500075885](https://github.com/Joka-kun/tachyon/actions/runs/47500075885) queued. Preferred mirror candidate; must integrate/reconcile #253 lock order and #256 subscription guard |
+| #253 | JSON/UCI writer lock order | Add global UCI transaction gate → per-AppState mirror gate; serialize public UCI writes, seed captures and full publishers | Head `93fd3ac6`; run [47499821734](https://github.com/Joka-kun/tachyon/actions/runs/47499821734): Frontend/Locale and ShellCheck passed, Rust queued. Base is older #180 head `5e8d1a4d`; rebase and integrate with #257 before promotion |
+| #256 | Subscription refresh revision guard | Reject memory-only refresh results if Store revision changed during fetch; avoid empty-result clones and commit boxed candidates directly | Head `38610652`; run [47499847695](https://github.com/Joka-kun/tachyon/actions/runs/47499847695): ShellCheck passed, Frontend/Locale in progress, Rust pending. Currently based on superseded #231; rebase onto #257 before merge |
+| #257 | Consolidated mirror publisher | Cancellation-safe per-AppState gate, blocking-pool JSON/cache work, bounded Store-revision retries, pending-seed retry and UCI import/rollback baseline separation | Head `1ecb7b4b`, based on current #180 head `a36063fc`; run [47500075885](https://github.com/Joka-kun/tachyon/actions/runs/47500075885) queued. Preferred mirror candidate; must integrate/reconcile #253 lock order and #256 subscription guard |
+
 | #237 | REST replacement and restore regressions | Route-level success parity, stale revision conflict with unchanged JSON/UCI mirrors, and restore validation | Head `e74e7489`; run [47499356483](https://github.com/Joka-kun/tachyon/actions/runs/47499356483) is queued/in progress; clean replacement for closed #226 |
 | #242 | Revision-pinned synchronous mirror publisher | Capture projection with Store revision, retry on races, separate JSON publication from section-cache refresh | Head `aeb5b1d9`; run [47499178922](https://github.com/Joka-kun/tachyon/actions/runs/47499178922) in progress. Alternative to #231/#252; do not merge both publisher stacks |
 | #244 | Subscription refresh revision guard | Prevent stale memory-only subscription results from overwriting newer Store state | Head `51ea5ea1`; run [47499188862](https://github.com/Joka-kun/tachyon/actions/runs/47499188862) queued/in progress; child of #242 |
@@ -201,21 +207,12 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 - The active #119 baseline contains no root `tmp_msg.txt`; the cleanup audit found no safe file deletion.
 ### Next execution order
 
-1. Keep #180 as the qualified mirror-ordering parent; no need to redesign its core gate.
-2. Qualify #237's REST replacement/restore regressions on the exact #180 parent.
-3. Compare the two mutually exclusive mirror stacks: #231+#252 (cancellation-safe blocking-pool publication with revision pinning) versus #242+#244 (revision-pinned synchronous publication and refresh guard). Do not merge both. Review persistence-error propagation, Store lock hold time, cancellation safety and UCI import/rollback parity.
-4. Choose the mirror stack only after matched target-router measurements of executor responsiveness, CPU, RSS, lock wait/hold and publication latency.
+1. Complete exact-head qualification of #180 current head `a36063fc`; last fully green parent is `5e8d1a4d`.
+2. Treat #257 as the consolidated mirror candidate. Integrate/reconcile #253's UCI → per-AppState mirror lock order and rebase #256's subscription revision guard onto #257. Do not merge the superseded #231/#242/#252 alternatives separately.
+3. Rebase #237 route replacement/restore regressions onto current #180 (or the final mirror parent) and qualify the exact combined head.
+4. Qualify CLI snapshot stacks: #220 → #230 → #236 → #254 for method-specific/live/filesystem routes, and #182 → #233 for early CLI dispatch. Preserve fallback for methods that still require a Store snapshot; avoid placeholder Store objects.
 5. Qualify custom #214/#216 versus ready-made #229. Preserve Qt size-hint semantics, CINFO window, Adler-32, output cap and trailing-input rejection. Select one decoder only after Full/Light, ARM and matched-device size/latency/CPU/RSS comparison.
-6. Reconcile stale child branches and close superseded PRs; never keep multiple production publishers or decoder backends.
-7. Re-audit the exact integrated tree before deletion. The active #119 baseline contains no `tmp_msg.txt`; PR #243 was closed unmerged and no file was deleted.
+6. Benchmark the chosen mirror and decoder paths on target hardware. Do not claim percentage improvements from CI-host measurements.
+7. Re-audit the exact integrated tree before deletion. Active #119 has no root `tmp_msg.txt`; PR #243 was closed unmerged and no file was deleted.
 
 No PR was merged, no package was promoted, no tracked file was deleted, and no Core/router/service/deployment action was performed.
-
-
-## Latest continuation — 2026-12-05 08:38 UTC
-
-- PR #253 is a focused JSON/UCI writer-serialization child of #180. It establishes UCI -> per-AppState mirror ordering for full publishers, public seed captures and direct UI/language/DNS/desync/watchdog writers. Its tests cover the full-publisher wait, capture wait, pending-seed refresh, cache-only fast path and already-locked helper.
-- Exact #253 head `93fd3ac6`: ShellCheck passed; Frontend/Locale is running in [47499821734](https://github.com/Joka-kun/tachyon/actions/runs/47499821734); Rust/target qualification is not yet complete.
-- The #180 parent has advanced to `a36063fc` with test-only JSON mirror path isolation. Its latest Rust run is still in progress; rebase #253 after the parent stabilizes rather than stacking on the older `5e8d1a4d` base.
-- #253 does not solve races from non-UCI Store commits. Keep revision-pinned publication (#194/#252 or the selected mirror stack) as a separate hard requirement.
-- No tracked files were deleted.
