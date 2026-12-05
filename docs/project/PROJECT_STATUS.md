@@ -23,6 +23,11 @@ Last updated: 2026-12-05 (UTC)
 | #160 — snapshot metadata fast path + streaming envelope | `3f9c57ba` | Run 47453009478: Frontend/Locale and ShellCheck passed; Full/Light format, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation passed; ARMv6/ARMv7 packaging in progress, ARM64 pending | Draft; code-only src/snapshots.rs; streaming envelope consolidated |
 | #170 — test-only Store lock accessor visibility | `3066b6ed` | Run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload | Draft; one-file change in src/store.rs |
 | #183 — iterative in-place JSON redaction | `22d52897` | Run 47453039003: Frontend/Locale and ShellCheck passed; Full/Light format, Clippy, tests (including deep nesting), Pure-Rust, MIPS32 and musl cross-compilation passed; ARMv6/ARMv7 packaging in progress, ARM64 pending | Draft; code-only src/ai_doctor.rs and src/crypto_gen.rs |
+| #178 — config validation settings projection | `69dffbbee` | Run 47453815616: Rust qualification in progress | Draft; 77/229 settings-field projection |
+| #180 — serialized JSON/UCI mirror publisher | `ceefd520` | Run 47454041588: ShellCheck passed; frontend/Rust qualification in progress | Draft; replaces closed #168 and incorporates #174 merge semantics |
+| #181 — nodes-status source projection | `316eb9ac` | Run 47450409223: all jobs passed | Draft; one-file read-model optimization |
+| #182 — lazy CLI Store snapshot | `b66889c2` | Run 47450522505: all jobs passed, including ARM64 package qualification | Draft; one-file dispatch optimization |
+| #190 — LAN client read projection | `8ccb68e7` | Run 47454064849: ShellCheck passed; frontend/Rust qualification in progress | Draft; one-file UBUS read-path optimization |
 | #189 — canonical documentation consolidation | Current docs-only branch | Exact-head CI is re-running after the latest status/roadmap update | Draft; consolidates architecture, roadmap and engineering notes |
 
 PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot implementation. The older documentation PR #150 was closed after its unique architecture material was migrated into PR #189's canonical docs.
@@ -60,8 +65,10 @@ The code-only changes in `src/ai_doctor.rs` and `src/crypto_gen.rs` use an expli
 - Telegram observer ring (#156): verify event order, notification semantics, bounded memory and lock order.
 - Subscription refresh/source revision (#153/#157): consolidate overlapping implementations.
 - Panel authentication (#154/#161): consolidate compare-and-apply and save-failure rollback.
-- JSON/UCI mirror publication (#168/#172): consolidate into one serialized publisher with a short owned-snapshot capture and no file/cache writes under the Store guard.
-- Node-status read projection (#169): rebase and verify report parity.
+- JSON/UCI mirror publication — PR #180: verify serialized ordering, current-store merge, transaction-success gating and exact-head Full/Light CI.
+- Config-validation settings projection — PR #178: verify all 77 selected settings inputs and compiled output/error parity.
+- LAN client read projection — PR #190: verify bypass-set parity and discovery outside the Store read lock.
+- Flow-offload quick-fix projection (#148) and Telegram observer ring (#156): verify lock release, ordering and bounded memory.
 
 Do not rebase or merge these candidates until the exact current parent and overlapping call paths have been reviewed.
 
@@ -74,7 +81,7 @@ Canonical engineering documentation is under `docs/project/`:
 - `PROJECT_STATUS.md` — exact current state and CI evidence.
 - `ENGINEERING_NOTES.md` — invariants, lock rules, compatibility contracts and implementation guidance.
 
-The architecture/roadmap content from superseded PR #150 has been consolidated here rather than maintaining a second root-level roadmap or duplicate architecture document.
+The architecture/roadmap content from superseded PR #150 and mirror-publication notes from closed PR #184 are consolidated here rather than maintaining parallel documentation PRs or duplicate architecture/roadmap paths.
 
 ## Repository hygiene and safety
 

@@ -56,12 +56,15 @@ The source repository and exact branch commits are authoritative. Documentation,
 | #160 | Snapshot-list metadata fast path with streaming envelope | Parse native snapshot metadata without materializing large store/config payloads; use a streaming MapAccess visitor for direct and wrapped profiles; retain legacy compatibility parser | Current exact-head run 47453009478: Frontend/Locale, ShellCheck, Full/Light format, Clippy, tests, Pure-Rust, MIPS32 and musl cross-compilation passed; ARMv6/ARMv7 packaging in progress, ARM64 pending |
 | #170 | Test-only Store lock accessor visibility | Keep blocking_read/write behind cfg(test) and narrow to pub(crate) | Exact-head run 47451615016 completed successfully across Frontend/Locale, ShellCheck/Packager, Full/Light formatting, Clippy, unit tests, Pure-Rust, MIPS32, musl cross-compilation, ARMv6/ARMv7 and ARM64 package artifact upload |
 | #183 | Iterative JSON redaction | Use an explicit work stack for in-place redaction and redact AI Doctor's owned context without a second full-tree copy | Independent hardening, not the AI Doctor future-stack fix; run 47453039003 passed Frontend/Locale, ShellCheck, Full/Light format, Clippy, tests (including deep nesting), Pure-Rust, MIPS32 and musl cross-compilation; ARM package jobs in progress |
+| #178 | Config-validation settings projection | Copy only the 77 settings fields read by config validation/compilation from the 229-field `GlobalSettings` | Draft; exact-head run 47453815616 is in progress |
+| #180 | Serialized JSON/UCI mirror publication | Per-AppState publication gate, latest committed Store snapshot, current-store merge, publish caches/files after releasing Store guard | Draft; exact-head run 47454041588 is in progress after correcting Telegram `admin_ids` JSON-array expectation |
+| #190 | LAN client read projection | Capture bypass IPs into a HashSet, release Store guard before DHCP/ARP/Keenetic discovery, classify with average O(1) lookup | Draft; exact-head run 47454064849 is in progress after rustfmt cleanup |
 | #148 | Flow-offload quick-fix projection | Capture a narrow FlowOffloadGuardSnapshot and release Store locks before probes, filesystem and nftables work | Rebase on the qualified parent; verify projection parity and lock release |
 | #156 | Telegram observer ring | Reduce observer-ring scans and full-ring clones | Recheck event ordering, notification behavior, bounded memory and Store-before-Live lock order |
 | #153 / #157 | Subscription refresh | Stale-result handling and subscription revision | Overlapping implementations; select one canonical path after reviewing full call paths |
 | #154 / #161 | Panel authentication | Source revision guard and compare-and-apply auth writes | Reconcile overlapping candidates; preserve conflict handling and save-failure rollback |
-| #168 / #172 | JSON/UCI mirror publication | Serialize publishers and prevent stale section-map publication | Combine mirror mutex, short owned-snapshot capture, pure merge and file/cache publication after releasing Store guard |
-| #169 | Node-status read projection | Reduce broad source/config projection in diagnostics | Rebase and verify report parity after parent qualification |
+| #180 | JSON/UCI mirror publication | Serialize publishers and prevent stale section-map publication | Canonical candidate; #168 and #174 are superseded/closed. Keep the mirror gate and current-store merge; measure snapshot copy and lock time |
+| #181 | Node-status read projection | Copy only outbound sources and required telemetry for the nodes report | Exact-head run 47450409223 passed; retain Draft pending parent integration |
 
 All candidates remain isolated. A green run on an older base is historical evidence only. Reconcile each branch with the exact current parent before promotion; do not integrate overlapping implementations independently.
 
@@ -82,8 +85,11 @@ All candidates remain isolated. A green run on an older base is historical evide
 - [ ] Qualify #183's iterative in-place redaction and verify parity/deep-nesting tests; treat it as independent redaction hardening, not as the already-resolved AI Doctor future-stack fix.
 - [x] Rebase #170 on the qualified parent; exact-head run 47451615016 passed every CI job, including ARM64 package artifact upload. Keep the production StoreDataLock interface async-only.
 - [ ] Build one canonical subscription/auth candidate from #153/#154/#157/#161, preserving source-revision guards and compare-and-apply semantics.
-- [ ] Reconcile #168 and #172 into one publication design: mirror mutex + owned Store snapshot + pure section-map merge + cache/file publication after releasing the Store guard.
-- [ ] Rebase #148, #156 and #169 after parent qualification; run exact-head CI independently for each branch.
+- [ ] Qualify #180's serialized publisher on its exact head; verify REST/UBUS/CoreManager/startup/Telegram call sites and failed-transaction mirror preservation.
+- [ ] Review #178's 77-field settings projection for field parity and Full/Light behavior.
+- [ ] Qualify #190's LAN client projection; preserve exact IP matching and output order while keeping DHCP/ARP discovery outside the Store lock.
+- [x] Reconcile #182 and #181 as isolated read-path candidates; #182 and #181 passed their recorded exact-head CI runs.
+- [ ] Rebase #148 and #156 after parent qualification; run exact-head CI independently.
 
 ### P2 — Measure and simplify
 

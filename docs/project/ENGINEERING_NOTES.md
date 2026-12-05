@@ -22,13 +22,21 @@ Use ordinary checked transactions for partial mutations cloned from `state.data`
 
 ## JSON/UCI mirror publication
 
-Publishing a detached clone after releasing the store guard permits this ordering bug: an older commit clones revision N, a newer commit publishes N+1, then the old clone publishes N over the mirror.
+A detached snapshot without publication ordering permits this bug: an older commit clones revision N, a newer commit publishes N+1, then the old clone publishes N over the mirror.
 
-State-aware publication should read the current committed store and keep its read guard through synchronous JSON/UCI map and section-cache publication. This prevents a newer store write from interleaving between snapshot selection and mirror publication. Avoid cloning the full store solely to sync the mirror.
+The current candidate PR #180 uses a per-`AppState` `mirror_sync_lock`:
 
-External section maps from restore/import/reset must be published only after the store transaction succeeds and while the committed store is guarded. A failed transaction must leave the existing JSON/UCI mirror untouched.
+1. Acquire the mirror lock before selecting a Store snapshot.
+2. Capture the latest committed `RouterStoreData` under a short Store read guard, then release that guard.
+3. Rebase caller-supplied import/restore section maps against the captured current Store so managed fields are regenerated while frontend-only and unknown fields are preserved.
+4. Build the JSON/UCI map, Telegram compatibility representation and derived section caches after releasing the Store guard.
+5. Publish the map and cache files while retaining only the mirror lock; release it after the entire publication is complete.
 
-Continue auditing direct `set_json_sections_snapshot` and `sync_from_store_to_json_and_cache` callers. Test-only helpers may continue using detached fixtures; production callers should use a current guarded store snapshot.
+A later publisher waits for the mirror lock and then captures the latest Store revision. This prevents an older publisher from finishing after a newer publication, provided every relevant state-changing path uses the state-aware helper. The Store lock is not held during cache generation or filesystem I/O, so ordinary Store writers can proceed during that work.
+
+External section maps from restore/import/reset are supplied only after the Store transaction succeeds. A failed transaction must leave the existing JSON/UCI mirror untouched. PR #180 incorporates the current-store merge behavior from closed PR #174; do not merge a second competing implementation.
+
+The current mirror snapshot is still a full `RouterStoreData` clone. This bounds Store lock duration and gives cache builders a consistent owned view, but it does not prove a runtime speedup. A narrower mirror projection is a follow-up only after a transitive field audit and output-parity tests. Closed PR #188 was not merged; no narrow mirror projection is part of the parent baseline.
 
 ## Constrained async stack
 
@@ -40,6 +48,7 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 - Telegram device lists use compact `DeviceViewEntry` rows and build detail-only indexes only for detail screens.
 - Device callbacks carry stable IP identity, not a sorted-vector index; missing devices must fail closed.
 - Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
+- LAN client responses should capture the union of excluded client IPs into a `HashSet` under the Store read lock, then release the lock before DHCP/ARP/Keenetic discovery; preserve exact string matching and response order.
 - Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
 
 ## Snapshot metadata must stay streaming
@@ -69,6 +78,10 @@ Blocking `StoreDataLock` read/write helpers exist only under `#[cfg(test)]` and 
 
 Dispatch component CLI commands that do not need persistent `RouterStoreData` before cloning the full store. Keep an explicit classification/test for every command alias that uses this path. Commands that need store data retain the safe snapshot fallback; do not pass an incomplete placeholder store into them.
 
+## Config-validation settings projection
+
+`GlobalSettings` has 229 fields. PR #178's source audit identified 77 settings fields read transitively by config validation/compilation. The validation path should use `config_validation_projection()` before moving work to `spawn_blocking`; preserve the full-settings projection only for consumers that demonstrably need it. Keep field-level copy tests and compare validation errors, warnings and compiled output against the full Store in both supported feature configurations.
+
 ## Cleanup policy
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
@@ -78,8 +91,9 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 
 ## Known qualification constraints
 
-- Parent PR #119 at HEAD `e3a85107fab63ae4a9b634c5e530ef191bdbb419` passed exact-head run 47448913835, but remains Draft and unmerged.
-- PR #182 passed exact-head run 47450522505, including ARM64 package qualification. PR #186 head `66c45b30` has exact-head CI pending after reopen. PR #170 and #183 remain independent candidates.
+- Parent PR #119 at HEAD `e3a85107fab63ae4a9b634c5e530ef191bdbb419` passed exact-head run 47448913835, but remains Draft because parent PR #125 is also Draft.
+- PR #182 passed exact-head run 47450522505, including ARM64 package qualification; PR #181 passed exact-head run 47450409223.
+- PR #180 is the canonical mirror-publication candidate; its latest exact-head run 47454041588 is running after a Telegram admin-ID assertion correction. PR #190's run 47454064849 is running after formatting cleanup. PR #178's run 47453815616 is running after projection-gating changes. PR #183 remains an independent redaction candidate.
 - PRs #160 and #177 were superseded; PR #186 is the canonical code-only streaming snapshot PR. The architecture/roadmap content from PR #150 has been consolidated into this canonical documentation tree through PR #189; PR #150 is closed.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
