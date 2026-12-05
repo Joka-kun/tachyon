@@ -2533,6 +2533,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_transfer_code_inspect_apply_merge_and_chunked_export() {
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
         let tmp = std::env::temp_dir().join(format!("tachyon_xfer_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let state = make_test_state(&tmp);
