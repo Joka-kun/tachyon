@@ -8389,18 +8389,18 @@ struct SubscriptionRefreshSnapshot {
     download_lists_via_proxy_section: String,
 }
 
-fn apply_subscription_memory_only_updates_to_data(
-    store: &mut crate::store::RouterStoreData,
-    snapshot: &SubscriptionRefreshSnapshot,
-    updates: &[SubscriptionRefreshPlannedUpdate],
-) -> Vec<String> {
+fn plan_subscription_memory_only_updates<'a>(
+    store: &crate::store::RouterStoreData,
+    snapshot: &'a SubscriptionRefreshSnapshot,
+    updates: &'a [SubscriptionRefreshPlannedUpdate],
+) -> Vec<(
+    usize,
+    &'a SubscriptionRefreshPlannedUpdate,
+    &'a crate::store::OutboundSource,
+)> {
     // Match each response to the exact source whose request produced it. An
     // unrelated Store revision must not discard a valid telemetry-only refresh.
-    let applicable: Vec<(
-        usize,
-        &SubscriptionRefreshPlannedUpdate,
-        &crate::store::OutboundSource,
-    )> = updates
+    updates
         .iter()
         .filter_map(|update| {
             let original = snapshot
@@ -8426,14 +8426,19 @@ fn apply_subscription_memory_only_updates_to_data(
                         != update.result.updated_src.sub_preferred_user_agent);
             has_applicable_change.then_some((index, update, original.as_ref()))
         })
-        .collect();
+        .collect()
+}
 
-    if applicable.is_empty() {
-        return Vec::new();
-    }
-
+fn apply_subscription_memory_only_update_plan(
+    store: &mut crate::store::RouterStoreData,
+    applicable: &[(
+        usize,
+        &SubscriptionRefreshPlannedUpdate,
+        &crate::store::OutboundSource,
+    )],
+) -> Vec<String> {
     let mut applied = Vec::with_capacity(applicable.len());
-    for (index, update, original) in applicable {
+    for &(index, update, original) in applicable {
         let source = &mut store.outbound_sources[index];
         // Three-way merge: apply fetched telemetry only if no newer writer has
         // changed that field since this request's snapshot was captured.
@@ -8459,12 +8464,27 @@ fn apply_subscription_memory_only_updates_to_data(
     applied
 }
 
+fn apply_subscription_memory_only_updates_to_data(
+    store: &mut crate::store::RouterStoreData,
+    snapshot: &SubscriptionRefreshSnapshot,
+    updates: &[SubscriptionRefreshPlannedUpdate],
+) -> Vec<String> {
+    let applicable = plan_subscription_memory_only_updates(store, snapshot, updates);
+    apply_subscription_memory_only_update_plan(store, &applicable)
+}
+
 fn apply_subscription_memory_only_updates(
     store: &mut crate::store::StoreDataWriteGuard<'_>,
     snapshot: &SubscriptionRefreshSnapshot,
     updates: &[SubscriptionRefreshPlannedUpdate],
 ) -> Vec<String> {
-    apply_subscription_memory_only_updates_to_data(store, snapshot, updates)
+    let applicable = plan_subscription_memory_only_updates(&**store, snapshot, updates);
+    if applicable.is_empty() {
+        return Vec::new();
+    }
+    // DerefMut marks the Store guard as mutated, so only request it after
+    // proving that this update will actually change at least one telemetry field.
+    apply_subscription_memory_only_update_plan(&mut **store, &applicable)
 }
 
 fn build_subscription_refresh_commit_plan(
@@ -9123,6 +9143,7 @@ mod core_mgr_tests {
             source_type: "subscription".to_string(),
             subscription_urls: vec!["https://example.org/sub".to_string()],
             subscription_update_interval: "1h".to_string(),
+            subscription_update_enabled: true,
             last_updated_unix: 1_000,
             ..Default::default()
         };
