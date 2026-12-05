@@ -18723,6 +18723,7 @@ pub async fn sync_from_state_to_json_and_cache_with_sections(
     .expect("store JSON/cache sync task panicked");
 }
 
+#[cfg(test)]
 pub fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
     sync_from_store_to_json_and_cache_with_sections(store, None);
 }
