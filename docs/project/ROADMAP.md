@@ -141,6 +141,37 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 | 2026-12-05 | Reviewed subscription refresh conflict handling against the mirror publisher stack. | PR #198 is not qualified; a whole-Store revision guard may reject unrelated writes and needs a targeted race test. |
 | 2026-12-05 | Reassessed mirror publication follow-ups. | PR #193/#194 are stacked on older #180 heads and must be reconciled after #180's latest head stabilizes. |
 
+## Latest continuation — 2026-12-05 07:45 UTC
+
+### Exact-head qualification status
+
+- PR #180 latest head: `0347ef6e8c1bb9f9d4245b40b9121acc83643128`. The previous run `47495387971` failed only at `cargo fmt --all --check` in two UCI rollback regression-test expressions. Those formatting-only differences have been corrected; exact-head run `47495609516` is in progress. Keep Draft.
+- PR #197 latest head: `fd642e7f59f0e73c71909dfbeb0ef653aaa13c55`. Initial run `47495089905` failed only on rustfmt in `src/store.rs`; corrected. Exact-head run `47495559556` is in progress. Its base is stale relative to current #180: comparison shows 12 commits ahead and 1 behind. Rebase onto the final #180 head only after #180 stabilizes; do not integrate the stale stack as-is.
+- PR #216 latest head: `f006331ecd923df4e95bff9a51e3ac03d1298e92`. Initial run `47495176068` found a Rust `E0597` lifetime error: `unwrap_or_else(fixed_huffman_tables)` required a static reference for the locally owned dynamic tables. The branch now selects the borrowed table tuple with an explicit `match`. Exact-head run `47495562579` is in progress.
+- PR #217 latest head: `2ea842445b7dba247b37719cef7685ad6f119095`. Initial run `47495091055` failed only on rustfmt in the new projection and its test; corrected. Exact-head run `47495515040` is in progress.
+- PR #180's current exact-head run is the only parent qualification authority. A passing run on a prior head does not qualify the latest commit.
+
+### Mirror publication integration blocker
+
+PR #217 is currently based on the independent REST lock-scope branch #205, not on #180. It introduces process-global `JSON_SYNC_ORDER_LOCK` / `JSON_SYNC_LOCK`, while #180 uses the per-`AppState` `mirror_sync_lock` as its publication-order boundary. The two gates are independent, and production `sync_section_cache` callsites remain outside #217's order lock. Once combined, these paths could publish JSON/UCI or derived cache data out of order.
+
+A review comment was added to #217 (comment ID `7434365666`). Keep it Draft. Before integration, rebase it onto the stabilized #180 stack, reuse one per-AppState publication gate for every state-aware publisher and cache-only writer, and add a deterministic delayed-publisher/concurrent-writer regression test. The `spawn_blocking` direction and narrow projection remain candidates; the duplicate ordering mechanism is not accepted.
+
+PR #215 is also stacked on an older #180 base. The current #180 head comparison shows it 5 commits ahead / 7 behind; rebase only after the parent protocol is stable. Treat #193/#194/#197/#213/#215 as dependent mirror work, not independent implementations to merge in parallel.
+
+### Cleanup decision
+
+No tracked files or dependencies were removed in this continuation. The existing audit found no safe orphan; generated locale mirrors, Full/Light LuCI assets, packaging scripts, migration fixtures and compatibility inputs remain protected. Do not use filename heuristics or broad cleanup commands as deletion evidence.
+
+### Next actions
+
+1. Complete exact-head CI for #180 and resolve any non-format failures before promoting its mirror protocol.
+2. Rebase and qualify #197 against the final #180 head; preserve its four-field cache projection and full-vs-projection parity tests.
+3. Re-run #216 after the lifetime correction; require Full/Light Clippy, tests, portability and package qualification.
+4. Reconcile #217 with #180's single publication gate before any integration; cover every direct cache writer and partial JSON writer in deterministic race tests.
+5. Keep all PRs Draft and do not merge, promote packages, install, restart services or deploy.
+6. Continue same-device benchmarks for p50/p95 latency, CPU, RSS, allocations and lock wait/hold before making numeric performance claims.
+
 ## Definition of done
 
 1. No stale or unversioned partial mutation can overwrite a newer store revision.
