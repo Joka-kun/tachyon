@@ -18990,6 +18990,13 @@ pub fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) 
     sync_section_cache(store);
 }
 
+/// Refresh the JSON and section-cache mirrors from the current Store without
+/// cloning unrelated UI/runtime state while holding the Store read lock.
+async fn sync_app_state_to_json_and_cache(state: &AppState) {
+    let projection = state.data.read().await.core_config_projection();
+    sync_from_store_to_json_and_cache(&projection);
+}
+
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
     if message == "timeout" {
         return json!({
