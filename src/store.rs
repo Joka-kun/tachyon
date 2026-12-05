@@ -11971,6 +11971,14 @@ impl MirrorSectionsSeed {
         }
     }
 
+    pub(crate) fn payload_from_seed(seed: &Self) -> Self {
+        Self {
+            generation: 0,
+            base_sections: seed.shared_base_sections(),
+            sections: seed.shared_sections(),
+        }
+    }
+
     pub fn new(generation: u64, sections: Map<String, Value>) -> Self {
         let sections = Arc::new(sections);
         Self {
