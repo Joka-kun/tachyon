@@ -129,3 +129,25 @@ This section supersedes earlier status snapshots in this file. Status is based o
 | #243 temporary-file cleanup | `ea68dcc9a1c68c94039e6163e2b537592f54517b` | Closed without merge | No file deleted |
 
 PRs #234, #194 and #241 are closed/superseded. No PR was merged, no package was promoted and no deployment was performed in this continuation.
+
+
+## Current architecture decision gate
+
+### Mirror publication — mutually exclusive candidates
+
+- **Qualified parent:** PR #180 head `5e8d1a4d` passed exact-head Full/Light, Frontend/Locale, ShellCheck and ARM64 package qualification.
+- **Offload stack:** PR #231 (head `aa16bbfa`) plus PR #252 (head `1f8e2772`). #231 transfers the owned per-AppState gate into a blocking worker and preserves distinct ordinary-UCI-import and rollback-baseline semantics. #252 pins Store revision by holding the Store read guard through JSON map merge/persistence, then releases it before derived-cache work. #252's current run 47499466728 has ShellCheck passed, Frontend/Locale in progress, Rust/target pending; #231 needs fresh exact-head qualification after its latest commits.
+- **Synchronous alternative:** PR #242 (head `aeb5b1d9`) plus #244 (head `51ea5ea1`) uses revision-aware projection/retry and a memory-only subscription refresh guard without the #231 blocking-pool path. Runs 47499178922 and 47499188862 are in progress/queued.
+- These are alternatives, not additive layers. Choose one after race tests and target measurements. Do not merge #231+#252 together with #242+#244.
+- **REST tests:** PR #237 (head `e74e7489`) replaces closed #226 with cleanly based success, stale-conflict and restore-failure regressions. Run 47499356483 is queued/in progress; no green exact-head qualification yet.
+- PRs #234/#247 are superseded by #231; #248 is superseded by #252; #226 is superseded by #237. Do not merge superseded branches.
+
+### DEFLATE backend decision
+
+- Custom #214/#216 now carry Qt qCompress size-hint semantics: bounded initial capacity (max 64 KiB), independent application output cap, and Qt framing detection at offset four even for nonzero-leading hints. Fresh exact-head CI is pending after the correction; earlier green runs predate it.
+- Ready-made #229 uses bounded low-level `miniz_oxide 0.9.1`, CINFO-sized wrapping history and exact input-consumption checks. Its latest branch adds empty-frame coverage; exact-head Full/Light and ARM package qualification remain pending.
+- Choose either custom #214/#216 or #229, never both. No performance winner is established without matched target-router benchmarks.
+
+### Cleanup
+
+- The active #119 baseline has no root `tmp_msg.txt`. PR #243 to remove the legacy-main copy was closed unmerged; no file was deleted. Its requirement remains captured in diagnostics/tests in PR #103.
