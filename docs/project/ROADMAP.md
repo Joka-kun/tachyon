@@ -216,3 +216,15 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 7. Re-audit the exact integrated tree before deletion. Active #119 has no root `tmp_msg.txt`; PR #243 was closed unmerged and no file was deleted.
 
 No PR was merged, no package was promoted, no tracked file was deleted, and no Core/router/service/deployment action was performed.
+
+
+## Stack correction — 2026-12-05 08:43 UTC
+
+The mirror stack has since consolidated further; this section supersedes the earlier #231/#242 snapshot above.
+
+- PR #257 is now the preferred integrated candidate, direct child of #180 at `1ecb7b4bd7715059ae2a4694defe9ca0d45f7405`. It combines blocking-pool publication, owned cancellation-safe gate transfer, bounded Store-revision retries, retry-seed baseline rebasing, the rollback-only no-pending rebase, and the narrow cache projection. Exact-head run [47500075885](https://github.com/Joka-kun/tachyon/actions/runs/47500075885) is queued after ShellCheck/Packager passed.
+- PR #259 is the simpler offload-only candidate at `ed32923cfa11631057d057484f02eab5ebb0ce52`, run [47500128242](https://github.com/Joka-kun/tachyon/actions/runs/47500128242) in progress. It remains useful as a comparison/fallback, but do not merge both publisher implementations. Prefer #257 if its revision-retry tests and exact-head qualification pass.
+- PR #231 is closed/superseded by #259; PR #242 is closed. PR #234 is closed/superseded by the consolidated mirror stack.
+- PR #229 miniz_oxide decoder: head `01d0fe0e301306a6010e060c04eb0b73fd1581d4`, run [47499970401](https://github.com/Joka-kun/tachyon/actions/runs/47499970401); ShellCheck and Frontend passed, Rust Check/Test/Pure-Rust Audit queued.
+- PR #230 live-only CLI fast path: head `a96df4eadff0808a122690d0f27b75cc4cf1f88f`, run [47500140213](https://github.com/Joka-kun/tachyon/actions/runs/47500140213); ShellCheck passed, Frontend/Locale in progress. PR #220 parent has passed.
+- PR #243 cleanup was closed without merge; `tmp_msg.txt` remains tracked. No files were deleted.
