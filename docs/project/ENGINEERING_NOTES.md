@@ -212,3 +212,8 @@ The canonical API test branch runs success, stale-conflict and failed-restore ro
 ### qCompress boundary tests — PR #229
 
 The four-byte Qt qCompress prefix is an initial output-size hint; the application output limit remains authoritative. Tests cover size hints that differ from actual output and explicitly reject the four-byte empty Qt frame at the VPN-payload boundary. Preserve the zlib Adler-32 verification and strict trailing-input rejection.
+
+
+### Important correction for current PR #231
+
+Although PR #234 was closed, its rollback-only no-pending rebase implementation remains in the current #231 branch. `capture_store_and_rebased_json_sections_seed` still uses the current JSON mirror as both merge base and current input, then chooses Store-derived values for Store-managed fields. That loses unapplied UCI edits before they are imported. The #234 CI failures for selected-tag rename and 12-hour format are concrete evidence. Keep the revision-pinned publication retry, but remove this rollback rebase unless a distinct last-published base/generation is introduced and tested.
