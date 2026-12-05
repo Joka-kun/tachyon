@@ -24460,9 +24460,11 @@ mod mirror_sync_snapshot_tests {
             .insert("listen_port".to_string(), json!(expected_port.to_string()));
         set_json_sections_snapshot(sections.clone());
 
-        let (captured_store, captured_seed) =
-            capture_store_and_json_sections_seed(&state).await;
-        assert_eq!(captured_store.settings.listen_port, store.settings.listen_port);
+        let (captured_store, captured_seed) = capture_store_and_json_sections_seed(&state).await;
+        assert_eq!(
+            captured_store.settings.listen_port,
+            store.settings.listen_port
+        );
         assert_eq!(
             captured_seed["settings"]["listen_port"],
             json!(expected_port.to_string()),
