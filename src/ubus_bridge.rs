@@ -19364,6 +19364,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn store_independent_cli_dispatch_does_not_wait_for_store_write_lock() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-cli-no-store-lock-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = Arc::new(AppState::load_or_create(dir.join("store.json")).unwrap());
+        let core = CoreManager::new(Arc::clone(&state));
+        let store_guard = state.data.write().await;
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            execute_pure_rust_tachyon_cli("event_tail", &[], &state, &core),
+        )
+        .await
+        .expect("event_tail must return without acquiring a Store read lock");
+
+        drop(store_guard);
+        assert!(
+            result.is_some(),
+            "event_tail should be handled by the Store-independent fast path"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn cli_store_independent_live_commands_preserve_output_and_mutations() {
         let dir = std::env::temp_dir().join(format!(
             "tachyon-cli-live-only-{}-{}",
