@@ -187,12 +187,12 @@ No tracked source or asset file is deleted in this update. The earlier proposed 
 - The active #119 baseline contains no root `tmp_msg.txt` and the cleanup audit found no safe file deletion. No tracked files were removed.
 ### Next execution order
 
-1. Complete exact-head Full/Light formatting, Clippy, tests, Pure-Rust audit, cross-target checks and ARM64 package qualification for #180.
-2. Complete the same qualification for child #222; review the blocking-task failure path and mirror ordering.
-3. Rebase #215 onto the final qualified #180 head, fix rustfmt and rerun exact-head CI.
-4. Re-run #216 on its current head and complete #214/#216 qualification; preserve all decoder validation semantics.
-5. Reconcile #217 against #180/#222; keep only one canonical production publisher.
-6. Run matched same-device CPU, RSS, allocations, p50/p95 latency and lock wait/hold benchmarks before making numeric performance claims.
-7. Re-audit the exact integrated tree before any tracked-file deletion.
+1. Complete exact-head Full/Light formatting, Clippy, tests, Pure-Rust audit, portability and ARM64 package qualification for #180.
+2. Complete #226's REST replacement regression suite on the exact #180 parent: successful full replacement with JSON/UCI parity and a concurrent-write conflict that leaves both mirrors unchanged.
+3. Reconcile #194/#198 and other revision-pinned children with the final #180 mirror contract; settle whole-Store versus source-scoped conflict policy before promotion.
+4. Compare custom #214/#216 against library alternative #228. Wait for #228 full CI, then compare release size, decode p50/p95, CPU and peak RSS on the same target router and corpus. Select one backend only.
+5. Keep #217 and #222 closed as unmerged alternatives; do not reintroduce a second publisher or global ordering mutex.
+6. Run matched same-device CPU, RSS, allocations, p50/p95 latency and Store-lock wait/hold benchmarks before making numeric performance claims.
+7. Re-audit the exact integrated tree before any tracked-file deletion; no safe deletion candidate exists in the current #119 baseline.
 
 No PR was merged, no package was promoted, no files were deleted, and no Core/router/service/deployment action was performed.
