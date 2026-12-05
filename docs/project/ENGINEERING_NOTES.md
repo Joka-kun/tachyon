@@ -3891,3 +3891,24 @@ Static direct-call counts at #119 head `34c6637`:
 - Current-parent child PRs #181 and #182 have all four exact-head jobs PASS, including formatting, Clippy, unit tests, service-probe, Pure-Rust/musl, MIPS32, cross-target package checks and Qualified product ARM64 package. Both remain Draft pending review/authorization.
 - PR #177 was merged into the stacked #160 branch; #160 was then closed without merge after its source change was replayed as current-parent PR #186. #186 is the sole active snapshot implementation.
 - #178's narrow config-validation settings projection has Frontend/ShellCheck PASS and Rust/Clippy in progress.
+
+
+## 2026-12-05 — LAN client read-path projection
+
+- Parent source at `e3a85107` showed the `lan_clients` command acquiring `state.data.read()` before calling `sys_info::discover_lan_devices()`. That discovery synchronously reads DHCP leases and ARP data and may merge cached Keenetic hotspot records.
+- The previous classification scanned every condition and every `exclude_client_ips` entry for every discovered device. PR #190 copies only the excluded IP strings into a `HashSet`, releases the Store read guard before discovery, and uses set membership while preserving the original string matching, device order, fields, mode values and JSON shape.
+- A focused regression test covers multiple conditions, duplicate excluded IPs, direct/proxied clients and online/offline values. No runtime benchmark or numeric speedup is claimed before same-device measurement.
+
+## 2026-12-05 — mirror publication compatibility correction
+
+- PR #180 moves Store-to-JSON/UCI and section-cache publication behind a per-state mirror mutex, capturing an owned Store snapshot before filesystem/cache work.
+- The first exact-head test run exposed loss of the Telegram UCI compatibility serializer: generic Store serialization emits `admin_ids` as an array, while the feature-enabled UCI contract requires comma-separated text and string-valued boolean fields.
+- The current mirror merge path reapplies the Telegram compatibility serializer for `tg-bot` builds; the Telegram round-trip test is feature-gated. Exact-head CI must pass before this refactor is accepted.
+
+## 2026-12-05 — child performance qualification
+
+- PR #181 passes all four exact-head jobs, including Rust/Pure-Rust, cross-target and ARM64 package qualification. It snapshots only `outbound_sources` for the node-status report.
+- PR #182 passes all four exact-head jobs, including Rust/Pure-Rust, cross-target and ARM64 package qualification. It skips full Store clones for independent component CLI commands while retaining the Store-dependent allowlist.
+- PR #178 keeps `core_config_projection` test-only because production adapters now use state-based route helpers; the production config-validation path uses the narrower validation projection. Its current exact-head run is still in progress.
+- PR #183 is testing iterative in-place JSON redaction with deep-nesting and semantic-parity coverage. Its exact-head Rust job is in progress.
+- PR #190 is testing the LAN client read-path projection; its exact-head CI is in progress.

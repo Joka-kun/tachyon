@@ -40,7 +40,10 @@ All children below remain Draft and require their own exact-head qualification a
 | [#182](https://github.com/Joka-kun/tachyon/pull/182) | Lazy component-CLI Store snapshot | `b66889c29a85cf47e7beb366cf68937b22439542` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | All four exact-head jobs PASS, including Rust/Pure-Rust/MIPS32/cross-target and Qualified product ARM64 package. Draft pending review/authorization. |
 | [#181](https://github.com/Joka-kun/tachyon/pull/181) | Source-only node-status snapshot | `316eb9accdeee6f235714b56033156f725f84949` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | All four exact-head jobs PASS, including Rust/Pure-Rust/MIPS32/cross-target and Qualified product ARM64 package. Draft pending review/authorization. |
 | [#186](https://github.com/Joka-kun/tachyon/pull/186) | Combined snapshot metadata fast path + streaming envelope | `66c45b3068e906e3630cdcf1fabf36fb60649fcc` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | Current-parent replay of #160/#177; only `src/snapshots.rs` differs from parent. Adds a bounded-allocation test for two 4 MiB ignored payloads (<512 KiB allocation threshold). ShellCheck PASS; Frontend running; Rust/package checks pending after latest test commit. |
-| [#178](https://github.com/Joka-kun/tachyon/pull/178) | Narrow config-validation settings projection | `b817966aae24e7eadfee720d05c2ca56962aa8c5` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | Restored unconditional `core_config_projection` for default builds while retaining the narrow validation projection. Frontend/ShellCheck PASS; Rust Check/Test/Pure-Rust Audit in progress. |
+| [#178](https://github.com/Joka-kun/tachyon/pull/178) | Narrow config-validation settings projection | `69dffbbee79a1700fb04e56527fa25eb97d914f2` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | `core_config_projection` is test-only; production uses the narrower validation projection and state-based route helpers. Frontend/ShellCheck PASS; Rust Check/Test/Pure-Rust Audit in progress (run `47453815616`). |
+| [#180](https://github.com/Joka-kun/tachyon/pull/180) | Serialize mirror publication outside Store locks | `ca55948522d6b0059ae2a5d832e1ed328d2fd9d6` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | Mirror lock/snapshot path updated; Telegram UCI serializer restored in the centralized merge path after a round-trip test exposed array-vs-CSV regression. Exact-head run `47454395055` is in progress. |
+| [#183](https://github.com/Joka-kun/tachyon/pull/183) | Iterative in-place JSON redaction | `22d5289743a342285ba6ab08a6c4fb860f9bbde4` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | ShellCheck and Frontend PASS; Rust Check/Test/Pure-Rust Audit in progress (run `47453039003`); exact-head package qualification pending. |
+| [#190](https://github.com/Joka-kun/tachyon/pull/190) | LAN client bypass-IP snapshot and HashSet lookup | `8ccb68e703a052731d15785ed1468d5d387182ec` | `e3a85107fab63ae4a9b634c5e530ef191bdbb419` | Store guard released before DHCP/ARP discovery; response schema parity test added. Exact-head CI running (run `47454064849`). |
 | [#168](https://github.com/Joka-kun/tachyon/pull/168) | Serialize mirror sync outside the Store read lock | `01091359e0d49c1a8c0fdd27cbbf5d2f3d9b2b7f` | `4b043a9beb87969512ebded619edbd80c2b1db4b` | Review ordering, stale-publication prevention and lock duration before accepting the change. |
 | [#170](https://github.com/Joka-kun/tachyon/pull/170) | Narrow StoreDataLock blocking accessors | `dc887107fd15858ca0d3038a1f5b85593301e682` | `377f8a4788bb55539ed3a11f8f6db636f67d828c` | Confirm test-only/config-history feature gates and rebase. |
 | [#174](https://github.com/Joka-kun/tachyon/pull/174) | Rebase imported UCI section maps on current Store | `035a4c6c060bf771576dae3b50e2258e6781aed0` | `4b043a9beb87969512ebded619edbd80c2b1db4b` | Rebase; integrate with #168's mirror lock and ensure cache file I/O does not hold the Store read guard. |
@@ -56,7 +59,10 @@ Older overlapping candidates #153 and #154 are not integration targets as writte
 
 ## Current review findings
 
-- #168 and #174 touch the same JSON/UCI publication boundary. #168 serializes publishers and moves section-cache filesystem work outside the Store lock, but its supplied-section path must merge managed fields against the captured current snapshot and avoid double persistence. #174 merges stale supplied maps correctly, but currently holds the Store read guard while `sync_section_cache` performs file I/O. Target design: mirror mutex, short owned snapshot capture, pure merge plus a narrow prepared cache plan, release Store guard, then publish the map and cache once while retaining the mirror mutex.
+- #180 is the current mirror-publication successor to #168. Its design serializes publishers with a per-state mirror mutex and captures an owned Store snapshot before cache/file work. Exact-head qualification must preserve the Telegram UCI serializer: `admin_ids` is a comma-separated string and boolean fields are string-valued in the feature-enabled UCI section. The first run exposed a regression; the centralized merge path now reapplies the compatibility serializer and is being retested.
+- #174 still overlaps the mirror boundary: imported UCI section maps must be merged against the current committed Store, and `sync_section_cache` filesystem writes must remain outside the Store read guard. Integrate its unique conflict/rollback behavior with #180 only after both exact-head diffs are reviewed.
+- #190 addresses a separate read-path issue: `lan_clients` previously held the Store read guard while synchronous DHCP/ARP discovery ran and performed nested condition/IP scans. The new path copies only the excluded IP set and releases the guard before discovery.
+- #183's iterative redactor is an owned-JSON path optimization and stack-safety improvement; preserve sensitive-key semantics and deep-nesting regression coverage.
 - #173's helper-based stack fix is closed as redundant: the current parent has direct `Box::pin` at the production wrapper and all three test call sites. The exact-head parent run remains the verification gate.
 - #186's streaming envelope explicitly rejects duplicate `profile` keys (including null/object and object/null) before wrapped-profile precedence; regression fixtures preserve the single-wrapper precedence rule.
 - #178's config-validation projection has manually maintained field-copy and test inventories. Keep the compiler transitive read-set explicit so new config_gen inputs cannot be omitted from both lists.
@@ -67,17 +73,19 @@ Older overlapping candidates #153 and #154 are not integration targets as writte
 - UBUS `handle_config_validate` uses `core_config_projection()` and reuses the planner's compiled Core config.
 - #178 further narrows the transitive settings copied for config validation and includes a projected-versus-full compiler parity test; exact-head CI remains pending.
 - #186 combines the metadata-only fast path and streaming envelope on the current parent in one source-only PR; exact-head run `47451940405` has ShellCheck PASS, Frontend in progress and Rust not yet observed.
-- The full-store clone in `build_nodes_status_report` remains in the parent; PR #181 changes it to snapshot only `outbound_sources` and updates all UBUS call sites. No numeric speedup is claimed until exact-head tests and matched-device measurements complete.
-- Cleanup audit: 634 tracked blobs / 29,508,148 bytes; duplicate-content groups are active frontend/LuCI locale catalogs. No additional safe orphan is established.
+- #181 replaces the full-store clone in `build_nodes_status_report` with an owned `outbound_sources` snapshot; all four exact-head jobs pass. #182 also passes all four exact-head jobs with lazy component-CLI snapshots. No numeric speedup is claimed until same-device measurements complete.
+- #190 changes only an existing Rust source file and adds a focused regression test; exact-head CI is pending. No new dependency or tracked path is introduced.
+- Cleanup audit: 637 tracked blobs / 29,547,083 bytes; only the active frontend/LuCI PO/POT locale mirror pairs are exact duplicates. No suspicious temp/backup/cache paths or additional safe orphan is established.
 - No product files or dependencies were deleted in this continuation. The node-status optimization is now represented by current-parent Draft PR #181; the old #169 branch is closed as superseded. Documentation was consolidated in this PR. See [CLEANUP_AUDIT.md](CLEANUP_AUDIT.md).
 
 ## Next actions
 
-1. Let #119 run [47448913835](https://github.com/Joka-kun/tachyon/actions/runs/47448913835) reach a terminal result. If it fails, fix the exact reported blocker and rerun the new exact head.
-2. Freeze the qualified parent SHA, then rebase one child PR at a time; do not batch overlapping changes.
-3. Qualify each child independently across Full/Light Rust, tests, portability, package and frontend/shell gates.
-4. Run same-device before/after benchmarks for accepted performance changes: CPU, RSS, allocations, lock wait/hold and p50/p95 latency.
-5. Delete files only when the exact candidate commit proves they are unused by source, generators, tests, packaging, install/uninstall and runtime consumers.
+1. Parent #119 is already qualified at exact head `e3a85107` by run [47448913835](https://github.com/Joka-kun/tachyon/actions/runs/47448913835); keep it Draft until explicit merge authorization.
+2. Let current exact-head child runs finish: #178, #180, #183 and #190. Do not push into a running branch unless correcting a demonstrated failure; every new SHA needs a new full qualification.
+3. Keep #181 and #182 as qualified Drafts pending review; do not merge them automatically.
+4. Review #174 against #180 for one coherent mirror-publication design and close #168 only after the successor's exact-head checks pass.
+5. Run same-device before/after benchmarks for accepted performance changes: CPU, RSS, allocations, lock wait/hold and p50/p95 latency.
+6. Delete files only when the exact candidate commit proves they are unused by source, generators, tests, packaging, install/uninstall and runtime consumers.
 
 ## Operational constraints
 

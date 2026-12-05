@@ -303,3 +303,16 @@ A separate audit was performed against the active qualification parent, not the 
 - The previously discussed `tmp_msg.txt`, `tachyon.ru.lmo`, `divider_stream.svg` and `fe-app-tachyon/.env.example` paths are absent from this tree.
 - Locale `.po`/`.pot` sources and referenced frontend helpers were retained; they are project inputs, not disposable artifacts.
 - **No files were deleted**: this pass found no safe orphan or generated artifact whose removal could be justified from the repository evidence.
+
+
+## 2026-12-05 — qualification-parent tree audit after projection work
+
+Exact recursive Git tree at `qualification/product-upstream-architecture-stack-20261204` head `e3a85107fab63ae4a9b634c5e530ef191bdbb419`:
+
+- 637 tracked blobs, 29,547,083 bytes; recursive tree complete (not truncated).
+- Only exact duplicate blob groups are the active locale mirrors:
+  - `fe-app-tachyon/locales/tachyon.pot` ↔ `luci-app-tachyon/po/templates/tachyon.pot`
+  - `fe-app-tachyon/locales/tachyon.ru.po` ↔ `luci-app-tachyon/po/ru/tachyon.po`
+- No tracked path matched temporary/temp, backup, old, unused, deprecated, build/cache, log, swap, orig or reject patterns.
+- Large files are active product assets or source modules (`main.js`, `config_gen.rs`, `ubus_bridge.rs`, `store.rs`, `diagnostics.rs`); file size alone is not evidence that they are disposable.
+- PR #190 changes one existing Rust source file and introduces no new tracked file or dependency. No safe deletion is established by this pass; preserve all locale, generated UI, fixture, package and platform inputs.
