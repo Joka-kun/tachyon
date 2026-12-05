@@ -237,7 +237,7 @@ No tracked files were deleted. The locale mirror parity guard already exists in 
 
 PR #257 is the preferred consolidated publisher candidate: one per-AppState gate transferred as an owned guard into the blocking worker; bounded Store-revision retries; pending-seed retry; and separate ordinary UCI import versus detached rollback-baseline capture.
 
-PR #253 supplies the complementary global UCI transaction gate → per-AppState mirror gate lock order. Integrate this into #257 before promotion; do not retain two competing publisher implementations. Ensure no path acquires UCI after mirror, both owned guards remain cancellation-safe through blocking publication, and cache-only refreshes without pending seeds retain the narrow mirror-only path.
+PR #253 supplies the complementary proposed UCI transaction gate → per-AppState mirror gate lock order. Integrate the lock-order invariant into #257 before promotion; do not retain two competing publisher implementations. Justify the process-global UCI gate or narrow it to AppState ownership. Ensure no path acquires UCI after mirror, both owned guards remain cancellation-safe through blocking publication, and cache-only refreshes without pending seeds retain the narrow mirror-only path.
 
 PR #256 adds a Store-revision guard for memory-only subscription refreshes and should be rebased onto #257. PR #237 supplies the REST full-replacement, stale-conflict and restore-failure regressions and must be rebased onto the final mirror parent.
 
