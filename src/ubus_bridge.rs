@@ -22985,17 +22985,14 @@ tls=TLSv1.3
         }
         state.bump_generation();
 
-        let before = METADATA_CACHE_REBUILDS.load(std::sync::atomic::Ordering::Relaxed);
         let out1 = get_outbound_metadata_cached_json(&state, "all").await;
         let out2 = get_outbound_metadata_cached_json(&state, "all").await;
-        assert_eq!(out1, out2);
+        assert!(std::sync::Arc::ptr_eq(&out1, &out2), "repeated outbound reads must hit cache");
         assert!(out1.contains("DE-1"));
         let sub1 = get_subscription_metadata_cached_json(&state, "all").await;
         let sub2 = get_subscription_metadata_cached_json(&state, "all").await;
-        assert_eq!(sub1, sub2);
+        assert!(std::sync::Arc::ptr_eq(&sub1, &sub2), "repeated subscription reads must hit cache");
         assert!(sub1.contains("CachedSub"));
-        let after_hits = METADATA_CACHE_REBUILDS.load(std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(after_hits - before, 2, "repeated calls must hit cache");
 
         {
             let mut d = state.data.write().await;
@@ -23006,8 +23003,10 @@ tls=TLSv1.3
         state.bump_generation();
         let sub3 = get_subscription_metadata_cached_json(&state, "all").await;
         assert!(sub3.contains("UpdatedSub"));
-        let after_bump = METADATA_CACHE_REBUILDS.load(std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(after_bump - after_hits, 1);
+        assert!(
+            !std::sync::Arc::ptr_eq(&sub2, &sub3),
+            "store generation bump must invalidate the cached subscription metadata"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
