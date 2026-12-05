@@ -99,3 +99,18 @@ PR #180 is the canonical mirror-publication candidate. Current head is `0c67eeca
 ### REST full-store replacement regressions — PR #226
 
 PR #226 separates request preparation from commit/response so the real `/api/store` route can be tested across awaited subscription parsing. It covers successful full replacement and JSON/UCI parity, plus a concurrent Store write during preparation that must return HTTP 400 and leave the JSON/UCI mirror unchanged. Head `645a23de` | Run 47499053610: ShellCheck passed, Frontend/Locale in progress; Rust/target pending; previous stale-conflict attempt returned 200, current harness revision awaiting tests
+## 2026-12-05 08:29 UTC — verified live-head correction
+
+This section supersedes earlier status snapshots in this file. Status is based on the live PR head and the exact workflow run listed below; a newer commit requires a new run.
+
+| PR | Current head | Latest exact-head evidence | Decision |
+|---|---|---|---|
+| #180 — canonical mirror publisher | `5e8d1a4d` | Run [47497358194](https://github.com/Joka-kun/tachyon/actions/runs/47497358194) passed Frontend/Locale, ShellCheck/Packager, Rust Full/Light, Clippy, tests, Pure-Rust audit and ARM64 package qualification | Keep as the canonical parent |
+| #220 — CLI LiveTelemetry projections | `8a427812` | Run [47497199540](https://github.com/Joka-kun/tachyon/actions/runs/47497199540) passed all four jobs, including ARM64 package qualification | Qualified source candidate; no numeric performance claim |
+| #231 — cancellation-safe mirror offload | `e05833a0` | Run [47499238295](https://github.com/Joka-kun/tachyon/actions/runs/47499238295) is in progress; Frontend/Locale and ShellCheck passed on the preceding exact head, Rust qualification is running on the current head | Draft; now distinguishes raw UCI import from a detached Store-rebased rollback baseline. A revision-before/after retry is still required during offloaded publication |
+| #229 — bounded miniz_oxide decoder | `57429be3` | Run [47499150384](https://github.com/Joka-kun/tachyon/actions/runs/47499150384) is queued for the preceding head `70118f51`; the current head adds an explicit empty-qCompress-frame regression and needs its own exact-head run | Draft alternative to #214/#216; preserve CINFO-sized wrapping history, output cap, Adler-32 and trailing-input rejection |
+| #230 — CLI live-only Store bypass | `c9d16974` | Run [47498258352](https://github.com/Joka-kun/tachyon/actions/runs/47498258352) has Frontend/Locale and ShellCheck passed; Rust Full/Light is still running | Draft child of #220; verify the dispatcher bypass, not only the helper |
+| #194 — revision-pinned mirror publication | Branch latest `72f50153`; PR metadata may lag | Run [47499038642](https://github.com/Joka-kun/tachyon/actions/runs/47499038642) is in progress. An earlier head failed mirror/rollback tests and is not evidence for the latest commit | Draft reference implementation; its current retry loop releases the Store read guard before persistence. Integrate the invariant into one cancellation-safe publisher rather than retaining two publishers |
+| #198 — subscription refresh revision guard | `30ec713d` | Run [47498661410](https://github.com/Joka-kun/tachyon/actions/runs/47498661410) failed unit tests, including mirror-order regressions and a test-thread stack overflow | Keep Draft; base `240c9300` is stale relative to #180 and must be reconciled before further qualification |
+
+#180 and #220 have full exact-head qualification. #229, #230 and #231 are not yet qualified. #194 remains an alternative/reference and must not become a second production publisher. #228, #215, #217 and #222 are closed/superseded. No PR was merged, no package was promoted and no live system was changed.
