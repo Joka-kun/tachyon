@@ -4120,6 +4120,15 @@ impl RouterStoreData {
         Self::base_with_settings(GlobalSettings::projection_base())
     }
 
+    /// Detached store snapshot for Telegram menu views and route-trace parity tests.
+    ///
+    /// Keeps the relevant UI/runtime settings and collections while leaving credentials
+    /// and unrelated runtime state at defaults.
+    #[cfg(any(feature = "tg-bot", test))]
+    pub(crate) fn core_config_projection(&self) -> Self {
+        self.projection_with_settings(self.settings.clone())
+    }
+
     /// Detached store snapshot for config validation and compilation.
     ///
     /// Copies only the transitive settings and Store collections used by the
