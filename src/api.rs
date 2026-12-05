@@ -5843,25 +5843,22 @@ mod tests {
         F: FnOnce() -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
-        std::thread::Builder::new()
-            .name("api-route-test".to_string())
-            .stack_size(2 * 1024 * 1024)
-            .spawn(move || {
-                let rt = tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(1)
-                    .thread_stack_size(2 * 1024 * 1024)
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .thread_stack_size(2 * 1024 * 1024)
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            tokio::task::spawn_blocking(move || {
+                let worker_rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                     .unwrap();
-                rt.block_on(async move {
-                    tokio::spawn(test())
-                        .await
-                        .expect("API route test task should complete");
-                });
+                worker_rt.block_on(test());
             })
-            .unwrap()
-            .join()
-            .unwrap();
+            .await
+            .expect("API route test worker should complete");
+        });
     }
 
     async fn dispatch_test_api_request(
