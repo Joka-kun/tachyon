@@ -66,9 +66,8 @@ The JSON/UCI mirror is shared by UCI commands, Store-backed publishers, snapshot
 - UCI command handlers, UCI HTTP actions, UI preferences, lite mode, language changes, DNS recommendation apply, desync strategy and watchdog mutations retain the UCI gate across JSON persistence and Store synchronization.
 - A cache-only refresh with no pending replacement seed acquires only the mirror gate and uses the narrow section-cache projection. If a pending seed exists, it is a JSON publisher and must acquire UCI then mirror.
 - Store read guards are released after creating the owned projection; JSON serialization, persistence and cache generation do not retain the Store lock.
-- Regression tests cover publisher/capture waiting behind UCI, pending-seed refresh serialization, the cache-only fast path, and the already-UCI-locked publisher path.
+- Regression tests cover publisher/capture waiting behind UCI, pending-seed refresh serialization, the cache-only fast path, the already-UCI-locked publisher path and bounded retry after a concurrent Store revision change.
 
-This closes the stale-base window where a full Store publisher could capture the new JSON map after a UCI edit but before the matching Store import, then overwrite the edit with the old Store revision.
+The UCI gate closes the stale-base window for UCI edits. The publisher separately pins mirror/cache output to the Store revision: it checks the revision after blocking work, retries against the latest projection a bounded number of times, and leaves unstable work unacknowledged so a queued publisher can publish the newer state.
 
-
-**Boundary of this change:** the UCI gate serializes JSON/UCI writers and captures against in-flight UCI transactions. It does not serialize every non-UCI Store commit. Revision-pinned publication for those Store writers remains a separate requirement (tracked by #194); do not treat this PR as a substitute for that work or claim that all stale-snapshot races are closed.
+**Boundary of this change:** this covers UCI edits and normal Store writers that use the state-aware publication path. Direct Store mutations that bypass the transaction/publication path still need to be audited and routed through that boundary; do not claim that arbitrary direct writes are automatically mirrored.
