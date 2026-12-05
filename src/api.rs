@@ -5835,7 +5835,10 @@ mod tests {
     {
         std::thread::Builder::new()
             .name("api-route-test".to_string())
-            .stack_size(2 * 1024 * 1024)
+            // The daemon runs API futures on the process main thread; use a
+            // production-like Linux main-thread stack instead of the smaller
+            // default test-thread stack.
+            .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
