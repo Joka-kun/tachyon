@@ -14,10 +14,10 @@ pub(crate) fn looks_like_zlib_or_qt(data: &[u8]) -> bool {
     if data.len() < 6 {
         return false;
     }
-    if data[0] == 0 {
-        return data.len() >= 10 && is_zlib_cmf_flg(data[4], data[5]);
+    if is_zlib_cmf_flg(data[0], data[1]) {
+        return true;
     }
-    is_zlib_cmf_flg(data[0], data[1])
+    data.len() >= 10 && is_zlib_cmf_flg(data[4], data[5])
 }
 
 fn compute_adler32(bytes: &[u8]) -> u32 {
@@ -209,10 +209,9 @@ pub(crate) fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u
         return None;
     }
 
-    let (has_qt_header, size_hint, zlib_slice) = if data[0] == 0 {
-        if data.len() < 12 {
-            return None;
-        }
+    let raw_zlib_header = is_zlib_cmf_flg(data[0], data[1]);
+    let qt_zlib_header = data.len() >= 12 && is_zlib_cmf_flg(data[4], data[5]);
+    let (has_qt_header, size_hint, zlib_slice) = if !raw_zlib_header && qt_zlib_header {
         let declared = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
         // Qt treats this field as an initial output-buffer size hint, not an
         // exact length assertion. Never trust it for an unbounded allocation.
@@ -422,7 +421,7 @@ mod tests {
 
     #[test]
     fn qt_qcompress_size_field_is_only_a_bounded_capacity_hint() {
-        for hint in [0u32, 11, 12, 13, 255, 0x00ff_ffff] {
+        for hint in [0u32, 11, 12, 13, 255, 0x00ff_ffff, 0x0100_0000] {
             let mut framed = hint.to_be_bytes().to_vec();
             framed.extend_from_slice(ZLIB_HELLO);
             assert!(looks_like_zlib_or_qt(&framed));
