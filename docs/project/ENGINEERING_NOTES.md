@@ -152,18 +152,29 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
 
-## Single mirror/cache publication gate — 2026-12-05 review
+## Mirror publication concurrency — current review, 2026-12-05
 
-The canonical ordering boundary is PR #180's per-`AppState` `mirror_sync_lock`. PR #219 is its only active offload child. Do not add a second process-global order mutex for the same JSON/UCI and derived-cache publication domain.
+The current #180 branch is the parent candidate, but its per-`AppState` `mirror_sync_lock` alone does not close every publication race. Do not equate the presence of a mirror gate with complete writer serialization.
 
-- Full mirror publication, pending-seed publication and pending-seed capture use `spawn_blocking`; the mirror gate remains held until the blocking work completes.
-- Store read guards are released after creating owned projections and before serialization, JSON/UCI persistence or section-cache generation.
-- Cache-only refresh without a pending seed uses `section_cache_projection`, containing only sections, outbound sources, outbound groups and balancers. Pending-seed publication uses the wider `mirror_sync_projection`.
-- The generic blocking helper reports `JoinError` without panicking. Pending generations are marked published only after the worker reports successful persistence; a failed worker leaves the seed retryable.
-- Snapshot cloning of the JSON map after a pending-seed publication is also performed on the blocking worker, rather than copying the map back on a Tokio worker.
-- `MirrorSectionsSeed::payload_from_seed` belongs in the #219 child, where it is used as the retry fallback. Keep it out of #180 so the parent does not carry a dead-code helper solely for a child feature.
-- Direct `sync_section_cache` callsites must be audited individually. A cache-only writer that bypasses the ordering gate can publish revision N after a state-aware publisher has already published N+1.
-- Required regression: pause a publisher after it captures revision N; commit N+1 and run every relevant direct cache/partial-map writer; resume the delayed publisher; assert the final JSON/UCI map and every derived cache match N+1 and retain unrelated extension fields.
-- PR #197's four-field projection has been consolidated into #219. PR #217/#221/#222/#224 are superseded; do not reintroduce their competing publisher variants.
-- Keep the Store read lock short. The operation-order gate may span serialization and file/cache publication; data-lock and operation-lock scopes have different purposes and must not be conflated.
+- **Revision pinning:** PR #194 adds a revision-pinned publisher. A detached Store snapshot must not publish managed JSON fields after a newer Store revision has committed. Recheck the revision under a Store read guard; recapture/retry if it changed. Hold that guard through JSON-map merge and persistence only, then release it before section-cache generation. PR #194 is still based on closed #215 and must be rebased and requalified.
+- **UCI writers:** PR #208 proposes the lock order UCI transaction mutex → per-AppState mirror gate, with a UCI-already-held helper for call sites already inside a UCI transaction. Its branch is based on closed #168 and is too far behind to merge. Port the behavior, not the stale branch, after #194 is reconciled.
+- **Required lock order:** UCI transaction mutex → per-AppState mirror gate → Store read/write lock → JSON sections write lock. Cache-only publication takes the mirror gate and a narrow Store projection; it must not acquire the UCI mutex or mutate JSON sections. Audit every production `persist_json_sections` writer and add an interleaving test for every uncovered path.
+- **Persistence failure:** the in-memory JSON map may already have changed before disk persistence fails. A seed capture must return the actual current in-memory map and leave the pending seed unacknowledged for retry. Never return an older pre-publication seed as if it represented current state.
+- **No second global gate:** do not add `JSON_SYNC_ORDER_LOCK` / `JSON_SYNC_LOCK` to compensate for missed writers. Fix writer coverage and use the single documented order.
 
+### Blocking offload status
+
+PR #219 and its duplicate variants #217/#221/#222/#224 were closed unmerged. The cancellation-safe `OwnedMutexGuard` pattern and `spawn_blocking` publisher are experiments only; neither is in #180. The narrow four-field `section_cache_projection` from closed #197 is also not accepted in the parent. Do not claim these optimizations are implemented.
+
+If blocking offload is reopened, the gate must be owned by the worker (or returned with its result) so cancellation of the awaiting async task cannot release publication ordering while the blocking task is still running. Mark a pending generation published only after successful persistence and before releasing the gate. Keep Store data guards out of serialization and filesystem work.
+
+### DEFLATE build-versus-adopt
+
+The custom bounded decoder is existing functionality extracted into `src/deflate.rs`, not wholly new code. #214/#216 pass exact-head CI, including ARM64 package qualification. `flate2` with its explicit `miniz_oxide` backend is a viable pure-Rust alternative; `bufread::ZlibDecoder` plus `Read::take(limit + 1)` and checking `into_inner()` after EOF can preserve output bounds and trailing-byte rejection. It is not accepted yet: the current lockfile has no compression crate, and no same-device ARMv6/ARMv7 latency, allocation or binary-size comparison has been run. Retain the custom decoder until that evidence exists.
+
+### Qualification and deployment boundary
+
+- PR #180 exact-head Rust qualification remains pending.
+- PR #194 and #208 are candidates, not accepted changes.
+- PR #214/#216 are CI-qualified at their exact heads but remain Draft pending review and target-device benchmarks.
+- No PR merge, package promotion, install, service restart, live-router modification or deployment is authorized by this work.
