@@ -101,7 +101,7 @@ The code-only changes in `src/ai_doctor.rs` and `src/crypto_gen.rs` use an expli
 
 - **#203:** borrowed source/group/balancer indexes are being qualified on exact head `9f9844c2`; duplicate semantics remain first matching group and any enabled balancer match.
 - **#214/#216:** the bounded RFC 1950/1951/Qt decoder is extracted and overlapping LZ77 matches use bulk copy; fixed Huffman tables are cached. #216's prior `E0597` failure was followed by a new head `aac6fa99`; run 47495667741 is pending. No performance claim until target benchmarks.
-- **#217:** the JSON/cache read model copies only the audited transitive Store fields, releases the Store lock, then offloads synchronous work to `spawn_blocking` while serializing publishers. Review lock order and `JoinError` handling before promotion.
+- **#217:** the JSON/cache read model copies only the audited transitive Store fields, releases the Store lock, then offloads synchronous work to `spawn_blocking`. Its global `JSON_SYNC_ORDER_LOCK` does not coordinate with #180's per-AppState `mirror_sync_lock`; do not combine both as independent publisher protocols. Reuse #180's commit-ordered gate or add revision/generation validation plus a deterministic paused-publisher race test. Also review `JoinError` handling before promotion; this integration gate was raised in PR conversation.
 - **#197:** the four-collection section-cache projection is under exact-head CI, but its base is 85 commits behind #180 and requires rebase.
 - **#213/#215:** rollback/seed follow-ups are based on the previous #180 head; #213's run failed formatting and #215 is currently non-mergeable. Rebase both only after the parent is stable.
 
