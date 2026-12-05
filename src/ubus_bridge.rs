@@ -23966,7 +23966,6 @@ mod mirror_sync_snapshot_tests {
     }
 }
 
-
 #[cfg(test)]
 mod json_mirror_merge_tests {
     use super::merge_json_sections_for_store;
