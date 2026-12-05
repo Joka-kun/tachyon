@@ -90,8 +90,12 @@ fn extract_luci_shell_subview(path: &str) -> Option<Option<&str>> {
     None
 }
 
-fn percent_decode_query_val(raw: &str) -> String {
+fn percent_decode_query_val(raw: &str) -> std::borrow::Cow<'_, str> {
     let bytes = raw.as_bytes();
+    if !bytes.iter().any(|byte| matches!(*byte, b'+' | b'%')) {
+        return std::borrow::Cow::Borrowed(raw);
+    }
+
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
@@ -101,27 +105,28 @@ fn percent_decode_query_val(raw: &str) -> String {
                 i += 1;
             }
             b'%' if i + 2 < bytes.len() => {
-                if let (Ok(s), Some(Ok(v))) = (
-                    std::str::from_utf8(&bytes[i + 1..i + 3]),
-                    std::str::from_utf8(&bytes[i + 1..i + 3])
-                        .ok()
-                        .map(|h| u8::from_str_radix(h, 16)),
-                ) {
-                    let _ = s;
-                    out.push(v);
+                let decoded = std::str::from_utf8(&bytes[i + 1..i + 3])
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+                if let Some(value) = decoded {
+                    out.push(value);
                     i += 3;
                 } else {
                     out.push(bytes[i]);
                     i += 1;
                 }
             }
-            b => {
-                out.push(b);
+            byte => {
+                out.push(byte);
                 i += 1;
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    let decoded = match String::from_utf8(out) {
+        Ok(decoded) => decoded,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    };
+    std::borrow::Cow::Owned(decoded)
 }
 
 fn parse_exit_country_query(query: &str) -> (bool, Option<String>) {
@@ -131,17 +136,24 @@ fn parse_exit_country_query(query: &str) -> (bool, Option<String>) {
         if pair.is_empty() {
             continue;
         }
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        match k {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        match key {
             "refresh" => {
-                let lv = v.trim().to_ascii_lowercase();
-                refresh = matches!(lv.as_str(), "1" | "true" | "yes" | "on");
+                let value = value.trim();
+                refresh = value == "1"
+                    || value.eq_ignore_ascii_case("true")
+                    || value.eq_ignore_ascii_case("yes")
+                    || value.eq_ignore_ascii_case("on");
             }
             "node" | "active_node" => {
-                let decoded = percent_decode_query_val(v);
-                let trimmed = decoded.trim();
-                if !trimmed.is_empty() {
-                    node = Some(trimmed.to_string());
+                let decoded = percent_decode_query_val(value);
+                let trimmed_len = decoded.trim().len();
+                if trimmed_len > 0 {
+                    node = Some(if trimmed_len == decoded.len() {
+                        decoded.into_owned()
+                    } else {
+                        decoded.trim().to_owned()
+                    });
                 }
             }
             _ => {}
@@ -6155,13 +6167,28 @@ mod tests {
         assert_eq!(parse_exit_country_query(""), (false, None));
         assert_eq!(parse_exit_country_query("refresh=1"), (true, None));
         assert_eq!(
-            parse_exit_country_query("refresh=true&node=NL%20Fast%2B1"),
+            parse_exit_country_query("refresh=TRUE&node=NL%20Fast%2B1"),
             (true, Some("NL Fast+1".to_string()))
         );
         assert_eq!(
-            parse_exit_country_query("node=DE-01&refresh=0"),
-            (false, Some("DE-01".to_string()))
+            parse_exit_country_query("node=DE-01&refresh=YeS"),
+            (true, Some("DE-01".to_string()))
         );
+        assert_eq!(
+            parse_exit_country_query("node=%20NL%20&refresh=0"),
+            (false, Some("NL".to_string()))
+        );
+    }
+
+    #[test]
+    fn percent_decode_query_val_preserves_malformed_escapes_and_lossy_utf8() {
+        assert_eq!(
+            percent_decode_query_val("A+B%2BC%GG%2").as_ref(),
+            "A B+C%GG%2"
+        );
+        assert_eq!(percent_decode_query_val("%FF").as_ref(), "�");
+        assert_eq!(percent_decode_query_val("%E2%9C%93").as_ref(), "✓");
+        assert_eq!(percent_decode_query_val("plain").as_ref(), "plain");
     }
 
     #[test]
