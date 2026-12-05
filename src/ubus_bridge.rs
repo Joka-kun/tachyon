@@ -24863,12 +24863,14 @@ mod mirror_sync_snapshot_tests {
                 && state.first_call
             {
                 state.first_call = false;
-                state.started
+                state
+                    .started
                     .take()
                     .expect("publish start sender")
                     .send(())
                     .expect("signal blocking publish");
-                state.release
+                state
+                    .release
                     .take()
                     .expect("publish release receiver")
                     .recv()
@@ -26343,7 +26345,6 @@ mod ubus_mutation_cancellation_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-
 
 #[cfg(test)]
 mod scheduled_mirror_refresh_tests {
