@@ -6214,7 +6214,6 @@ static METADATA_JSON_CACHE: OnceLock<
 > = OnceLock::new();
 
 #[cfg(test)]
-static METADATA_CACHE_REBUILDS: PortableAtomicU64 = PortableAtomicU64::new(0);
 
 fn metadata_section_cache_mtime_ns(section: &str) -> u64 {
     let cache_dir = crate::store::runtime_state_dir().join("section-cache");
@@ -6256,7 +6255,6 @@ async fn get_metadata_cached_json(state: &AppState, kind: u8, section: &str) -> 
         let d = state.data.read().await;
         let gen_now = state.store_generation();
         #[cfg(test)]
-        METADATA_CACHE_REBUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let s = if kind == 0 {
             let val = read_pure_rust_outbound_metadata(&d, section);
             serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string())
