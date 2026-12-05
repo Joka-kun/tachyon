@@ -18583,6 +18583,7 @@ fn merge_json_sections_for_store(
     }
 }
 
+#[cfg(test)]
 fn sync_from_store_to_json_and_cache_with_existing(
     store: &crate::store::RouterStoreData,
     existing_sections: Map<String, Value>,
