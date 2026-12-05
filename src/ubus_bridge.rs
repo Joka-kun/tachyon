@@ -25337,8 +25337,9 @@ mod mirror_blocking_publisher_tests {
         );
 
         release_tx.send(()).expect("release blocking worker");
-        tokio::time::timeout(std::time::Duration::from_secs(2), gate.lock())
-            .await
-            .expect("blocking worker should release the gate after completion");
+        let _released_guard =
+            tokio::time::timeout(std::time::Duration::from_secs(2), gate.lock())
+                .await
+                .expect("blocking worker should release the gate after completion");
     }
 }
