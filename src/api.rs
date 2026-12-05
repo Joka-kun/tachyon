@@ -6020,8 +6020,7 @@ mod tests {
         }))
         .unwrap();
 
-        let response =
-            dispatch_test_api_request(&state, &core, "POST", "/api/restore", &body).await;
+        let response = dispatch_test_api_request(&state, &core, "POST", "/api/restore", &body).await;
         assert!(
             response.starts_with("HTTP/1.1 400 Bad Request"),
             "invalid restore must be rejected: {response}"
@@ -6043,9 +6042,7 @@ mod tests {
             "a rejected restore must not replace the JSON section mirror"
         );
         assert_eq!(
-            ubus_bridge::serialize_json_sections_to_uci(
-                &ubus_bridge::get_json_sections_snapshot()
-            ),
+            ubus_bridge::serialize_json_sections_to_uci(&ubus_bridge::get_json_sections_snapshot()),
             before_uci,
             "a rejected restore must not rewrite the UCI mirror"
         );
