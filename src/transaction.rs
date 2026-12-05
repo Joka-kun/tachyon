@@ -324,6 +324,17 @@ pub struct ConfigPlanReport {
     pub summary: Value,
 }
 
+/// Build a first-match source index, preserving the planner's former Vec::find semantics.
+fn build_source_index(
+    sources: &[crate::store::OutboundSource],
+) -> HashMap<&str, &crate::store::OutboundSource> {
+    let mut index = HashMap::with_capacity(sources.len());
+    for source in sources {
+        index.entry(source.id.as_str()).or_insert(source);
+    }
+    index
+}
+
 /// Build a first-match index for outbound groups, preserving the planner's existing
 /// `iter().find(|group| group.id == id)` semantics when malformed input contains duplicate IDs.
 fn build_group_enabled_index(groups: &[crate::store::OutboundGroup]) -> HashMap<&str, bool> {
@@ -356,11 +367,7 @@ pub(crate) fn analyze_config_plan_with_compiled(
     let mut warnings = Vec::new();
 
     let cond_ids: HashSet<&str> = candidate.conditions.iter().map(|c| c.id.as_str()).collect();
-    let src_by_id: HashMap<&str, &crate::store::OutboundSource> = candidate
-        .outbound_sources
-        .iter()
-        .map(|source| (source.id.as_str(), source))
-        .collect();
+    let src_by_id = build_source_index(&candidate.outbound_sources);
     let balancer_enabled_by_id = build_balancer_enabled_index(&candidate.balancers);
     let group_enabled_by_id = build_group_enabled_index(&candidate.outbound_groups);
     let sec_ids: HashSet<&str> = candidate.sections.iter().map(|s| s.id.as_str()).collect();
@@ -1947,6 +1954,24 @@ mod tests {
 
     #[test]
     fn config_plan_reference_indexes_preserve_duplicate_id_lookup_semantics() {
+        let sources = vec![
+            crate::store::OutboundSource {
+                id: "duplicate".to_owned(),
+                enabled: false,
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "duplicate".to_owned(),
+                enabled: true,
+                ..Default::default()
+            },
+        ];
+        let source_index = build_source_index(&sources);
+        assert!(
+            !source_index["duplicate"].enabled,
+            "source lookup must preserve first-match Vec::find behavior"
+        );
+
         let groups = vec![
             crate::store::OutboundGroup {
                 id: "duplicate".to_owned(),
