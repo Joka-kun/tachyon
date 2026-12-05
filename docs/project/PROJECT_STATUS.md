@@ -31,7 +31,7 @@ Last updated: 2026-12-05
 - The Store read guard is held only while cloning the current state; cache construction and filesystem writes happen after it is released.
 - REST, UBUS, CoreManager, startup/reload and Telegram Bot paths use the shared helpers. The Telegram-specific compatibility serializer runs under the same gate.
 - The branch is 2 commits ahead and 0 behind the current parent at the time of this update. It remains Draft and is not approved for merge.
-- The current mirror snapshot still clones full `RouterStoreData`; a narrow `SectionCacheSnapshot` is the next optimization after field-use and parity audits.
+- The current mirror snapshot still clones full `RouterStoreData`; a narrow `SectionCacheSnapshot` is the next optimization. First-pass cache inputs are `settings`, `sections`, `outbound_sources`, `outbound_groups` and `balancers`; the JSON/UCI map needs a broader projection and should be built separately. This is a static audit, not a final field contract.
 
 ## Latest integration CI blocker — AI Doctor stack
 
@@ -59,6 +59,6 @@ Last updated: 2026-12-05
 
 1. Obtain exact-head CI for PR #119 and PR #168; keep both Draft until formatting, Clippy, Full/Light tests and portability/package gates pass.
 2. Add REST-level regression tests for full replacement success, concurrent-write conflict and failed-restore mirror preservation.
-3. Replace the temporary full-store mirror clone with a narrow `SectionCacheSnapshot`, backed by field-use and parity tests.
+3. Complete the transitive field-use audit, then split JSON/UCI map generation from a narrow `SectionCacheSnapshot` (`settings`, `sections`, `outbound_sources`, `outbound_groups`, `balancers` are the current candidates); add parity tests before replacing the full clone.
 4. Reconcile the PR stack and re-run all required qualification gates on the final combined head.
 5. Measure CPU, memory, allocations and lock timing before claiming runtime improvements; only then remove files with a complete reference proof.

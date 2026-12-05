@@ -25,7 +25,7 @@ Last updated: 2026-12-05
 - [x] Migrate REST `/api/store`, `/api/wizard/apply` and `/api/restore` to capture and pass the expected revision.
 - [x] Publish restored JSON/UCI sections only after a successful transaction; serialize publication through a per-`AppState` mirror gate and capture the latest owned Store snapshot under a short read guard.
 - [x] Move JSON/UCI map and section-cache generation outside Store read-lock scopes; the current implementation uses one owned `RouterStoreData` snapshot per serialized publication (Draft PR #168).
-- [ ] Replace the temporary full-store mirror snapshot with a narrow `SectionCacheSnapshot` after a transitive field-use audit, parity tests and measurements.
+- [ ] Replace the temporary full-store mirror snapshot with a narrow `SectionCacheSnapshot`. First-pass cache inputs are `settings`, `sections`, `outbound_sources`, `outbound_groups` and `balancers`; build the broader JSON/UCI map separately, then publish map/cache after releasing the Store read guard. Confirm all transitive feature-gated inputs and parity tests before implementation.
 - [ ] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
 - [x] Audit the Rust source tree for direct JSON/UCI and section-cache publication paths; migrate REST, UBUS, CoreManager, startup/reload and Telegram Bot state-aware paths to the per-AppState helpers. Low-level pure sync functions remain for local fixtures/tests.
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.

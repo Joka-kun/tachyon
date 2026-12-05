@@ -42,7 +42,23 @@ External section maps from restore/import/reset must be supplied only after the 
 
 The current owned snapshot is a full `RouterStoreData` clone. This bounds Store read-lock duration and gives the cache builders a consistent owned view, but it adds one full clone per mirror publication. It is an interim correctness/lock-duration trade-off, not a proven performance win.
 
-Next, derive a narrow `SectionCacheSnapshot` containing only the transitive inputs required by JSON/UCI generation, Telegram serialization and cache builders. Prove field coverage with a call-graph audit and parity tests before replacing the full snapshot. Measure same-device CPU, peak RSS, allocations and Store/mirror lock wait/hold times before claiming improvement.
+### First-pass cache input audit
+
+The current call graph suggests a smaller cache-only projection than `RouterStoreData`:
+
+- `sync_section_cache` directly reads `settings` and `outbound_sources`.
+- `PreparedSources::build` reads `outbound_sources` and `outbound_groups`.
+- `collect_section_sources_with_owner` reads `sections`, `outbound_sources`, `outbound_groups` and `balancers`.
+- `build_all_section_balancer_caches_with_prepared` reads `sections`, `outbound_sources`, `outbound_groups` and `balancers`.
+- Metadata/subscription generation uses the same source/section inputs plus settings.
+
+Candidate cache projection: `settings`, `sections`, `outbound_sources`, `outbound_groups`, `balancers`. This is a first-pass field map, not a final contract; verify every transitive helper and feature-gated path.
+
+The generic JSON/UCI map builder consumes a wider configuration surface (including settings, Telegram, guest mode, sections, conditions, sources, balancers, groups and migration metadata). The follow-up should build that owned JSON map separately under the short Store read guard, capture only the cache projection, release the guard, then persist the map and build/write caches. Apply Telegram's compatibility mapping before publishing the map. Do not deep-clone the whole store merely to carry it across filesystem work.
+
+The existing `core_config_projection` is reusable evidence but is broader than this cache-only candidate: it also copies conditions, servers, profiles, schedules and the Telegram bot-proxy field. Do not treat it as the minimal cache projection without parity tests.
+
+Measure same-device CPU, peak RSS, allocations and Store/mirror lock wait/hold times before claiming improvement.
 
 
 ## Constrained async stack
