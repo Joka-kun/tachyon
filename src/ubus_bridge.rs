@@ -24528,7 +24528,7 @@ mod cli_store_independent_route_state_tests {
         assert!(
             resolved_json["addresses"]
                 .as_array()
-                .is_some_and(|ips| ips.iter().any(|ip| ip == "127.0.0.1"))
+                .is_some_and(|ips| ips.iter().any(|ip| ip.as_str() == Some("127.0.0.1")))
         );
 
         let known_good_path = state.lkg_path.clone();
