@@ -858,12 +858,6 @@ pub(crate) fn commit_transaction_boxed_in_history_dir_with_mirror_seed<'a>(
             (None, commit_guard)
         };
 
-        // A seed captured before parsing/validation is only a section payload.
-        // Assign its publication generation while both mirror and commit gates are held,
-        // so generation order follows successful Store commit order (including rollback).
-        let mirror_seed = mirror_seed
-            .map(|seed| state.new_mirror_sections_seed_shared(seed.shared_sections()));
-
         // Keep the data lock through persistence, rollback and history. No other
         // in-process writer may interleave with publication of these two files.
         let recorded_id = {
@@ -1241,8 +1235,10 @@ mod tests {
         let state = AppState::load_or_create(&store_path).expect("load store");
 
         // Capture the UCI rollback baseline before the first transaction.
-        let baseline_seed = state.new_mirror_sections_seed(serde_json::Map::new());
+        let baseline_seed =
+            MirrorSectionsSeed::payload_shared(std::sync::Arc::new(serde_json::Map::new()));
         let baseline_generation = baseline_seed.generation;
+        assert_eq!(baseline_generation, 0, "captured baseline is payload-only");
         let original_port = state.data.read().await.settings.listen_port;
 
         let mut applied = state.data.read().await.clone();
@@ -1252,7 +1248,8 @@ mod tests {
         applied.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
         applied.settings.fakeip_inet6_range = "fc00::/18".into();
         applied.settings.listen_port = original_port.saturating_add(1);
-        let applied_seed = state.new_mirror_sections_seed(serde_json::Map::new());
+        let applied_seed =
+            MirrorSectionsSeed::payload_shared(std::sync::Arc::new(serde_json::Map::new()));
         commit_transaction_with_source_and_mirror_seed(
             &state,
             applied,
