@@ -31,11 +31,11 @@ Last updated: 2026-12-05
 ## Mirror publication follow-up — PR #180 and this branch
 
 - Parent PR #180 introduces a per-AppState mirror mutex, captures a Store snapshot under a short read lock, and moves section-cache generation/file I/O outside the Store lock.
-- Parent run [47452362255](https://github.com/Joka-kun/tachyon/actions/runs/47452362255) failed Clippy on two test-only `field_reassign_with_default` cases. The latest parent head `79066c8ff10c2906b3c14a4f1bf281570c264048` includes those fixes.
-- Follow-up branch: `qualification/product-upstream-mirror-map-atomic-publication-20261205`, based on that exact parent head.
+- Parent run [47452362255](https://github.com/Joka-kun/tachyon/actions/runs/47452362255) failed Clippy on two test-only `field_reassign_with_default` cases. The parent head `79066c8ff10c2906b3c14a4f1bf281570c264048` includes those fixes; the follow-up UCI assertion adjustment is now in parent head `f65181709a10b535c240c29492f430c5292a60c9`.
+- Follow-up branch: `qualification/product-upstream-mirror-map-atomic-publication-20261205`, based on current parent head `f65181709a10b535c240c29492f430c5292a60c9`.
 - The follow-up prevents a stale Store snapshot from overwriting newer managed fields: it rechecks `base_revision` under a fresh read guard and retries if a writer committed after snapshot capture.
 - It merges the JSON/UCI map against the latest map while holding the global section-map write lock, so partial UCI/UI writes cannot be lost between read and replacement. The Store lock is released before section-cache generation and per-section file I/O.
-- Two focused tests cover latest-map preservation and explicit restore-seed semantics. Exact-head CI is pending; no runtime performance claim is made.
+- Two focused tests cover latest-map preservation and explicit restore-seed semantics. Parent run [47453688857](https://github.com/Joka-kun/tachyon/actions/runs/47453688857) is in progress; this branch's exact-head CI is pending. No runtime performance claim is made.
 - PR #174's narrower guarded-publication implementation overlaps this more complete mirror path; reconcile it rather than merging both independently.
 
 ## Qualification state
