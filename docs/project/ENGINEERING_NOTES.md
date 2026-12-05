@@ -245,3 +245,19 @@ Decision: keep #214/#216 as the custom baseline and #229 as a non-mergeable alte
 - PR #220 introduces method-specific LiveTelemetry read models; current head `8a427812`, exact-head run 47497199540 is in progress. PR #230 is stacked on #220 and moves event/job read and mutation commands ahead of the Store snapshot; current head `c9d16974`, exact-head run 47498258352 is in progress after an earlier proxy-cache unit-test failure.
 - Keep the two chains separate until each passes exact-head output-parity, Full/Light, Clippy, portability and package checks. No numeric speedup is claimed without matched-device measurements.
 - No numeric performance claim is supported until the same target device and payload corpus are used for baseline and candidate measurements.
+
+
+## Revision-pinned mirror publication and cancellation
+
+The closed PR #194 demonstrated a second invariant beyond publisher serialization: an unseeded Store writer can commit while a detached snapshot is being published. A mirror worker must capture a Store revision and projection under a short read lock, release the lock before JSON/UCI and cache work, then compare the revision after publication. If it changed, recapture and retry while retaining the same per-AppState mirror gate. The loop belongs inside the `spawn_blocking` closure that owns the `OwnedMutexGuard`; putting the retry only in the async waiter leaves a cancellation window after the worker finishes.
+
+The current PR #231 has cancellation-safe gate ownership and includes the no-pending Store/JSON rebase, but it still needs this revision-pinned retry loop for full publication, section-cache publication and seed capture. `capture_store_and_json_sections_seed` must return a Store snapshot paired with the final stable seed. Port the invariant from #194, not the closed branch implementation.
+
+## Persistence failure in no-pending baseline capture
+
+The no-pending rebase helper updates the in-memory JSON map and calls `persist_json_sections`, but currently discards its boolean result. If persistence fails, the returned seed can look successful while the on-disk mirror remains stale and no pending generation guarantees a retry. The helper should return the persistence outcome and the caller should surface/log the failure or arrange a retryable publication. The blocking worker already provides a place to propagate this result without holding the Store read lock.
+
+## Qt qCompress size-prefix semantics
+
+The four-byte big-endian qCompress prefix is an initial output-size hint, not a strict equality assertion. Qt's implementation grows the output buffer when the hint is too small; the application must still enforce its own hard decompressed-output limit. The current #229 bounded adapter follows that model and caps the allocation hint. Qt also represents an empty qCompress payload as a four-byte zero header; the VPN payload boundary intentionally rejects empty output, so retain an explicit regression test documenting that application-level choice.
+
