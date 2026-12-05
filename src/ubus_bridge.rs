@@ -24658,7 +24658,7 @@ mod mirror_sync_snapshot_tests {
 
 #[cfg(test)]
 mod json_mirror_merge_tests {
-    use super::{merge_json_sections_for_store, merge_uci_ui_prefs_in_sections};
+    use super::*;
     use serde_json::{Map, Value, json};
 
     #[tokio::test]
