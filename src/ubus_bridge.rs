@@ -109,15 +109,31 @@ pub fn normalize_entware_dns_mode(raw: &str) -> &'static str {
 }
 
 fn json_sections_path() -> PathBuf {
-    if let Ok(env_dir) = std::env::var("TACHYON_DATA_DIR") {
-        let trimmed = env_dir.trim();
-        if !trimmed.is_empty() {
-            return Path::new(trimmed).join("config_sections.json");
-        }
+    #[cfg(test)]
+    {
+        static TEST_JSON_SECTIONS_PATH: OnceLock<PathBuf> = OnceLock::new();
+        TEST_JSON_SECTIONS_PATH
+            .get_or_init(|| {
+                std::env::temp_dir().join(format!(
+                    "tachyon-json-sections-test-{}.json",
+                    std::process::id()
+                ))
+            })
+            .clone()
     }
-    crate::platform::paths()
-        .data_dir
-        .join("config_sections.json")
+
+    #[cfg(not(test))]
+    {
+        if let Ok(env_dir) = std::env::var("TACHYON_DATA_DIR") {
+            let trimmed = env_dir.trim();
+            if !trimmed.is_empty() {
+                return Path::new(trimmed).join("config_sections.json");
+            }
+        }
+        crate::platform::paths()
+            .data_dir
+            .join("config_sections.json")
+    }
 }
 
 fn json_sections_store() -> &'static RwLock<Map<String, Value>> {
