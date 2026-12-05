@@ -18673,6 +18673,7 @@ fn merge_json_sections_for_store(
     new_map
 }
 
+#[cfg(test)]
 fn sync_from_store_to_json_and_cache_with_existing(
     store: &crate::store::RouterStoreData,
     existing_sections: Map<String, Value>,
@@ -18687,16 +18688,37 @@ fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
     sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
 }
 
-async fn capture_mirror_sync_snapshot<'a>(
+async fn capture_mirror_publication_snapshot<'a>(
+    state: &'a AppState,
+    replacement_sections: Option<Map<String, Value>>,
+) -> (
+    tokio::sync::MutexGuard<'a, ()>,
+    Map<String, Value>,
+    crate::store::RouterStoreData,
+) {
+    let mirror_guard = state.mirror_sync_lock.lock().await;
+    let existing_sections = replacement_sections.unwrap_or_else(get_json_sections_snapshot);
+    let (new_map, cache_snapshot) = {
+        let current = state.data.read().await;
+        // Merge managed fields from the current committed Store and copy only the
+        // section-cache inputs. No filesystem work occurs while Store is guarded.
+        let new_map = merge_json_sections_for_store(&current, existing_sections);
+        let cache_snapshot = current.section_cache_projection();
+        (new_map, cache_snapshot)
+    };
+    (mirror_guard, new_map, cache_snapshot)
+}
+
+async fn capture_section_cache_snapshot<'a>(
     state: &'a AppState,
 ) -> (
     tokio::sync::MutexGuard<'a, ()>,
     crate::store::RouterStoreData,
 ) {
     let mirror_guard = state.mirror_sync_lock.lock().await;
-    // Keep the Store read lock only for the ownership copy. Cache work and file I/O
-    // run after the guard has been released.
-    let snapshot = state.data.read().await.clone();
+    // The Store read lock covers only the four cache inputs copied by the projection.
+    // Cache construction and filesystem work run after the guard has been released.
+    let snapshot = state.data.read().await.section_cache_projection();
     (mirror_guard, snapshot)
 }
 
@@ -18704,13 +18726,14 @@ pub(crate) async fn sync_app_state_to_json_and_cache(
     state: &AppState,
     replacement_sections: Option<Map<String, Value>>,
 ) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
-    let existing_sections = replacement_sections.unwrap_or_else(get_json_sections_snapshot);
-    sync_from_store_to_json_and_cache_with_existing(&snapshot, existing_sections);
+    let (_mirror_guard, new_map, cache_snapshot) =
+        capture_mirror_publication_snapshot(state, replacement_sections).await;
+    set_json_sections_snapshot(new_map);
+    sync_section_cache(&cache_snapshot);
 }
 
 pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
-    let (_mirror_guard, snapshot) = capture_mirror_sync_snapshot(state).await;
+    let (_mirror_guard, snapshot) = capture_section_cache_snapshot(state).await;
     sync_section_cache(&snapshot);
 }
 
@@ -23722,7 +23745,58 @@ tls=TLSv1.3
             ..Default::default()
         };
 
+        let projection = store.section_cache_projection();
+        assert!(projection.conditions.is_empty());
+        assert!(projection.servers.is_empty());
+        assert!(projection.profiles.is_empty());
+        assert!(projection.schedules.is_empty());
+        assert!(projection.device_registry.is_empty());
+
         let prepared = crate::config_gen::PreparedSources::build(&store);
+        let projected_prepared = crate::config_gen::PreparedSources::build(&projection);
+        assert_eq!(prepared.all_built, projected_prepared.all_built);
+        assert_eq!(prepared.raw_source_tag_map, projected_prepared.raw_source_tag_map);
+        assert_eq!(prepared.raw_group_tag_map, projected_prepared.raw_group_tag_map);
+        assert_eq!(
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &store,
+                &prepared
+            ),
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &projection,
+                &projected_prepared
+            ),
+            "balancer cache payloads must be identical for the narrow projection"
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links(&store, "MainPrep", true),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "MainPrep",
+                true,
+                &projected_prepared
+            ),
+            "section outbound metadata must be identical for the narrow projection"
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links(&store, "_sources", true),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "_sources",
+                true,
+                &projected_prepared
+            ),
+            "aggregate outbound metadata must be identical for the narrow projection"
+        );
+        assert_eq!(
+            read_pure_rust_subscription_metadata(&store, "MainPrep"),
+            read_pure_rust_subscription_metadata_with_prepared(
+                &projection,
+                "MainPrep",
+                Some(&projected_prepared)
+            ),
+            "subscription metadata must be identical for the narrow projection"
+        );
         assert_eq!(
             build_outbound_metadata_and_links(&store, "MainPrep", true),
             build_outbound_metadata_and_links_with_prepared(&store, "MainPrep", true, &prepared)
@@ -24026,23 +24100,44 @@ mod mirror_sync_snapshot_tests {
         ));
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
 
+        {
+            let mut current = state.data.write().await;
+            current.sections.push(crate::store::RoutingSection {
+                id: "mirror-test".to_string(),
+                label: "initial".to_string(),
+                ..Default::default()
+            });
+        }
         // Simulate a publisher that has captured revision N and is still writing caches.
-        let (first_guard, first_snapshot) = capture_mirror_sync_snapshot(&state).await;
+        let (first_guard, _first_map, first_snapshot) =
+            capture_mirror_publication_snapshot(&state, None).await;
 
         // A store writer must proceed while the first publisher retains only the mirror lock.
         let writer_state = Arc::clone(&state);
         tokio::time::timeout(std::time::Duration::from_secs(2), async move {
             let mut current = writer_state.data.write().await;
-            current.settings.lang = "en".to_string();
+            current
+                .sections
+                .iter_mut()
+                .find(|section| section.id == "mirror-test")
+                .expect("mirror test section")
+                .label = "latest".to_string();
         })
         .await
         .expect("mirror publication must not retain the Store read lock");
 
-        // A second publisher waits for the first, then captures the latest revision.
+        // A second publisher waits for the first, then captures the latest section state.
         let second_state = Arc::clone(&state);
         let second = tokio::spawn(async move {
-            let (_guard, snapshot) = capture_mirror_sync_snapshot(&second_state).await;
-            snapshot.settings.lang
+            let (_guard, _map, snapshot) =
+                capture_mirror_publication_snapshot(&second_state, None).await;
+            snapshot
+                .sections
+                .iter()
+                .find(|section| section.id == "mirror-test")
+                .expect("mirror test section")
+                .label
+                .clone()
         });
         tokio::task::yield_now().await;
         assert!(
@@ -24055,8 +24150,16 @@ mod mirror_sync_snapshot_tests {
             .await
             .expect("second mirror publication should acquire the lock")
             .expect("snapshot task should complete");
-        assert_eq!(second_lang, "en");
-        assert_ne!(first_snapshot.settings.lang, second_lang);
+        assert_eq!(second_lang, "latest");
+        assert_eq!(
+            first_snapshot
+                .sections
+                .iter()
+                .find(|section| section.id == "mirror-test")
+                .expect("captured mirror test section")
+                .label,
+            "initial"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
