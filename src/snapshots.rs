@@ -2831,6 +2831,9 @@ mod tests {
             });
             w.settings.dns_servers = vec!["https://1.1.1.1/dns-query".to_string()];
             w.settings.fakeip_enabled = true;
+            // Keep the fixture independent of factory-seeded default rule lists.
+            w.sections.clear();
+            w.conditions.clear();
             w.outbound_sources.push(crate::store::OutboundSource {
                 id: "disabled_src".to_string(),
                 enabled: false,
