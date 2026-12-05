@@ -29,7 +29,7 @@ Last updated: 2026-12-05
 4. **Qualify performance children independently:**
    - #182 — lazy component-CLI Store snapshot (current-parent replay).
    - #148 — fw4 flow-offload settings projection.
-   - #160 — snapshot-listing metadata fast path; #177 is its streaming-envelope follow-up and must preserve native/wrapped/legacy parsing while rejecting duplicate `profile` keys.
+   - #186 — combined snapshot-listing metadata fast path and streaming envelope; preserve native/wrapped/legacy parsing, skip large payloads, and reject duplicate `profile` keys.
 - #178 — narrow config-validation settings projection; keep the config_gen transitive read-set explicit and verify full/projected output parity.
    - #156 — bounded Telegram observer deduplication; verify Live-lock hold time and notification parity.
    - #181 — source-only snapshot for the node-status report (current-parent replay).
@@ -45,7 +45,7 @@ Last updated: 2026-12-05
 - **Already implemented in #119:** Route Explain uses the shared snapshot path in API, AI Doctor and UBUS adapters; MCP uses the corresponding state-based helper. Do not create another projection implementation for these callsites.
 - **Already implemented in #119:** AI Doctor v4 heap-pins its large analysis future at the public wrapper and constrained-stack test callsites. Keep the 512 KiB test stack limit; do not hide stack regressions by increasing it.
 - **Pending in #181:** `build_nodes_status_report` needs only `outbound_sources`; replace its full `RouterStoreData` clone with a source-slice snapshot while preserving tag collision handling, visibility, event/log matching, redaction and JSON output.
-- **Pending in #177 (stacked on #160):** stream the snapshot metadata envelope and skip large payload values; preserve native, wrapped and legacy profile parity.
+- **Pending in #186:** qualify the combined metadata-only snapshot fast path and streaming envelope against native, wrapped and legacy fixtures, large payloads and duplicate profile-key cases.
 - **Pending in #178:** use a narrower settings projection for config validation; keep the compiler's transitive field list explicit and prove projected/full output and diagnostics parity.
 - Keep the observer's notification policy separate from its data snapshot. Preserve notification ordering, category parity and quiet-hours behavior while reducing lock duration and duplicate work.
 - Avoid full-store JSON serialization for optimistic concurrency when the process-local revision already provides the required conflict check.
