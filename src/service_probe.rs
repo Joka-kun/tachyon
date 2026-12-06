@@ -111,9 +111,7 @@ mod service_http_outcome_tests {
                 .iter()
                 .position(|arg| *arg == name)
                 .expect("option exists");
-            args.get(index + 1)
-                .copied()
-                .expect("option value exists")
+            args.get(index + 1).copied().expect("option value exists")
         };
         assert_eq!(option("--proto"), "=https");
         assert_eq!(option("--proto-redir"), "=https");
