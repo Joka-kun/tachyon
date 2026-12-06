@@ -12881,10 +12881,9 @@ mod tests {
             id: "unused-balancer".to_string(),
             ..Default::default()
         });
-        store.device_registry.insert(
-            "aa:bb:cc:dd:ee:ff".to_string(),
-            DeviceMeta::default(),
-        );
+        store
+            .device_registry
+            .insert("aa:bb:cc:dd:ee:ff".to_string(), DeviceMeta::default());
 
         let projection = store.service_health_projection();
 

@@ -12346,9 +12346,7 @@ async fn execute_pure_rust_tachyon_cli(
     }
     let d = {
         let store = state.data.read().await;
-        Box::new(
-            cli_component_store_projection(method, &store).unwrap_or_else(|| (*store).clone()),
-        )
+        Box::new(cli_component_store_projection(method, &store).unwrap_or_else(|| (*store).clone()))
     };
     if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, Some(&d)).await
     {
