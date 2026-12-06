@@ -22,12 +22,7 @@ pub(crate) fn sanitize_probe_host(raw: &str) -> Option<String> {
         s = host_part;
     }
     s = s.trim_start_matches("*.").trim_matches('.');
-    if s.is_empty()
-        || s.len() > 253
-        || s.starts_with('-')
-        || s.ends_with('-')
-        || !s.contains('.')
-    {
+    if s.is_empty() || s.len() > 253 || s.starts_with('-') || s.ends_with('-') || !s.contains('.') {
         return None;
     }
     if !s
