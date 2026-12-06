@@ -5,10 +5,10 @@ Last updated: 2026-12-06
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active fork branch: `product`.
-- Source baseline audited in this pass: `d3a3ea534b4b888193130dfb20a298cbb536e6ce`.
-- Remote branch inventory: `main` and `product` only; 0 open PRs.
-- `main` remains the default branch and is retained.
-- PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` is preserved as an ancestor of `product` (327 ahead, 0 behind).
+- Integrated source baseline: `74efa1d6a1fbf7285cff7c731440ad2b64125d6e`.
+- Remote branch inventory: `main` and `product` only; **0 open PRs**.
+- `main` remains the default branch and is retained because its history is separate from `product`.
+- PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains in `product` history.
 - The old qualification/stacked-PR queue is consolidated. Do not recreate it or delete `main`.
 
 ## Scope and invariants
@@ -38,8 +38,9 @@ Last updated: 2026-12-06
 - [ ] Add a regression for a staged UCI JSON edit racing with profile-merge import; verify changed imported fields win while unrelated concurrent extension fields survive.
 - [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
-- [ ] Re-run the full Full/Light test suites with `RUST_MIN_STACK=524288` and confirm the AI Doctor tool-loop regression passes.
-- [ ] Run exact-head CI after the latest code and documentation commits: formatting, Clippy, Full/Light tests, service-probe, pure-Rust musl, MIPS32, cross-target and qualified package provenance.
+- [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
+- [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
+- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47692747233](https://github.com/Joka-kun/tachyon/actions/runs/47692747233).
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
@@ -54,13 +55,18 @@ Last updated: 2026-12-06
 - [x] Use `network_stack_projection` for firewall quick-toggle application instead of a full Store clone.
 - [x] Avoid nested Store/runtime read-lock acquisition in Telegram settings and proxy menus.
 - [x] Retain the full Store in Telegram route-trace reconciliation after confirming that the Core route-check consumer needs fields outside the route-matching projection.
+- [x] Replace the full WARP registration Store clone with a compact transport snapshot; preserve service-mixed and section-proxy fallback order.
+- [x] Build the Smart Detect probe plan once per tick and reuse the outbound-name set; resolve live leaf outbounds with one `/proxies` request per cycle.
+- [x] Move LKG file persistence off Tokio workers while preserving revision-stable promotion semantics.
+- [x] Use Tokio filesystem reads for Telegram snapshot downloads.
 - [ ] Continue auditing remaining full-Store clones in API, UBUS, diagnostics, subscription and Telegram paths; distinguish required mutation candidates, full-config exports and read-only projections.
+- [ ] Narrow the subscription CLI selector-resolution snapshot and the `service_health_check` read model with parity tests.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
 
 ## P2 — Repository hygiene and branch consolidation
 
-- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,761,454 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
+- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,775,894 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
 - [x] Check duplicate blobs, temporary/backup names and tracked build-output directories; no safe file deletion candidate was identified.
 - [x] Reduce remote branch inventory to `main` and `product`; verify 0 open PRs.
 - [x] Verify PR #286 merged and PR #273's head is preserved in `product` history despite being closed unmerged.
@@ -72,6 +78,6 @@ Last updated: 2026-12-06
 2. Full replacement/import/restore paths use an explicit expected-revision contract.
 3. JSON/UCI mirror and section-cache publication cannot be performed from an older detached Store snapshot.
 4. Existing behavior and Full/Light parity are covered by regression tests.
-5. Exact-head CI and package provenance checks pass on the final integrated tree.
+5. Exact-head CI and qualified package provenance checks pass on the final integrated source tree.
 6. Same-device benchmarks demonstrate any claimed CPU/RAM/allocation improvement.
 7. Tachyon Core and the live router remain unchanged until a separately approved qualification and deployment step.

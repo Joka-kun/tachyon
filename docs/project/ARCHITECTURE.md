@@ -1,6 +1,6 @@
 # Tachyon Fork — Architecture
 
-Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `d3a3ea534b4b888193130dfb20a298cbb536e6ce`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes below are explicitly labeled where they predate this baseline.
+Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `74efa1d6a1fbf7285cff7c731440ad2b64125d6e`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
 
 ## Source-of-truth boundary
 
@@ -11,27 +11,32 @@ Canonical source-derived architecture map for Joka-kun/tachyon. Current integrat
 
 ## Evidence inspected
 
-- Cargo.toml — a05f8b0b9da882dc652159ed5a9cee0a329af37f
-- Cargo.lock — ff3f8fc6e8b180a8c91dca94054a41285debf305
-- src/main.rs — d0145f4fb50560563b5465d441da4bfb88aa721e
-- src/store.rs — 409f46deac8035e7e4f3eacad3efbf047d7fc410
-- src/config_gen.rs — 114d68ab192a82192cedf7eb4da4f7c647bb6e60
-- src/core_mgr.rs — 11541d96098694a8a689eb45777d418cc0959cfc
-- src/api.rs — 140d1e748216700acaa0956461b186f80795fd14
-- src/ubus_bridge.rs — f3471b395a2c594327a3bf8cb6edeb262e6465ca
-- src/snapshots.rs — 1cb8bb87e9e547470cef1344925a4733f5e3a03e
-- src/diagnostics.rs — ce52f5ea08b1fbf126d77775c995d52a15fc72c2
-- src/net_stack.rs — b6b66250b7ed4cec8e3aad127443056b033d9ca7
-- src/tg_bot.rs — 0b7857d79312391f9eda6502b4e96396775c3481
-- fe-app-tachyon/package.json — bb77769b6c3580f0c9703691494cd358301197c2
-- fe-app-tachyon/build-views.js — e29a1c680e0088d75525a268ab9b9ed969c44a23
-- .github/workflows/ci.yml — 825cd5239e826c7609c2604042394cd26cbd6e30
+Exact source baseline: `74efa1d6a1fbf7285cff7c731440ad2b64125d6e`.
+
+- Cargo.toml — `1afb91411c170e5ff4e9de15c4157ca05f79313a`
+- Cargo.lock — `b954d8b1a8bcdc47de44c5e254dc256a837815a0`
+- src/main.rs — `7599293d6d9add4321935045b6e239908808b803`
+- src/store.rs — `ef070c78072ef7ac6b8468075ae8de0f7a6f4227`
+- src/config_gen.rs — `01f55e4b1001173c5b5bff1777d0ef502f63274e`
+- src/core_mgr.rs — `a46237b922772df362ec03b83bbd65a039ebe78a`
+- src/api.rs — `9c17815fc08caf16eb0fc20cfb0c289d5ee71cb6`
+- src/ubus_bridge.rs — `7cd39f4480b666b2610043e8496bb26cfcbc4367`
+- src/snapshots.rs — `44cb06fc28783dc8a3d704789fc0d499f9c4e994`
+- src/diagnostics.rs — `77ca662da8505b93f31818c25631a69245b630ff`
+- src/net_stack.rs — `08ab2ec492f4111282e52e99ef468e821ba60345`
+- src/tg_bot.rs — `1c53a21178cd825618876d957fe498ea5fb3c23f`
+- src/tg_bot/ops.rs — `103b62e17888ffb4db5dec8123263420ced0f91f`
+- src/tg_bot/menus.rs — `115693442cf6567b7a3066217e49dde11211ab7b`
+- src/smart_detect.rs — `63107fd8aa5549cc1a2b9eface1b2fba9434b3d0`
+- fe-app-tachyon/package.json — `c9291387aa6968192aa655296950e0ca0f6b2c88`
+- fe-app-tachyon/build-views.js — `a31189e48fcf1cd1b9f991518b722c752cef188a`
+- .github/workflows/ci.yml — `4bdfa66e1a1dab0aae0b7223dfb2082be7d8540d`
 
 Blob IDs identify the inspected file contents; they do not replace checking the current branch HEAD. Findings below distinguish direct source observations from architectural proposals. No runtime speedup is inferred from source size or clone counts.
 
 ## Executive assessment
 
-Tachyon already has a deliberately compact deployment boundary: one Rust control-plane executable, nine direct Cargo dependencies, feature-gated Full/Light builds, a small custom Tokio HTTP host, native OpenWrt integration and a separately managed Tachyon Core process.
+Tachyon already has a deliberately compact deployment boundary: one Rust control-plane executable, ten direct Cargo dependencies, feature-gated Full/Light builds, a small custom Tokio HTTP host, native OpenWrt integration and a separately managed Tachyon Core process.
 
 The dominant maintainability cost is concentrated source ownership and state coordination inside a few very large Rust modules, plus the need to keep REST, UBUS/LuCI, MCP, Telegram, CLI and background workers consistent over one canonical state model.
 
@@ -110,21 +115,23 @@ This is a target boundary model, not a claim that the current source already has
 
 ## Source concentration
 
-Current line counts from the exact product source baseline `d3a3ea534b4b888193130dfb20a298cbb536e6ce`:
+Current line counts from the exact product source baseline `74efa1d6a1fbf7285cff7c731440ad2b64125d6e`:
 
-| File | Lines | Bytes |
-|---|---:|---:|
-| src/config_gen.rs | 36,229 | 1,381,497 |
-| src/ubus_bridge.rs | 27,056 | 1,051,638 |
-| src/store.rs | 17,312 | 680,569 |
-| src/diagnostics.rs | 14,318 | 519,624 |
-| src/core_mgr.rs | 13,030 | 520,197 |
-| src/net_stack.rs | 10,929 | 402,143 |
-| src/api.rs | 7,091 | 282,880 |
-| src/tg_bot/menus.rs | 6,675 | 218,869 |
-| src/snapshots.rs | 3,562 | 126,477 |
-| src/tg_bot/ops.rs | 4,214 | 136,857 |
-| src/transaction.rs | 2,329 | 91,518 |
+| File | Lines |
+|---|---:|
+| src/config_gen.rs | 36,229 |
+| src/ubus_bridge.rs | 27,056 |
+| src/store.rs | 17,312 |
+| src/diagnostics.rs | 14,318 |
+| src/core_mgr.rs | 13,156 |
+| src/net_stack.rs | 10,929 |
+| src/api.rs | 7,125 |
+| src/tg_bot/menus.rs | 6,675 |
+| src/tg_bot/ops.rs | 4,227 |
+| src/snapshots.rs | 3,562 |
+| src/tg_bot.rs | 3,310 |
+| src/transaction.rs | 2,329 |
+| src/smart_detect.rs | 2,193 |
 
 These figures identify review and ownership pressure, not runtime bottlenecks. Split only cohesive responsibilities with explicit inputs/outputs and regression coverage. Do not split a file solely to reduce line count.
 
@@ -137,15 +144,21 @@ The following changes are present in the audited `product` baseline:
 - **Read-only projections:** diagnostics, route-matching, Telegram device views and selected menus capture only proven inputs. The Telegram route-trace handler deliberately keeps a full Store snapshot because Core route-check reconciliation reads additional fields; do not substitute the route-matching projection there.
 - **Telegram hot paths:** DNS, notification, fuzzer-apply, bot-settings, quick-toggle and proxy-menu rendering use narrow projections. Settings updates avoid a redundant second Store clone. Firewall quick-toggle uses `network_stack_projection`.
 - **Lock lifetime:** Telegram settings and proxy menus read runtime state separately from Store state rather than nesting those locks.
+- **WARP registration:** `WarpRegistrationSnapshot` copies only the raw target, selected-section transport fields and bounded mixed-proxy ports. Fallback order and duplicate-port handling have regression coverage; the error hint now reads the compact snapshot.
+- **Smart Detect:** compile the outbound probe plan and resolve live leaf outbounds once per poll cycle, then reuse the same probe-name set across candidate domains. The worker uses a bounded read projection rather than cloning the full Store.
+- **LKG promotion:** synchronous snapshot persistence runs on the blocking pool. The Store read guard remains held until the write completes so a concurrent commit cannot make the promoted snapshot stale; this deliberately trades writer wait time for revision stability.
+- **Telegram snapshots:** file downloads use `tokio::fs::read` rather than synchronous reads on Tokio workers.
 - **CLI Store-read boundaries:** Store-independent commands dispatch before a full snapshot; server-fleet operations use the dedicated fleet projection; unclassified configuration-dependent and mutation commands keep the safe full-Store fallback.
 
 ## Remaining improvement candidates
 
 - **API/UBUS/Telegram mutation paths:** retain full versioned candidate snapshots unless a purpose-built delta transaction can preserve expected-revision checks, validation, rollback and mirror publication. Do not replace these with ad-hoc partial writes.
+- **Subscription CLI:** selector resolution still requests a detached full Store snapshot. A follow-up can resolve the selected source ID under a short read guard and avoid the clone, preserving the existing resolver and selector semantics.
+- **Service health:** the current command snapshots sections, sources, conditions and proxy mode together with the rest of the Store. A narrow, tested projection is a reasonable next step.
 - **Route explanation:** a narrow route-matching projection is valid for the pure matcher, but the Core route-check reconciliation path currently requires more Store fields. Keep its full snapshot until the complete consumer graph is refactored and parity tests prove a smaller contract.
 - **Snapshot metadata:** parse only the metadata needed and skip large payloads with `IgnoredAny`. Avoid `#[serde(untagged)]` for the direct/wrapped envelope where it buffers a `Content` tree; use a streaming visitor and preserve direct/wrapped/legacy compatibility.
 - **JSON redaction:** in-place redaction of owned diagnostic context should use an explicit work stack rather than recursive object/array traversal. Preserve sensitive-key semantics and parity tests.
-- **Subscription and panel authentication:** reconcile overlapping source-revision, subscription-refresh and panel-auth compare-and-apply candidates into one canonical path with explicit conflict and rollback behavior.
+- **LKG lock duration:** consider writing to a temporary file and publishing only after a revision recheck, so disk latency need not hold a Store read guard; preserve atomicity and crash recovery.
 - **Measurement:** capture lock wait/hold time, allocations, CPU and peak RSS on identical target hardware before making performance claims.
 
 ## Cleanup and simplification policy
@@ -170,17 +183,17 @@ Every source change must be checked on its exact commit:
 A passing older commit does not qualify a newer commit. No merge, package promotion, install or deployment is implied by a green CI run.
 
 
-## Candidate internal module boundaries — source inventory at `e3a85107`, 2026-12-05
+## Candidate internal module boundaries — source inventory at `74efa1d6`, 2026-12-06
 
 This is a source-derived extraction map, not a claim that modules have already been split. Revalidate against the final integrated tree before extracting.
 
 - `src/config_gen.rs` contains proxy URI/protocol parsing and subscription normalization, outbound construction, routing/DNS rule compilation, inbound/server generation and final Core JSON assembly. Keep parsing as a pure input-to-normalized-model boundary and compilation as a separate pure model-to-Core-JSON boundary. First extraction candidate: private `config_gen/uri` with compatibility re-exports.
-- `src/ubus_bridge.rs` combines file/CGI operations, LuCI/UBUS transport, component CLI dispatch, UCI import/rollback, JSON mirror publication and cache generation. CLI dispatch is the clearest extraction candidate after #220/#230/#236/#254 stabilize; UCI rollback/publication should be extracted only after #257/#253/#256 lock and seed contracts are final.
+- `src/ubus_bridge.rs` combines file/CGI operations, LuCI/UBUS transport, component CLI dispatch, UCI import/rollback, JSON mirror publication and cache generation. CLI dispatch is the clearest extraction candidate after the read-model boundaries stabilize; UCI rollback/publication should be extracted only after revision and section-seed contracts are final.
 - `src/store.rs` combines models/defaults, condition normalization, JSON/UCI conversion, session persistence, migrations and Store locking. Begin with model/default definitions and pure JSON compatibility conversion; keep AppState, versioning and transaction-facing methods together until ownership is explicit.
 - `src/diagnostics.rs` has separable report assembly, quick-fix execution, incident persistence, route explanation/rule tracing and network checks. Share immutable diagnostic projections; do not create a second mutation authority.
 - `src/core_mgr.rs` combines Core process lifecycle, Core API operations, telemetry and subscription fetch/parse. Preserve the external Core process boundary; a later split can separate lifecycle from subscription transport/parsing without another service or framework.
 
-Extraction order: CLI adapter after its current read-model PRs qualify; URI parsing/compiler separation next; diagnostics after shared projections stabilize; Store and CoreManager last. Each extraction must preserve public re-exports, Full/Light behavior and exact output parity. No line-count-only refactor.
+Extraction order: CLI adapter after its read-model paths qualify; URI parsing/compiler separation next; diagnostics after shared projections stabilize; Store and CoreManager last. Each extraction must preserve public re-exports, Full/Light behavior and exact output parity. No line-count-only refactor.
 
 
 ## CLI Store-read boundaries
@@ -189,7 +202,8 @@ The integrated `product` source separates three read costs rather than replacing
 
 1. Store-independent LiveTelemetry/filesystem/AppState commands dispatch before allocating a Store snapshot.
 2. Server status and probe commands read individual settings scalars or use `RouterStoreData::server_fleet_projection()`, which copies only sections, outbound sources, outbound groups and balancers—the exact inputs consumed by server-fleet construction and section ownership lookup.
-3. Configuration-dependent and mutation commands retain the full Store snapshot fallback.
+3. Subscription update commands still take a detached full Store snapshot to resolve named/indexed sources; this is a measured follow-up candidate. `service_health_check` also retains its full snapshot until a narrow projection is covered by parity tests.
+4. Other configuration-dependent and mutation commands retain the full Store snapshot fallback.
 
 The server-fleet projection deliberately excludes settings, conditions, inbounds, parental profiles/schedules, Telegram state, device metadata and migration markers. Methods that need a scalar setting must copy that scalar from the real Store separately; do not read it from `empty_base()`. Release owned projections and generated outbound maps before any network await. The `stability_status` path should not perform report-only DNSMasq/daemon probes.
 
