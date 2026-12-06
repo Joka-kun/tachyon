@@ -31,16 +31,24 @@ fn decode_component(value: &str, plus_as_space: bool) -> String {
     let mut bytes = Vec::with_capacity(raw.len());
     let mut index = 0;
     while index < raw.len() {
-        if raw[index] == b'%'
-            && index + 2 < raw.len()
-            && let (Some(high), Some(low)) =
-                (hex_nibble(raw[index + 1]), hex_nibble(raw[index + 2]))
-        {
-            bytes.push((high << 4) | low);
-            index += 3;
-            continue;
-        }
-        if plus_as_space && raw[index] == b'+' {
+        if raw[index] == b'%' && index + 2 < raw.len() {
+            // Preserve the legacy form decoder's acceptance of a leading '+'
+            // in the radix input; percent-only decoding requires two hex digits.
+            let decoded = if plus_as_space {
+                std::str::from_utf8(&raw[index + 1..index + 3])
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            } else {
+                hex_nibble(raw[index + 1])
+                    .zip(hex_nibble(raw[index + 2]))
+                    .map(|(high, low)| (high << 4) | low)
+            };
+            if let Some(byte) = decoded {
+                bytes.push(byte);
+                index += 3;
+                continue;
+            }
+        } else if plus_as_space && raw[index] == b'+' {
             bytes.push(b' ');
             index += 1;
             continue;
@@ -157,6 +165,10 @@ mod tests {
     fn form_decoder_converts_plus_to_space() {
         assert_eq!(url_decode("name+value%20tail"), "name value tail");
         assert_eq!(url_decode("plain-例え"), "plain-例え");
+        assert_eq!(url_decode("%+A"), "\n");
+        assert_eq!(url_decode("%+G"), "% G");
+        assert_eq!(url_decode_percent("%+A"), "%+A");
+        assert_eq!(url_decode("%FF"), "�");
     }
 
     #[test]
