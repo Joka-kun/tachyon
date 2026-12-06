@@ -6235,6 +6235,58 @@ mod tests {
     }
 
     #[test]
+    fn stale_partial_api_edit_preserves_nested_device_metadata_and_mirrors() {
+        run_api_test_with_large_stack(|| async move {
+            let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+            let dir = std::env::temp_dir().join(format!(
+                "tachyon-api-partial-conflict-{}-{}",
+                std::process::id(),
+                crate::crypto_gen::generate_hex(4)
+            ));
+            let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+            let _json_sections_restore =
+                JsonSectionsRestore(ubus_bridge::get_json_sections_snapshot());
+
+            let mut candidate = state.data.read().await.clone();
+            candidate.settings.sidebar_pos = "top".into();
+            let before = std::fs::read(&state.path).unwrap();
+            let before_sections = ubus_bridge::get_json_sections_snapshot();
+            let before_revision = state.data.revision();
+
+            // A nested direct edit must invalidate a detached REST candidate,
+            // even without an explicit generation bump or persistence.
+            {
+                let mut current = state.data.write().await;
+                current
+                    .device_registry
+                    .entry("192.0.2.1".into())
+                    .or_default()
+                    .custom_name = "concurrent device edit".into();
+                current.sections[0].label = "independent edit".into();
+            }
+            let revision = state.data.revision();
+            assert_ne!(revision, before_revision);
+            let error = Box::pin(commit_and_sync(&state, candidate))
+                .await
+                .expect_err("stale REST candidate must not publish");
+            assert!(error.to_string().contains("Transaction conflict"));
+            {
+                let current = state.data.read().await;
+                assert_eq!(
+                    current.device_registry["192.0.2.1"].custom_name,
+                    "concurrent device edit"
+                );
+                assert_eq!(current.sections[0].label, "independent edit");
+            }
+            assert_eq!(state.data.revision(), revision);
+            assert_eq!(std::fs::read(&state.path).unwrap(), before);
+            assert!(!state.lkg_path.exists());
+            assert_eq!(ubus_bridge::get_json_sections_snapshot(), before_sections);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
     fn failed_api_restore_preserves_store_json_and_uci_mirrors() {
         run_api_test_with_large_stack(|| async move {
             let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
