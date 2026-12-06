@@ -573,9 +573,10 @@ async fn run_trace_reply(
     core: &Arc<CoreManager>,
     raw_input: &str,
 ) -> BotReply {
-    let d = diagnostics::route_explain_snapshot_from_state(state).await;
-    let ru = is_ru(&d);
-    let nft_active = state.live.read().await.nft_table_active;
+    let ru = {
+        let data = state.data.read().await;
+        is_ru(&data)
+    };
 
     let mut parts = raw_input.split_whitespace();
     let raw_target = parts.next().unwrap_or("").trim();
@@ -593,6 +594,9 @@ async fn run_trace_reply(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("192.168.1.100");
+
+    let d = diagnostics::route_explain_snapshot_from_state(state).await;
+    let nft_active = state.live.read().await.nft_table_active;
 
     let mut trace = Box::pin(diagnostics::explain_route_with_engine(
         core,
@@ -3520,16 +3524,13 @@ async fn toggle_feature_setting_reply(
     .await;
     let notice = match save_res {
         Ok(_report) => {
-            let saved = if matches!(apply_kind, ToggleApplyKind::Firewall) {
-                Some(Box::new(state.data.read().await.clone()))
-            } else {
-                None
-            };
-            let new_val = if let Some(saved) = saved.as_deref() {
-                read_quick_toggle_val(&saved.settings, key)
-            } else {
+            let (new_val, saved_network) = {
                 let data = state.data.read().await;
-                read_quick_toggle_val(&data.settings, key)
+                (
+                    read_quick_toggle_val(&data.settings, key),
+                    matches!(apply_kind, ToggleApplyKind::Firewall)
+                        .then(|| data.network_stack_projection()),
+                )
             };
             sync_tg_store_json_and_cache(state).await;
             let apply_warn = match apply_kind {
@@ -3539,8 +3540,10 @@ async fn toggle_feature_setting_reply(
                     .map(|e| format!("\n[WARN] {}", escape_html(&e.to_string())))
                     .unwrap_or_default(),
                 ToggleApplyKind::Firewall => {
-                    let saved = saved.as_ref().expect("firewall snapshot captured");
-                    Box::pin(crate::net_stack::apply_network_stack(saved))
+                    let snapshot = saved_network
+                        .as_ref()
+                        .expect("firewall projection captured");
+                    Box::pin(crate::net_stack::apply_network_stack(snapshot))
                         .await
                         .err()
                         .map(|e| format!("\n[WARN] {}", escape_html(&e.to_string())))
