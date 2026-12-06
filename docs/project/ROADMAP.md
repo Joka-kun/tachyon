@@ -5,7 +5,7 @@ Last updated: 2026-12-06
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active fork branch: `product`.
-- Integrated source baseline: `03caec5d66f034eb5b59be3467183d200a2477db`.
+- Integrated source baseline: `08c28afbc09436b6bf616b96281a3c4460180cae`.
 - Remote branch inventory: `main`, `product`, and the workflow-managed `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. Its config-plan projection is integrated into `product` at `70a7edf`; qualification run `47699377570` is still active, so retain the staging ref until it finishes.
 - `main` remains the default branch and is retained because its history is separate from `product`.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains in `product` history.
@@ -41,7 +41,7 @@ Last updated: 2026-12-06
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
-- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47701379314](https://github.com/Joka-kun/tachyon/actions/runs/47701379314). ShellCheck/packager passed; frontend CI is running, with Rust qualification still pending.
+- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47701732394](https://github.com/Joka-kun/tachyon/actions/runs/47701732394). ShellCheck/packager passed; frontend CI is running, with Rust qualification still pending.
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
@@ -67,7 +67,7 @@ Last updated: 2026-12-06
 
 ## P2 — Repository hygiene and branch consolidation
 
-- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,802,399 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
+- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,803,260 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
 - [x] Check duplicate blobs, temporary/backup names and tracked build-output directories; no safe file deletion candidate was identified.
 - [x] Integrate the config-plan `startup_projection` and full/projected output parity tests into `product` (`70a7edf`). Retain the single workflow-managed qualification ref while its active run completes; remove it only if the frontend/package workflow no longer references it.
 - [x] Verify PR #286 merged and PR #273's head is preserved in `product` history despite being closed unmerged.

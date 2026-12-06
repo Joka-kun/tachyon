@@ -5,7 +5,7 @@ Last updated: 2026-12-06 (UTC)
 ## Git and PR state
 
 - Repository: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
-- Active fork source of truth: `product` at `03caec5d66f034eb5b59be3467183d200a2477db`.
+- Active fork source of truth: `product` at `08c28afbc09436b6bf616b96281a3c4460180cae`.
 - Remote branch inventory: **3 branches** — `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`.
 - The workflow-managed qualification branch has no PR and contains the same config-plan projection now integrated into `product` at `70a7edf`. Its validation run [47699377570](https://github.com/Joka-kun/tachyon/actions/runs/47699377570) remains active; keep the staging ref until it completes.
 - `main` remains the default branch. Keep it: it has a separate history from `product` and no merge base was found for a direct branch consolidation.
@@ -36,7 +36,7 @@ Last updated: 2026-12-06 (UTC)
 
 ## Exact-tree hygiene audit
 
-- Recursive tree: **745 entries**, **647 tracked files**, **28,802,399 bytes**.
+- Recursive tree: **745 entries**, **647 tracked files**, **28,803,260 bytes**.
 - Source inventory: 42 Rust files, 373 TypeScript/TSX files and 82 JavaScript files.
 - Cargo manifest: 10 direct dependencies; Cargo.lock: 58 package records.
 - Duplicate blob groups: 0. No suspicious temporary/backup paths or tracked `node_modules`, `target`, `dist` or `coverage` directories were found.
@@ -44,6 +44,6 @@ Last updated: 2026-12-06 (UTC)
 
 ## Verification and release boundary
 
-- Exact-head workflow: [run 47701379314](https://github.com/Joka-kun/tachyon/actions/runs/47701379314), for source baseline `03caec5`. ShellCheck/packager passed; frontend CI is running and Rust qualification is pending.
+- Exact-head workflow: [run 47701732394](https://github.com/Joka-kun/tachyon/actions/runs/47701732394), for source baseline `03caec5`. ShellCheck/packager passed; frontend CI is running and Rust qualification is pending.
 - The prior `f6ba629` run exposed a compile error in the WARP compact-snapshot failure hint; commit `74efa1d` fixes the stale field access.
 - No release, package promotion, installation or deployment was performed.

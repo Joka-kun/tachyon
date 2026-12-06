@@ -1,6 +1,6 @@
 # Tachyon Fork — Architecture
 
-Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `03caec5d66f034eb5b59be3467183d200a2477db`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
+Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `08c28afbc09436b6bf616b96281a3c4460180cae`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
 
 ## Source-of-truth boundary
 
@@ -11,7 +11,7 @@ Canonical source-derived architecture map for Joka-kun/tachyon. Current integrat
 
 ## Evidence inspected
 
-Exact source baseline: `03caec5d66f034eb5b59be3467183d200a2477db`.
+Exact source baseline: `08c28afbc09436b6bf616b96281a3c4460180cae`.
 
 - Cargo.toml — `1afb91411c170e5ff4e9de15c4157ca05f79313a`
 - Cargo.lock — `b954d8b1a8bcdc47de44c5e254dc256a837815a0`
@@ -21,7 +21,7 @@ Exact source baseline: `03caec5d66f034eb5b59be3467183d200a2477db`.
 - src/core_mgr.rs — `93d93494cf8a7c75b1c8c52b9b38019080abba09`
 - src/api.rs — `e8193d9675fd92c66292ae5bc1118ee5b0056483`
 - src/ubus_bridge.rs — `51d32eae0a48b79e0f52c2e42f5a3aa77390581a`
-- src/snapshots.rs — `4be020898fb07083fcd4da1dcd2690f9cb84dc90`
+- src/snapshots.rs — `56b2e1eed0524726bd19903d8b3631a32f22c595`
 - src/diagnostics.rs — `37478db4afe630f6c1c4ed3b2e220c57772fd0a9`
 - src/net_stack.rs — `08ab2ec492f4111282e52e99ef468e821ba60345`
 - src/tg_bot.rs — `1c53a21178cd825618876d957fe498ea5fb3c23f`
@@ -116,7 +116,7 @@ This is a target boundary model, not a claim that the current source already has
 
 ## Source concentration
 
-Current line counts from the exact product source baseline `03caec5d66f034eb5b59be3467183d200a2477db`:
+Current line counts from the exact product source baseline `08c28afbc09436b6bf616b96281a3c4460180cae`:
 
 | File | Lines |
 |---|---:|
@@ -129,7 +129,7 @@ Current line counts from the exact product source baseline `03caec5d66f034eb5b59
 | src/api.rs | 7,115 |
 | src/tg_bot/menus.rs | 6,674 |
 | src/tg_bot/ops.rs | 4,226 |
-| src/snapshots.rs | 3,713 |
+| src/snapshots.rs | 3,712 |
 | src/tg_bot.rs | 3,309 |
 | src/transaction.rs | 2,372 |
 | src/smart_detect.rs | 2,192 |
