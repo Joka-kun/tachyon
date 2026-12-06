@@ -5,7 +5,7 @@ Last updated: 2026-12-06 (UTC)
 ## Git and PR state
 
 - Repository: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
-- Active fork source of truth: `product` at `4ab8ce53c5e62b714057c1ed134456c99c8aac84`.
+- Active fork source of truth: `product` at `20ea43105111ce6446f21ed22c05310d3e1c9ad8`.
 - Remote branch inventory: **3 branches** — `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`.
 - The workflow-managed qualification branch has no PR and contains the same config-plan projection now integrated into `product` at `70a7edf`. Its validation run [47699377570](https://github.com/Joka-kun/tachyon/actions/runs/47699377570) completed successfully; the CI workflow still uses this staging ref for generated frontend commits and ARM64 package qualification.
 - `main` remains the default branch. Keep it: it has a separate history from `product` and no merge base was found for a direct branch consolidation.
@@ -37,7 +37,7 @@ Last updated: 2026-12-06 (UTC)
 
 ## Exact-tree hygiene audit
 
-- Recursive tree: **745 entries**, **647 tracked files**, **28,807,328 bytes**.
+- Recursive tree: **745 entries**, **647 tracked files**, **28,807,472 bytes**.
 - Source inventory: 42 Rust files, 373 TypeScript/TSX files and 82 JavaScript files.
 - Cargo manifest: 10 direct dependencies; Cargo.lock: 58 package records.
 - Duplicate blob groups: 0. No suspicious temporary/backup paths or tracked `node_modules`, `target`, `dist` or `coverage` directories were found.
@@ -45,6 +45,6 @@ Last updated: 2026-12-06 (UTC)
 
 ## Verification and release boundary
 
-- Exact-head workflow: [run 47702331033](https://github.com/Joka-kun/tachyon/actions/runs/47702331033), for source baseline `4ab8ce5`. ShellCheck/packager and frontend/locale checks passed; Rust checks and tests are running, ARM64 qualification is pending.
+- Exact-head workflow: [run 47702711266](https://github.com/Joka-kun/tachyon/actions/runs/47702711266), for source baseline `20ea431`. ShellCheck/packager and frontend/locale checks passed; Rust checks and tests are running, ARM64 qualification is pending.
 - The prior `f6ba629` run exposed a compile error in the WARP compact-snapshot failure hint; commit `74efa1d` fixes the stale field access.
 - No release, package promotion, installation or deployment was performed.

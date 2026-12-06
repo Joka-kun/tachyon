@@ -1,6 +1,6 @@
 # Tachyon Fork — Architecture
 
-Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `4ab8ce53c5e62b714057c1ed134456c99c8aac84`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
+Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `20ea43105111ce6446f21ed22c05310d3e1c9ad8`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
 
 ## Source-of-truth boundary
 
@@ -11,14 +11,14 @@ Canonical source-derived architecture map for Joka-kun/tachyon. Current integrat
 
 ## Evidence inspected
 
-Exact source baseline: `4ab8ce53c5e62b714057c1ed134456c99c8aac84`.
+Exact source baseline: `20ea43105111ce6446f21ed22c05310d3e1c9ad8`.
 
 - Cargo.toml — `1afb91411c170e5ff4e9de15c4157ca05f79313a`
 - Cargo.lock — `b954d8b1a8bcdc47de44c5e254dc256a837815a0`
 - src/main.rs — `7599293d6d9add4321935045b6e239908808b803`
 - src/store.rs — `8f04f0aa6476c3911a6d7203af6ef151e317517a`
 - src/config_gen.rs — `01f55e4b1001173c5b5bff1777d0ef502f63274e`
-- src/core_mgr.rs — `89e33ba807218f33618172d355e85f72785033fd`
+- src/core_mgr.rs — `489686fb106f238b21612a702dec8688d6b55944`
 - src/api.rs — `e8193d9675fd92c66292ae5bc1118ee5b0056483`
 - src/ubus_bridge.rs — `d7d9874cb239069abe8380075e59ca7b50e5253d`
 - src/snapshots.rs — `56b2e1eed0524726bd19903d8b3631a32f22c595`
@@ -116,7 +116,7 @@ This is a target boundary model, not a claim that the current source already has
 
 ## Source concentration
 
-Current line counts from the exact product source baseline `4ab8ce53c5e62b714057c1ed134456c99c8aac84`:
+Current line counts from the exact product source baseline `20ea43105111ce6446f21ed22c05310d3e1c9ad8`:
 
 | File | Lines |
 |---|---:|
@@ -124,7 +124,7 @@ Current line counts from the exact product source baseline `4ab8ce53c5e62b714057
 | src/ubus_bridge.rs | 27,215 |
 | src/store.rs | 17,592 |
 | src/diagnostics.rs | 14,347 |
-| src/core_mgr.rs | 13,237 |
+| src/core_mgr.rs | 13,240 |
 | src/net_stack.rs | 10,928 |
 | src/api.rs | 7,115 |
 | src/tg_bot/menus.rs | 6,674 |
