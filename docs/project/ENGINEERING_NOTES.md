@@ -52,3 +52,12 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - PR #143 is superseded by #119; do not duplicate its implementation.
 - A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
+
+## Network-stack read projections
+
+OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone the full `RouterStoreData` when they only compile firewall, DNS and network-stack inputs. The owned projection copies settings, sections, conditions, outbound sources, servers, profiles and guest-mode state, while excluding unrelated UI/runtime metadata, balancers, outbound groups, schedules and migration history.
+
+- Use the projection only where every transitive reader is covered by its copied fields; `fix_dnsmasq` also uses it because inline-host generation reads only settings and routing-section host rules.
+- Keep full Store snapshots for code paths that inspect excluded collections.
+- Regression checks compare compiled nftables, TUN guard, dnsmasq and iptables outputs, and verify feature-dependent fields are preserved while UI-only state is omitted.
+- This reduces copied state at the source level; do not claim a runtime speedup until CPU, RSS, allocations and lock wait/hold time are measured on the target router.
