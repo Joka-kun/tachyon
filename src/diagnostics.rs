@@ -3756,7 +3756,7 @@ async fn apply_quick_fix_single(
                         .to_string(),
                 );
             }
-            let snap = Box::new(state.data.read().await.clone());
+            let snap = Box::new(state.data.read().await.network_stack_projection());
             if !cfg!(windows) {
                 if !snap.settings.dont_touch_dhcp {
                     let adguard_mode = Command::new("uci")
