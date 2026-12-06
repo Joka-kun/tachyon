@@ -7982,16 +7982,20 @@ fn build_source_outbounds_inner(src: &OutboundSource) -> Vec<(String, Value, boo
 pub(crate) fn build_all_source_outbounds(
     store: &RouterStoreData,
 ) -> HashMap<String, Vec<(String, Value, bool)>> {
+    build_all_source_outbounds_from_sources(&store.outbound_sources)
+}
+
+/// Build outbound JSON objects from the minimal source snapshot required by node status views.
+pub(crate) fn build_all_source_outbounds_from_sources(
+    sources: &[OutboundSource],
+) -> HashMap<String, Vec<(String, Value, bool)>> {
     let mut global_taken: HashSet<String> = HashSet::new();
     let mut out: HashMap<String, Vec<(String, Value, bool)>> =
-        HashMap::with_capacity(store.outbound_sources.len());
-    let src_map: HashMap<&str, &OutboundSource> = store
-        .outbound_sources
-        .iter()
-        .map(|s| (s.id.as_str(), s))
-        .collect();
+        HashMap::with_capacity(sources.len());
+    let src_map: HashMap<&str, &OutboundSource> =
+        sources.iter().map(|s| (s.id.as_str(), s)).collect();
 
-    for src in &store.outbound_sources {
+    for src in sources {
         let mut pairs =
             if src.source_type == "subscription" && !src.merged_subscription_ids.is_empty() {
                 let mut merged = src.clone();
