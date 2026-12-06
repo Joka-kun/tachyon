@@ -12028,16 +12028,17 @@ impl StoreDataLock {
         }
     }
 
-    // Synchronous lock access is intentionally available only to unit-test fixtures.
+    // Synchronous access is needed only by unit-test setup and fixtures.
+    // Keep the production StoreDataLock interface async-only.
     #[cfg(test)]
-    pub fn blocking_read(&self) -> StoreDataReadGuard<'_> {
+    pub(crate) fn blocking_read(&self) -> StoreDataReadGuard<'_> {
         StoreDataReadGuard {
             guard: self.inner.blocking_read(),
         }
     }
 
     #[cfg(test)]
-    pub fn blocking_write(&self) -> StoreDataWriteGuard<'_> {
+    pub(crate) fn blocking_write(&self) -> StoreDataWriteGuard<'_> {
         StoreDataWriteGuard {
             guard: self.inner.blocking_write(),
             revision: &self.revision,
