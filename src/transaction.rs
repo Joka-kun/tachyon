@@ -785,6 +785,24 @@ pub fn promote_to_known_good(lkg_path: &Path, data: &RouterStoreData) -> anyhow:
     crypto_gen::write_json_if_changed(lkg_path, data)
 }
 
+/// Promote the current Store revision to LKG without blocking a Tokio worker.
+///
+/// Keep the read guard alive until the blocking write finishes: a concurrent Store
+/// mutation must not overtake the snapshot being published as the known-good state.
+pub async fn promote_to_known_good_async(
+    state: &AppState,
+) -> Result<anyhow::Result<bool>, tokio::task::JoinError> {
+    let store = state.data.read().await;
+    let snapshot = store.clone();
+    let lkg_path = state.lkg_path.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        promote_to_known_good(&lkg_path, &snapshot)
+    })
+    .await;
+    drop(store);
+    result
+}
+
 /// Clone `RouterStoreData` onto the heap without keeping temporary stack copies in async futures.
 #[cfg(test)]
 #[inline(never)]
@@ -1314,6 +1332,34 @@ mod tests {
             "first committed candidate"
         );
 
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn async_known_good_promotion_persists_current_revision() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_async_lkg_promotion_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        {
+            let mut store = state.data.write().await;
+            store.settings.listen_port = 28765;
+        }
+        let expected_revision = state.data.revision();
+
+        let promoted = promote_to_known_good_async(&state)
+            .await
+            .expect("LKG blocking task")
+            .expect("promote LKG");
+        assert!(promoted);
+        assert_eq!(state.data.revision(), expected_revision);
+
+        let persisted = load_known_good(&state.lkg_path).expect("load promoted LKG");
+        assert_eq!(persisted.settings.listen_port, 28765);
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 

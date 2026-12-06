@@ -2647,17 +2647,8 @@ async fn dispatch_other_api(
             send_json(stream, 200, &response).await
         }
         ("POST", "/api/diagnostics/known-good/promote") | ("POST", "/api/lkg/confirm") => {
-            // Keep the Store read guard until the LKG write completes so a concurrent
-            // commit cannot make the promoted snapshot stale. Move synchronous file I/O
-            // off the Tokio worker while preserving the original snapshot ordering.
-            let store = state.data.read().await;
-            let snapshot = store.clone();
-            let lkg_path = state.lkg_path.clone();
-            let promote_res = tokio::task::spawn_blocking(move || {
-                transaction::promote_to_known_good(&lkg_path, &snapshot)
-            })
-            .await;
-            drop(store);
+            // Share the revision-stable blocking-pool path with automatic promotion.
+            let promote_res = transaction::promote_to_known_good_async(state).await;
             match promote_res {
                 Ok(Ok(_)) => {
                     let active_id = {

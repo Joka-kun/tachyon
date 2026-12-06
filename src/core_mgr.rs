@@ -8080,10 +8080,10 @@ impl CoreManager {
         }
 
         if promote_lkg {
-            let promoted_ok = {
-                let d = self.state.data.read().await;
-                transaction::promote_to_known_good(&self.state.lkg_path, &d).is_ok()
-            };
+            let promoted_ok = matches!(
+                transaction::promote_to_known_good_async(&self.state).await,
+                Ok(Ok(_))
+            );
             if promoted_ok {
                 #[cfg(feature = "config-history")]
                 {
