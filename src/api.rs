@@ -55,6 +55,8 @@ async fn send_requires_full(stream: &mut TcpStream) -> anyhow::Result<()> {
     .await
 }
 
+/// Start with a modest per-connection buffer; larger headers grow on demand.
+const INITIAL_REQUEST_BUFFER_BYTES: usize = 8 * 1024;
 const MAX_REQ_BYTES: usize = 2 * 1024 * 1024;
 const SESSION_TTL_SECS: i64 = 86400;
 
@@ -90,8 +92,12 @@ fn extract_luci_shell_subview(path: &str) -> Option<Option<&str>> {
     None
 }
 
-fn percent_decode_query_val(raw: &str) -> String {
+fn percent_decode_query_val(raw: &str) -> std::borrow::Cow<'_, str> {
     let bytes = raw.as_bytes();
+    if !bytes.iter().any(|byte| matches!(*byte, b'+' | b'%')) {
+        return std::borrow::Cow::Borrowed(raw);
+    }
+
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
@@ -101,27 +107,28 @@ fn percent_decode_query_val(raw: &str) -> String {
                 i += 1;
             }
             b'%' if i + 2 < bytes.len() => {
-                if let (Ok(s), Some(Ok(v))) = (
-                    std::str::from_utf8(&bytes[i + 1..i + 3]),
-                    std::str::from_utf8(&bytes[i + 1..i + 3])
-                        .ok()
-                        .map(|h| u8::from_str_radix(h, 16)),
-                ) {
-                    let _ = s;
-                    out.push(v);
+                let decoded = std::str::from_utf8(&bytes[i + 1..i + 3])
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+                if let Some(value) = decoded {
+                    out.push(value);
                     i += 3;
                 } else {
                     out.push(bytes[i]);
                     i += 1;
                 }
             }
-            b => {
-                out.push(b);
+            byte => {
+                out.push(byte);
                 i += 1;
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    let decoded = match String::from_utf8(out) {
+        Ok(decoded) => decoded,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    };
+    std::borrow::Cow::Owned(decoded)
 }
 
 fn parse_exit_country_query(query: &str) -> (bool, Option<String>) {
@@ -131,17 +138,24 @@ fn parse_exit_country_query(query: &str) -> (bool, Option<String>) {
         if pair.is_empty() {
             continue;
         }
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        match k {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        match key {
             "refresh" => {
-                let lv = v.trim().to_ascii_lowercase();
-                refresh = matches!(lv.as_str(), "1" | "true" | "yes" | "on");
+                let value = value.trim();
+                refresh = value == "1"
+                    || value.eq_ignore_ascii_case("true")
+                    || value.eq_ignore_ascii_case("yes")
+                    || value.eq_ignore_ascii_case("on");
             }
             "node" | "active_node" => {
-                let decoded = percent_decode_query_val(v);
-                let trimmed = decoded.trim();
-                if !trimmed.is_empty() {
-                    node = Some(trimmed.to_string());
+                let decoded = percent_decode_query_val(value);
+                let trimmed_len = decoded.trim().len();
+                if trimmed_len > 0 {
+                    node = Some(if trimmed_len == decoded.len() {
+                        decoded.into_owned()
+                    } else {
+                        decoded.trim().to_owned()
+                    });
                 }
             }
             _ => {}
@@ -281,7 +295,7 @@ async fn handle_conn(
     peer_ip: &str,
     local_ip: Option<std::net::IpAddr>,
 ) -> anyhow::Result<()> {
-    let mut buf = vec![0u8; 16384];
+    let mut buf = vec![0u8; INITIAL_REQUEST_BUFFER_BYTES];
     let mut total = 0usize;
     let header_end = loop {
         if total >= MAX_REQ_BYTES {
@@ -294,8 +308,9 @@ async fn handle_conn(
         if n == 0 {
             return Ok(());
         }
+        let previous_total = total;
         total += n;
-        if let Some(pos) = find_header_end(&buf[..total]) {
+        if let Some(pos) = find_header_end_incremental(&buf[..total], previous_total) {
             break pos;
         }
     };
@@ -605,32 +620,33 @@ async fn handle_conn(
         }
         #[cfg(feature = "server-inbounds")]
         {
-            let d = state.data.read().await;
-            if !d.settings.server_subscription_enabled {
-                return send_json(
-                    &mut stream,
-                    404,
-                    &json!({"error": "subscriptions disabled"}),
-                )
-                .await;
+            let response = {
+                let d = state.data.read().await;
+                if !d.settings.server_subscription_enabled {
+                    Err((404, "subscriptions disabled"))
+                } else if !is_router_sub_authorized(sub_tok, &d.settings.server_subscription_token)
+                {
+                    Err((401, "invalid subscription token"))
+                } else {
+                    let app_param = query.split('&').find_map(|kv| {
+                        kv.strip_prefix("app=")
+                            .or_else(|| kv.strip_prefix("format="))
+                    });
+                    let fmt = app_param.unwrap_or(&d.settings.server_subscription_format);
+                    let eff_host = resolve_effective_sub_host(&d, host_hdr);
+                    Ok(config_gen::build_router_subscription_payload(
+                        &d,
+                        eff_host.as_deref(),
+                        fmt,
+                    ))
+                }
+            };
+            match response {
+                Ok(payload) => return send_plain(&mut stream, &payload).await,
+                Err((status, message)) => {
+                    return send_json(&mut stream, status, &json!({"error": message})).await;
+                }
             }
-            if !is_router_sub_authorized(sub_tok, &d.settings.server_subscription_token) {
-                return send_json(
-                    &mut stream,
-                    401,
-                    &json!({"error": "invalid subscription token"}),
-                )
-                .await;
-            }
-            let app_param = query.split('&').find_map(|kv| {
-                kv.strip_prefix("app=")
-                    .or_else(|| kv.strip_prefix("format="))
-            });
-            let fmt = app_param.unwrap_or(&d.settings.server_subscription_format);
-            let eff_host = resolve_effective_sub_host(&d, host_hdr);
-            let payload =
-                config_gen::build_router_subscription_payload(&d, eff_host.as_deref(), fmt);
-            return send_plain(&mut stream, &payload).await;
         }
     }
 
@@ -1153,19 +1169,14 @@ async fn dispatch_other_api(
         ("GET", "/api/telemetry") => {
             state.touch_telemetry_access();
             let sys = sys_info::collect_host_info();
-            let live = {
+            let response = {
                 let live = state.live.read().await;
-                json!(&*live)
-            };
-            send_json(
-                stream,
-                200,
-                &json!({
+                json!({
                     "system": sys,
-                    "live": live,
-                }),
-            )
-            .await
+                    "live": &*live,
+                })
+            };
+            send_json(stream, 200, &response).await
         }
         ("GET", "/api/status") => {
             state.touch_telemetry_access();
@@ -1806,31 +1817,31 @@ async fn dispatch_other_api(
                     .split('&')
                     .find_map(|p| p.strip_prefix("id="))
                     .unwrap_or("");
-                let d = state.data.read().await;
-                let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
-                    return send_json(stream, 404, &json!({"error": "server not found"})).await;
+                let response = {
+                    let d = state.data.read().await;
+                    d.servers.iter().find(|s| s.id == srv_id).map(|srv| {
+                        let eff_host = resolve_effective_sub_host(&d, host_hdr);
+                        let uri = config_gen::build_server_share_uri(srv, eff_host.as_deref());
+                        let wg_conf = if srv.protocol == "awg" || srv.protocol == "wireguard" {
+                            config_gen::build_server_wg_conf(srv, eff_host.as_deref())
+                        } else {
+                            String::new()
+                        };
+                        json!({
+                            "ok": true,
+                            "id": srv.id,
+                            "label": srv.label,
+                            "protocol": srv.protocol,
+                            "uri": uri,
+                            "wg_conf": wg_conf,
+                            "sub_url": format!("/sub/{}", d.settings.server_subscription_token),
+                        })
+                    })
                 };
-                let eff_host = resolve_effective_sub_host(&d, host_hdr);
-                let uri = config_gen::build_server_share_uri(srv, eff_host.as_deref());
-                let wg_conf = if srv.protocol == "awg" || srv.protocol == "wireguard" {
-                    config_gen::build_server_wg_conf(srv, eff_host.as_deref())
-                } else {
-                    String::new()
-                };
-                send_json(
-                    stream,
-                    200,
-                    &json!({
-                        "ok": true,
-                        "id": srv.id,
-                        "label": srv.label,
-                        "protocol": srv.protocol,
-                        "uri": uri,
-                        "wg_conf": wg_conf,
-                        "sub_url": format!("/sub/{}", d.settings.server_subscription_token),
-                    }),
-                )
-                .await
+                match response {
+                    Some(payload) => send_json(stream, 200, &payload).await,
+                    None => send_json(stream, 404, &json!({"error": "server not found"})).await,
+                }
             }
         }
         ("POST", "/api/servers/auto-configure") => {
@@ -2603,20 +2614,18 @@ async fn dispatch_other_api(
         }
         ("GET", "/api/diagnostics/known-good") | ("GET", "/api/agent/v1/known-good") => {
             let exists = state.lkg_path.exists();
-            let live = state.live.read().await;
-            send_json(
-                stream,
-                200,
-                &json!({
+            let response = {
+                let live = state.live.read().await;
+                json!({
                     "ok": true,
                     "exists": exists,
                     "path": state.lkg_path.to_string_lossy(),
                     "observing": live.lkg_observing,
                     "remaining_secs": live.lkg_remaining_secs,
                     "events": live.events,
-                }),
-            )
-            .await
+                })
+            };
+            send_json(stream, 200, &response).await
         }
         ("POST", "/api/diagnostics/known-good/promote") | ("POST", "/api/lkg/confirm") => {
             let promote_res = {
@@ -3170,18 +3179,16 @@ async fn dispatch_other_api(
         }
         // Agent REST v1 read endpoints (`13_REST_API_AND_MCP_SPECIFICATION.md`)
         ("GET", "/api/agent/v1/health") => {
-            let live = state.live.read().await;
-            send_json(
-                stream,
-                200,
-                &json!({
+            let response = {
+                let live = state.live.read().await;
+                json!({
                     "ok": live.core_running,
                     "core_running": live.core_running,
                     "core_pid": live.core_pid,
                     "uptime_secs": live.core_uptime_secs,
-                }),
-            )
-            .await
+                })
+            };
+            send_json(stream, 200, &response).await
         }
         ("GET", "/api/agent/v1/snapshot") => {
             let bundle = diagnostics::build_support_bundle_with_core(state, core).await;
@@ -3215,16 +3222,14 @@ async fn dispatch_other_api(
             }
         }
         ("GET", "/api/agent/v1/logs") => {
-            let live = state.live.read().await;
-            send_json(
-                stream,
-                200,
-                &json!({
+            let response = {
+                let live = state.live.read().await;
+                json!({
                     "logs": live.recent_logs,
                     "events": live.events,
-                }),
-            )
-            .await
+                })
+            };
+            send_json(stream, 200, &response).await
         }
         ("GET", "/api/agent/v1/config") => {
             let mut v = {
@@ -3532,7 +3537,8 @@ async fn verify_luci_ubus_session(username: &str, password: &str) -> Result<bool
     })
     .to_string();
     let mut cmd = tokio::process::Command::new("ubus");
-    cmd.args(["call", "session", "login", &payload]);
+    cmd.kill_on_drop(true)
+        .args(["call", "session", "login", &payload]);
     let out = tokio::time::timeout(Duration::from_secs(3), cmd.output())
         .await
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "ubus timed out"))??;
@@ -3560,14 +3566,29 @@ async fn verify_luci_ubus_session(username: &str, password: &str) -> Result<bool
 }
 
 async fn verify_panel_credentials(state: &Arc<AppState>, username: &str, password: &str) -> bool {
-    if username.trim().is_empty() {
-        return false;
-    }
     let auth = {
         let d = state.data.read().await;
         PanelAuthFields::capture(&d.settings)
     };
     verify_panel_auth_fields(&auth, username, password).await
+}
+
+async fn verify_panel_auth_fields(auth: &PanelAuthFields, username: &str, password: &str) -> bool {
+    if username.trim().is_empty() {
+        return false;
+    }
+    let mode = crate::store::normalize_panel_auth_mode(&auth.mode);
+    if mode == "luci" && !crate::platform::is_entware() {
+        match verify_luci_ubus_session(username.trim(), password).await {
+            Ok(matched) => return matched,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // Non-OpenWrt dev/test environment without `ubus`: use stored admin credentials.
+            }
+            Err(_) => return false,
+        }
+    }
+    crypto_gen::constant_time_eq(username.trim(), &auth.user)
+        && crypto_gen::verify_password(password, &auth.salt, &auth.hash)
 }
 
 async fn handle_auth_status(
@@ -3666,24 +3687,6 @@ impl PanelAuthFields {
     }
 }
 
-async fn verify_panel_auth_fields(auth: &PanelAuthFields, username: &str, password: &str) -> bool {
-    if username.trim().is_empty() {
-        return false;
-    }
-    let mode = crate::store::normalize_panel_auth_mode(&auth.mode);
-    if mode == "luci" && !crate::platform::is_entware() {
-        match verify_luci_ubus_session(username.trim(), password).await {
-            Ok(matched) => return matched,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // Non-OpenWrt dev/test environment without `ubus`: use stored admin credentials.
-            }
-            Err(_) => return false,
-        }
-    }
-    crypto_gen::constant_time_eq(username.trim(), &auth.user)
-        && crypto_gen::verify_password(password, &auth.salt, &auth.hash)
-}
-
 async fn persist_panel_auth_edit(
     state: &AppState,
     expected: PanelAuthFields,
@@ -3742,7 +3745,7 @@ async fn handle_update_credentials(
     let cur_mode = crate::store::normalize_panel_auth_mode(&expected_auth.mode);
     let stored_user = expected_auth.user.clone();
     let cur_login_user = if cur_mode == "custom" {
-        stored_user.clone()
+        stored_user
     } else {
         state
             .session_users
@@ -4172,6 +4175,7 @@ async fn resolve_peer_mac_if_needed(
         && let Ok(Ok(out)) = tokio::time::timeout(
             Duration::from_millis(400),
             tokio::process::Command::new("ip")
+                .kill_on_drop(true)
                 .args(["-6", "neigh", "show", &v6.to_string()])
                 .output(),
         )
@@ -4405,6 +4409,13 @@ fn extract_token(head: &str) -> &str {
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
+}
+
+/// Continue scanning after a previous read, retaining the three-byte overlap needed
+/// to detect a CRLF-CRLF delimiter split across TCP reads.
+fn find_header_end_incremental(buf: &[u8], previous_len: usize) -> Option<usize> {
+    let scan_start = previous_len.saturating_sub(3);
+    find_header_end(buf.get(scan_start..)?).map(|relative_end| scan_start + relative_end)
 }
 
 fn parse_request_line(head: &str) -> (&str, &str, &str) {
@@ -5304,6 +5315,153 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_find_header_end_incremental_handles_every_delimiter_split() {
+        let request = b"GET / HTTP/1.1\r\nHost: router.local\r\n\r\n";
+        let expected_end = request.len();
+
+        for split in 0..request.len() {
+            let mut buffered = request[..split].to_vec();
+            assert_eq!(find_header_end(&buffered), None);
+            let previous_len = buffered.len();
+            buffered.extend_from_slice(&request[split..]);
+            assert_eq!(
+                find_header_end_incremental(&buffered, previous_len),
+                Some(expected_end),
+                "delimiter split at byte {split}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_find_header_end_incremental_handles_single_byte_reads() {
+        let request = b"GET /api/health HTTP/1.1\r\nHost: router.local\r\nX-Test: split\r\n\r\n";
+        let mut buffered = Vec::with_capacity(request.len());
+        let mut previous_len = 0;
+        let mut found = None;
+
+        for byte in request {
+            buffered.push(*byte);
+            found = find_header_end_incremental(&buffered, previous_len);
+            if found.is_some() {
+                break;
+            }
+            previous_len = buffered.len();
+        }
+
+        assert_eq!(found, Some(request.len()));
+    }
+
+    #[tokio::test]
+    async fn source_save_rejects_store_change_during_async_proxy_parsing() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-source-save-revision-{}-{}",
+            std::process::id(),
+            crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+
+        // The endpoint captures this before awaiting Core proxy-link parsing.
+        let expected_revision = state.data.revision();
+        tokio::task::yield_now().await;
+
+        // Simulate an unrelated request committing while parsing is in flight.
+        {
+            let mut current = state.data.write().await;
+            current.settings.admin_user = "concurrent-admin".into();
+        }
+
+        // The handler clones the latest Store after parsing, but binds the candidate
+        // to the pre-parse revision. The transaction must reject that stale candidate.
+        let mut candidate = state.data.read().await.clone();
+        candidate.base_revision = expected_revision;
+        let error =
+            transaction::commit_transaction_boxed(&state, Box::new(candidate), "api_source_save")
+                .await
+                .expect_err("stale source-save candidate must conflict");
+        assert!(error.to_string().contains("Transaction conflict"));
+        assert_eq!(
+            state.data.read().await.settings.admin_user,
+            "concurrent-admin"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_panel_auth_edit_conflict_and_save_failure() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-auth-edit-{}-{}",
+            std::process::id(),
+            crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let expected = {
+            let d = state.data.read().await;
+            PanelAuthFields::capture(&d.settings)
+        };
+        let mut updated = expected.clone();
+        updated.user = "updated-admin".into();
+        {
+            let mut d = state.data.write().await;
+            d.settings.admin_user = "concurrent-admin".into();
+            state.save_locked(&d).unwrap();
+        }
+        let before = std::fs::read(&state.path).unwrap();
+        assert!(
+            !persist_panel_auth_edit(&state, expected, updated)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            state.data.read().await.settings.admin_user,
+            "concurrent-admin"
+        );
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+
+        let expected = {
+            let d = state.data.read().await;
+            PanelAuthFields::capture(&d.settings)
+        };
+        let mut updated = expected.clone();
+        updated.user = "should-not-persist".into();
+        let generation = state.store_generation();
+        let saved = dir.join("original.json");
+        std::fs::rename(&state.path, &saved).unwrap();
+        std::fs::create_dir(&state.path).unwrap();
+        assert!(
+            persist_panel_auth_edit(&state, expected.clone(), updated)
+                .await
+                .is_err()
+        );
+        {
+            let d = state.data.read().await;
+            assert!(PanelAuthFields::capture(&d.settings) == expected);
+        }
+        assert_eq!(state.store_generation(), generation);
+        assert!(state.path.is_dir());
+        std::fs::remove_dir(&state.path).unwrap();
+        std::fs::rename(saved, &state.path).unwrap();
+
+        // Unrelated edits do not make a scoped authentication snapshot stale.
+        let mut updated = expected.clone();
+        updated.user = "accepted-admin".into();
+        {
+            let mut d = state.data.write().await;
+            d.sections[0].label = "independent edit".into();
+            state.save_locked(&d).unwrap();
+        }
+        assert!(
+            persist_panel_auth_edit(&state, expected, updated)
+                .await
+                .unwrap()
+        );
+        let persisted: RouterStoreData =
+            serde_json::from_slice(&std::fs::read(&state.path).unwrap()).unwrap();
+        assert_eq!(persisted.settings.admin_user, "accepted-admin");
+        assert_eq!(persisted.sections[0].label, "independent edit");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     fn set_telegram_router_name(store: &mut RouterStoreData, name: &str) {
         #[cfg(feature = "tg-bot")]
         {
@@ -6766,13 +6924,28 @@ mod tests {
         assert_eq!(parse_exit_country_query(""), (false, None));
         assert_eq!(parse_exit_country_query("refresh=1"), (true, None));
         assert_eq!(
-            parse_exit_country_query("refresh=true&node=NL%20Fast%2B1"),
+            parse_exit_country_query("refresh=TRUE&node=NL%20Fast%2B1"),
             (true, Some("NL Fast+1".to_string()))
         );
         assert_eq!(
-            parse_exit_country_query("node=DE-01&refresh=0"),
-            (false, Some("DE-01".to_string()))
+            parse_exit_country_query("node=DE-01&refresh=YeS"),
+            (true, Some("DE-01".to_string()))
         );
+        assert_eq!(
+            parse_exit_country_query("node=%20NL%20&refresh=0"),
+            (false, Some("NL".to_string()))
+        );
+    }
+
+    #[test]
+    fn percent_decode_query_val_preserves_malformed_escapes_and_lossy_utf8() {
+        assert_eq!(
+            percent_decode_query_val("A+B%2BC%GG%2").as_ref(),
+            "A B+C%GG%2"
+        );
+        assert_eq!(percent_decode_query_val("%FF").as_ref(), "�");
+        assert_eq!(percent_decode_query_val("%E2%9C%93").as_ref(), "✓");
+        assert_eq!(percent_decode_query_val("plain").as_ref(), "plain");
     }
 
     #[test]

@@ -803,9 +803,25 @@ pub fn resolve_effective_ipv6_state(
     settings: &GlobalSettings,
     wan6_available: bool,
 ) -> EffectiveIpv6State {
-    match normalize_ipv6_mode(&settings.ipv6_mode).as_str() {
+    resolve_effective_ipv6_state_from_values(
+        &settings.ipv6_mode,
+        settings.ipv6_leak_guard,
+        settings.enable_ipv6,
+        wan6_available,
+    )
+}
+
+/// Resolve IPv6 mode from the three settings that determine the effective state.
+/// This value-based boundary lets read-only operations snapshot only the fields they use.
+pub(crate) fn resolve_effective_ipv6_state_from_values(
+    ipv6_mode: &str,
+    ipv6_leak_guard: bool,
+    enable_ipv6: bool,
+    wan6_available: bool,
+) -> EffectiveIpv6State {
+    match normalize_ipv6_mode(ipv6_mode).as_str() {
         "off" => {
-            if settings.ipv6_leak_guard {
+            if ipv6_leak_guard {
                 EffectiveIpv6State::LeakGuard
             } else {
                 EffectiveIpv6State::Disabled
@@ -815,10 +831,10 @@ pub fn resolve_effective_ipv6_state(
         "tunnel_over_v4" => EffectiveIpv6State::TunnelOverV4,
         _ => {
             // In "auto" mode: active when upstream WAN6 exists, or when legacy callers/tests
-            // explicitly set `settings.enable_ipv6 = true`.
-            if wan6_available || settings.enable_ipv6 {
+            // explicitly set enable_ipv6 = true.
+            if wan6_available || enable_ipv6 {
                 EffectiveIpv6State::Full
-            } else if settings.ipv6_leak_guard {
+            } else if ipv6_leak_guard {
                 EffectiveIpv6State::LeakGuard
             } else {
                 EffectiveIpv6State::Disabled
@@ -1449,10 +1465,110 @@ pub struct GlobalSettings {
 }
 
 impl GlobalSettings {
-    // Snapshot call sites are edition-gated; the helper is intentionally unused in Light builds.
-    #[allow(dead_code)]
     pub(crate) fn projection_base() -> Self {
         Self::build_with_runtime_defaults(false)
+    }
+
+    pub(crate) fn config_validation_projection(&self) -> Self {
+        let mut projection = Self::projection_base();
+
+        macro_rules! copy_fields {
+            (copy: $($copy:ident),*; clone: $($clone:ident),* $(,)?) => {
+                $(
+                    projection.$copy = self.$copy;
+                )*
+                $(
+                    projection.$clone.clone_from(&self.$clone);
+                )*
+            };
+        }
+
+        copy_fields!(
+            copy: block_doh,
+            corporate_vpn_direct,
+            desync_addr_fail_threshold,
+            desync_addr_health,
+            desync_addr_probe_attribution,
+            desync_addr_quarantine_secs,
+            direct_bypass_enabled,
+            direct_bypass_port,
+            disable_quic,
+            download_lists_via_proxy,
+            dns_desync_doh_dot,
+            dns_detour_enabled,
+            dns_doq_ech,
+            dns_fastest_ip,
+            dns_fastest_ip_timeout_ms,
+            dns_intercept_all,
+            dns_rewrite_ttl,
+            dns_strip_svcb_hints,
+            dont_touch_dhcp,
+            emergency_direct_bypass,
+            enable_ipv6,
+            enable_output_network_interface,
+            enable_yacd,
+            enable_yacd_wan_access,
+            entware_dns_port,
+            fakeip_enabled,
+            fallback_wan_bootstrap,
+            fallback_wan_main,
+            game_console_optimizer,
+            ipv6_leak_guard,
+            isolate_p2p,
+            listen_port,
+            tun_auto_route,
+            tun_endpoint_independent_nat,
+            tun_gso,
+            tun_mtu,
+            wifi_calling_direct;
+            clone: bittorrent_policy,
+            bootstrap_dns_servers,
+            cache_path,
+            clash_api_addr,
+            clash_api_secret,
+            core_bin_path,
+            corporate_vpn_gateways,
+            default_tunnel_section,
+            download_lists_via_proxy_section,
+            desync_extra,
+            disable_quic_mode,
+            dns_detour_section,
+            dns_fallback_servers,
+            dns_intercept_all_mode,
+            dns_servers,
+            dns_strategy,
+            dns_type,
+            engine_variant,
+            entware_dns_mode,
+            excluded_ips,
+            fakeip_exclude,
+            fakeip_inet4_range,
+            fakeip_inet6_range,
+            fallback_dns_server,
+            game_console_ips,
+            github_mirror,
+            ipv6_mode,
+            log_level,
+            output_network_interface,
+            p2p_ports,
+            proxy_mode,
+            routing_strategy,
+            rulesets_dir,
+            selective_tproxy,
+            smart_detect,
+            source_network_interfaces,
+            static_hosts,
+            tcp_profile,
+            tun_inet4,
+            tun_inet6,
+            tun_interface,
+            tun_stack,
+            tun_udp_timeout,
+            warp_proxy_section,
+            yacd_secret_key,
+        );
+
+        projection
     }
 
     fn build_with_runtime_defaults(runtime_defaults: bool) -> Self {
@@ -4023,15 +4139,25 @@ impl RouterStoreData {
         Self::base_with_settings(GlobalSettings::projection_base())
     }
 
-    /// Detached store inputs required by `config_gen::compile_core_config`.
+    /// Detached store snapshot for Core configuration and read-model projections.
     ///
-    /// The config generator does not read guest-mode state, the LAN device registry,
-    /// or applied migration markers. Keeping those UI/runtime-only collections out
-    /// avoids copying them for read-only section screens.
-    /// Only the Telegram routing-section reference is copied; credentials and bot state stay default.
+    /// Keeps the relevant settings and collections while leaving unrelated runtime
+    /// state at defaults. Available in both full and light builds.
     pub(crate) fn core_config_projection(&self) -> Self {
-        let mut projection = Self::empty_base();
-        projection.settings.clone_from(&self.settings);
+        self.projection_with_settings(self.settings.clone())
+    }
+
+    /// Detached store snapshot for config validation and compilation.
+    ///
+    /// Copies only the transitive settings and Store collections used by the
+    /// compiler and config planner. UI and route-trace paths retain their existing
+    /// full-store read model.
+    pub(crate) fn config_validation_projection(&self) -> Self {
+        self.projection_with_settings(self.settings.config_validation_projection())
+    }
+
+    fn projection_with_settings(&self, settings: GlobalSettings) -> Self {
+        let mut projection = Self::base_with_settings(settings);
         projection.sections.clone_from(&self.sections);
         projection.conditions.clone_from(&self.conditions);
         projection
@@ -4071,6 +4197,57 @@ impl RouterStoreData {
         projection
     }
 
+    /// Detached inputs consumed by nftables/iptables reconciliation.
+    ///
+    /// The firewall compiler reads settings, sections, conditions, sources,
+    /// profiles, servers and guest-mode rules. It does not need UI-only device
+    /// metadata, migration markers, Telegram state, balancers or schedules.
+    pub(crate) fn network_stack_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.settings.clone_from(&self.settings);
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.profiles.clone_from(&self.profiles);
+        projection.servers.clone_from(&self.servers);
+        projection.guest_mode.clone_from(&self.guest_mode);
+        projection
+    }
+
+    /// Detached inputs required by the complete Core startup and reload paths.
+    ///
+    /// These paths consume both Core-config and network-stack inputs. Reuse the
+    /// Core-config projection and add guest-mode rules for firewall compilation;
+    /// UI device metadata, migration history and unrelated Telegram state remain
+    /// out of the snapshot.
+    pub(crate) fn startup_projection(&self) -> Self {
+        let mut projection = self.core_config_projection();
+        projection.guest_mode.clone_from(&self.guest_mode);
+        projection
+    }
+
+    /// Detached lookup snapshot for Clash proxy-group resolution.
+    ///
+    /// The resolver and its leaf-tag fallback read only these four collections.
+    /// Keep unrelated settings, condition graphs, inbound/parental/Telegram state,
+    /// device metadata and migration markers out of this request-path snapshot.
+    pub(crate) fn clash_proxy_lookup_projection(&self) -> Self {
+        self.section_cache_projection()
+    }
+
+    /// Detached inputs required by the JSON two-mode route tracer.
+    ///
+    /// The analyzer reads only conditions, sections and balancer labels.
+    pub(crate) fn trace_rules_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection.balancers.clone_from(&self.balancers);
+        projection
+    }
+
     /// Detached inputs used by `sync_section_cache`.
     ///
     /// The cache builder and its transitive helpers read only these four collections:
@@ -4083,18 +4260,6 @@ impl RouterStoreData {
             .outbound_sources
             .clone_from(&self.outbound_sources);
         projection.outbound_groups.clone_from(&self.outbound_groups);
-        projection.balancers.clone_from(&self.balancers);
-        projection
-    }
-
-    /// Detached inputs required by the JSON two-mode route tracer.
-    ///
-    /// The analyzer reads only conditions, sections and balancer labels. Avoid
-    /// cloning unrelated settings, subscriptions, server state and telemetry.
-    pub(crate) fn trace_rules_projection(&self) -> Self {
-        let mut projection = Self::empty_base();
-        projection.sections.clone_from(&self.sections);
-        projection.conditions.clone_from(&self.conditions);
         projection.balancers.clone_from(&self.balancers);
         projection
     }
@@ -12007,7 +12172,7 @@ impl StoreDataLock {
 
     // Synchronous lock access is intentionally available only to unit-test fixtures.
     #[cfg(test)]
-    pub fn blocking_read(&self) -> StoreDataReadGuard<'_> {
+    pub(crate) fn blocking_read(&self) -> StoreDataReadGuard<'_> {
         StoreDataReadGuard {
             guard: self.inner.blocking_read(),
         }
@@ -12666,6 +12831,176 @@ mod tests {
         assert!(projection.applied_migrations.is_empty());
         assert!(projection.settings.admin_pass_hash.is_empty());
         assert!(projection.settings.session_secret.is_empty());
+    }
+
+    #[test]
+    fn network_stack_projection_keeps_firewall_inputs_and_omits_ui_state() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.fakeip_enabled = true;
+        store.sections.push(RoutingSection {
+            id: "route-section".to_string(),
+            action: "bypass".to_string(),
+            domains: vec!["example.org".to_string()],
+            ..Default::default()
+        });
+        store.conditions.push(TrafficCondition {
+            id: "route-condition".to_string(),
+            enabled: true,
+            domains: vec!["example.net".to_string()],
+            ..Default::default()
+        });
+        store.outbound_sources.push(OutboundSource {
+            id: "route-source".to_string(),
+            enabled: true,
+            source_type: "fptn".to_string(),
+            ..Default::default()
+        });
+        store
+            .device_registry
+            .insert("192.0.2.10".to_string(), DeviceMeta::default());
+        store
+            .applied_migrations
+            .push("ui-only-migration".to_string());
+
+        let projection = store.network_stack_projection();
+
+        assert_eq!(projection.settings.proxy_mode, "tproxy");
+        assert_eq!(projection.sections[0].id, "route-section");
+        assert_eq!(projection.conditions[0].id, "route-condition");
+        assert_eq!(projection.outbound_sources[0].id, "route-source");
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert!(projection.balancers.is_empty());
+        assert!(projection.outbound_groups.is_empty());
+        assert!(projection.schedules.is_empty());
+
+        let full_nft = crate::net_stack::compile_nftables_ruleset_with_wan6(&store, false, &[]);
+        let projected_nft =
+            crate::net_stack::compile_nftables_ruleset_with_wan6(&projection, false, &[]);
+        assert_eq!(projected_nft, full_nft);
+
+        let full_iptables = crate::net_stack_iptables::compile_iptables_preview(&store);
+        let projected_iptables = crate::net_stack_iptables::compile_iptables_preview(&projection);
+        assert_eq!(projected_iptables, full_iptables);
+    }
+
+    #[test]
+    fn network_stack_projection_keeps_firewall_inputs_without_ui_state() {
+        let mut store = RouterStoreData::default();
+        store.settings.proxy_mode = "tproxy".to_owned();
+        store.sections.push(RoutingSection {
+            id: "network-section".to_owned(),
+            ..Default::default()
+        });
+        store.conditions.push(TrafficCondition {
+            id: "network-condition".to_owned(),
+            ..Default::default()
+        });
+        store.outbound_sources.push(OutboundSource {
+            id: "network-source".to_owned(),
+            ..Default::default()
+        });
+        #[cfg(feature = "server-inbounds")]
+        store.servers.push(InboundServer {
+            id: "network-server".to_owned(),
+            ..Default::default()
+        });
+        #[cfg(not(feature = "server-inbounds"))]
+        store.servers.push(json!({"id": "network-server"}));
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.profiles.push(ParentalProfile {
+                id: "network-profile".to_owned(),
+                ..Default::default()
+            });
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            store.guest_mode = json!({"enabled": true});
+            store.profiles.push(json!({"id": "network-profile"}));
+        }
+        store.device_registry.insert(
+            "192.0.2.10".to_owned(),
+            DeviceMeta {
+                custom_name: "UI-only device".to_owned(),
+                ..Default::default()
+            },
+        );
+        store.applied_migrations.push("ui-only-marker".to_owned());
+
+        let projection = store.network_stack_projection();
+
+        for (projected, original) in [
+            (
+                serde_json::to_value(&projection.settings).unwrap(),
+                serde_json::to_value(&store.settings).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.sections).unwrap(),
+                serde_json::to_value(&store.sections).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.conditions).unwrap(),
+                serde_json::to_value(&store.conditions).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.outbound_sources).unwrap(),
+                serde_json::to_value(&store.outbound_sources).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.servers).unwrap(),
+                serde_json::to_value(&store.servers).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.profiles).unwrap(),
+                serde_json::to_value(&store.profiles).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.guest_mode).unwrap(),
+                serde_json::to_value(&store.guest_mode).unwrap(),
+            ),
+        ] {
+            assert_eq!(projected, original);
+        }
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert!(projection.balancers.is_empty());
+        assert!(projection.outbound_groups.is_empty());
+        assert!(projection.schedules.is_empty());
+    }
+
+    #[test]
+    fn startup_projection_preserves_core_config_outputs_and_omits_ui_state() {
+        let mut store = RouterStoreData::factory_defaults();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.enable_ipv6 = true;
+        store.settings.static_hosts = vec!["192.0.2.10 example.test".to_string()];
+        store
+            .device_registry
+            .insert("192.0.2.10".to_string(), DeviceMeta::default());
+        store
+            .applied_migrations
+            .push("ui-only-migration".to_string());
+
+        let projection = store.startup_projection();
+
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert_eq!(
+            serde_json::to_value(&projection.guest_mode).unwrap(),
+            serde_json::to_value(&store.guest_mode).unwrap()
+        );
+        assert_eq!(
+            crate::config_gen::compile_core_config_with_wan6(&projection, false).unwrap(),
+            crate::config_gen::compile_core_config_with_wan6(&store, false).unwrap()
+        );
+        assert_eq!(
+            crate::config_gen::compile_safe_minimal_core_config_with_wan6(&projection, false),
+            crate::config_gen::compile_safe_minimal_core_config_with_wan6(&store, false)
+        );
     }
 
     #[test]

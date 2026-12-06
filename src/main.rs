@@ -15,7 +15,9 @@ mod config_gen;
 mod config_history;
 mod core_mgr;
 mod crypto_gen;
+mod deflate;
 mod diagnostics;
+mod dns_packet;
 #[cfg(feature = "fuzzer")]
 mod fuzzer;
 mod geo;
@@ -25,6 +27,7 @@ mod net_stack;
 mod net_stack_iptables;
 mod platform;
 mod platform_keenetic;
+mod service_probe;
 mod simple_regex;
 #[cfg(feature = "smart-detect")]
 mod smart_detect;
@@ -501,7 +504,7 @@ fn main() -> anyhow::Result<()> {
                 Ok(())
             }
             "reconcile-net" | "reconcile_net" => {
-                let d = state.data.read().await.clone();
+                let d = state.data.read().await.network_stack_projection();
                 net_stack::reconcile_network_stack(&d).await?;
                 Ok(())
             }
@@ -676,7 +679,7 @@ fn main() -> anyhow::Result<()> {
                     } else {
                         eprintln!("[tachyon] attached to running tachyon-core (PID {ext_pid})");
                         let identity = sys_info::capture_process_identity(ext_pid);
-                        let store_snapshot = { state.data.read().await.clone() };
+                        let store_snapshot = state.data.read().await.network_stack_projection();
                         if let Err(e) = net_stack::apply_network_stack(&store_snapshot).await {
                             eprintln!("[tachyon] net_stack apply on attach failed: {e:#}");
                         }

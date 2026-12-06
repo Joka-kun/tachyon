@@ -22,6 +22,7 @@ use crate::core_mgr::CoreManager;
 use crate::crypto_gen;
 use crate::diagnostics;
 use crate::net_stack;
+use crate::service_probe::{probe_service_target, sanitize_probe_host};
 use crate::store::{AppState, MirrorSectionsSeed, PortableAtomicU64};
 use crate::sys_info;
 use crate::transaction;
@@ -2334,7 +2335,7 @@ async fn handle_file_exec(args: &Value, state: &Arc<AppState>, core: &Arc<CoreMa
     }
 
     let mut cmd = Command::new(command);
-    cmd.args(&params);
+    cmd.args(&params).kill_on_drop(true);
 
     match tokio::time::timeout(Duration::from_secs(60), cmd.output()).await {
         Ok(Ok(out)) => {
@@ -3012,7 +3013,7 @@ async fn resolve_and_extract_ruleset(raw_ref: &str, core: &CoreManager) -> Resul
     let (eff_rulesets_dir, github_mirror, primary_proxy, fallback_proxy) = {
         let d = core.state.data.read().await;
         (
-            crate::diagnostics::effective_rulesets_dir(&d.settings),
+            crate::updater::effective_rulesets_dir(&d.settings),
             d.settings.github_mirror.clone(),
             CoreManager::resolve_lists_download_proxy_url(&core.state, &d),
             CoreManager::resolve_fallback_local_proxy_url(&core.state, &d),
@@ -3285,642 +3286,11 @@ pub async fn build_status_json(state: &Arc<AppState>) -> Value {
     })
 }
 
-const EXIT_COUNTRY_CACHE_TTL_SECS: u64 = 120;
-const EXIT_COUNTRY_CACHE_MAX_ENTRIES: usize = 256;
-const EXIT_COUNTRY_DEFAULT_CACHE_KEY: &str = "__default__";
-
-#[derive(Debug, Clone)]
-struct ExitCountryCache {
-    active_node: String,
-    country_code: String,
-    ip: String,
-    source: String,
-    checked_at: u64,
-    cached_at: std::time::Instant,
-}
-
-impl ExitCountryCache {
-    fn is_valid_for(&self, active_node: &str, refresh: bool, ttl: Duration) -> bool {
-        !refresh
-            && self.active_node == active_node
-            && !self.country_code.is_empty()
-            && self.cached_at.elapsed() < ttl
-    }
-}
-
-type ExitCountryCacheMap = std::collections::HashMap<String, (ExitCountryCache, u64, u64)>;
-
-static EXIT_COUNTRY_CACHE: OnceLock<tokio::sync::Mutex<ExitCountryCacheMap>> = OnceLock::new();
-
-fn exit_country_cache_slot() -> &'static tokio::sync::Mutex<ExitCountryCacheMap> {
-    EXIT_COUNTRY_CACHE.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
-fn exit_country_cache_key(active_node: &str) -> String {
-    let trimmed = active_node.trim();
-    if trimmed.is_empty() {
-        EXIT_COUNTRY_DEFAULT_CACHE_KEY.to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
-fn exit_country_cache_get(
-    cache: &ExitCountryCacheMap,
-    active_node: &str,
-    store_gen: u64,
-    cred_epoch: u64,
-    refresh: bool,
-    ttl: Duration,
-) -> Option<ExitCountryCache> {
-    if refresh {
-        return None;
-    }
-    let key = exit_country_cache_key(active_node);
-    let (entry, cached_gen, cached_epoch) = cache.get(&key)?;
-    if *cached_gen == store_gen
-        && *cached_epoch == cred_epoch
-        && entry.is_valid_for(active_node, refresh, ttl)
-    {
-        Some(entry.clone())
-    } else {
-        None
-    }
-}
-
-fn exit_country_cache_insert(
-    cache: &mut ExitCountryCacheMap,
-    entry: ExitCountryCache,
-    store_gen: u64,
-    cred_epoch: u64,
-    ttl: Duration,
-    max_entries: usize,
-) {
-    let key = exit_country_cache_key(&entry.active_node);
-    cache.retain(|k, (cached, cached_gen, cached_epoch)| {
-        k != &key
-            && *cached_gen == store_gen
-            && *cached_epoch == cred_epoch
-            && cached.cached_at.elapsed() < ttl
-    });
-    while max_entries > 0 && cache.len() >= max_entries {
-        let Some(oldest_key) = cache
-            .iter()
-            .min_by_key(|(_, (cached, _, _))| cached.cached_at)
-            .map(|(k, _)| k.clone())
-        else {
-            break;
-        };
-        cache.remove(&oldest_key);
-    }
-    if max_entries > 0 {
-        cache.insert(key, (entry, store_gen, cred_epoch));
-    }
-}
-
-fn normalize_iso_country_code(raw: &str) -> Option<String> {
-    let trimmed = raw.trim().to_ascii_uppercase();
-    if trimmed.len() == 2 && trimmed.bytes().all(|b| b.is_ascii_uppercase()) && trimmed != "XX" {
-        Some(trimmed)
-    } else {
-        None
-    }
-}
-
-fn normalize_valid_ip(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 64 {
-        return None;
-    }
-    trimmed
-        .parse::<std::net::IpAddr>()
-        .ok()
-        .map(|ip| ip.to_string())
-}
-
-/// Parse Cloudflare `/cdn-cgi/trace` plain-text response into `(ip, country_code)`.
-pub fn parse_cloudflare_trace(raw: &str) -> Option<(String, String)> {
-    let mut ip: Option<String> = None;
-    let mut loc: Option<String> = None;
-    for line in raw.lines() {
-        let Some((k, v)) = line.trim().split_once('=') else {
-            continue;
-        };
-        match k.trim() {
-            "ip" => ip = normalize_valid_ip(v),
-            "loc" => loc = normalize_iso_country_code(v),
-            _ => {}
-        }
-        if ip.is_some() && loc.is_some() {
-            break;
-        }
-    }
-    match (ip, loc) {
-        (Some(ip), Some(loc)) => Some((ip, loc)),
-        _ => None,
-    }
-}
-
-/// Parse `https://ipwho.is/` JSON response into `(ip, country_code)`.
-pub fn parse_ipwhois_json(raw: &str) -> Option<(String, String)> {
-    let val: Value = serde_json::from_str(raw.trim()).ok()?;
-    if val.get("success").and_then(Value::as_bool) == Some(false) {
-        return None;
-    }
-    let ip = val
-        .get("ip")
-        .and_then(Value::as_str)
-        .and_then(normalize_valid_ip)?;
-    let country_code = val
-        .get("country_code")
-        .and_then(Value::as_str)
-        .and_then(normalize_iso_country_code)?;
-    Some((ip, country_code))
-}
-
-fn parse_clash_exit_probe_json(val: &Value) -> Option<(String, String)> {
-    for family_key in ["ipv4", "ipv6"] {
-        let Some(obj) = val.get(family_key).and_then(Value::as_object) else {
-            continue;
-        };
-        let ip = obj
-            .get("address")
-            .or_else(|| obj.get("ip"))
-            .and_then(Value::as_str)
-            .and_then(normalize_valid_ip);
-        let cc = obj
-            .get("country")
-            .or_else(|| obj.get("country_code"))
-            .or_else(|| obj.get("loc"))
-            .and_then(Value::as_str)
-            .and_then(normalize_iso_country_code);
-        if let (Some(ip), Some(cc)) = (ip, cc) {
-            return Some((ip, cc));
-        }
-    }
-    None
-}
-
-fn format_mixed_proxy_url_from_inbound(inb: &Value) -> Option<String> {
-    let ty = inb.get("type").and_then(Value::as_str).unwrap_or("");
-    if !matches!(ty, "mixed" | "http" | "socks") {
-        return None;
-    }
-    let port = inb
-        .get("listen_port")
-        .and_then(Value::as_u64)
-        .and_then(|p| u16::try_from(p).ok())
-        .filter(|&p| p > 0)?;
-    let scheme = if ty == "socks" { "socks5h" } else { "http" };
-    if let Some(user) = inb
-        .get("users")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
-    {
-        let u = user.get("username").and_then(Value::as_str).unwrap_or("");
-        let p = user.get("password").and_then(Value::as_str).unwrap_or("");
-        if !u.is_empty() {
-            let eu = url_encode_component(u);
-            let ep = url_encode_component(p);
-            return Some(format!("{scheme}://{eu}:{ep}@127.0.0.1:{port}"));
-        }
-    }
-    Some(format!("{scheme}://127.0.0.1:{port}"))
-}
-
-fn resolve_section_mixed_proxy_url_from_raw(
-    d: &crate::store::RouterStoreData,
-    raw_cfg: Option<&str>,
-    section_id: &str,
-) -> Option<String> {
-    if section_id.trim().is_empty() {
-        return None;
-    }
-    let expected_tag = format!("mixed-sec-{}", section_id.trim());
-    if let Some(raw) = raw_cfg
-        && let Ok(val) = serde_json::from_str::<Value>(raw)
-        && let Some(inbounds) = val.get("inbounds").and_then(Value::as_array)
-        && let Some(inb) = inbounds
-            .iter()
-            .find(|inb| inb.get("tag").and_then(Value::as_str) == Some(expected_tag.as_str()))
-        && let Some(url) = format_mixed_proxy_url_from_inbound(inb)
-    {
-        return Some(url);
-    }
-    d.sections
-        .iter()
-        .find(|s| {
-            s.enabled && s.id == section_id && s.mixed_proxy_enabled && s.mixed_proxy_port > 0
-        })
-        .map(|s| {
-            if s.mixed_proxy_auth_enabled && !s.mixed_proxy_username.is_empty() {
-                let eu = url_encode_component(&s.mixed_proxy_username);
-                let ep = url_encode_component(&s.mixed_proxy_password);
-                format!("http://{eu}:{ep}@127.0.0.1:{}", s.mixed_proxy_port)
-            } else {
-                format!("http://127.0.0.1:{}", s.mixed_proxy_port)
-            }
-        })
-}
-
-fn resolve_section_mixed_proxy_url(
-    d: &crate::store::RouterStoreData,
-    section_id: &str,
-) -> Option<String> {
-    let cfg_path = if d.settings.core_config_path.trim().is_empty() {
-        crate::platform::paths()
-            .core_config_dir
-            .join("config.json")
-            .to_string_lossy()
-            .into_owned()
-    } else {
-        d.settings.core_config_path.clone()
-    };
-    let raw = std::fs::read_to_string(&cfg_path).ok();
-    resolve_section_mixed_proxy_url_from_raw(d, raw.as_deref(), section_id)
-}
-
-fn is_exit_proxy_section(sec: &crate::store::RoutingSection) -> bool {
-    if !sec.enabled {
-        return false;
-    }
-    let action = sec.action.trim().to_ascii_lowercase();
-    if matches!(
-        action.as_str(),
-        "bypass" | "block" | "direct" | "hosts" | "dns" | "desync" | "reject"
-    ) {
-        return false;
-    }
-    let conn_type = sec.connection_type.trim().to_ascii_lowercase();
-    !matches!(
-        conn_type.as_str(),
-        "bypass"
-            | "block"
-            | "direct"
-            | "hosts"
-            | "dns"
-            | "desync"
-            | "zapret"
-            | "zapret2"
-            | "byedpi"
-            | "reject"
-    )
-}
-
-fn resolve_primary_exit_section_id_with_proxies(
-    d: &crate::store::RouterStoreData,
-    proxies_map: Option<&Map<String, Value>>,
-    requested_node: Option<&str>,
-) -> String {
-    if let Some(req) = requested_node.map(str::trim).filter(|s| !s.is_empty()) {
-        let base = req
-            .strip_prefix("sel-")
-            .or_else(|| req.strip_suffix("-out"))
-            .unwrap_or(req);
-        if let Some(sec) = d.sections.iter().find(|s| {
-            s.enabled && (s.id == base || s.id == req || req.starts_with(&format!("bal-{}-", s.id)))
-        }) {
-            return sec.id.clone();
-        }
-        if let Some(sec) = d
-            .sections
-            .iter()
-            .find(|s| s.enabled && s.active_selected_tag.trim() == req)
-        {
-            return sec.id.clone();
-        }
-    }
-    if let Some(map) = proxies_map
-        && let Some(sec) = d.sections.iter().find(|s| {
-            if !is_exit_proxy_section(s) {
-                return false;
-            }
-            let group = resolve_clash_group_for_target(d, Some(map), &s.id);
-            map.contains_key(&group)
-        })
-    {
-        return sec.id.clone();
-    }
-    d.sections
-        .iter()
-        .find(|s| is_exit_proxy_section(s))
-        .map(|s| s.id.clone())
-        .unwrap_or_else(|| "Main".to_string())
-}
-
-fn resolve_primary_exit_section_id(
-    d: &crate::store::RouterStoreData,
-    requested_node: Option<&str>,
-) -> String {
-    resolve_primary_exit_section_id_with_proxies(d, None, requested_node)
-}
-
-fn resolve_local_proxy_url_from_core_config(d: &crate::store::RouterStoreData) -> Option<String> {
-    // 1. Inspect core config JSON for local mixed/http/socks inbounds
-    let cfg_path = if d.settings.core_config_path.trim().is_empty() {
-        crate::platform::paths()
-            .core_config_dir
-            .join("config.json")
-            .to_string_lossy()
-            .into_owned()
-    } else {
-        d.settings.core_config_path.clone()
-    };
-    if let Ok(raw) = std::fs::read_to_string(&cfg_path)
-        && let Ok(val) = serde_json::from_str::<Value>(&raw)
-        && let Some(inbounds) = val.get("inbounds").and_then(Value::as_array)
-    {
-        let mut preferred: Option<(&str, u16)> = None;
-        let mut fallback: Option<(&str, u16)> = None;
-        for inb in inbounds {
-            let ty = inb.get("type").and_then(Value::as_str).unwrap_or("");
-            if !matches!(ty, "mixed" | "http" | "socks") {
-                continue;
-            }
-            let Some(port) = inb
-                .get("listen_port")
-                .and_then(Value::as_u64)
-                .and_then(|p| u16::try_from(p).ok())
-                .filter(|&p| p > 0)
-            else {
-                continue;
-            };
-            let tag = inb.get("tag").and_then(Value::as_str).unwrap_or("");
-            if matches!(tag, "service-mixed-in" | "client-mixed-in" | "mixed-in") {
-                preferred = Some((ty, port));
-                break;
-            }
-            if fallback.is_none() {
-                fallback = Some((ty, port));
-            }
-        }
-        if let Some((ty, port)) = preferred.or(fallback) {
-            let scheme = if ty == "socks" { "socks5h" } else { "http" };
-            return Some(format!("{scheme}://127.0.0.1:{port}"));
-        }
-    }
-
-    // 2. Fallback to any enabled section's configured mixed_proxy_port
-    if let Some(port) = d
-        .sections
-        .iter()
-        .find(|s| s.enabled && s.mixed_proxy_enabled && s.mixed_proxy_port > 0)
-        .map(|s| s.mixed_proxy_port)
-    {
-        return Some(format!("http://127.0.0.1:{port}"));
-    }
-
-    None
-}
-
-fn resolve_active_exit_node_tag_from_proxies(
-    d: &crate::store::RouterStoreData,
-    proxies_map: Option<&Map<String, Value>>,
-    requested_node: Option<&str>,
-) -> String {
-    if let Some(node) = requested_node.map(str::trim).filter(|s| !s.is_empty()) {
-        return node.to_string();
-    }
-    if let Some(map) = proxies_map {
-        let primary_target = resolve_primary_exit_section_id_with_proxies(d, Some(map), None);
-        let mut cur = resolve_clash_group_for_target(d, Some(map), &primary_target);
-        if map.contains_key(&cur) {
-            let mut visited = std::collections::HashSet::new();
-            visited.insert(cur.clone());
-            for _ in 0..8 {
-                let Some(next) = map
-                    .get(&cur)
-                    .and_then(|v| v.get("now"))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty() && *s != cur)
-                else {
-                    break;
-                };
-                if !visited.insert(next.to_string()) {
-                    break;
-                }
-                cur = next.to_string();
-            }
-            if !cur.is_empty() {
-                return cur;
-            }
-        }
-    }
-    d.sections
-        .iter()
-        .find(|s| is_exit_proxy_section(s) && !s.active_selected_tag.trim().is_empty())
-        .map(|s| s.active_selected_tag.trim().to_string())
-        .unwrap_or_default()
-}
-
-async fn resolve_active_exit_node_tag(
-    state: &Arc<AppState>,
-    core: &Arc<CoreManager>,
-    requested_node: Option<&str>,
-) -> String {
-    if let Some(node) = requested_node.map(str::trim).filter(|s| !s.is_empty()) {
-        return node.to_string();
-    }
-    let proxies_val = core.clash_request("GET", "/proxies", None).await.ok();
-    let proxies_map = proxies_val
-        .as_ref()
-        .and_then(|v| v.get("proxies"))
-        .and_then(Value::as_object);
-    let d = state.data.read().await;
-    resolve_active_exit_node_tag_from_proxies(&d, proxies_map, requested_node)
-}
-
-async fn run_exit_country_curl_probe(url: &str, proxy_url: Option<&str>) -> Result<String, String> {
-    let mut cmd = Command::new("curl");
-    cmd.args(["--silent", "--show-error", "--max-time", "4"]);
-    if let Some(proxy) = proxy_url.filter(|s| !s.trim().is_empty()) {
-        cmd.args(["-x", proxy]);
-    }
-    cmd.arg(url).kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(6), cmd.output())
-        .await
-        .map_err(|_| format!("probe timed out for {url}"))?
-        .map_err(|e| format!("failed to invoke curl: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!("curl exited with {:?}", out.status.code())
-        } else {
-            stderr
-        });
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-/// Determine actual outbound exit IP and ISO country code with RAM caching (TTL 120s).
-pub async fn get_exit_country(
-    state: &Arc<AppState>,
-    core: &Arc<CoreManager>,
-    refresh: bool,
-    requested_node: Option<&str>,
-) -> Value {
-    let store_gen = state.store_generation();
-    let cred_epoch = CoreManager::clash_cred_epoch();
-    let requested_trimmed = requested_node.map(str::trim).filter(|s| !s.is_empty());
-    let has_explicit_proxy_node =
-        requested_trimmed.is_some_and(|n| !n.eq_ignore_ascii_case("direct"));
-    let active_node = resolve_active_exit_node_tag(state, core, requested_trimmed).await;
-    let ttl = Duration::from_secs(EXIT_COUNTRY_CACHE_TTL_SECS);
-
-    {
-        let guard = exit_country_cache_slot().lock().await;
-        if let Some(entry) =
-            exit_country_cache_get(&guard, &active_node, store_gen, cred_epoch, refresh, ttl)
-        {
-            return json!({
-                "ok": true,
-                "country_code": entry.country_code,
-                "ip": entry.ip,
-                "active_node": entry.active_node,
-                "source": entry.source,
-                "checked_at": entry.checked_at,
-                "cached": true,
-                "error": "",
-            });
-        }
-    }
-
-    let is_direct_exit = active_node.is_empty() || active_node.eq_ignore_ascii_case("direct");
-    let mut last_err = String::new();
-    let mut resolved: Option<(String, String, &'static str)> = None;
-
-    if !is_direct_exit {
-        let mut exit_candidates = vec![active_node.clone()];
-        if let Some(req) = requested_trimmed
-            && !exit_candidates.iter().any(|c| c == req)
-        {
-            exit_candidates.push(req.to_string());
-        }
-        for candidate in &exit_candidates {
-            let probe = core.probe_node_exit_ip(candidate).await;
-            if let Some((ip, cc)) = parse_clash_exit_probe_json(&probe) {
-                resolved = Some((ip, cc, "clash-exit"));
-                break;
-            }
-            if let Some(err) = probe.get("error").and_then(Value::as_str)
-                && !err.trim().is_empty()
-            {
-                last_err = err.trim().to_string();
-            } else if let Some(msg) = probe
-                .get("ipv4")
-                .and_then(|v| v.get("error"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-            {
-                last_err = msg.trim().to_string();
-            }
-        }
-    }
-
-    if resolved.is_none() && !has_explicit_proxy_node {
-        let proxy_url = {
-            let d = state.data.read().await;
-            if is_direct_exit {
-                resolve_local_proxy_url_from_core_config(&d)
-            } else {
-                let target_section_id =
-                    resolve_primary_exit_section_id(&d, Some(active_node.as_str()));
-                resolve_section_mixed_proxy_url(&d, &target_section_id)
-            }
-        };
-
-        if is_direct_exit || proxy_url.is_some() {
-            match run_exit_country_curl_probe(
-                "https://cloudflare.com/cdn-cgi/trace",
-                proxy_url.as_deref(),
-            )
-            .await
-            {
-                Ok(raw) => {
-                    if let Some((ip, cc)) = parse_cloudflare_trace(&raw) {
-                        resolved = Some((ip, cc, "cloudflare"));
-                    } else {
-                        last_err = "cloudflare trace response missing ip/loc".to_string();
-                    }
-                }
-                Err(e) => {
-                    last_err = e;
-                }
-            }
-
-            if resolved.is_none() {
-                match run_exit_country_curl_probe("https://ipwho.is/", proxy_url.as_deref()).await {
-                    Ok(raw) => {
-                        if let Some((ip, cc)) = parse_ipwhois_json(&raw) {
-                            resolved = Some((ip, cc, "ipwhois"));
-                        } else if last_err.is_empty() {
-                            last_err = "ipwhois response missing ip/country_code".to_string();
-                        } else {
-                            last_err =
-                                format!("{last_err}; ipwhois response missing ip/country_code");
-                        }
-                    }
-                    Err(e) => {
-                        if last_err.is_empty() {
-                            last_err = e;
-                        } else {
-                            last_err = format!("{last_err}; {e}");
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if resolved.is_none() && last_err.is_empty() {
-        last_err = format!("Failed to probe exit route for '{active_node}'");
-    }
-
-    let now_unix = crate::store::unix_now_u64();
-    if let Some((ip, country_code, source)) = resolved {
-        let entry = ExitCountryCache {
-            active_node: active_node.clone(),
-            country_code: country_code.clone(),
-            ip: ip.clone(),
-            source: source.to_string(),
-            checked_at: now_unix,
-            cached_at: std::time::Instant::now(),
-        };
-        {
-            let mut guard = exit_country_cache_slot().lock().await;
-            exit_country_cache_insert(
-                &mut guard,
-                entry,
-                store_gen,
-                cred_epoch,
-                ttl,
-                EXIT_COUNTRY_CACHE_MAX_ENTRIES,
-            );
-        }
-        json!({
-            "ok": true,
-            "country_code": country_code,
-            "ip": ip,
-            "active_node": active_node,
-            "source": source,
-            "checked_at": now_unix,
-            "cached": false,
-            "error": "",
-        })
-    } else {
-        json!({
-            "ok": false,
-            "country_code": "",
-            "ip": "",
-            "active_node": active_node,
-            "source": "",
-            "checked_at": now_unix,
-            "cached": false,
-            "error": last_err,
-        })
-    }
-}
+#[path = "ubus_bridge/exit_country.rs"]
+mod exit_country;
+pub(crate) use exit_country::get_exit_country;
+#[cfg(test)]
+use exit_country::*;
 
 fn parse_exit_country_cli_args(rest: &[String]) -> (bool, Option<String>) {
     let mut refresh = false;
@@ -4189,6 +3559,41 @@ async fn try_fast_ui_and_settings(
     }
 }
 
+fn collect_lan_client_bypass_ips(
+    store: &crate::store::RouterStoreData,
+) -> std::collections::HashSet<String> {
+    store
+        .conditions
+        .iter()
+        .flat_map(|condition| condition.exclude_client_ips.iter().cloned())
+        .collect()
+}
+
+fn build_lan_clients_payload(
+    clients: Vec<crate::sys_info::LanDevice>,
+    bypassed_ips: &std::collections::HashSet<String>,
+) -> Value {
+    let clients: Vec<Value> = clients
+        .into_iter()
+        .map(|client| {
+            let bypassed = bypassed_ips.contains(&client.ip);
+            json!({
+                "ip": client.ip,
+                "mac": client.mac,
+                "hostname": client.hostname,
+                "is_online": client.reachable,
+                "mode": if bypassed { "direct" } else { "proxied" }
+            })
+        })
+        .collect();
+    let total = clients.len();
+    json!({
+        "success": true,
+        "clients": clients,
+        "total": total,
+    })
+}
+
 async fn try_fast_core_and_crypto(
     method: &str,
     rest: &[String],
@@ -4312,29 +3717,13 @@ async fn try_fast_core_and_crypto(
         }
         "lan_clients" => {
             state.touch_telemetry_access();
-            let d = state.data.read().await;
-            let clients: Vec<Value> = sys_info::discover_lan_devices()
-                .into_iter()
-                .map(|c| {
-                    let bypassed = d
-                        .conditions
-                        .iter()
-                        .any(|cond| cond.exclude_client_ips.iter().any(|ip| ip == &c.ip));
-                    json!({
-                        "ip": c.ip,
-                        "mac": c.mac,
-                        "hostname": c.hostname,
-                        "is_online": c.reachable,
-                        "mode": if bypassed { "direct" } else { "proxied" }
-                    })
-                })
-                .collect();
-            let total = clients.len();
-            let val = json!({
-                "success": true,
-                "clients": clients,
-                "total": total,
-            });
+            // Copy only the bypass IP set; release the Store guard before reading
+            // DHCP leases / ARP and building the response.
+            let bypassed_ips = {
+                let store = state.data.read().await;
+                collect_lan_client_bypass_ips(&store)
+            };
+            let val = build_lan_clients_payload(sys_info::discover_lan_devices(), &bypassed_ips);
             let s = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
             Some((0, format!("{s}\n"), String::new()))
         }
@@ -6219,9 +5608,6 @@ static METADATA_JSON_CACHE: OnceLock<
     RwLock<std::collections::HashMap<MetadataCacheKey, Arc<str>>>,
 > = OnceLock::new();
 
-#[cfg(test)]
-static METADATA_CACHE_REBUILDS: PortableAtomicU64 = PortableAtomicU64::new(0);
-
 fn metadata_section_cache_mtime_ns(section: &str) -> u64 {
     let cache_dir = crate::store::runtime_state_dir().join("section-cache");
     let target = if section.is_empty() || section == "all" || section == "_sources" {
@@ -6261,8 +5647,6 @@ async fn get_metadata_cached_json(state: &AppState, kind: u8, section: &str) -> 
     let (actual_gen, serialized): (u64, Arc<str>) = {
         let d = state.data.read().await;
         let gen_now = state.store_generation();
-        #[cfg(test)]
-        METADATA_CACHE_REBUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let s = if kind == 0 {
             let val = read_pure_rust_outbound_metadata(&d, section);
             serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string())
@@ -7227,7 +6611,7 @@ async fn handle_clash_set_group_proxy(
         .unwrap_or_default();
         return Some((1, format!("{s}\n"), String::new()));
     }
-    let d_snap = state.data.read().await.clone();
+    let d_snap = state.data.read().await.clash_proxy_lookup_projection();
     let proxies_val = core.clash_request("GET", "/proxies", None).await.ok();
     let proxies_map = proxies_val
         .as_ref()
@@ -7487,12 +6871,12 @@ async fn handle_clash_get_proxy_latencies(
                 (tag, ms)
             });
         }
-        let mut l = state.live.write().await;
         while let Some(Ok((tag, ms_opt))) = join_set.join_next().await {
             if let Some(ms) = ms_opt {
                 delays.insert(tag.clone(), json!(ms));
-                if l.node_latencies_ms.len() < crate::store::MAX_NODE_LATENCIES {
-                    l.node_latencies_ms.insert(tag, ms as u32);
+                let mut live = state.live.write().await;
+                if live.node_latencies_ms.len() < crate::store::MAX_NODE_LATENCIES {
+                    live.node_latencies_ms.insert(tag, ms as u32);
                 }
             } else {
                 delays.insert(tag, json!(0));
@@ -7504,8 +6888,10 @@ async fn handle_clash_get_proxy_latencies(
             .as_ref()
             .and_then(|v| v.get("proxies"))
             .and_then(Value::as_object);
-        let d_snap = state.data.read().await;
-        let group_tag = resolve_clash_group_for_target(&d_snap, proxies_map, arg);
+        let group_tag = {
+            let store = state.data.read().await;
+            resolve_clash_group_for_target(&store, proxies_map, arg)
+        };
         let encoded_tag = url_encode_component(&group_tag);
         let path = format!(
             "/group/{encoded_tag}/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=5000"
@@ -7764,10 +7150,13 @@ fn collect_store_section_leaf_tags(
 ) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let all_built = crate::config_gen::build_all_source_outbounds(store);
+    // Direct proxy links and desync sources do not consume the compiled outbound map.
+    let mut all_built = None;
     for (owner_sec, src, _hidden) in collect_section_sources_with_owner(store, section) {
         let sec_owner = store.sections.iter().find(|s| s.id == owner_sec);
         if src.source_type == "subscription" {
+            let all_built = all_built
+                .get_or_insert_with(|| crate::config_gen::build_all_source_outbounds(store));
             for (tag, out_val, _visible) in all_built.get(&src.id).map(Vec::as_slice).unwrap_or(&[])
             {
                 if out_val.get("type").and_then(Value::as_str) == Some("urltest") {
@@ -7797,6 +7186,8 @@ fn collect_store_section_leaf_tags(
                 }
             }
         } else if src.source_type != "desync" {
+            let all_built = all_built
+                .get_or_insert_with(|| crate::config_gen::build_all_source_outbounds(store));
             for (tag, out_val, _visible) in all_built.get(&src.id).map(Vec::as_slice).unwrap_or(&[])
             {
                 let otype = out_val
@@ -10058,7 +9449,7 @@ fn query_single_udp_dns(
     qtype: u16,
     timeout: Duration,
 ) -> Option<Vec<String>> {
-    let pkt = diagnostics::build_dns_query_packet(host, qtype)?;
+    let pkt = crate::dns_packet::build_dns_query_packet(host, qtype)?;
     let bind_addr = if server.starts_with('[') {
         "[::]:0"
     } else {
@@ -12575,9 +11966,7 @@ async fn execute_cli_store_independent_early_methods(
                     let job_path = crate::store::runtime_state_dir()
                         .join("service-jobs")
                         .join(format!("{job_id}.json"));
-                    std::fs::read_to_string(job_path)
-                        .ok()
-                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    read_cli_status_json_sync(&job_path)
                 } else {
                     None
                 };
@@ -12612,9 +12001,7 @@ async fn execute_cli_store_independent_early_methods(
                     let job_path = crate::store::runtime_state_dir()
                         .join("latency-jobs")
                         .join(format!("{job_id}.json"));
-                    std::fs::read_to_string(job_path)
-                        .ok()
-                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    read_cli_status_json_sync(&job_path)
                 } else {
                     None
                 };
@@ -12640,22 +12027,15 @@ async fn execute_cli_store_independent_early_methods(
             })
         }
         "ui_action_ack" | "component_action_ack" => {
-            let subscription_job = rest.first().map(String::as_str) == Some("subscription");
-            let job_id = rest.get(1).cloned().unwrap_or_default();
-            let _ = tokio::task::spawn_blocking(move || {
-                if subscription_job && is_safe_sub_job_id(&job_id) {
-                    let job_path = crate::store::runtime_state_dir()
-                        .join("subscription-jobs")
-                        .join(format!("{job_id}.json"));
-                    if let Ok(raw) = std::fs::read_to_string(&job_path)
-                        && let Ok(value) = serde_json::from_str::<Value>(&raw)
-                        && value.get("running").and_then(Value::as_bool) != Some(true)
-                    {
-                        let _ = std::fs::remove_file(job_path);
-                    }
-                }
-            })
-            .await;
+            if rest.first().map(String::as_str) == Some("subscription")
+                && let Some(job_id) = rest.get(1).map(String::as_str)
+                && is_safe_sub_job_id(job_id)
+            {
+                let job_path = crate::store::runtime_state_dir()
+                    .join("subscription-jobs")
+                    .join(format!("{job_id}.json"));
+                cleanup_finished_cli_status(job_path).await;
+            }
             json!({ "success": true })
         }
         _ => return None,
@@ -12952,13 +12332,26 @@ async fn execute_pure_rust_tachyon_cli(
         return (0, format!("{s}\n"), String::new());
     }
 
+    #[cfg(not(feature = "server-inbounds"))]
+    if method == "check_inbounds"
+        && let Some(res) =
+            execute_cli_part_early_boxed(method, rest, state, core, None, &early_live).await
+    {
+        return res;
+    }
+    if !cli_component_requires_store(method)
+        && let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, None).await
+    {
+        return res;
+    }
     let d = Box::new(state.data.read().await.clone());
-    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, &d).await {
+    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, Some(&d)).await
+    {
         return res;
     }
 
     if let Some(res) =
-        execute_cli_part_early_boxed(method, rest, state, core, &d, &early_live).await
+        execute_cli_part_early_boxed(method, rest, state, core, Some(&d), &early_live).await
     {
         return res;
     }
@@ -13201,7 +12594,7 @@ fn execute_cli_part_early_boxed<'a>(
     rest: &'a [String],
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
-    d: &'a crate::store::RouterStoreData,
+    d: Option<&'a crate::store::RouterStoreData>,
     live: &'a CliEarlyLiveSnapshot,
 ) -> BoxedCliFuture<'a, Option<CliExecOutput>> {
     Box::pin(execute_cli_part_early(method, rest, state, core, d, live))
@@ -13213,7 +12606,7 @@ fn execute_cli_part_components_boxed<'a>(
     rest: &'a [String],
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
-    d: &'a crate::store::RouterStoreData,
+    d: Option<&'a crate::store::RouterStoreData>,
 ) -> BoxedCliFuture<'a, Option<CliExecOutput>> {
     Box::pin(execute_cli_part_components(method, rest, state, core, d))
 }
@@ -13366,7 +12759,7 @@ async fn read_syslog_tachyon_lines() -> String {
     let args = ["-e", "tachyon", "-l", "500"];
     match tokio::time::timeout(
         Duration::from_secs(2),
-        Command::new(bin).args(args).output(),
+        Command::new(bin).args(args).kill_on_drop(true).output(),
     )
     .await
     {
@@ -13375,22 +12768,53 @@ async fn read_syslog_tachyon_lines() -> String {
     }
 }
 
+fn read_cli_status_json_sync(path: &Path) -> Option<Value> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<Value>(&raw).ok()
+}
+
+async fn read_cli_status_json(path: PathBuf) -> Option<Value> {
+    tokio::task::spawn_blocking(move || read_cli_status_json_sync(&path))
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn write_cli_status_json(path: PathBuf, value: Value) -> bool {
+    tokio::task::spawn_blocking(move || crypto_gen::write_json_if_changed(path, &value).is_ok())
+        .await
+        .unwrap_or(false)
+}
+
+async fn cleanup_finished_cli_status(path: PathBuf) {
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Some(value) = read_cli_status_json_sync(&path)
+            && value.get("running").and_then(Value::as_bool) != Some(true)
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    })
+    .await;
+}
+
 #[inline(never)]
 async fn execute_cli_part_early(
     method: &str,
     rest: &[String],
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
-    d: &crate::store::RouterStoreData,
+    d: Option<&crate::store::RouterStoreData>,
     live: &CliEarlyLiveSnapshot,
 ) -> Option<CliExecOutput> {
     match method {
         "check_proxy" => {
+            let d = d?;
             let (code, text) =
                 Box::pin(diagnostics::run_proxy_check_cli(d, live.core_running)).await;
             return Some((code, text, String::new()));
         }
         "global_check" => {
+            let d = d?;
             let masked = rest.first().map(String::as_str) == Some("masked");
             let sys = sys_info::collect_host_info();
             let doc = Box::pin(diagnostics::run_local_doctor_with_core(state, core)).await;
@@ -13441,6 +12865,7 @@ async fn execute_cli_part_early(
 
     let out_val = match method {
         "check_sing_box" | "check_tachyon_core" | "check_core" => {
+            let d = d?;
             let wan6_cache = tokio::task::spawn_blocking(crate::store::probe_wan6_runtime_state)
                 .await
                 .unwrap_or_default();
@@ -13450,6 +12875,7 @@ async fn execute_cli_part_early(
             build_core_health_check_payload(d, live.core_running, &live.core_version, ipv6_active)
         }
         "check_dns" | "check_dns_available" => {
+            let d = d?;
             let dns_srv = d
                 .settings
                 .dns_servers
@@ -13540,6 +12966,7 @@ async fn execute_cli_part_early(
             payload
         }
         "check_fakeip" => {
+            let d = d?;
             let f4 = d.settings.fakeip_inet4_range.clone();
             let f6 = d.settings.fakeip_inet6_range.clone();
             let (_lan_v6, wan_v6, _) =
@@ -13564,6 +12991,7 @@ async fn execute_cli_part_early(
             })
         }
         "check_nft" | "check_nft_rules" => {
+            let d = d?;
             let table_active = net_stack::check_nft_table_active().await;
             let use_iptables =
                 crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables;
@@ -13612,13 +13040,14 @@ async fn execute_cli_part_early(
                 })
             } else {
                 let mut summary = NftTableSummary::default();
-                if let Ok(Ok(out)) = tokio::time::timeout(
-                    Duration::from_secs(3),
-                    Command::new("nft")
-                        .args(["list", "table", "inet", "TachyonTable"])
-                        .output(),
-                )
-                .await
+                // The command is already Tokio-backed; kill_on_drop ensures a timed-out
+                // request does not leave the nft child running in the background.
+                let mut nft_command = tokio::process::Command::new("nft");
+                nft_command
+                    .kill_on_drop(true)
+                    .args(["list", "table", "inet", "TachyonTable"]);
+                if let Ok(Ok(out)) =
+                    tokio::time::timeout(Duration::from_secs(3), nft_command.output()).await
                     && out.status.success()
                 {
                     let text = String::from_utf8_lossy(&out.stdout);
@@ -13662,14 +13091,16 @@ async fn execute_cli_part_early(
                 })
             }
         }
-        "check_inbounds_config" => json!({
-            "success": true,
-            "enabled_count": d.preserved_servers_counts().1,
-        }),
+        "check_inbounds_config" => {
+            let d = d?;
+            json!({
+                "success": true,
+                "enabled_count": d.preserved_servers_counts().1,
+            })
+        }
         "check_inbounds" => {
             #[cfg(not(feature = "server-inbounds"))]
             {
-                let _ = d;
                 json!({
                     "success": true,
                     "enabled_count": 0,
@@ -13679,6 +13110,7 @@ async fn execute_cli_part_early(
             }
             #[cfg(feature = "server-inbounds")]
             {
+                let d = d?;
                 let d_clone = Box::new(d.clone());
                 tokio::task::spawn_blocking(move || build_check_inbounds_result(&d_clone))
                     .await
@@ -13686,6 +13118,7 @@ async fn execute_cli_part_early(
             }
         }
         "engine_plan" => {
+            let d = d?;
             let plan = transaction::analyze_config_plan(d);
             json!({
                 "success": true,
@@ -13696,6 +13129,7 @@ async fn execute_cli_part_early(
             })
         }
         "latency_test_async" | "latency_test_start" => {
+            let d = d?;
             let ltype = rest.first().map(String::as_str).unwrap_or("group");
             let section = rest.get(1).map(String::as_str).unwrap_or("Main");
             let raw_tag = rest.get(2).map(String::as_str).unwrap_or("");
@@ -13726,7 +13160,7 @@ async fn execute_cli_part_early(
             let safe_sec = sanitize_job_slug(section);
             let job_id = format!("rust-lat-{safe_sec}-{}-{seq}", crate::store::unix_now_u64());
             let jobs_dir = crate::store::runtime_state_dir().join("latency-jobs");
-            let _ = std::fs::create_dir_all(&jobs_dir);
+            let _ = tokio::fs::create_dir_all(&jobs_dir).await;
             let job_path = jobs_dir.join(format!("{job_id}.json"));
 
             let total = target_tags.len();
@@ -13749,7 +13183,7 @@ async fn execute_cli_part_early(
                 },
                 "results": {}
             });
-            let _ = crypto_gen::write_json_if_changed(&job_path, &start_payload);
+            let _ = write_cli_status_json(job_path.clone(), start_payload.clone()).await;
 
             let core_c = Arc::clone(core);
             let state_c = Arc::clone(state);
@@ -13829,7 +13263,7 @@ async fn execute_cli_part_early(
                                 "results": results_map
                             });
                             let _ =
-                                crypto_gen::write_json_if_changed(&job_path_bg, &progress_payload);
+                                write_cli_status_json(job_path_bg.clone(), progress_payload).await;
                         }
                     }
                     if !live_updates.is_empty() {
@@ -13906,7 +13340,7 @@ async fn execute_cli_part_early(
                     obj.insert("error".to_string(), json!(err));
                     obj.insert("message".to_string(), json!(err));
                 }
-                let _ = crypto_gen::write_json_if_changed(&job_path_bg, &done_payload);
+                let _ = write_cli_status_json(job_path_bg.clone(), done_payload.clone()).await;
                 done_payload
             });
 
@@ -14098,6 +13532,47 @@ mod config_validate_projection_tests {
     #[test]
     fn config_validation_projection_matches_full_store_and_keeps_time_window_errors() {
         let mut store = crate::store::RouterStoreData::empty_base();
+        store.settings.proxy_mode = "tproxy".to_owned();
+        store.settings.disable_quic = true;
+        store.settings.selective_tproxy = false;
+        store.settings.smart_detect = false;
+        store.settings.dns_type = "udp".to_owned();
+        store.settings.dns_servers = vec!["1.1.1.1".to_owned()];
+        store.settings.dns_strategy = "prefer_ipv4".to_owned();
+        store.settings.ipv6_mode = "dual_stack".to_owned();
+        store.settings.enable_ipv6 = true;
+        store.settings.fakeip_enabled = true;
+        store.settings.fakeip_inet4_range = "198.18.0.0/15".to_owned();
+        store.settings.fakeip_inet6_range = "fc00::/18".to_owned();
+        store.settings.clash_api_addr = "127.0.0.1:9090".to_owned();
+        store.settings.clash_api_secret = "validation-secret".to_owned();
+        store.settings.enable_yacd = true;
+        store.settings.yacd_secret_key = "validation-yacd-secret".to_owned();
+        store.settings.source_network_interfaces = vec!["br-lan".to_owned()];
+        store.settings.static_hosts = vec!["192.0.2.53 example.test".to_owned()];
+        store.settings.dns_intercept_all = true;
+        store.settings.dns_intercept_all_mode = "on".to_owned();
+        store.settings.download_lists_via_proxy = true;
+        store.settings.download_lists_via_proxy_section = "validation-proxy".to_owned();
+        store.sections.push(crate::store::RoutingSection {
+            id: "validation-proxy".to_owned(),
+            label: "Validation proxy".to_owned(),
+            connection_type: "proxy".to_owned(),
+            action: "proxy".to_owned(),
+            outbound_source_refs: vec!["validation-source".to_owned()],
+            ..Default::default()
+        });
+        store.outbound_sources.push(crate::store::OutboundSource {
+            id: "validation-source".to_owned(),
+            enabled: true,
+            name: "Validation source".to_owned(),
+            source_type: "proxy_links".to_owned(),
+            proxy_links: vec![
+                "vless://11111111-1111-1111-1111-111111111111@203.0.113.10:443#validation"
+                    .to_owned(),
+            ],
+            ..Default::default()
+        });
         store.sections.push(crate::store::RoutingSection {
             id: "validation-section".to_owned(),
             label: "Validation section".to_owned(),
@@ -14120,7 +13595,7 @@ mod config_validate_projection_tests {
         store.applied_migrations.push("ui-only-marker".to_owned());
 
         let full = validate_and_compile_store_sync(&store);
-        let projected_store = store.core_config_projection();
+        let projected_store = store.config_validation_projection();
         let projected = validate_and_compile_store_sync(&projected_store);
 
         assert_eq!(projected.0, full.0);
@@ -14132,13 +13607,183 @@ mod config_validate_projection_tests {
                 .any(|error| error.contains("invalid time_window"))
         );
     }
+
+    #[test]
+    fn config_validation_projection_preserves_smart_detect_tproxy_interaction() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.settings.proxy_mode = "tproxy".to_owned();
+        store.settings.fakeip_enabled = true;
+        store.settings.selective_tproxy = true;
+        store.settings.smart_detect = true;
+
+        let full = validate_and_compile_store_sync(&store);
+        let projected_store = store.config_validation_projection();
+        let projected = validate_and_compile_store_sync(&projected_store);
+
+        assert_eq!(projected.0, full.0);
+        assert_eq!(projected.1, full.1);
+        assert_eq!(projected.2, full.2);
+    }
+
+    #[test]
+    fn config_validation_settings_projection_copies_all_compiler_inputs() {
+        const BOOL_FIELDS: &[&str] = &[
+            "block_doh",
+            "corporate_vpn_direct",
+            "desync_addr_health",
+            "desync_addr_probe_attribution",
+            "direct_bypass_enabled",
+            "disable_quic",
+            "download_lists_via_proxy",
+            "dns_desync_doh_dot",
+            "dns_detour_enabled",
+            "dns_doq_ech",
+            "dns_fastest_ip",
+            "dns_intercept_all",
+            "dns_strip_svcb_hints",
+            "dont_touch_dhcp",
+            "emergency_direct_bypass",
+            "enable_ipv6",
+            "enable_output_network_interface",
+            "enable_yacd",
+            "enable_yacd_wan_access",
+            "fakeip_enabled",
+            "fallback_wan_bootstrap",
+            "fallback_wan_main",
+            "game_console_optimizer",
+            "ipv6_leak_guard",
+            "isolate_p2p",
+            "selective_tproxy",
+            "smart_detect",
+            "tun_auto_route",
+            "tun_endpoint_independent_nat",
+            "tun_gso",
+            "wifi_calling_direct",
+        ];
+        const NUMBER_FIELDS: &[&str] = &[
+            "desync_addr_fail_threshold",
+            "desync_addr_quarantine_secs",
+            "direct_bypass_port",
+            "dns_fastest_ip_timeout_ms",
+            "dns_rewrite_ttl",
+            "entware_dns_port",
+            "listen_port",
+            "tun_mtu",
+        ];
+        const STRING_FIELDS: &[&str] = &[
+            "bittorrent_policy",
+            "cache_path",
+            "clash_api_addr",
+            "clash_api_secret",
+            "core_bin_path",
+            "default_tunnel_section",
+            "download_lists_via_proxy_section",
+            "desync_extra",
+            "disable_quic_mode",
+            "dns_detour_section",
+            "dns_intercept_all_mode",
+            "dns_strategy",
+            "dns_type",
+            "engine_variant",
+            "entware_dns_mode",
+            "fakeip_inet4_range",
+            "fakeip_inet6_range",
+            "fallback_dns_server",
+            "github_mirror",
+            "ipv6_mode",
+            "log_level",
+            "output_network_interface",
+            "p2p_ports",
+            "proxy_mode",
+            "routing_strategy",
+            "rulesets_dir",
+            "tcp_profile",
+            "tun_inet4",
+            "tun_inet6",
+            "tun_interface",
+            "tun_stack",
+            "tun_udp_timeout",
+            "warp_proxy_section",
+            "yacd_secret_key",
+        ];
+        const ARRAY_FIELDS: &[&str] = &[
+            "bootstrap_dns_servers",
+            "corporate_vpn_gateways",
+            "dns_fallback_servers",
+            "dns_servers",
+            "excluded_ips",
+            "fakeip_exclude",
+            "game_console_ips",
+            "source_network_interfaces",
+            "static_hosts",
+        ];
+
+        let defaults = crate::store::GlobalSettings::projection_base();
+        let mut source_json = serde_json::to_value(&defaults).expect("serialize base settings");
+        let object = source_json.as_object_mut().expect("settings object");
+
+        for field in BOOL_FIELDS {
+            let current = object
+                .get(*field)
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            object.insert((*field).to_owned(), serde_json::json!(!current));
+        }
+        for field in NUMBER_FIELDS {
+            let current = object
+                .get(*field)
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            object.insert(
+                (*field).to_owned(),
+                serde_json::json!(current.saturating_add(1)),
+            );
+        }
+        for field in STRING_FIELDS {
+            object.insert(
+                (*field).to_owned(),
+                serde_json::json!(format!("projection-{field}")),
+            );
+        }
+        for field in ARRAY_FIELDS {
+            object.insert(
+                (*field).to_owned(),
+                serde_json::json!([format!("projection-{field}")]),
+            );
+        }
+
+        let source: crate::store::GlobalSettings =
+            serde_json::from_value(source_json.clone()).expect("deserialize source settings");
+        let projected = source.config_validation_projection();
+        let projected_json =
+            serde_json::to_value(&projected).expect("serialize projected settings");
+
+        for field in BOOL_FIELDS
+            .iter()
+            .chain(NUMBER_FIELDS.iter())
+            .chain(STRING_FIELDS.iter())
+            .chain(ARRAY_FIELDS.iter())
+        {
+            assert_eq!(
+                projected_json[*field], source_json[*field],
+                "config validation projection omitted {field}"
+            );
+        }
+
+        assert_eq!(projected.admin_pass_hash, defaults.admin_pass_hash);
+        assert_eq!(projected.admin_pass_salt, defaults.admin_pass_salt);
+        assert_eq!(projected.session_secret, defaults.session_secret);
+        assert_eq!(projected.github_token, defaults.github_token);
+        assert_eq!(projected.ai_doctor_api_key, defaults.ai_doctor_api_key);
+        assert_eq!(projected.lang, defaults.lang);
+    }
 }
 
 async fn handle_config_validate(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
     let (d, sections_len, outbounds_len, conditions_len) = {
         let store = state.data.read().await;
         (
-            Box::new(store.core_config_projection()),
+            Box::new(store.config_validation_projection()),
             store.sections.len(),
             store.outbound_sources.len(),
             store.conditions.len(),
@@ -14268,13 +13913,25 @@ async fn execute_cli_engine_commands(
     Some((0, format!("{s}\n"), String::new()))
 }
 
+/// Component CLI branches that read the detached store passed by the dispatcher.
+/// Other branches either use AppState directly or do not need persistent configuration.
+fn cli_component_requires_store(method: &str) -> bool {
+    matches!(
+        method,
+        "subscription_update"
+            | "subscription_update_async"
+            | "subscription_update_if_due"
+            | "service_health_check"
+    )
+}
+
 #[inline(never)]
 async fn execute_cli_part_components(
     method: &str,
     rest: &[String],
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
-    d: &crate::store::RouterStoreData,
+    d: Option<&crate::store::RouterStoreData>,
 ) -> Option<CliExecOutput> {
     let out_val = match method {
         "edition_preflight" => {
@@ -14365,12 +14022,18 @@ async fn execute_cli_part_components(
                     let arg_set = format!("luci.main.lang={lang}");
                     let _ = tokio::time::timeout(
                         Duration::from_secs(3),
-                        Command::new("uci").args(["-q", "set", &arg_set]).status(),
+                        Command::new("uci")
+                            .args(["-q", "set", &arg_set])
+                            .kill_on_drop(true)
+                            .status(),
                     )
                     .await;
                     let _ = tokio::time::timeout(
                         Duration::from_secs(3),
-                        Command::new("uci").args(["-q", "commit", "luci"]).status(),
+                        Command::new("uci")
+                            .args(["-q", "commit", "luci"])
+                            .kill_on_drop(true)
+                            .status(),
                     )
                     .await;
                 }
@@ -14465,6 +14128,7 @@ async fn execute_cli_part_components(
         }
         "list_update_status" => crate::updater::read_list_update_status(),
         "subscription_update" => {
+            let d = d?;
             let target = rest.first().map(String::as_str).unwrap_or("");
             let selector = rest.get(1).map(String::as_str).unwrap_or("");
             let eff_target = resolve_subscription_cli_target(d, target, selector);
@@ -14498,6 +14162,7 @@ async fn execute_cli_part_components(
             }
         }
         "subscription_update_async" => {
+            let d = d?;
             let target = rest.first().map(String::as_str).unwrap_or("").to_string();
             let selector = rest.get(1).map(String::as_str).unwrap_or("").to_string();
             let eff_target = resolve_subscription_cli_target(d, &target, &selector);
@@ -14508,7 +14173,7 @@ async fn execute_cli_part_components(
                 sanitize_job_slug(if target.is_empty() { "all" } else { &target }),
             );
             let jobs_dir = crate::store::runtime_state_dir().join("subscription-jobs");
-            let _ = std::fs::create_dir_all(&jobs_dir);
+            let _ = tokio::fs::create_dir_all(&jobs_dir).await;
             let job_path = jobs_dir.join(format!("{job_id}.json"));
             let start_payload = json!({
                 "success": true,
@@ -14579,6 +14244,7 @@ async fn execute_cli_part_components(
             }
         }
         "subscription_update_if_due" => {
+            let d = d?;
             let target = rest.first().map(String::as_str);
             let selector = rest.get(1).map(String::as_str).unwrap_or("");
             let eff_target = target.map(|t| resolve_subscription_cli_target(d, t, selector));
@@ -14651,7 +14317,10 @@ async fn execute_cli_part_components(
             {
                 match tokio::time::timeout(
                     Duration::from_secs(10),
-                    Command::new(init_script).arg(method).output(),
+                    Command::new(init_script)
+                        .arg(method)
+                        .kill_on_drop(true)
+                        .output(),
                 )
                 .await
                 {
@@ -14701,6 +14370,7 @@ async fn execute_cli_part_components(
             Box::pin(build_ubus_ai_doctor_payload(state, core, method, rest)).await
         }
         "service_health_check" => {
+            let d = d?;
             let sub = rest.first().map(String::as_str).unwrap_or("get-targets");
             match sub {
                 "get-targets" => {
@@ -14797,7 +14467,7 @@ async fn execute_cli_part_components(
         }
         "leak_check_async" | "leak_check_status" | "leak_check" => {
             let jobs_dir = crate::store::runtime_state_dir().join("leak-jobs");
-            let _ = std::fs::create_dir_all(&jobs_dir);
+            let _ = tokio::fs::create_dir_all(&jobs_dir).await;
             if method == "leak_check_async" {
                 let now = crate::store::unix_now_secs();
                 let job_id = format!("rust-leak-{}", crate::store::unix_now_u64());
@@ -14812,8 +14482,8 @@ async fn execute_cli_part_components(
                     "stage": "probing",
                     "started_at": now,
                 });
-                let _ = crypto_gen::write_json_if_changed(&job_path, &init_payload);
-                let _ = crypto_gen::write_json_if_changed(&latest_path, &init_payload);
+                let _ = write_cli_status_json(job_path.clone(), init_payload.clone()).await;
+                let _ = write_cli_status_json(latest_path.clone(), init_payload.clone()).await;
                 let state_c = Arc::clone(state);
                 let core_c = Arc::clone(core);
                 let job_id_bg = job_id.clone();
@@ -14831,8 +14501,8 @@ async fn execute_cli_part_components(
                         "finished_at": finished,
                         "data": data,
                     });
-                    let _ = crypto_gen::write_json_if_changed(&job_path, &done_payload);
-                    let _ = crypto_gen::write_json_if_changed(&latest_path, &done_payload);
+                    let _ = write_cli_status_json(job_path.clone(), done_payload.clone()).await;
+                    let _ = write_cli_status_json(latest_path.clone(), done_payload.clone()).await;
                 });
                 init_payload
             } else if method == "leak_check_status" {
@@ -14842,9 +14512,7 @@ async fn execute_cli_part_components(
                 } else {
                     jobs_dir.join("latest.json")
                 };
-                if let Ok(raw) = std::fs::read_to_string(&target_path)
-                    && let Ok(val) = serde_json::from_str::<Value>(&raw)
-                {
+                if let Some(val) = read_cli_status_json(target_path).await {
                     val
                 } else {
                     json!({
@@ -16712,7 +16380,7 @@ async fn handle_service_action_async(
     let act = act.to_string();
     let job_id = format!("rust-svc-{}", crate::store::unix_now_u64());
     let jobs_dir = crate::store::runtime_state_dir().join("service-jobs");
-    let _ = std::fs::create_dir_all(&jobs_dir);
+    let _ = tokio::fs::create_dir_all(&jobs_dir).await;
     let job_path = jobs_dir.join(format!("{job_id}.json"));
     let sync_err = if act == "stop" {
         core.set_manual_stop(true);
@@ -16759,7 +16427,7 @@ async fn handle_service_action_async(
             "message": err
         }),
     };
-    let _ = crypto_gen::write_json_if_changed(&job_path, &payload);
+    let _ = write_cli_status_json(job_path, payload.clone()).await;
     payload
 }
 
@@ -17234,6 +16902,7 @@ async fn call_router_ubus_cli(object: &str, method: &str, args: &Value) -> Optio
         Duration::from_secs(15),
         Command::new(ubus_bin)
             .args(["call", object, method, &args_str])
+            .kill_on_drop(true)
             .output(),
     )
     .await
@@ -17977,38 +17646,6 @@ pub async fn handle_cgi_direct(
     }
 }
 
-fn sanitize_probe_host(raw: &str) -> Option<String> {
-    let mut s = raw.trim();
-    for prefix in [
-        "https://", "http://", "domain:", "full:", "keyword:", "geosite:", "regexp:",
-    ] {
-        if let Some(rest) = s.strip_prefix(prefix) {
-            s = rest;
-        }
-    }
-    s = s.split('/').next().unwrap_or("");
-    if let Some((host_part, _port)) = s.split_once(':') {
-        s = host_part;
-    }
-    s = s.trim_start_matches("*.").trim_matches('.');
-    let lower = s.to_ascii_lowercase();
-    if lower.is_empty()
-        || lower.len() > 253
-        || lower.starts_with('-')
-        || lower.ends_with('-')
-        || !lower.contains('.')
-    {
-        return None;
-    }
-    if !lower
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-    {
-        return None;
-    }
-    Some(lower)
-}
-
 fn clean_section_label(sec: &crate::store::RoutingSection) -> String {
     let raw = if !sec.label.trim().is_empty() {
         sec.label.trim()
@@ -18282,531 +17919,6 @@ fn build_service_health_targets(
     }
 
     targets
-}
-
-/// Classify the completed HTTPS probe shown in the service availability modal.
-fn service_http_outcome(http_code: u16, exit_code: i32) -> (bool, String) {
-    if exit_code == 0 && (200..300).contains(&http_code) {
-        return (true, format!("OK {http_code}"));
-    }
-    let reason = match exit_code {
-        6 => "DNS Error",
-        7 => "TCP Refused",
-        28 => "Timeout",
-        35 => "TLS Handshake Error",
-        51 | 58 | 60 => "TLS Certificate Error",
-        52 | 55 | 56 => "Conn Reset",
-        0 if http_code != 0 => return (false, format!("HTTP {http_code}")),
-        0 => "No HTTP response",
-        _ => "HTTP probe failed",
-    };
-    (false, reason.to_string())
-}
-
-#[cfg(test)]
-mod service_http_outcome_tests {
-    use super::service_http_outcome;
-
-    #[test]
-    fn complete_successful_http_response_is_reachable() {
-        for code in [200, 204, 206, 299] {
-            assert_eq!(service_http_outcome(code, 0), (true, format!("OK {code}")));
-        }
-    }
-
-    #[test]
-    fn redirects_denials_rate_limits_and_server_errors_are_not_success() {
-        for code in [0, 301, 302, 401, 403, 404, 429, 451, 500, 503] {
-            assert!(!service_http_outcome(code, 0).0, "{code}");
-        }
-    }
-
-    #[test]
-    fn direct_probe_forces_direct_transport_and_secure_https() {
-        let args = super::service_probe_curl_args("https://example.com/", None);
-        assert_eq!(args.first().map(String::as_str), Some("-q"));
-        assert!(!args.iter().any(|arg| arg == "-k" || arg == "--insecure"));
-        let option = |name: &str| {
-            let index = args
-                .iter()
-                .position(|arg| arg == name)
-                .expect("option exists");
-            args.get(index + 1)
-                .map(String::as_str)
-                .expect("option value exists")
-        };
-        assert_eq!(option("--proto"), "=https");
-        assert_eq!(option("--proto-redir"), "=https");
-        assert_eq!(option("--noproxy"), "*");
-        assert!(!args.iter().any(|arg| arg == "-x"));
-        assert_eq!(
-            args.last().map(String::as_str),
-            Some("https://example.com/")
-        );
-    }
-
-    #[test]
-    fn socks_probe_forces_the_selected_proxy_without_environment_bypass() {
-        let proxy = "socks5h://127.0.0.1:1080";
-        let args = super::service_probe_curl_args("https://example.com/", Some(proxy));
-        let no_proxy = args
-            .iter()
-            .position(|arg| arg == "--noproxy")
-            .expect("noproxy exists");
-        assert_eq!(args.get(no_proxy + 1).map(String::as_str), Some(""));
-        let proxy_option = args
-            .iter()
-            .position(|arg| arg == "-x")
-            .expect("proxy exists");
-        assert_eq!(args.get(proxy_option + 1).map(String::as_str), Some(proxy));
-        assert_eq!(
-            args.last().map(String::as_str),
-            Some("https://example.com/")
-        );
-    }
-
-    #[test]
-    fn failed_curl_cannot_become_success_from_partial_http_status() {
-        for code in [6, 7, 18, 28, 35, 51, 58, 60, 63] {
-            assert!(!service_http_outcome(200, code).0, "{code}");
-        }
-    }
-}
-
-fn service_probe_curl_args(url: &str, socks_proxy: Option<&str>) -> Vec<String> {
-    let mut args = vec![
-        "-q".to_string(), // Ignore ~/.curlrc; diagnostic transport must be explicit.
-        "-4".to_string(),
-        "-sS".to_string(),
-        "--proto".to_string(),
-        "=https".to_string(),
-        "--proto-redir".to_string(),
-        "=https".to_string(),
-        "-L".to_string(),
-        "--max-redirs".to_string(),
-        "2".to_string(),
-        "--connect-timeout".to_string(),
-        "6".to_string(),
-        "--max-time".to_string(),
-        "10".to_string(),
-        "-A".to_string(),
-        "Mozilla/5.0 (X11; Linux aarch64) TachyonProbe/2.0".to_string(),
-        "-r".to_string(),
-        "0-4095".to_string(),
-        "-o".to_string(),
-        "/dev/null".to_string(),
-        "-w".to_string(),
-        "%{http_code}|%{remote_ip}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{time_starttransfer}".to_string(),
-    ];
-
-    // An empty --noproxy list forces the selected proxy for every host.
-    // For a direct probe, "*" prevents inherited proxy environment variables.
-    args.push("--noproxy".to_string());
-    args.push(if socks_proxy.is_some() {
-        String::new()
-    } else {
-        "*".to_string()
-    });
-    if let Some(proxy) = socks_proxy {
-        args.push("-x".to_string());
-        args.push(proxy.to_string());
-    }
-    args.push(url.to_string());
-    args
-}
-
-#[cfg(all(test, unix))]
-mod service_probe_integration_tests {
-    use super::{service_http_outcome, service_probe_curl_args};
-    use serde_json::Value;
-    use std::io::{BufRead, BufReader};
-    use std::path::PathBuf;
-    use std::process::{Child, Command, Output, Stdio};
-
-    struct Fixture {
-        child: Child,
-        tls_port: u16,
-        socks_port: u16,
-        cert_path: PathBuf,
-        hits_path: PathBuf,
-    }
-
-    impl Fixture {
-        fn start() -> Self {
-            let fixture_script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/service_probe_tls_socks.py");
-            let mut child = Command::new("python3")
-                .arg(fixture_script)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("python3 and the local HTTPS/SOCKS fixture must be available");
-            let stdout = child.stdout.take().expect("fixture stdout is piped");
-            let mut reader = BufReader::new(stdout);
-            let mut line = String::new();
-            reader
-                .read_line(&mut line)
-                .expect("fixture must publish its ports");
-            let metadata: Value =
-                serde_json::from_str(&line).expect("fixture must publish valid JSON");
-            Self {
-                child,
-                tls_port: metadata["tls_port"].as_u64().unwrap() as u16,
-                socks_port: metadata["socks_port"].as_u64().unwrap() as u16,
-                cert_path: PathBuf::from(metadata["cert_path"].as_str().unwrap()),
-                hits_path: PathBuf::from(metadata["hits_path"].as_str().unwrap()),
-            }
-        }
-
-        fn curl(&self, path: &str, proxy: Option<&str>, trust_certificate: bool) -> Output {
-            let url = format!("https://localhost:{}{}", self.tls_port, path);
-            let args = service_probe_curl_args(&url, proxy);
-            let mut command = Command::new("curl");
-            command
-                .args(&args)
-                .env("HTTPS_PROXY", "http://127.0.0.1:1")
-                .env("https_proxy", "http://127.0.0.1:1")
-                .env("ALL_PROXY", "http://127.0.0.1:1")
-                .env("all_proxy", "http://127.0.0.1:1")
-                .env("NO_PROXY", "localhost")
-                .env("no_proxy", "localhost")
-                .env_remove("CURL_CA_BUNDLE")
-                .env_remove("SSL_CERT_FILE")
-                .env_remove("SSL_CERT_DIR");
-            if trust_certificate {
-                command.env("CURL_CA_BUNDLE", &self.cert_path);
-            }
-            command
-                .output()
-                .expect("curl must be installed for integration tests")
-        }
-
-        fn outcome(output: &Output) -> (u16, bool, String) {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let http_code = stdout
-                .trim()
-                .split('|')
-                .next()
-                .and_then(|value| value.parse::<u16>().ok())
-                .unwrap_or(0);
-            let exit_code = output.status.code().unwrap_or(-1);
-            let (success, reason) = service_http_outcome(http_code, exit_code);
-            (http_code, success, reason)
-        }
-
-        fn socks_hits(&self) -> usize {
-            std::fs::read(&self.hits_path)
-                .map(|data| data.len())
-                .unwrap_or(0)
-        }
-
-        fn socks_url(&self) -> String {
-            format!("socks5h://127.0.0.1:{}", self.socks_port)
-        }
-    }
-
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
-
-    #[test]
-    fn direct_https_probe_accepts_a_trusted_completed_2xx_response() {
-        let fixture = Fixture::start();
-        let output = fixture.curl("/ok", None, true);
-        let (code, success, reason) = Fixture::outcome(&output);
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(code, 200);
-        assert!(success, "{reason}");
-    }
-
-    #[test]
-    fn invalid_tls_certificate_is_not_reachable() {
-        let fixture = Fixture::start();
-        let output = fixture.curl("/ok", None, false);
-        let (_, success, _) = Fixture::outcome(&output);
-        assert!(!success, "an untrusted local certificate must not pass");
-        assert_ne!(output.status.code(), Some(0));
-    }
-
-    #[test]
-    fn http_denials_and_rate_limits_are_not_reachable() {
-        let fixture = Fixture::start();
-        for (path, expected) in [("/forbidden", 403), ("/rate-limit", 429)] {
-            let output = fixture.curl(path, None, true);
-            let (code, success, _) = Fixture::outcome(&output);
-            assert_eq!(output.status.code(), Some(0));
-            assert_eq!(code, expected);
-            assert!(!success, "{path} must not be classified as reachable");
-        }
-    }
-
-    #[test]
-    fn redirect_from_https_to_http_is_rejected() {
-        let fixture = Fixture::start();
-        let output = fixture.curl("/redirect-http", None, true);
-        let (_, success, _) = Fixture::outcome(&output);
-        assert!(!success, "HTTP downgrade redirect must not pass");
-        assert_ne!(output.status.code(), Some(0));
-    }
-
-    #[test]
-    fn truncated_http_body_is_not_reachable_even_after_200_headers() {
-        let fixture = Fixture::start();
-        let output = fixture.curl("/truncated", None, true);
-        let (code, success, _) = Fixture::outcome(&output);
-        assert_eq!(code, 200);
-        assert_ne!(output.status.code(), Some(0));
-        assert!(
-            !success,
-            "curl's incomplete-transfer exit code must be honored"
-        );
-    }
-
-    #[test]
-    fn socks5h_is_used_even_when_no_proxy_environment_matches() {
-        let fixture = Fixture::start();
-        let proxy = fixture.socks_url();
-        let output = fixture.curl("/ok", Some(&proxy), true);
-        let (code, success, reason) = Fixture::outcome(&output);
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(code, 200);
-        assert!(success, "{reason}");
-        assert!(
-            fixture.socks_hits() > 0,
-            "the local SOCKS5 proxy must receive the request"
-        );
-    }
-
-    #[test]
-    fn unavailable_socks_proxy_does_not_fall_back_to_direct_path() {
-        let fixture = Fixture::start();
-        let output = fixture.curl("/ok", Some("socks5h://127.0.0.1:1"), true);
-        let (_, success, _) = Fixture::outcome(&output);
-        assert!(
-            !success,
-            "NO_PROXY must not bypass the selected SOCKS proxy"
-        );
-        assert_ne!(output.status.code(), Some(0));
-    }
-}
-
-async fn probe_service_target(
-    section: String,
-    route_type: String,
-    raw_domain: String,
-    socks_proxy: Option<String>,
-) -> Value {
-    let Some(clean_domain) = sanitize_probe_host(&raw_domain) else {
-        return json!({
-            "section": section,
-            "route_type": route_type,
-            "domain": raw_domain.trim(),
-            "ip": "-",
-            "dns_ms": 0,
-            "tcp_ms": 0,
-            "tls_ms": 0,
-            "http_ms": 0,
-            "status_class": "Invalid Host",
-            "success": false,
-        });
-    };
-
-    let path = match clean_domain.as_str() {
-        "www.youtube.com"
-        | "cp.cloudflare.com"
-        | "www.gstatic.com"
-        | "connectivitycheck.gstatic.com" => "/generate_204",
-        _ => "/",
-    };
-    let url = format!("https://{clean_domain}{path}");
-
-    let args = service_probe_curl_args(&url, socks_proxy.as_deref());
-    let mut curl_cmd = Command::new("curl");
-
-    let mut last_out = None;
-    for attempt in 0..2u8 {
-        if attempt > 0 {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            curl_cmd = Command::new("curl");
-        }
-        curl_cmd
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        let res = tokio::time::timeout(Duration::from_secs(12), curl_cmd.output()).await;
-        let retryable = match &res {
-            Ok(Ok(out)) => {
-                let code = String::from_utf8_lossy(&out.stdout)
-                    .trim()
-                    .split('|')
-                    .next()
-                    .and_then(|s| s.trim().parse::<u16>().ok())
-                    .unwrap_or(0);
-                code == 0
-            }
-            _ => true,
-        };
-        last_out = Some(res);
-        if !retryable {
-            break;
-        }
-    }
-
-    match last_out.expect("at least one attempt") {
-        Ok(Ok(out)) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let parts: Vec<&str> = stdout.trim().split('|').collect();
-            let http_code: u16 = parts
-                .first()
-                .and_then(|s| s.trim().parse().ok())
-                .unwrap_or(0);
-            let remote_ip = parts
-                .get(1)
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("-");
-            let t_dns: f64 = parts
-                .get(2)
-                .and_then(|s| s.trim().replace(',', ".").parse().ok())
-                .unwrap_or(0.0);
-            let t_tcp: f64 = parts
-                .get(3)
-                .and_then(|s| s.trim().replace(',', ".").parse().ok())
-                .unwrap_or(0.0);
-            let t_tls: f64 = parts
-                .get(4)
-                .and_then(|s| s.trim().replace(',', ".").parse().ok())
-                .unwrap_or(0.0);
-            let t_ttfb: f64 = parts
-                .get(5)
-                .and_then(|s| s.trim().replace(',', ".").parse().ok())
-                .unwrap_or(0.0);
-
-            let dns_ms = if t_dns > 0.0 {
-                (t_dns * 1000.0).round().max(1.0) as u64
-            } else {
-                0
-            };
-            let tcp_ms = if t_tcp > 0.0 {
-                ((t_tcp - t_dns).max(0.001) * 1000.0).round() as u64
-            } else {
-                0
-            };
-            let tls_ms = if t_tls > 0.0 {
-                ((t_tls - t_tcp).max(0.001) * 1000.0).round() as u64
-            } else {
-                0
-            };
-            let http_ms = if t_ttfb > 0.0 {
-                (t_ttfb * 1000.0).round().max(1.0) as u64
-            } else {
-                0
-            };
-
-            let exit_code = out.status.code().unwrap_or(-1);
-            let (success, status_class) = service_http_outcome(http_code, exit_code);
-
-            json!({
-                "section": section,
-                "route_type": route_type,
-                "domain": clean_domain,
-                "ip": remote_ip,
-                "dns_ms": dns_ms,
-                "tcp_ms": tcp_ms,
-                "tls_ms": tls_ms,
-                "http_ms": http_ms,
-                "status_class": status_class,
-                "success": success,
-            })
-        }
-        Ok(Err(_)) if socks_proxy.is_some() => json!({
-            "section": section,
-            "route_type": route_type,
-            "domain": clean_domain,
-            "ip": "-",
-            "dns_ms": 0,
-            "tcp_ms": 0,
-            "tls_ms": 0,
-            "http_ms": 0,
-            "status_class": "Proxy probe unavailable",
-            "success": false,
-        }),
-        Ok(Err(_)) => {
-            // TCP evidence alone does not establish HTTP availability.
-            let dns_start = std::time::Instant::now();
-            let addrs = tokio::time::timeout(
-                Duration::from_secs(2),
-                tokio::net::lookup_host((clean_domain.as_str(), 443)),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .map(|it| it.collect::<Vec<_>>())
-            .unwrap_or_default();
-            let dns_ms = if addrs.is_empty() {
-                0
-            } else {
-                (dns_start.elapsed().as_millis() as u64).max(1)
-            };
-            let ip_str = addrs
-                .first()
-                .map(|a| a.ip().to_string())
-                .unwrap_or_else(|| "-".to_string());
-            let mut tcp_ms = 0u64;
-            let mut reachable = false;
-            if let Some(&sock) = addrs.first() {
-                let tcp_start = std::time::Instant::now();
-                if let Ok(Ok(_)) = tokio::time::timeout(
-                    Duration::from_secs(3),
-                    tokio::net::TcpStream::connect(sock),
-                )
-                .await
-                {
-                    tcp_ms = (tcp_start.elapsed().as_millis() as u64).max(1);
-                    reachable = true;
-                }
-            }
-            json!({
-                "section": section,
-                "route_type": route_type,
-                "domain": clean_domain,
-                "ip": ip_str,
-                "dns_ms": dns_ms,
-                "tcp_ms": tcp_ms,
-                "tls_ms": 0,
-                "http_ms": 0,
-                "status_class": if reachable { "TCP only (HTTP unverified)" } else { "Unreachable" },
-                "success": false,
-            })
-        }
-        Err(_) => json!({
-            "section": section,
-            "route_type": route_type,
-            "domain": clean_domain,
-            "ip": "-",
-            "dns_ms": 0,
-            "tcp_ms": 0,
-            "tls_ms": 0,
-            "http_ms": 0,
-            "status_class": "Timeout",
-            "success": false,
-        }),
-    }
 }
 
 fn parse_urlencoded(body: &[u8]) -> BTreeMap<String, String> {
@@ -19461,56 +18573,9 @@ async fn handle_probe_outbound_url_batch(
     let prefixes_map = meta.get("prefixes").and_then(Value::as_object);
     let sources_map = meta.get("source_names").and_then(Value::as_object);
 
-    let mut delays: std::collections::HashMap<String, Option<u64>> =
-        std::collections::HashMap::new();
-    let eff_timeout = timeout_ms.clamp(1000, 10_000);
-    let encoded_url = url_encode_component(target_url);
-
-    for chunk in targets.chunks(24) {
-        let body = json!({
-            "names": chunk,
-            "url": target_url,
-            "timeout": eff_timeout,
-        })
-        .to_string();
-        if let Ok(batch_resp) = core
-            .clash_request("POST", "/tachyon/delay-batch", Some(&body))
-            .await
-            && let Some(res_map) = batch_resp.get("results").and_then(Value::as_object)
-        {
-            for tag in chunk {
-                let ms = res_map
-                    .get(tag)
-                    .and_then(|v| v.get("delay"))
-                    .and_then(Value::as_u64)
-                    .filter(|&d| d > 0);
-                delays.insert(tag.clone(), ms);
-            }
-            continue;
-        }
-        // Fallback for cores without /tachyon/delay-batch
-        let mut set = tokio::task::JoinSet::new();
-        for tag in chunk {
-            let core_c = Arc::clone(core);
-            let tag_c = tag.clone();
-            let path = format!(
-                "/proxies/{}/delay?url={encoded_url}&timeout={eff_timeout}",
-                url_encode_component(tag)
-            );
-            set.spawn(async move {
-                let ms = core_c
-                    .clash_request("GET", &path, None)
-                    .await
-                    .ok()
-                    .and_then(|v| v.get("delay").and_then(Value::as_u64))
-                    .filter(|&d| d > 0);
-                (tag_c, ms)
-            });
-        }
-        while let Some(Ok((tag_c, ms))) = set.join_next().await {
-            delays.insert(tag_c, ms);
-        }
-    }
+    let delays = core
+        .probe_outbound_url_delays(&targets, target_url, timeout_ms)
+        .await;
 
     let mut rows: Vec<(bool, u64, String, Value)> = Vec::with_capacity(targets.len());
     let mut reachable_count = 0usize;
@@ -21291,11 +20356,23 @@ mod tests {
     }
 
     #[test]
-    fn leak_check_main_route_resolver_preserves_store_leaf_fallback() {
+    fn clash_proxy_lookup_projection_preserves_leaf_fallback_without_runtime_state() {
         let store = crate::store::RouterStoreData {
             sections: vec![RoutingSection {
                 id: "Main".to_string(),
-                outbound_source_refs: vec!["links".to_string()],
+                balancer_refs: vec!["main-balancer".to_string()],
+                ..Default::default()
+            }],
+            balancers: vec![crate::store::BalancerConfig {
+                id: "main-balancer".to_string(),
+                enabled: true,
+                outbound_group_levels: vec!["main-group".to_string()],
+                ..Default::default()
+            }],
+            outbound_groups: vec![crate::store::OutboundGroup {
+                id: "main-group".to_string(),
+                enabled: true,
+                source_refs: vec!["links".to_string()],
                 ..Default::default()
             }],
             outbound_sources: vec![OutboundSource {
@@ -21314,10 +20391,34 @@ mod tests {
             "Fallback Node": { "type": "VLESS" }
         });
 
+        let expected = resolve_clash_group_for_target(&store, proxies.as_object(), "Main");
+        assert_eq!(expected, "Fallback Node");
+
+        let projected = store.clash_proxy_lookup_projection();
         assert_eq!(
-            resolve_clash_group_for_target(&store, proxies.as_object(), "Main"),
-            "Fallback Node"
+            resolve_clash_group_for_target(&projected, proxies.as_object(), "Main"),
+            expected
         );
+        assert_eq!(
+            serde_json::to_value(&projected.sections).unwrap(),
+            serde_json::to_value(&store.sections).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.outbound_sources).unwrap(),
+            serde_json::to_value(&store.outbound_sources).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.balancers).unwrap(),
+            serde_json::to_value(&store.balancers).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.outbound_groups).unwrap(),
+            serde_json::to_value(&store.outbound_groups).unwrap()
+        );
+
+        assert!(projected.conditions.is_empty());
+        assert!(projected.device_registry.is_empty());
+        assert!(projected.applied_migrations.is_empty());
     }
 
     #[test]
@@ -23104,6 +22205,35 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
     }
 
     #[test]
+    fn collect_store_leaf_tags_keeps_direct_proxy_links_and_empty_sections() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.outbound_sources.clear();
+        store.sections.clear();
+        store.outbound_sources.push(crate::store::OutboundSource {
+            id: "direct_links".to_string(),
+            enabled: true,
+            source_type: "proxy_links".to_string(),
+            proxy_links: vec![
+                "vless://11111111-1111-1111-1111-111111111111@198.51.100.1:443#Direct".to_string(),
+            ],
+            ..Default::default()
+        });
+        store.sections.push(crate::store::RoutingSection {
+            id: "TEST".to_string(),
+            enabled: true,
+            action: "proxy".to_string(),
+            outbound_source_refs: vec!["direct_links".to_string()],
+            ..Default::default()
+        });
+
+        assert_eq!(
+            collect_store_section_leaf_tags(&store, "TEST"),
+            vec!["Direct".to_string()]
+        );
+        assert!(collect_store_section_leaf_tags(&store, "missing").is_empty());
+    }
+
+    #[test]
     fn collect_store_leaf_tags_and_node_count_respect_subscription_keyword_filters() {
         let mut store = crate::store::RouterStoreData::default();
         store.outbound_sources.clear();
@@ -24734,17 +23864,20 @@ tls=TLSv1.3
         }
         state.bump_generation();
 
-        let before = METADATA_CACHE_REBUILDS.load(std::sync::atomic::Ordering::Relaxed);
         let out1 = get_outbound_metadata_cached_json(&state, "all").await;
         let out2 = get_outbound_metadata_cached_json(&state, "all").await;
-        assert_eq!(out1, out2);
+        assert!(
+            std::sync::Arc::ptr_eq(&out1, &out2),
+            "repeated outbound reads must hit cache"
+        );
         assert!(out1.contains("DE-1"));
         let sub1 = get_subscription_metadata_cached_json(&state, "all").await;
         let sub2 = get_subscription_metadata_cached_json(&state, "all").await;
-        assert_eq!(sub1, sub2);
+        assert!(
+            std::sync::Arc::ptr_eq(&sub1, &sub2),
+            "repeated subscription reads must hit cache"
+        );
         assert!(sub1.contains("CachedSub"));
-        let after_hits = METADATA_CACHE_REBUILDS.load(std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(after_hits - before, 2, "repeated calls must hit cache");
 
         {
             let mut d = state.data.write().await;
@@ -24755,8 +23888,10 @@ tls=TLSv1.3
         state.bump_generation();
         let sub3 = get_subscription_metadata_cached_json(&state, "all").await;
         assert!(sub3.contains("UpdatedSub"));
-        let after_bump = METADATA_CACHE_REBUILDS.load(std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(after_bump - after_hits, 1);
+        assert!(
+            !std::sync::Arc::ptr_eq(&sub2, &sub3),
+            "store generation bump must invalidate the cached subscription metadata"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -25898,6 +25033,61 @@ mod cli_route_state_no_store_snapshot_tests {
 }
 
 #[cfg(test)]
+mod cli_component_store_snapshot_tests {
+    use super::cli_component_requires_store;
+
+    #[test]
+    fn only_store_dependent_component_commands_request_a_detached_snapshot() {
+        for method in [
+            "subscription_update",
+            "subscription_update_async",
+            "subscription_update_if_due",
+            "service_health_check",
+        ] {
+            assert!(
+                cli_component_requires_store(method),
+                "{method} must receive the detached store snapshot"
+            );
+        }
+
+        for method in [
+            "edition_preflight",
+            "switch_edition",
+            "component_install_version",
+            "component_action",
+            "component_action_async",
+            "component_action_start",
+            "component_action_status",
+            "server_auto_configure",
+            "component_list_releases",
+            "list_update",
+            "list_update_async",
+            "list_update_if_due",
+            "list_update_status",
+            "component_updates_if_due",
+            "subscription_update_status",
+            "start",
+            "stop",
+            "restart",
+            "reload",
+            "enable",
+            "disable",
+            "apply_quick_fix",
+            "ai_doctor",
+            "ai_doctor_last",
+            "leak_check_async",
+            "leak_check_status",
+            "leak_check",
+        ] {
+            assert!(
+                !cli_component_requires_store(method),
+                "{method} should be dispatched before cloning the store"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod cli_server_projection_tests {
     use super::*;
 
@@ -26859,6 +26049,125 @@ mod mirror_sync_snapshot_tests {
 }
 
 #[cfg(test)]
+mod cli_status_file_io_tests {
+    use super::{cleanup_finished_cli_status, read_cli_status_json, write_cli_status_json};
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn temp_status_path(kind: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "tachyon-cli-{kind}-{}-{}.json",
+            std::process::id(),
+            crate::store::unix_now_u64()
+        ))
+    }
+
+    #[tokio::test]
+    async fn status_json_writer_persists_payload() {
+        let path = temp_status_path("written");
+        let payload = json!({"status": "running", "progress": 8});
+        assert!(write_cli_status_json(path.clone(), payload.clone()).await);
+        assert_eq!(
+            read_cli_status_json(path.clone()).await,
+            Some(payload),
+            "the async writer should persist the complete JSON status"
+        );
+        std::fs::remove_file(path).expect("remove written fixture");
+    }
+
+    #[tokio::test]
+    async fn status_json_is_read_and_parsed() {
+        let path = temp_status_path("status");
+        std::fs::write(&path, r#"{"status":"completed","progress":3}"#)
+            .expect("write temporary status fixture");
+
+        let value = read_cli_status_json(path.clone())
+            .await
+            .expect("status JSON should be parsed");
+        assert_eq!(value, json!({"status": "completed", "progress": 3}));
+        std::fs::remove_file(path).expect("remove temporary status fixture");
+    }
+
+    #[tokio::test]
+    async fn status_json_returns_none_for_missing_or_invalid_files() {
+        let missing = temp_status_path("missing");
+        assert!(read_cli_status_json(missing).await.is_none());
+
+        let invalid = temp_status_path("invalid");
+        std::fs::write(&invalid, "{not-json").expect("write invalid fixture");
+        assert!(read_cli_status_json(invalid.clone()).await.is_none());
+        std::fs::remove_file(invalid).expect("remove invalid fixture");
+    }
+
+    #[tokio::test]
+    async fn acknowledgement_removes_finished_jobs_but_keeps_running_jobs() {
+        let finished = temp_status_path("finished");
+        std::fs::write(&finished, r#"{"running":false}"#).expect("write finished job");
+        cleanup_finished_cli_status(finished.clone()).await;
+        assert!(!finished.exists());
+
+        let running = temp_status_path("running");
+        std::fs::write(&running, r#"{"running":true}"#).expect("write running job");
+        cleanup_finished_cli_status(running.clone()).await;
+        assert!(running.exists());
+        std::fs::remove_file(running).expect("remove running fixture");
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod subprocess_timeout_tests {
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn timed_out_output_future_kills_the_direct_child() {
+        let pid_path = std::env::temp_dir().join(format!(
+            "tachyon-kill-on-drop-{}-{}.pid",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let mut command = tokio::process::Command::new("sh");
+        command
+            .args(["-c", "echo $$ > \"$TACHYON_TEST_PID_FILE\"; exec sleep 30"])
+            .env("TACHYON_TEST_PID_FILE", &pid_path)
+            .kill_on_drop(true);
+
+        let result = tokio::time::timeout(Duration::from_millis(250), command.output()).await;
+        assert!(
+            result.is_err(),
+            "the long-running child should exceed the test timeout"
+        );
+
+        let pid = tokio::fs::read_to_string(&pid_path)
+            .await
+            .expect("child should publish its pid before timeout")
+            .trim()
+            .parse::<u32>()
+            .expect("child pid should be numeric");
+        let stat_path = format!("/proc/{pid}/stat");
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let state = tokio::fs::read_to_string(&stat_path)
+                    .await
+                    .ok()
+                    .and_then(|stat| {
+                        stat.rsplit_once(')')
+                            .and_then(|(_, rest)| rest.trim_start().chars().next())
+                    });
+                if state.is_none() || state == Some('Z') {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("timed-out direct child should be killed");
+
+        let _ = tokio::fs::remove_file(pid_path).await;
+    }
+}
+
+#[cfg(test)]
 mod json_mirror_merge_tests {
     use super::*;
 
@@ -27216,6 +26525,63 @@ mod json_mirror_merge_tests {
         );
         set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod lan_client_projection_tests {
+    use super::*;
+
+    #[test]
+    fn lan_client_payload_preserves_bypass_semantics_without_store_guard() {
+        let store = crate::store::RouterStoreData {
+            conditions: vec![
+                crate::store::TrafficCondition {
+                    exclude_client_ips: vec![
+                        "192.168.1.20".to_string(),
+                        "192.168.1.20".to_string(),
+                    ],
+                    ..Default::default()
+                },
+                crate::store::TrafficCondition {
+                    exclude_client_ips: vec!["192.168.1.30".to_string()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let bypassed_ips = collect_lan_client_bypass_ips(&store);
+        assert_eq!(bypassed_ips.len(), 2);
+
+        let clients = vec![
+            crate::sys_info::LanDevice {
+                ip: "192.168.1.20".to_string(),
+                mac: "AA:BB:CC:DD:EE:20".to_string(),
+                hostname: "direct-client".to_string(),
+                reachable: true,
+                ..Default::default()
+            },
+            crate::sys_info::LanDevice {
+                ip: "192.168.1.40".to_string(),
+                mac: "AA:BB:CC:DD:EE:40".to_string(),
+                hostname: "proxied-client".to_string(),
+                reachable: false,
+                ..Default::default()
+            },
+        ];
+
+        let payload = build_lan_clients_payload(clients, &bypassed_ips);
+        assert_eq!(payload["success"], true);
+        assert_eq!(payload["total"], 2);
+        assert_eq!(payload["clients"][0]["ip"], "192.168.1.20");
+        assert_eq!(payload["clients"][0]["mac"], "AA:BB:CC:DD:EE:20");
+        assert_eq!(payload["clients"][0]["hostname"], "direct-client");
+        assert_eq!(payload["clients"][0]["is_online"], true);
+        assert_eq!(payload["clients"][0]["mode"], "direct");
+        assert_eq!(payload["clients"][1]["ip"], "192.168.1.40");
+        assert_eq!(payload["clients"][1]["is_online"], false);
+        assert_eq!(payload["clients"][1]["mode"], "proxied");
     }
 }
 

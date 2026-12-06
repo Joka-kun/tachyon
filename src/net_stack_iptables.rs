@@ -2657,6 +2657,7 @@ pub async fn inspect_iptables_summary() -> IptablesDiagSummary {
     if let Ok(Ok(out)) = tokio::time::timeout(
         Duration::from_secs(3),
         Command::new(&ipt_bin)
+            .kill_on_drop(true)
             .args(["-t", "mangle", "-L", "-v", "-n", "-x"])
             .output(),
     )
@@ -2669,6 +2670,7 @@ pub async fn inspect_iptables_summary() -> IptablesDiagSummary {
     if let Ok(Ok(out)) = tokio::time::timeout(
         Duration::from_secs(3),
         Command::new(&ipt_bin)
+            .kill_on_drop(true)
             .args(["-t", "nat", "-L", "TACHYON_DNS_NAT", "-v", "-n", "-x"])
             .output(),
     )

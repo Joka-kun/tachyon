@@ -2559,7 +2559,7 @@ impl CoreManager {
         if self.state.live.read().await.core_running {
             boxed_fut(|| self.sync_active_selectors_from_runtime()).await;
         }
-        let store_snapshot = Box::new(self.state.data.read().await.clone());
+        let store_snapshot = Box::new(self.state.data.read().await.startup_projection());
         let veto = boxed_fut(|| net_stack::hold_kill_switch(&store_snapshot)).await;
         boxed_fut(|| self.stop_locked()).await;
 
@@ -3051,7 +3051,7 @@ impl CoreManager {
         if mark_manual_stop {
             self.set_manual_stop(true);
         }
-        let store_snapshot = { self.state.data.read().await.clone() };
+        let store_snapshot = self.state.data.read().await.network_stack_projection();
         let keep_fail_closed = if !Self::service_autostart_enabled() {
             net_stack::remove_kill_switch().await;
             false
@@ -3235,7 +3235,7 @@ impl CoreManager {
         // An external `PUT /proxies/sel-*` touches only the Core runtime: adopt
         // its current selection before recompiling so apply does not revert it.
         boxed_fut(|| self.sync_active_selectors_from_runtime()).await;
-        let store_snapshot = Box::new(self.state.data.read().await.clone());
+        let store_snapshot = Box::new(self.state.data.read().await.startup_projection());
         let reload_wan6 = crate::store::probe_wan6_runtime_state();
         boxed_fut(|| self.ensure_server_tls_certs(&store_snapshot)).await;
         let _ =
@@ -3916,7 +3916,7 @@ impl CoreManager {
         }
 
         for qtype in [1u16, 28u16] {
-            let query = crate::diagnostics::build_dns_query_packet(&host, qtype)?;
+            let query = crate::dns_packet::build_dns_query_packet(&host, qtype)?;
             for srv in &servers {
                 let bind_addr = if srv.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
                 let Ok(sock) = tokio::net::UdpSocket::bind(bind_addr).await else {
@@ -3935,11 +3935,8 @@ impl CoreManager {
                 else {
                     continue;
                 };
-                let (is_fakeip, ip, rcode) = crate::diagnostics::parse_dns_fakeip_response(
-                    &buf[..n],
-                    &fakeip_v4,
-                    &fakeip_v6,
-                );
+                let (is_fakeip, ip, rcode) =
+                    crate::dns_packet::parse_dns_fakeip_response(&buf[..n], &fakeip_v4, &fakeip_v6);
                 if rcode == 0
                     && !is_fakeip
                     && !ip.is_empty()
@@ -5073,6 +5070,71 @@ impl CoreManager {
             }
         }
         0
+    }
+
+    /// Probe an explicit set of outbound tags against one URL using Core only.
+    ///
+    /// A positive delay is reachability evidence, not service/account eligibility.
+    /// No TCP endpoint fallback or telemetry mutation is performed here.
+    pub(crate) async fn probe_outbound_url_delays(
+        self: &Arc<Self>,
+        targets: &[String],
+        target_url: &str,
+        timeout_ms: u64,
+    ) -> HashMap<String, Option<u64>> {
+        let mut delays: HashMap<String, Option<u64>> = HashMap::with_capacity(targets.len());
+        if targets.is_empty() {
+            return delays;
+        }
+        let eff_timeout = timeout_ms.clamp(1000, 10_000);
+        let encoded_url = crate::store::url_encode_component(target_url);
+
+        for chunk in targets.chunks(24) {
+            let body = json!({
+                "names": chunk,
+                "url": target_url,
+                "timeout": eff_timeout,
+            })
+            .to_string();
+            if let Ok(batch_resp) = self
+                .clash_request("POST", "/tachyon/delay-batch", Some(&body))
+                .await
+                && let Some(res_map) = batch_resp.get("results").and_then(Value::as_object)
+            {
+                for tag in chunk {
+                    let ms = res_map
+                        .get(tag)
+                        .and_then(|v| v.get("delay"))
+                        .and_then(Value::as_u64)
+                        .filter(|&d| d > 0);
+                    delays.insert(tag.clone(), ms);
+                }
+                continue;
+            }
+            // Fallback for cores without /tachyon/delay-batch
+            let mut set = tokio::task::JoinSet::new();
+            for tag in chunk {
+                let core_c = Arc::clone(self);
+                let tag_c = tag.clone();
+                let path = format!(
+                    "/proxies/{}/delay?url={encoded_url}&timeout={eff_timeout}",
+                    crate::store::url_encode_component(tag)
+                );
+                set.spawn(async move {
+                    let ms = core_c
+                        .clash_request("GET", &path, None)
+                        .await
+                        .ok()
+                        .and_then(|v| v.get("delay").and_then(Value::as_u64))
+                        .filter(|&d| d > 0);
+                    (tag_c, ms)
+                });
+            }
+            while let Some(Ok((tag_c, ms))) = set.join_next().await {
+                delays.insert(tag_c, ms);
+            }
+        }
+        delays
     }
 
     /// Probe exit IP of a specific outbound node via `tachyon-core` `GET /proxies/:name/exit`.
@@ -6465,7 +6527,7 @@ impl CoreManager {
                     let args = build_warp_curl_args(&reg_json, &api_url, transport);
                     let res = tokio::time::timeout(
                         Duration::from_secs(22),
-                        Command::new("curl").args(&args).output(),
+                        Command::new("curl").kill_on_drop(true).args(&args).output(),
                     )
                     .await;
                     match res {
@@ -7020,6 +7082,74 @@ impl CoreManager {
         })
     }
 
+    fn lkg_rollback_response(
+        component: &str,
+        commit_result: anyhow::Result<()>,
+        apply_result: Option<anyhow::Result<()>>,
+    ) -> Value {
+        match commit_result {
+            Err(err) => {
+                // A failed persistence rollback means disk and in-memory state may diverge.
+                // Never report "unchanged" unless the transaction confirms restoration.
+                let rollback_confirmed = !format!("{err:#}").contains("store rollback failed");
+                let message = format!("Не удалось сохранить конфигурацию Last Known Good: {err:#}");
+                json!({
+                    "ok": false,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": if rollback_confirmed { Value::Bool(false) } else { Value::Null },
+                    "commit_succeeded": false,
+                    "rollback_confirmed": rollback_confirmed,
+                    "stage": if rollback_confirmed { "commit" } else { "commit_rollback" },
+                    "message": message,
+                    "error": message
+                })
+            }
+            Ok(()) => match apply_result {
+                Some(Ok(())) => json!({
+                    "ok": true,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": true,
+                    "commit_succeeded": true,
+                    "applied": true,
+                    "message": "Выполнен откат к проверенной конфигурации (Last Known Good)"
+                }),
+                Some(Err(err)) => {
+                    let message = format!(
+                        "Конфигурация Last Known Good записана, но её применение не подтверждено: {err:#}"
+                    );
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": "rollback",
+                        "commit_succeeded": true,
+                        "changed": true,
+                        "applied": false,
+                        "stage": "apply",
+                        "message": message,
+                        "error": message
+                    })
+                }
+                None => {
+                    let message =
+                        "Конфигурация Last Known Good записана, но применение не запускалось";
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": "rollback",
+                        "commit_succeeded": true,
+                        "changed": true,
+                        "applied": false,
+                        "stage": "apply",
+                        "message": message,
+                        "error": message
+                    })
+                }
+            },
+        }
+    }
+
     /// Run a background component/lists update or lifecycle action and record progress in `LiveTelemetry.jobs`.
     pub async fn run_update_job(&self, target: &str) -> Value {
         self.component_action(target, "update", None).await
@@ -7032,7 +7162,7 @@ impl CoreManager {
         action: &str,
         variant: Option<&str>,
     ) -> Value {
-        let Some(_canon) = crate::updater::resolve_known_component(component) else {
+        let Some(canon) = crate::updater::resolve_known_component(component) else {
             return json!({
                 "ok": false,
                 "job_id": "",
@@ -7044,19 +7174,38 @@ impl CoreManager {
                 }
             });
         };
+        // The background install dispatcher acquires the same owner only for
+        // real install actions. Its fallback enters here without holding it.
+        // Legacy update/install/reinstall are rejected by the dispatcher below.
+        // They must not acquire an operation lock or overwrite a useful backup.
+        let _binary_guard = if matches!(canon, "tachyon" | "sing_box")
+            && !matches!(action, "check" | "update" | "install" | "reinstall")
+        {
+            match crate::updater::try_binary_operation() {
+                Ok(guard) => Some(guard),
+                Err(error) => {
+                    return json!({
+                        "ok": false,
+                        "job_id": "",
+                        "result": {
+                            "ok": false,
+                            "component": component,
+                            "action": action,
+                            "error": error
+                        }
+                    });
+                }
+            }
+        } else {
+            None
+        };
         let job_id = self.state.live.write().await.start_job(
             component,
             &format!("Выполнение действия '{action}' для компонента '{component}'"),
         );
 
         let data_dir = crate::snapshots::data_dir_for_state(&self.state);
-        let (backup_enabled, core_bin_cfg) = {
-            let d = self.state.data.read().await;
-            (
-                d.settings.component_backup_enabled,
-                d.settings.core_bin_path.clone(),
-            )
-        };
+        let core_bin_cfg = self.state.data.read().await.settings.core_bin_path.clone();
         let platform_core_bin = crate::platform::paths().bin_dir.join("tachyon-core");
         let core_bin_path =
             if !core_bin_cfg.trim().is_empty() && Path::new(core_bin_cfg.trim()).is_file() {
@@ -7074,32 +7223,6 @@ impl CoreManager {
                 live.core_version.clone()
             }
         };
-
-        if matches!(action, "update" | "install" | "reinstall") && backup_enabled {
-            if component == "tachyon" {
-                let src = crate::snapshots::resolve_tachyon_daemon_bin_path();
-                let dd = data_dir.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::snapshots::backup_binary(
-                        &dd,
-                        "tachyon",
-                        &src,
-                        crate::store::TACHYON_VERSION,
-                    )
-                })
-                .await;
-            } else if crate::snapshots::normalize_backup_component(component)
-                == Some("tachyon-core")
-            {
-                let src = core_bin_path.clone();
-                let dd = data_dir.clone();
-                let cv = core_ver.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::snapshots::backup_binary(&dd, "tachyon-core", &src, &cv)
-                })
-                .await;
-            }
-        }
 
         let res = match (component, action) {
             ("subscriptions", _) => {
@@ -7139,7 +7262,7 @@ impl CoreManager {
                         }
                     };
                     (
-                        crate::diagnostics::effective_rulesets_dir(&d.settings),
+                        crate::updater::effective_rulesets_dir(&d.settings),
                         d.settings.github_mirror.clone(),
                         names,
                         subnets,
@@ -7308,20 +7431,53 @@ impl CoreManager {
                     .await
                     {
                         Ok(Ok(meta)) => {
-                            if norm == "tachyon-core" {
-                                let _ = self.stop().await;
-                                let _ = self.start().await;
-                                self.refresh_core_version().await;
+                            let restart_result = if norm == "tachyon-core" {
+                                match self.stop().await {
+                                    Ok(()) => self.start().await,
+                                    Err(err) => Err(err),
+                                }
+                            } else {
+                                Ok(())
+                            };
+                            match restart_result {
+                                Ok(()) => {
+                                    if norm == "tachyon-core" {
+                                        self.refresh_core_version().await;
+                                    }
+                                    json!({
+                                        "ok": true,
+                                        "component": component,
+                                        "action": "rollback",
+                                        "changed": true,
+                                        "binary_restored": true,
+                                        "service_restarted": norm == "tachyon-core",
+                                        "restart_required": norm == "tachyon",
+                                        "current_version": meta.version,
+                                        "sha256": meta.sha256,
+                                        "message": if norm == "tachyon-core" {
+                                            format!("Бинарная версия '{}' восстановлена, ядро перезапущено", norm)
+                                        } else {
+                                            format!("Бинарная версия '{}' восстановлена; для её активации требуется перезапуск службы", norm)
+                                        }
+                                    })
+                                }
+                                Err(err) => {
+                                    let message = format!(
+                                        "Бинарник '{}' восстановлен, но перезапуск ядра не удался: {err:#}",
+                                        norm
+                                    );
+                                    json!({
+                                        "ok": false,
+                                        "component": component,
+                                        "action": "rollback",
+                                        "changed": true,
+                                        "binary_restored": true,
+                                        "service_restarted": false,
+                                        "message": message,
+                                        "error": message
+                                    })
+                                }
                             }
-                            json!({
-                                "ok": true,
-                                "component": component,
-                                "action": "rollback",
-                                "changed": true,
-                                "current_version": meta.version,
-                                "sha256": meta.sha256,
-                                "message": format!("Выполнен откат бинарной версии '{}' к {}", norm, meta.version)
-                            })
                         }
                         Ok(Err(e)) => json!({
                             "ok": false,
@@ -7336,33 +7492,39 @@ impl CoreManager {
                             "error": format!("{e}")
                         }),
                     }
-                } else if let Some((restored, base_revision)) = {
-                    let base_revision = self.state.data.revision();
-                    transaction::load_known_good(&self.state.lkg_path)
-                        .ok()
-                        .map(|restored| (restored, base_revision))
-                } {
-                    match transaction::commit_transaction_replacement(
-                        &self.state,
-                        restored,
-                        base_revision,
-                        "rollback",
-                    )
-                    .await
-                    {
-                        Ok(_) => {
-                            let _ = self.apply_or_reload().await;
-                            json!({ "ok": true, "component": component, "action": "rollback", "changed": true, "message": "Выполнен откат к проверенной конфигурации (Last Known Good)" })
-                        }
-                        Err(e) => json!({
-                            "ok": false,
-                            "component": component,
-                            "action": "rollback",
-                            "error": format!("{e:#}")
-                        }),
-                    }
                 } else {
-                    json!({ "ok": false, "component": component, "error": "Резервная копия или снимок Last Known Good не найдены" })
+                    let base_revision = self.state.data.revision();
+                    match transaction::load_known_good(&self.state.lkg_path) {
+                        Ok(restored) => {
+                            let commit_result = transaction::commit_transaction_replacement(
+                                &self.state,
+                                restored,
+                                base_revision,
+                                "rollback",
+                            )
+                            .await
+                            .map(|_| ());
+                            let apply_result = if commit_result.is_ok() {
+                                Some(self.apply_or_reload().await)
+                            } else {
+                                None
+                            };
+                            Self::lkg_rollback_response(component, commit_result, apply_result)
+                        }
+                        Err(err) => {
+                            let message = format!(
+                                "Не удалось загрузить конфигурацию Last Known Good: {err:#}"
+                            );
+                            json!({
+                                "ok": false,
+                                "component": component,
+                                "action": "rollback",
+                                "changed": false,
+                                "message": message,
+                                "error": message
+                            })
+                        }
+                    }
                 }
             }
             (_, "check") => {
@@ -7592,7 +7754,7 @@ impl CoreManager {
                 if tick_count == 8 || tick_count.is_multiple_of(100) {
                     let list_mgr = Arc::clone(&mgr);
                     tokio::spawn(async move {
-                        let _ = crate::diagnostics::tick_list_updates_if_due(&list_mgr).await;
+                        let _ = crate::updater::run_list_updates_if_due(&list_mgr).await;
                     });
                 }
                 if tick_count == 10 || tick_count.is_multiple_of(200) {
@@ -8012,7 +8174,7 @@ impl CoreManager {
                 }
             }
             if !core_alive && prev_core_pid.is_some() && !self.is_manually_stopped() {
-                let d_snap = self.state.data.read().await.clone();
+                let d_snap = self.state.data.read().await.network_stack_projection();
                 let _ = net_stack::hold_kill_switch(&d_snap).await;
             }
             crate::watchdog::check_and_repair_nft_drift_boxed(
@@ -9104,6 +9266,57 @@ mod core_mgr_tests {
     }
 
     #[tokio::test]
+    async fn rejected_legacy_binary_actions_preserve_existing_backups() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-rejected-binary-action-{}",
+            crate::crypto_gen::generate_hex(8)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let binary = dir.join("core");
+        std::fs::write(&binary, b"previous").unwrap();
+        for component in ["tachyon", "tachyon-core"] {
+            crate::snapshots::backup_binary(&dir, component, &binary, "1.0.0").unwrap();
+        }
+        let backups = crate::snapshots::backups_dir(&dir);
+        let before: Vec<_> = ["tachyon", "tachyon-core"]
+            .into_iter()
+            .map(|component| {
+                let folder = backups.join(component);
+                (
+                    folder.clone(),
+                    std::fs::read(folder.join("binary")).unwrap(),
+                    std::fs::read(folder.join("meta.json")).unwrap(),
+                )
+            })
+            .collect();
+
+        std::fs::write(&binary, b"installed").unwrap();
+        {
+            let mut data = state.data.write().await;
+            data.settings.core_bin_path = binary.to_string_lossy().into_owned();
+            data.settings.component_backup_enabled = true;
+        }
+        let core = CoreManager::new(Arc::clone(&state));
+        for component in ["tachyon", "tachyon-core", "sing_box", "sing-box"] {
+            for action in ["update", "install", "reinstall"] {
+                let result = boxed_fut(|| core.component_action(component, action, None)).await;
+                assert_eq!(result["ok"], false);
+                assert!(
+                    result["result"]["message"]
+                        .as_str()
+                        .is_some_and(|msg| msg.contains("updater"))
+                );
+            }
+        }
+        for (folder, binary_bytes, meta_bytes) in before {
+            assert_eq!(std::fs::read(folder.join("binary")).unwrap(), binary_bytes);
+            assert_eq!(std::fs::read(folder.join("meta.json")).unwrap(), meta_bytes);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn refresh_subscription_source_parses_single_node_local_file() {
         let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
@@ -9685,6 +9898,8 @@ mod core_mgr_tests {
         put_in_flight: std::sync::atomic::AtomicUsize,
         put_max_in_flight: std::sync::atomic::AtomicUsize,
         put_delay: Duration,
+        delay_batch_available: AtomicBool,
+        delay_single_hits: std::sync::atomic::AtomicUsize,
     }
 
     async fn spawn_test_mock_clash_server(
@@ -9740,6 +9955,26 @@ mod core_mgr_tests {
                             "connections": connections
                         })
                         .to_string()
+                    } else if method == "POST" && path == "/tachyon/delay-batch" {
+                        if mock.delay_batch_available.load(Ordering::SeqCst) {
+                            json!({
+                                "results": {
+                                    "NodeA": {"delay": 12},
+                                    "NodeB": {"delay": 0},
+                                    "Unexpected": {"delay": 5}
+                                }
+                            })
+                            .to_string()
+                        } else {
+                            "{}".to_string()
+                        }
+                    } else if method == "GET" && path.starts_with("/proxies/") {
+                        mock.delay_single_hits.fetch_add(1, Ordering::SeqCst);
+                        if path.starts_with("/proxies/NodeA/delay?") {
+                            json!({"delay": 34}).to_string()
+                        } else {
+                            "{}".to_string()
+                        }
                     } else if method == "GET" && path == "/tachyon/devices" {
                         mock.dev_hits
                             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -9790,6 +10025,143 @@ mod core_mgr_tests {
             .kill_on_drop(true)
             .spawn()
             .expect("spawn dummy long-lived child")
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_commit_failure() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Err(anyhow::anyhow!("validation failed")),
+            None,
+        );
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], false);
+        assert_eq!(response["commit_succeeded"], false);
+        assert_eq!(response["rollback_confirmed"], true);
+        assert_eq!(response["stage"], "commit");
+        assert!(
+            response["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("validation failed"))
+        );
+    }
+
+    #[test]
+    fn lkg_rollback_response_reports_unknown_state_when_persistence_rollback_fails() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Err(anyhow::anyhow!(
+                "Transaction commit failed writing core config: disk error; store rollback failed: read-only filesystem"
+            )),
+            None,
+        );
+        assert_eq!(response["ok"], false);
+        assert!(response["changed"].is_null());
+        assert_eq!(response["commit_succeeded"], false);
+        assert_eq!(response["rollback_confirmed"], false);
+        assert_eq!(response["stage"], "commit_rollback");
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_apply_failure_after_commit() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Ok(()),
+            Some(Err(anyhow::anyhow!("core binary missing"))),
+        );
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], false);
+        assert_eq!(response["stage"], "apply");
+        assert!(
+            response["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("core binary missing"))
+        );
+    }
+
+    #[test]
+    fn lkg_rollback_response_succeeds_only_after_commit_and_apply() {
+        let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), Some(Ok(())));
+        assert_eq!(response["ok"], true);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], true);
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_missing_apply_receipt() {
+        let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), None);
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], false);
+    }
+
+    #[tokio::test]
+    async fn test_native_url_probe_preserves_missing_results_and_api_fallback() {
+        let mock = Arc::new(MockClashState::default());
+        mock.delay_batch_available.store(true, Ordering::SeqCst);
+        let (port, server) = spawn_test_mock_clash_server(Arc::clone(&mock)).await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_native_url_probe_{}_{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("core-cfg.json");
+        std::fs::write(
+            &cfg,
+            json!({
+                "experimental": {
+                    "clash_api": {
+                        "external_controller": format!("127.0.0.1:{port}"),
+                        "secret": ""
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        {
+            let mut d = state.data.write().await;
+            d.settings.clash_api_addr = format!("127.0.0.1:{port}");
+            d.settings.clash_api_secret.clear();
+            d.settings.core_config_path = cfg.to_string_lossy().to_string();
+        }
+        let mgr = CoreManager::new(Arc::clone(&state));
+        let targets = vec!["NodeA".into(), "NodeB".into(), "Missing".into()];
+        let delays = mgr
+            .probe_outbound_url_delays(&targets, "https://example.invalid/", 1000)
+            .await;
+        assert_eq!(
+            delays,
+            HashMap::from([
+                ("NodeA".to_string(), Some(12)),
+                ("NodeB".to_string(), None),
+                ("Missing".to_string(), None),
+            ])
+        );
+        assert_eq!(mock.delay_single_hits.load(Ordering::SeqCst), 0);
+
+        mock.delay_batch_available.store(false, Ordering::SeqCst);
+        let fallback = mgr
+            .probe_outbound_url_delays(&targets, "https://example.invalid/", 1000)
+            .await;
+        assert_eq!(
+            fallback,
+            HashMap::from([
+                ("NodeA".to_string(), Some(34)),
+                ("NodeB".to_string(), None),
+                ("Missing".to_string(), None),
+            ])
+        );
+        assert_eq!(mock.delay_single_hits.load(Ordering::SeqCst), 3);
+        assert!(state.live.read().await.node_latencies_ms.is_empty());
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -10212,7 +10584,7 @@ mod core_mgr_tests {
             Some("77.88.8.8:53".parse().unwrap())
         );
 
-        let pkt = crate::diagnostics::build_dns_query_packet("sub.skytunnel.pw", 1)
+        let pkt = crate::dns_packet::build_dns_query_packet("sub.skytunnel.pw", 1)
             .expect("dns query packet");
         assert!(pkt.len() > 20);
         // Simulate FakeIP vs Real IP response rejection
@@ -10229,7 +10601,7 @@ mod core_mgr_tests {
             198, 18, 0, 7, // FakeIP
         ]);
         let (is_fake, ip, rcode) =
-            crate::diagnostics::parse_dns_fakeip_response(&fake_resp, "198.18.0.0/15", "fc00::/18");
+            crate::dns_packet::parse_dns_fakeip_response(&fake_resp, "198.18.0.0/15", "fc00::/18");
         assert_eq!(rcode, 0);
         assert!(is_fake);
         assert_eq!(ip, "198.18.0.7");

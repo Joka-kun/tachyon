@@ -1194,7 +1194,7 @@ pub async fn run_watchdog_tick(core: &CoreManager, core_alive: bool, _tick_count
     .await;
 
     if !core_alive && !manual_stop {
-        let store_snapshot = core.state.data.read().await.clone();
+        let store_snapshot = core.state.data.read().await.network_stack_projection();
         let _ = net_stack::hold_kill_switch(&store_snapshot).await;
     }
 
@@ -1428,7 +1428,8 @@ pub async fn run_watchdog_tick(core: &CoreManager, core_alive: bool, _tick_count
                         .await
                         .cooldown_ready("l1_iptables_reconcile", now, 15);
                 if allow {
-                    let store_snapshot = Box::new(core.state.data.read().await.clone());
+                    let store_snapshot =
+                        Box::new(core.state.data.read().await.network_stack_projection());
                     if Box::pin(net_stack::reconcile_network_stack(&store_snapshot))
                         .await
                         .is_ok()
@@ -1574,13 +1575,13 @@ pub async fn check_and_repair_nft_drift(
         return;
     }
     if !core_alive {
-        let store_snapshot = Box::new(state.data.read().await.clone());
+        let store_snapshot = Box::new(state.data.read().await.network_stack_projection());
         let _ = net_stack::hold_kill_switch(&store_snapshot).await;
         return;
     }
     let fw_kind = crate::platform::firewall_kind();
     if should_reconcile_firewall_chains(fw_kind, proxy_mode, nft_ok) {
-        let store_snapshot = Box::new(state.data.read().await.clone());
+        let store_snapshot = Box::new(state.data.read().await.network_stack_projection());
         let _ = Box::pin(net_stack::reconcile_network_stack(&store_snapshot)).await;
         let restored = net_stack::check_nft_table_active().await;
         let mut live = state.live.write().await;
@@ -1947,6 +1948,7 @@ async fn resolve_wan_iface_info(iface: &str) -> WanIfaceRuntime {
         if let Ok(Ok(out)) = tokio::time::timeout(
             Duration::from_secs(2),
             tokio::process::Command::new("ubus")
+                .kill_on_drop(true)
                 .args(["call", &obj, "status"])
                 .output(),
         )
@@ -1968,6 +1970,7 @@ async fn resolve_wan_iface_info(iface: &str) -> WanIfaceRuntime {
         && let Ok(Ok(out)) = tokio::time::timeout(
             Duration::from_secs(2),
             tokio::process::Command::new("ip")
+                .kill_on_drop(true)
                 .args(["-4", "route", "show", "default", "dev", &device])
                 .output(),
         )
@@ -2026,6 +2029,7 @@ async fn probe_wan_iface(info: &WanIfaceRuntime, hosts: &[String]) -> bool {
             tokio::time::timeout(
                 Duration::from_secs(3),
                 tokio::process::Command::new("ping")
+                    .kill_on_drop(true)
                     .args(["-n", "-c", "1", "-W", "2", "-I", &dev, &host])
                     .output(),
             )
@@ -2055,6 +2059,7 @@ async fn apply_wan_default_route_preference(
     let current_routes = tokio::time::timeout(
         Duration::from_secs(2),
         tokio::process::Command::new("ip")
+            .kill_on_drop(true)
             .args(["-4", "route", "show", "default"])
             .output(),
     )
@@ -2089,7 +2094,10 @@ async fn apply_wan_default_route_preference(
 
     let target_ok = tokio::time::timeout(
         Duration::from_secs(2),
-        tokio::process::Command::new("ip").args(&args).status(),
+        tokio::process::Command::new("ip")
+            .kill_on_drop(true)
+            .args(&args)
+            .status(),
     )
     .await
     .is_ok_and(|r| r.is_ok_and(|s| s.success()));
@@ -2111,6 +2119,7 @@ async fn apply_wan_default_route_preference(
             let _ = tokio::time::timeout(
                 Duration::from_secs(2),
                 tokio::process::Command::new("ip")
+                    .kill_on_drop(true)
                     .args(["-4", "route", "del", "default", "dev", &other_rt.device])
                     .status(),
             )
@@ -2133,6 +2142,7 @@ async fn apply_wan_default_route_preference(
         let _ = tokio::time::timeout(
             Duration::from_secs(2),
             tokio::process::Command::new("ip")
+                .kill_on_drop(true)
                 .args(&deprio_args)
                 .status(),
         )

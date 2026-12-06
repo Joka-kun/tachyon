@@ -3595,9 +3595,9 @@ fn qf_capture_blackbox<'a>(
 
 #[inline(never)]
 fn qf_sync_flow_offload(
-    snap: &RouterStoreData,
+    snapshot: &net_stack::FlowOffloadGuardSnapshot,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
-    Box::pin(net_stack::sync_fw4_flow_offload_guard(snap))
+    Box::pin(net_stack::sync_fw4_flow_offload_guard_snapshot(snapshot))
 }
 
 #[inline(never)]
@@ -3700,7 +3700,7 @@ async fn apply_quick_fix_single(
         }
         "heal_network_stack" | "rebuild_rules" | "reset_firewall" | "reconcile_nftables"
         | "reconcile_firewall" => {
-            let snap = Box::new(state.data.read().await.clone());
+            let snap = Box::new(state.data.read().await.network_stack_projection());
             qf_apply_net_stack(&snap).await?;
             state.live.write().await.nft_table_active = net_stack::check_nft_table_active().await;
             if crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables {
@@ -3756,7 +3756,7 @@ async fn apply_quick_fix_single(
                         .to_string(),
                 );
             }
-            let snap = Box::new(state.data.read().await.clone());
+            let snap = Box::new(state.data.read().await.network_stack_projection());
             if !cfg!(windows) {
                 if !snap.settings.dont_touch_dhcp {
                     let adguard_mode = Command::new("uci")
@@ -3864,7 +3864,7 @@ async fn apply_quick_fix_single(
             }
             let (wan_ok, rtt_ms) =
                 watchdog::probe_wan_health(&watchdog::default_wan_targets()).await;
-            let snap = Box::new(state.data.read().await.clone());
+            let snap = Box::new(state.data.read().await.network_stack_projection());
             if snap.settings.proxy_mode == "tproxy" {
                 let _ = qf_apply_net_stack(&snap).await;
             }
@@ -4025,8 +4025,11 @@ async fn apply_quick_fix_single(
                         .to_string(),
                 );
             }
-            let store_snapshot = Box::new(state.data.read().await.clone());
-            qf_sync_flow_offload(&store_snapshot).await;
+            let flow_snapshot = {
+                let store = state.data.read().await;
+                net_stack::FlowOffloadGuardSnapshot::from_settings(&store.settings)
+            };
+            qf_sync_flow_offload(&flow_snapshot).await;
             Ok("Защитные правила Flow Offloading (10-tachyon-offload.nft) установлены".to_string())
         }
         "disable_flow_offloading" => {
@@ -8871,7 +8874,7 @@ pub async fn run_network_tool(tool: &str, target: &str) -> Value {
 
     match tokio::time::timeout(
         Duration::from_secs(8),
-        Command::new(bin).args(&args).output(),
+        Command::new(bin).kill_on_drop(true).args(&args).output(),
     )
     .await
     {
@@ -9312,17 +9315,34 @@ pub async fn build_support_bundle_with_core(
 }
 
 pub async fn build_nodes_status_report(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
-    let (store_snapshot, events, recent_logs, core_running) = {
+    let (outbound_sources, events, recent_logs, core_running) = {
         let d = state.data.read().await;
         let live = state.live.read().await;
         (
-            d.clone(),
+            d.outbound_sources.clone(),
             live.events.clone(),
             live.recent_logs.clone(),
             live.core_running,
         )
     };
-    let all_built = crate::config_gen::build_all_source_outbounds(&store_snapshot);
+    build_nodes_status_report_from_snapshot(
+        &outbound_sources,
+        &events,
+        &recent_logs,
+        core_running,
+        core,
+    )
+    .await
+}
+
+async fn build_nodes_status_report_from_snapshot(
+    outbound_sources: &[crate::store::OutboundSource],
+    events: &[crate::store::EventRecord],
+    recent_logs: &[String],
+    core_running: bool,
+    core: &Arc<CoreManager>,
+) -> Value {
+    let all_built = crate::config_gen::build_all_source_outbounds_from_sources(outbound_sources);
     let proxies_map = core
         .clash_request("GET", "/proxies", None)
         .await
@@ -9344,7 +9364,7 @@ pub async fn build_nodes_status_report(state: &Arc<AppState>, core: &Arc<CoreMan
         .unwrap_or_default();
 
     let mut items = Vec::new();
-    for src in store_snapshot.outbound_sources.iter().filter(|s| s.enabled) {
+    for src in outbound_sources.iter().filter(|s| s.enabled) {
         let mut nodes_out = Vec::new();
         for (tag, _, visible) in all_built.get(&src.id).map(Vec::as_slice).unwrap_or(&[]) {
             let tag = tag.clone();
@@ -9471,7 +9491,7 @@ pub(crate) async fn run_dns_selftest_against(
         let res = tokio::net::UdpSocket::bind("127.0.0.1:0").await;
         match res {
             Ok(sock) => {
-                if let Some(pkt) = build_dns_query_packet(target_domain, 1) {
+                if let Some(pkt) = crate::dns_packet::build_dns_query_packet(target_domain, 1) {
                     let send_ok =
                         tokio::time::timeout(Duration::from_millis(900), sock.send_to(&pkt, addr))
                             .await
@@ -9572,16 +9592,16 @@ pub async fn build_diag_report(
     core: &Arc<CoreManager>,
     redacted: bool,
 ) -> Value {
-    let (raw_store, config_plan, platform_info) = {
+    let (raw_store, config_plan, platform_info, outbound_sources) = {
         let d = state.data.read().await;
         (
             serde_json::to_value(&*d).unwrap_or_else(|_| json!({})),
             crate::transaction::analyze_config_plan(&d),
             crate::ubus_bridge::build_platform_info_json(&d),
+            d.outbound_sources.clone(),
         )
     };
     let doctor = run_local_doctor_with_core(state, core).await;
-    let nodes_status = build_nodes_status_report(state, core).await;
     let (
         core_running,
         core_pid,
@@ -9602,6 +9622,14 @@ pub async fn build_diag_report(
             live.recent_logs.clone(),
         )
     };
+    let nodes_status = build_nodes_status_report_from_snapshot(
+        &outbound_sources,
+        &events,
+        &recent_logs,
+        core_running,
+        core,
+    )
+    .await;
 
     let mut report = json!({
         "generated_at": unix_now_secs(),
@@ -9628,151 +9656,6 @@ pub async fn build_diag_report(
         crypto_gen::redact_json_value_in_place(&mut report);
     }
     report
-}
-
-fn skip_dns_name(buf: &[u8], mut pos: usize) -> Option<usize> {
-    for _ in 0..128 {
-        let &len = buf.get(pos)?;
-        if len == 0 {
-            return Some(pos + 1);
-        }
-        if (len & 0xC0) == 0xC0 {
-            buf.get(pos + 1)?;
-            return Some(pos + 2);
-        }
-        if (len & 0xC0) != 0 {
-            return None;
-        }
-        pos = pos.checked_add(1 + (len as usize))?;
-        if pos > buf.len() {
-            return None;
-        }
-    }
-    None
-}
-
-fn ipv4_in_cidr(ip: std::net::Ipv4Addr, cidr: &str) -> bool {
-    let trimmed = cidr.trim();
-    if let Some((ip_part, prefix_part)) = trimmed.split_once('/')
-        && let (Ok(net), Ok(prefix)) = (
-            ip_part.trim().parse::<std::net::Ipv4Addr>(),
-            prefix_part.trim().parse::<u32>(),
-        )
-        && prefix <= 32
-    {
-        let mask = if prefix == 0 {
-            0u32
-        } else {
-            u32::MAX << (32 - prefix)
-        };
-        return (u32::from(ip) & mask) == (u32::from(net) & mask);
-    }
-    let o = ip.octets();
-    o[0] == 198 && (o[1] == 18 || o[1] == 19)
-}
-
-fn ipv6_in_cidr(ip: std::net::Ipv6Addr, cidr: &str) -> bool {
-    if let Some((net, prefix)) = crate::store::parse_ipv6_cidr(cidr) {
-        let mask = if prefix == 0 {
-            0u128
-        } else {
-            u128::MAX << (128 - u32::from(prefix))
-        };
-        return (u128::from(ip) & mask) == (net & mask);
-    }
-    false
-}
-
-pub(crate) fn parse_dns_fakeip_response(
-    buf: &[u8],
-    expected_v4_cidr: &str,
-    expected_v6_cidr: &str,
-) -> (bool, String, u8) {
-    if buf.len() < 12 {
-        return (false, String::new(), 255);
-    }
-    let rcode = buf[3] & 0x0f;
-    let qdcount = u16::from_be_bytes([buf[4], buf[5]]) as usize;
-    let ancount = u16::from_be_bytes([buf[6], buf[7]]) as usize;
-    if ancount == 0 {
-        return (false, String::new(), rcode);
-    }
-
-    let mut pos = 12usize;
-    for _ in 0..qdcount.min(32) {
-        let Some(next) = skip_dns_name(buf, pos) else {
-            return (false, String::new(), rcode);
-        };
-        let Some(after_q) = next.checked_add(4) else {
-            return (false, String::new(), rcode);
-        };
-        if after_q > buf.len() {
-            return (false, String::new(), rcode);
-        }
-        pos = after_q;
-    }
-
-    for _ in 0..ancount.min(32) {
-        let Some(after_name) = skip_dns_name(buf, pos) else {
-            return (false, String::new(), rcode);
-        };
-        let Some(hdr_end) = after_name.checked_add(10) else {
-            return (false, String::new(), rcode);
-        };
-        let Some(hdr) = buf.get(after_name..hdr_end) else {
-            return (false, String::new(), rcode);
-        };
-        let rtype = u16::from_be_bytes([hdr[0], hdr[1]]);
-        let rdlength = u16::from_be_bytes([hdr[8], hdr[9]]) as usize;
-        let Some(rdata_end) = hdr_end.checked_add(rdlength) else {
-            return (false, String::new(), rcode);
-        };
-        let Some(rdata) = buf.get(hdr_end..rdata_end) else {
-            return (false, String::new(), rcode);
-        };
-        if rtype == 1 && rdata.len() == 4 {
-            let ip = std::net::Ipv4Addr::new(rdata[0], rdata[1], rdata[2], rdata[3]);
-            return (ipv4_in_cidr(ip, expected_v4_cidr), ip.to_string(), rcode);
-        }
-        if rtype == 28 && rdata.len() == 16 {
-            let mut octets = [0u8; 16];
-            octets.copy_from_slice(rdata);
-            let ip = std::net::Ipv6Addr::from(octets);
-            return (ipv6_in_cidr(ip, expected_v6_cidr), ip.to_string(), rcode);
-        }
-        pos = rdata_end;
-    }
-
-    (false, String::new(), rcode)
-}
-
-#[cfg(test)]
-pub(crate) fn parse_dns_a_response(buf: &[u8]) -> (bool, String) {
-    let (ok, ip, _) = parse_dns_fakeip_response(buf, "198.18.0.0/15", "fc00::/18");
-    (ok, ip)
-}
-
-pub(crate) fn build_dns_query_packet(domain: &str, qtype: u16) -> Option<Vec<u8>> {
-    let clean = domain.trim().trim_end_matches('.');
-    if clean.is_empty() || clean.len() > 253 {
-        return None;
-    }
-    let mut pkt = Vec::with_capacity(clean.len() + 18);
-    pkt.extend_from_slice(&[
-        0x54, 0x43, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    ]);
-    for label in clean.split('.') {
-        let bytes = label.as_bytes();
-        if bytes.is_empty() || bytes.len() > 63 {
-            return None;
-        }
-        pkt.push(bytes.len() as u8);
-        pkt.extend_from_slice(bytes);
-    }
-    pkt.push(0x00);
-    pkt.extend_from_slice(&qtype.to_be_bytes());
-    pkt.extend_from_slice(&[0x00, 0x01]);
-    Some(pkt)
 }
 
 pub(crate) fn local_dns_probe_addr_for(
@@ -9807,7 +9690,8 @@ pub(crate) const FAKEIP_PROBE_DOMAIN: &str = "probe.example.com";
 
 async fn send_dns_probe(addr: std::net::SocketAddr, qtype_low: u8) -> Option<Vec<u8>> {
     let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.ok()?;
-    let query = build_dns_query_packet(FAKEIP_PROBE_DOMAIN, u16::from(qtype_low))?;
+    let query =
+        crate::dns_packet::build_dns_query_packet(FAKEIP_PROBE_DOMAIN, u16::from(qtype_low))?;
     tokio::time::timeout(Duration::from_millis(800), sock.send_to(&query, addr))
         .await
         .ok()?
@@ -9841,14 +9725,14 @@ pub async fn probe_local_fakeip_dns_at(
     };
 
     let (v4_ok, v4_ip) = if let Some(resp) = send_dns_probe(dns_addr, 0x01).await {
-        let (ok, ip, _) = parse_dns_fakeip_response(&resp, v4_cidr, v6_cidr);
+        let (ok, ip, _) = crate::dns_packet::parse_dns_fakeip_response(&resp, v4_cidr, v6_cidr);
         (ok, ip)
     } else {
         (false, String::new())
     };
 
     let (v6_ok, v6_ip, aaaa_suppressed) = if let Some(resp) = send_dns_probe(dns_addr, 0x1c).await {
-        let (ok, ip, rcode) = parse_dns_fakeip_response(&resp, v4_cidr, v6_cidr);
+        let (ok, ip, rcode) = crate::dns_packet::parse_dns_fakeip_response(&resp, v4_cidr, v6_cidr);
         let suppressed = !ipv6_active && rcode == 0 && ip.is_empty();
         (ipv6_active && ok, ip, suppressed)
     } else {
@@ -10268,25 +10152,6 @@ pub(crate) fn format_fakeip_probe_payload(input: FakeIpProbePayloadInput<'_>) ->
             "IPv6": v6_ip
         })
     }
-}
-
-/// Resolve effective directory for `.trs`/`.srs` rule lists without wearing NAND flash in `lite_mode`.
-pub fn effective_rulesets_dir(settings: &crate::store::GlobalSettings) -> std::path::PathBuf {
-    let raw = settings.rulesets_dir.trim();
-    if settings.lite_mode && (raw.is_empty() || raw.starts_with("/etc/tachyon")) {
-        return crate::store::runtime_state_dir().join("rulesets");
-    }
-    if raw.is_empty() {
-        std::path::PathBuf::from("/etc/tachyon/rulesets")
-    } else {
-        std::path::PathBuf::from(raw)
-    }
-}
-
-/// Periodic background tick for scheduled `.trs`/`.srs` rule-list updates.
-/// Checks `list_update_enabled` and `update_interval`, downloading into `effective_rulesets_dir`.
-pub async fn tick_list_updates_if_due(core: &Arc<CoreManager>) -> bool {
-    crate::updater::run_list_updates_if_due(core).await
 }
 
 /// Keep only settings and section flags used by FakeIP Probe and selective-TProxy detection.
@@ -12349,7 +12214,7 @@ config zone
             198, 18, 0, 25, // RDATA=198.18.0.25
         ];
         assert_eq!(
-            parse_dns_a_response(fakeip_pkt),
+            crate::dns_packet::parse_dns_a_response(fakeip_pkt),
             (true, "198.18.0.25".to_string())
         );
 
@@ -12358,17 +12223,17 @@ config zone
         let n = normal_pkt.len();
         normal_pkt[n - 4..n].copy_from_slice(&[93, 184, 216, 34]);
         assert_eq!(
-            parse_dns_a_response(&normal_pkt),
+            crate::dns_packet::parse_dns_a_response(&normal_pkt),
             (false, "93.184.216.34".to_string())
         );
 
         // Truncated packets must return safely without panics
         assert_eq!(
-            parse_dns_a_response(&fakeip_pkt[..8]),
+            crate::dns_packet::parse_dns_a_response(&fakeip_pkt[..8]),
             (false, String::new())
         );
         assert_eq!(
-            parse_dns_a_response(&fakeip_pkt[..fakeip_pkt.len() - 2]),
+            crate::dns_packet::parse_dns_a_response(&fakeip_pkt[..fakeip_pkt.len() - 2]),
             (false, String::new())
         );
     }
@@ -12390,7 +12255,7 @@ config zone
             0xfc, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x19, // fc00::19
         ];
         assert_eq!(
-            parse_dns_fakeip_response(aaaa_fakeip, "198.18.0.0/15", "fc00::/18"),
+            crate::dns_packet::parse_dns_fakeip_response(aaaa_fakeip, "198.18.0.0/15", "fc00::/18"),
             (true, "fc00::19".to_string(), 0)
         );
 
@@ -12401,7 +12266,7 @@ config zone
             0x20, 0x01, 0x48, 0x60, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0x88, 0x88,
         ]);
         assert_eq!(
-            parse_dns_fakeip_response(&aaaa_pub, "198.18.0.0/15", "fc00::/18"),
+            crate::dns_packet::parse_dns_fakeip_response(&aaaa_pub, "198.18.0.0/15", "fc00::/18"),
             (false, "2001:4860:4860::8888".to_string(), 0)
         );
 
@@ -12415,7 +12280,11 @@ config zone
             0x00, 0x1c, 0x00, 0x01, //
         ];
         assert_eq!(
-            parse_dns_fakeip_response(aaaa_noerror, "198.18.0.0/15", "fc00::/18"),
+            crate::dns_packet::parse_dns_fakeip_response(
+                aaaa_noerror,
+                "198.18.0.0/15",
+                "fc00::/18"
+            ),
             (false, String::new(), 0)
         );
     }
@@ -12562,12 +12431,12 @@ IP address       HW type     Flags       HW address            Mask     Device
             ..Default::default()
         };
         assert_eq!(
-            effective_rulesets_dir(&settings),
+            crate::updater::effective_rulesets_dir(&settings),
             std::path::PathBuf::from("/etc/tachyon/rulesets")
         );
         settings.lite_mode = true;
         assert_eq!(
-            effective_rulesets_dir(&settings),
+            crate::updater::effective_rulesets_dir(&settings),
             crate::store::runtime_state_dir().join("rulesets")
         );
 
@@ -13870,6 +13739,19 @@ IP address       HW type     Flags       HW address            Mask     Device
                 "source_ip": "192.168.1.50",
                 "port": "443"
             }),
+        );
+        let projected = store.trace_rules_projection();
+        assert_eq!(
+            trace_rules_two_mode(
+                &projected,
+                &json!({
+                    "mode": "exact",
+                    "search": "sub.example.com",
+                    "source_ip": "192.168.1.50",
+                    "port": "443"
+                }),
+            ),
+            exact
         );
         assert_eq!(exact["winning_section"]["id"], "sec_bypass");
         let exact_secs = exact["exact_sections"].as_array().unwrap();

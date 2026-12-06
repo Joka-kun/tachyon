@@ -67,7 +67,7 @@ Before deleting any file, verify references in Rust/frontend source, build scrip
 - Do not merge competing DEFLATE implementations together; choose one only after target-device latency, throughput, memory and package measurements.
 - Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
 
-**Store-writer boundary:** production `StoreDataLock::write()` acquires the same per-AppState mirror gate used by publication, and transaction commits acquire that gate explicitly before taking the Store write lock. This prevents a Store mutation from crossing an in-flight snapshot-to-persistence window. The gate only serializes access: direct Store mutations still need their existing explicit save/mirror-publication path, and must not be described as automatically persisted or published. Synchronous `blocking_write()` remains test-only and does not participate in the async gate.
+**Store-writer boundary:** production `StoreDataLock::write()` acquires the same per-AppState mirror gate used by publication, and transaction commits acquire that gate explicitly before taking the Store write lock. This prevents a Store mutation from crossing an in-flight snapshot-to-persistence window. The gate only serializes access: direct Store mutations still need their existing explicit save/mirror-publication path, and must not be described as automatically persisted or published. Synchronous `blocking_read()` remains test-only; production writes use the async gate.
 
 ## Mirror seed commit order and rollback
 
@@ -114,7 +114,7 @@ Snapshot listing and retention need only a small metadata header. Large `store_d
 
 ## Store lock accessors in tests
 
-Blocking `StoreDataLock` read/write helpers exist only under `#[cfg(test)]` and should be `pub(crate)`, not part of the production API. Production handlers and mutations must use the async lock interface. Do not add a synchronous production escape hatch to simplify tests.
+Blocking `StoreDataLock` read helpers exist only under `#[cfg(test)]` and should be `pub(crate)`, not part of the production API. Production handlers and mutations must use the async lock interface. Do not add a synchronous production escape hatch to simplify tests.
 
 ## Config-validation settings projection
 
@@ -146,3 +146,13 @@ A Tokio timeout cancels the future waiting on a child process; it does not, by i
 - The 2026-12-05 audit scanned all 33 Rust source files under `src/`. Direct timeout-bounded command paths were corrected in API/UBUS authentication and neighbor lookup, nft/UCI/firewall/SQM operations, iptables diagnostics, diagnostic utilities, AI Doctor, WARP registration and WAN watchdog/route operations.
 - Preserve existing timeout values, arguments, error responses and allowlists. Do not convert an intentional long-running daemon launch into a timeout-bound child.
 - Re-run the exact-head Full/Light tests and ARM package qualification after any change to process lifecycle handling.
+
+
+## Network-stack read projections
+
+OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone the full `RouterStoreData` when they only compile firewall, DNS and network-stack inputs. The owned projection copies settings, sections, conditions, outbound sources, servers, profiles and guest-mode state, while excluding unrelated UI/runtime metadata, balancers, outbound groups, schedules and migration history.
+
+- Use the projection only where every transitive reader is covered by its copied fields; `fix_dnsmasq` also uses it because inline-host generation reads only settings and routing-section host rules.
+- Keep full Store snapshots for code paths that inspect excluded collections.
+- Regression checks compare compiled nftables, TUN guard, dnsmasq and iptables outputs, and verify feature-dependent fields are preserved while UI-only state is omitted.
+- This reduces copied state at the source level; do not claim a runtime speedup until CPU, RSS, allocations and lock wait/hold time are measured on the target router.
