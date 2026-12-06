@@ -3192,3 +3192,16 @@ fn classify_event_notification_suppresses_russian_memory_trim_maintenance() {
     let crash = classify_event_notification(&mut obs, "watchdog", crash_msg, 1_700_000_001, true);
     assert_eq!(crash.as_ref().map(|(k, _)| *k), Some("crash"));
 }
+
+#[test]
+fn bounded_key_set_deduplicates_and_evicts_oldest() {
+    let mut keys = BoundedKeySet::default();
+
+    assert!(keys.insert("first".to_owned(), 2));
+    assert!(keys.insert("second".to_owned(), 2));
+    assert!(!keys.insert("first".to_owned(), 2));
+
+    assert!(keys.insert("third".to_owned(), 2));
+    assert!(!keys.insert("second".to_owned(), 2));
+    assert!(keys.insert("first".to_owned(), 2));
+}
