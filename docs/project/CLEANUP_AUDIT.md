@@ -123,3 +123,17 @@ The recursive Git tree for active baseline commit `e3a85107fab63ae4a9b634c5e530e
 - The large tracked `main.js` is a packaged LuCI frontend asset and `config_gen.rs` is production source; size alone is not deletion evidence.
 
 No deletion is justified by this recheck. Repeat against the final integrated tree after the active PR stacks reconcile.
+
+
+## Exact integrated product-tree audit — 2026-12-06
+
+- Exact source tree inspected: `Joka-kun/tachyon`, branch `product`, commit `d3a3ea534b4b888193130dfb20a298cbb536e6ce`.
+- Recursive tree: 745 entries, 647 tracked blobs, 28,761,454 bytes.
+- Source inventory: 42 Rust files, 373 TypeScript/TSX files and 82 JavaScript files.
+- Cargo manifest: 10 direct dependencies (`anyhow`, `base64`, `miniz_oxide`, `num-bigint`, `rand`, `serde`, `serde_json`, `sha2`, `tokio`, `x25519-dalek`); Cargo.lock: 58 package records.
+- Duplicate blob groups: 0.
+- No tracked paths matched the checked temporary/backup/scratch/old/unused/deprecated/log/archive patterns. No tracked `node_modules`, `target`, `dist` or `coverage` directories.
+- Remote inventory: 2 branches (`main`, `product`) and 0 open PRs. `main` remains the default branch. PR #286 is merged; PR #273 is closed unmerged, but its head commit is an ancestor of `product` (327 ahead, 0 behind).
+- No safe deletion candidate was established. No tracked file was deleted; generated frontend/LuCI assets, locale mirrors, tests, fixtures, package scripts and platform adapters remain protected by the consumer audit gate.
+- No matched-device benchmark was run; no CPU/RAM percentage improvement is claimed.
+- This remains a repository-only audit; it does not touch Tachyon Core, the live router, services, the mini-PC or deployed packages.

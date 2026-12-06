@@ -1,12 +1,12 @@
 # Tachyon Fork — Architecture
 
-Canonical source-derived architecture map for Joka-kun/tachyon. Exact inspected baseline: branch qualification/product-upstream-architecture-stack-20261204 at commit e3a85107fab63ae4a9b634c5e530ef191bdbb419. This document describes the inspected source tree, not unmerged candidate branches. Use docs/project/PROJECT_STATUS.md and docs/project/ROADMAP.md for current qualification state and work priorities.
+Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `d3a3ea534b4b888193130dfb20a298cbb536e6ce`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes below are explicitly labeled where they predate this baseline.
 
 ## Source-of-truth boundary
 
 - Derive the target architecture from this fork's actual repository, locked dependencies, tests, build/package metadata, official upstream Tachyon source/documentation and verified behavior of this fork.
 - The installed HomeLab deployment is not the architectural baseline or target source of truth; it is being replaced by our own system. Do not copy its topology, configuration or assumptions into Tachyon. Use it only as a migration/compatibility reference when explicitly required.
-- Keep the current parent implementation separate from unmerged candidate PRs. Candidate branches are hypotheses until merged and revalidated.
+- Use the integrated `product` branch as the current fork source of truth. Closed PRs and removed qualification refs are historical provenance; do not reconstruct the product from stale PR heads. `main` remains the default branch and is retained.
 
 
 ## Evidence inspected
@@ -100,9 +100,9 @@ This is a target boundary model, not a claim that the current source already has
 ## Build, dependency and packaging model
 
 - Cargo.toml defines a default Full feature set and a Light build with no default features. Both configurations are required for shared Rust changes.
-- The manifest has nine direct dependencies: anyhow, base64, num-bigint, rand, serde, serde_json, sha2, tokio and x25519-dalek.
-- Cargo.lock contains 56 package records. It locks syn 2.0.119 and syn 3.0.10; this is a transitive major-version split. Inspect the consuming crates before attempting to remove either version.
-- The recursive source tree contains 637 tracked files, including 34 Rust and 373 TypeScript/TSX files. The repository also contains generated UI assets, locales, platform scripts, fixtures and package inputs; file count alone does not establish dead code.
+- The manifest has ten direct dependencies: anyhow, base64, miniz_oxide, num-bigint, rand, serde, serde_json, sha2, tokio and x25519-dalek.
+- Cargo.lock contains 58 package records. It locks syn 2.0.119 and syn 3.0.10; this is a transitive major-version split. Inspect the consuming crates before attempting to remove either version.
+- The audited product tree contains 647 tracked files, including 42 Rust, 373 TypeScript/TSX and 82 JavaScript files. The repository also contains generated UI assets, locales, platform scripts, fixtures and package inputs; file count alone does not establish dead code.
 - fe-app-tachyon is the TypeScript source/build project. Its build runs type checking and tsup, then build-views.js converts src/views/*.ts into LuCI JavaScript.
 - build-views.js writes to the Full or Light LuCI package tree. The Light build removes Full-only view outputs and require directives. It also compiles locales/tachyon.ru.po into static i18n_ru.js to avoid embedding the large PO catalog in the Rust binary. These generated outputs and PO/POT sources must not be deleted as apparent duplicates.
 - tools/build_openwrt_pkg.py and tools/build_entware_pkg.py use Python standard-library modules. Their package layouts are separate target contracts; preserve their metadata and exact payload provenance.
@@ -110,36 +110,43 @@ This is a target boundary model, not a claim that the current source already has
 
 ## Source concentration
 
-Current line counts from the exact parent branch:
+Current line counts from the exact product source baseline `d3a3ea534b4b888193130dfb20a298cbb536e6ce`:
 
 | File | Lines | Bytes |
 |---|---:|---:|
-| src/config_gen.rs | 39,075 | 1,480,222 |
-| src/ubus_bridge.rs | 24,020 | 927,113 |
-| src/store.rs | 16,670 | 656,500 |
-| src/diagnostics.rs | 14,436 | 523,530 |
-| src/core_mgr.rs | 12,161 | 484,476 |
-| src/net_stack.rs | 10,770 | 395,150 |
-| src/api.rs | 6,257 | 251,264 |
-| src/tg_bot/menus.rs | 6,676 | 218,901 |
-| src/snapshots.rs | 2,771 | 94,422 |
+| src/config_gen.rs | 36,229 | 1,381,497 |
+| src/ubus_bridge.rs | 27,056 | 1,051,638 |
+| src/store.rs | 17,312 | 680,569 |
+| src/diagnostics.rs | 14,318 | 519,624 |
+| src/core_mgr.rs | 13,030 | 520,197 |
+| src/net_stack.rs | 10,929 | 402,143 |
+| src/api.rs | 7,091 | 282,880 |
+| src/tg_bot/menus.rs | 6,675 | 218,869 |
+| src/snapshots.rs | 3,562 | 126,477 |
+| src/tg_bot/ops.rs | 4,214 | 136,857 |
+| src/transaction.rs | 2,329 | 91,518 |
 
 These figures identify review and ownership pressure, not runtime bottlenecks. Split only cohesive responsibilities with explicit inputs/outputs and regression coverage. Do not split a file solely to reduce line count.
 
-## Active improvement boundaries (not yet part of the baseline)
+## Current integrated improvements
 
-The following are candidate workstreams tracked in the canonical roadmap and project status. They are not part of the inspected baseline until their changes are integrated and exact-head qualification passes.
+The following changes are present in the audited `product` baseline:
 
-- **Read-only projections and lock lifetime:** API, UBUS, diagnostics and Telegram handlers should capture the smallest immutable view they need. Perform sorting, discovery, network/process calls and filesystem work after releasing Store/Live guards. Preserve the established Store-before-Live lock order.
-- **Component CLI dispatch:** Commands that do not need persistent router data should be dispatched before cloning the full store. Commands that need it retain the safe snapshot fallback. Keep command-alias classification tests alongside the dispatch boundary.
-- **Snapshot metadata:** Listing and retention paths should parse only the metadata needed and skip large payloads with `IgnoredAny`. Avoid `#[serde(untagged)]` for the direct/wrapped envelope: the locked Serde derive implementation buffers a `Content` tree before applying ignored fields. Use a streaming visitor and preserve direct/wrapped/legacy compatibility.
-- **JSON redaction:** In-place redaction of owned diagnostic context should use an explicit work stack rather than recursive object/array traversal. Preserve sensitive-key semantics and parity tests.
-- **Store and transaction correctness:** Full replacements carry an expected revision captured before preparation. Partial mutations use versioned candidates. No stale snapshot may publish JSON/UCI mirrors or overwrite newer state.
-- **Mirror publication:** Serialize publishers, capture an owned committed snapshot under a short Store guard, merge section maps as a pure operation, then perform file/cache publication after releasing the Store guard.
-- **Subscription and panel authentication:** Reconcile overlapping source-revision, subscription-refresh and panel-auth compare-and-apply candidates into one canonical path with explicit conflict and rollback behavior.
-- **Network quick fixes and event observers:** Use narrow immutable projections for FlowOffloadGuard and observer/event paths; preserve event order, bounded memory, lock order and notification semantics.
+- **Store and transaction correctness:** versioned candidate writes, explicit expected-revision replacements, stale-write rejection before expensive validation and again at publication, and a single transaction authority.
+- **Mirror publication:** compact committed-store projections and serialized JSON/UCI publication; slow persistence and cache work runs after releasing the Store guard.
+- **Read-only projections:** diagnostics, route-matching, Telegram device views and selected menus capture only proven inputs. The Telegram route-trace handler deliberately keeps a full Store snapshot because Core route-check reconciliation reads additional fields; do not substitute the route-matching projection there.
+- **Telegram hot paths:** DNS, notification, fuzzer-apply, bot-settings, quick-toggle and proxy-menu rendering use narrow projections. Settings updates avoid a redundant second Store clone. Firewall quick-toggle uses `network_stack_projection`.
+- **Lock lifetime:** Telegram settings and proxy menus read runtime state separately from Store state rather than nesting those locks.
+- **CLI Store-read boundaries:** Store-independent commands dispatch before a full snapshot; server-fleet operations use the dedicated fleet projection; unclassified configuration-dependent and mutation commands keep the safe full-Store fallback.
 
-Candidate PRs remain isolated and Draft until the parent is stable, their exact commit is tested, cross-target/package provenance is verified, and any performance claim is measured on the same target hardware.
+## Remaining improvement candidates
+
+- **API/UBUS/Telegram mutation paths:** retain full versioned candidate snapshots unless a purpose-built delta transaction can preserve expected-revision checks, validation, rollback and mirror publication. Do not replace these with ad-hoc partial writes.
+- **Route explanation:** a narrow route-matching projection is valid for the pure matcher, but the Core route-check reconciliation path currently requires more Store fields. Keep its full snapshot until the complete consumer graph is refactored and parity tests prove a smaller contract.
+- **Snapshot metadata:** parse only the metadata needed and skip large payloads with `IgnoredAny`. Avoid `#[serde(untagged)]` for the direct/wrapped envelope where it buffers a `Content` tree; use a streaming visitor and preserve direct/wrapped/legacy compatibility.
+- **JSON redaction:** in-place redaction of owned diagnostic context should use an explicit work stack rather than recursive object/array traversal. Preserve sensitive-key semantics and parity tests.
+- **Subscription and panel authentication:** reconcile overlapping source-revision, subscription-refresh and panel-auth compare-and-apply candidates into one canonical path with explicit conflict and rollback behavior.
+- **Measurement:** capture lock wait/hold time, allocations, CPU and peak RSS on identical target hardware before making performance claims.
 
 ## Cleanup and simplification policy
 
@@ -178,7 +185,7 @@ Extraction order: CLI adapter after its current read-model PRs qualify; URI pars
 
 ## CLI Store-read boundaries
 
-The current CLI optimization stack separates three read costs instead of replacing the full Store with a placeholder:
+The integrated `product` source separates three read costs rather than replacing the full Store with a placeholder:
 
 1. Store-independent LiveTelemetry/filesystem/AppState commands dispatch before allocating a Store snapshot.
 2. Server status and probe commands read individual settings scalars or use `RouterStoreData::server_fleet_projection()`, which copies only sections, outbound sources, outbound groups and balancers—the exact inputs consumed by server-fleet construction and section ownership lookup.
@@ -186,4 +193,4 @@ The current CLI optimization stack separates three read costs instead of replaci
 
 The server-fleet projection deliberately excludes settings, conditions, inbounds, parental profiles/schedules, Telegram state, device metadata and migration markers. Methods that need a scalar setting must copy that scalar from the real Store separately; do not read it from `empty_base()`. Release owned projections and generated outbound maps before any network await. The `stability_status` path should not perform report-only DNSMasq/daemon probes.
 
-Current candidate stack: #220 → #230 → #261 → #263 → #271. #261/#263/#271 remain Draft until their exact-head Full/Light, Clippy, tests and target package checks pass and the stacked branches are reconciled. Preserve the explicit full-Store fallback for all unclassified methods.
+The previous stacked candidate sequence (#220 → #230 → #261 → #263 → #271) is historical. The active branch inventory is now `main` + `product`, with zero open PRs. Keep the explicit full-Store fallback for all unclassified methods.
