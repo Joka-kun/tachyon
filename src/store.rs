@@ -4069,6 +4069,18 @@ impl RouterStoreData {
         projection
     }
 
+    /// Detached inputs required by the complete Core startup and reload paths.
+    ///
+    /// These paths consume both Core-config and network-stack inputs. Reuse the
+    /// Core-config projection and add guest-mode rules for firewall compilation;
+    /// UI device metadata, migration history and unrelated Telegram state remain
+    /// out of the snapshot.
+    pub(crate) fn startup_projection(&self) -> Self {
+        let mut projection = self.core_config_projection();
+        projection.guest_mode.clone_from(&self.guest_mode);
+        projection
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
@@ -12454,6 +12466,38 @@ mod tests {
         let full_iptables = crate::net_stack_iptables::compile_iptables_preview(&store);
         let projected_iptables = crate::net_stack_iptables::compile_iptables_preview(&projection);
         assert_eq!(projected_iptables, full_iptables);
+    }
+
+    #[test]
+    fn startup_projection_preserves_core_config_outputs_and_omits_ui_state() {
+        let mut store = RouterStoreData::factory_defaults();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.enable_ipv6 = true;
+        store.settings.static_hosts = vec!["192.0.2.10 example.test".to_string()];
+        store
+            .device_registry
+            .insert("192.0.2.10".to_string(), DeviceMeta::default());
+        store
+            .applied_migrations
+            .push("ui-only-migration".to_string());
+
+        let projection = store.startup_projection();
+
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert_eq!(
+            serde_json::to_value(&projection.guest_mode).unwrap(),
+            serde_json::to_value(&store.guest_mode).unwrap()
+        );
+        assert_eq!(
+            crate::config_gen::compile_core_config_with_wan6(&projection, false).unwrap(),
+            crate::config_gen::compile_core_config_with_wan6(&store, false).unwrap()
+        );
+        assert_eq!(
+            crate::config_gen::compile_safe_minimal_core_config_with_wan6(&projection, false),
+            crate::config_gen::compile_safe_minimal_core_config_with_wan6(&store, false)
+        );
     }
 
     #[test]

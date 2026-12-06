@@ -2559,7 +2559,7 @@ impl CoreManager {
         if self.state.live.read().await.core_running {
             boxed_fut(|| self.sync_active_selectors_from_runtime()).await;
         }
-        let store_snapshot = Box::new(self.state.data.read().await.clone());
+        let store_snapshot = Box::new(self.state.data.read().await.startup_projection());
         let veto = boxed_fut(|| net_stack::hold_kill_switch(&store_snapshot)).await;
         boxed_fut(|| self.stop_locked()).await;
 
@@ -3235,7 +3235,7 @@ impl CoreManager {
         // An external `PUT /proxies/sel-*` touches only the Core runtime: adopt
         // its current selection before recompiling so apply does not revert it.
         boxed_fut(|| self.sync_active_selectors_from_runtime()).await;
-        let store_snapshot = Box::new(self.state.data.read().await.clone());
+        let store_snapshot = Box::new(self.state.data.read().await.startup_projection());
         let reload_wan6 = crate::store::probe_wan6_runtime_state();
         boxed_fut(|| self.ensure_server_tls_certs(&store_snapshot)).await;
         let _ =
