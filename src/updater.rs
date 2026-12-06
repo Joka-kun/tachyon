@@ -3572,8 +3572,8 @@ async fn stage_release_binary(
         let mut candidates = vec![(asset_name.as_str(), archive_sha)];
         if bin_name != asset_name {
             let path = extracted_bin.clone();
-            let digest = tokio::task::spawn_blocking(move || snapshots::sha256_file_streaming(&path))
-                .await;
+            let digest =
+                tokio::task::spawn_blocking(move || snapshots::sha256_file_streaming(&path)).await;
             let Ok(Ok((bin_sha, _))) = digest else {
                 let _ = std::fs::remove_dir_all(&stage_dir);
                 return Err(component_error_payload(
