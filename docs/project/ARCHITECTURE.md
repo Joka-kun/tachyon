@@ -1,6 +1,6 @@
 # Tachyon Fork — Architecture
 
-Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `74efa1d6a1fbf7285cff7c731440ad2b64125d6e`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
+Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `1d4a2ff4952866b5be17229274547b9520c87fe8`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
 
 ## Source-of-truth boundary
 
@@ -11,16 +11,16 @@ Canonical source-derived architecture map for Joka-kun/tachyon. Current integrat
 
 ## Evidence inspected
 
-Exact source baseline: `74efa1d6a1fbf7285cff7c731440ad2b64125d6e`.
+Exact source baseline: `1d4a2ff4952866b5be17229274547b9520c87fe8`.
 
 - Cargo.toml — `1afb91411c170e5ff4e9de15c4157ca05f79313a`
 - Cargo.lock — `b954d8b1a8bcdc47de44c5e254dc256a837815a0`
 - src/main.rs — `7599293d6d9add4321935045b6e239908808b803`
-- src/store.rs — `ef070c78072ef7ac6b8468075ae8de0f7a6f4227`
+- src/store.rs — `924acc65650926ca2d34f2cedee9eaeb0a5e0b3d`
 - src/config_gen.rs — `01f55e4b1001173c5b5bff1777d0ef502f63274e`
 - src/core_mgr.rs — `a46237b922772df362ec03b83bbd65a039ebe78a`
 - src/api.rs — `9c17815fc08caf16eb0fc20cfb0c289d5ee71cb6`
-- src/ubus_bridge.rs — `7cd39f4480b666b2610043e8496bb26cfcbc4367`
+- src/ubus_bridge.rs — `dad974cca50e26fea652a86bff0fd9e1d6285d28`
 - src/snapshots.rs — `44cb06fc28783dc8a3d704789fc0d499f9c4e994`
 - src/diagnostics.rs — `77ca662da8505b93f31818c25631a69245b630ff`
 - src/net_stack.rs — `08ab2ec492f4111282e52e99ef468e821ba60345`
@@ -120,8 +120,8 @@ Current line counts from the exact product source baseline `74efa1d6a1fbf7285cff
 | File | Lines |
 |---|---:|
 | src/config_gen.rs | 36,229 |
-| src/ubus_bridge.rs | 27,056 |
-| src/store.rs | 17,312 |
+| src/ubus_bridge.rs | 27,209 |
+| src/store.rs | 17,563 |
 | src/diagnostics.rs | 14,318 |
 | src/core_mgr.rs | 13,156 |
 | src/net_stack.rs | 10,929 |
@@ -148,13 +148,12 @@ The following changes are present in the audited `product` baseline:
 - **Smart Detect:** compile the outbound probe plan and resolve live leaf outbounds once per poll cycle, then reuse the same probe-name set across candidate domains. The worker uses a bounded read projection rather than cloning the full Store.
 - **LKG promotion:** synchronous snapshot persistence runs on the blocking pool. The Store read guard remains held until the write completes so a concurrent commit cannot make the promoted snapshot stale; this deliberately trades writer wait time for revision stability.
 - **Telegram snapshots:** file downloads use `tokio::fs::read` rather than synchronous reads on Tokio workers.
-- **CLI Store-read boundaries:** Store-independent commands dispatch before a full snapshot; server-fleet operations use the dedicated fleet projection; unclassified configuration-dependent and mutation commands keep the safe full-Store fallback.
+- **CLI Store-read boundaries:** Store-independent commands dispatch before a full snapshot; server-fleet operations use the dedicated fleet projection; subscription selector resolution uses a graph-only projection without subscription payloads/credentials/cache; service-health checks use route-only section/condition/source fields and are parity-tested against full Store targets; unclassified configuration-dependent and mutation commands keep the safe full-Store fallback.
 
 ## Remaining improvement candidates
 
 - **API/UBUS/Telegram mutation paths:** retain full versioned candidate snapshots unless a purpose-built delta transaction can preserve expected-revision checks, validation, rollback and mirror publication. Do not replace these with ad-hoc partial writes.
-- **Subscription CLI:** selector resolution still requests a detached full Store snapshot. A follow-up can resolve the selected source ID under a short read guard and avoid the clone, preserving the existing resolver and selector semantics.
-- **Service health:** the current command snapshots sections, sources, conditions and proxy mode together with the rest of the Store. A narrow, tested projection is a reasonable next step.
+- **Other API/UBUS/Telegram read paths:** continue distinguishing full configuration exports and revision-bound mutation candidates from read-only consumers that can use narrow projections. The subscription CLI selector and service-health target builder no longer need the full Store; their field-level projections and parity tests are integrated.
 - **Route explanation:** a narrow route-matching projection is valid for the pure matcher, but the Core route-check reconciliation path currently requires more Store fields. Keep its full snapshot until the complete consumer graph is refactored and parity tests prove a smaller contract.
 - **Snapshot metadata:** parse only the metadata needed and skip large payloads with `IgnoredAny`. Avoid `#[serde(untagged)]` for the direct/wrapped envelope where it buffers a `Content` tree; use a streaming visitor and preserve direct/wrapped/legacy compatibility.
 - **JSON redaction:** in-place redaction of owned diagnostic context should use an explicit work stack rather than recursive object/array traversal. Preserve sensitive-key semantics and parity tests.
@@ -202,7 +201,7 @@ The integrated `product` source separates three read costs rather than replacing
 
 1. Store-independent LiveTelemetry/filesystem/AppState commands dispatch before allocating a Store snapshot.
 2. Server status and probe commands read individual settings scalars or use `RouterStoreData::server_fleet_projection()`, which copies only sections, outbound sources, outbound groups and balancers—the exact inputs consumed by server-fleet construction and section ownership lookup.
-3. Subscription update commands still take a detached full Store snapshot to resolve named/indexed sources; this is a measured follow-up candidate. `service_health_check` also retains its full snapshot until a narrow projection is covered by parity tests.
+3. Subscription update commands use `subscription_cli_projection()`, retaining section/group/balancer reference edges and source identity fields while omitting subscription payloads, cached nodes, credentials and unrelated settings. `service_health_check` uses `service_health_projection()` with route-selection inputs only; resolver and full-vs-projected target parity tests protect behavior.
 4. Other configuration-dependent and mutation commands retain the full Store snapshot fallback.
 
 The server-fleet projection deliberately excludes settings, conditions, inbounds, parental profiles/schedules, Telegram state, device metadata and migration markers. Methods that need a scalar setting must copy that scalar from the real Store separately; do not read it from `empty_base()`. Release owned projections and generated outbound maps before any network await. The `stability_status` path should not perform report-only DNSMasq/daemon probes.

@@ -6,8 +6,8 @@ Last audited: 2026-12-06 (UTC)
 
 - Repository: `Joka-kun/tachyon`
 - Branch: `product`
-- Source commit: `74efa1d6a1fbf7285cff7c731440ad2b64125d6e`
-- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,775,894 bytes**
+- Source commit: `1d4a2ff4952866b5be17229274547b9520c87fe8`
+- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,788,176 bytes**
 - Source inventory: **42 Rust**, **373 TypeScript/TSX**, **82 JavaScript**
 - Cargo manifest: **10 direct dependencies**
 - Cargo.lock: **58 package records**
@@ -46,6 +46,6 @@ The old candidate paths `tachyon.ru.lmo`, `divider_stream.svg`, `fe-app-tachyon/
 
 ## Verification and safety boundary
 
-- Exact-head CI for source commit `74efa1d`: [workflow run 47692747233](https://github.com/Joka-kun/tachyon/actions/runs/47692747233). Check the linked run for the final ARMv6/ARMv7 package conclusion.
+- Exact-head CI for source commit `1d4a2ff`: [workflow run 47697983136](https://github.com/Joka-kun/tachyon/actions/runs/47697983136). Record the final Full/Light test, cross-target and ARMv6/ARMv7 package conclusion after the run completes.
 - No matched-device benchmark was run; no CPU/RAM percentage improvement is claimed.
 - This is a repository-only audit. It does not touch Tachyon Core, the live router, running services, the mini-PC or deployed packages.

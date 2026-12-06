@@ -5,7 +5,7 @@ Last updated: 2026-12-06 (UTC)
 ## Git and PR state
 
 - Repository: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
-- Active fork source of truth: `product` at `74efa1d6a1fbf7285cff7c731440ad2b64125d6e`.
+- Active fork source of truth: `product` at `1d4a2ff4952866b5be17229274547b9520c87fe8`.
 - Remote branch inventory: exactly **2 branches** — `main` and `product`.
 - `main` remains the default branch. Keep it: it has a separate history from `product` and no merge base was found for a direct branch consolidation.
 - Open pull requests: **0**. No active qualification branch or stacked-PR queue remains.
@@ -24,6 +24,7 @@ Last updated: 2026-12-06 (UTC)
 - Telegram DNS, notification, fuzzer-apply, bot-settings, quick-toggle and proxy-menu paths use narrow read projections; settings updates avoid a redundant second Store clone.
 - Firewall quick-toggle uses `network_stack_projection`; Telegram settings/proxy menus no longer nest Store and runtime locks.
 - WARP registration now builds a compact transport snapshot instead of cloning the full Store. Fallback ordering and duplicate-port behavior are covered by tests.
+- Subscription CLI and service-health commands now use field-level Store projections; tests verify selector resolution parity and identical service-health target output compared with the full Store.
 - Smart Detect compiles the probe plan and resolves live leaf outbounds once per tick, then reuses that plan across candidate domains.
 - LKG persistence runs on the blocking pool and keeps the Store snapshot revision-stable during promotion.
 - Telegram snapshot file reads use Tokio filesystem I/O rather than synchronous reads on runtime workers.
@@ -31,7 +32,7 @@ Last updated: 2026-12-06 (UTC)
 
 ## Exact-tree hygiene audit
 
-- Recursive tree: **745 entries**, **647 tracked files**, **28,775,894 bytes**.
+- Recursive tree: **745 entries**, **647 tracked files**, **28,788,176 bytes**.
 - Source inventory: 42 Rust files, 373 TypeScript/TSX files and 82 JavaScript files.
 - Cargo manifest: 10 direct dependencies; Cargo.lock: 58 package records.
 - Duplicate blob groups: 0. No suspicious temporary/backup paths or tracked `node_modules`, `target`, `dist` or `coverage` directories were found.
@@ -39,6 +40,6 @@ Last updated: 2026-12-06 (UTC)
 
 ## Verification and release boundary
 
-- Exact source-head workflow: [run 47692747233](https://github.com/Joka-kun/tachyon/actions/runs/47692747233), for `74efa1d`. The workflow UI is authoritative for the final conclusion and ARM package result.
+- Exact source-head workflow: [run 47697983136](https://github.com/Joka-kun/tachyon/actions/runs/47697983136), for `1d4a2ff`. Record its final conclusion and ARM package result when qualification completes.
 - The prior `f6ba629` run exposed a compile error in the WARP compact-snapshot failure hint; commit `74efa1d` fixes the stale field access.
 - No release, package promotion, installation or deployment was performed.

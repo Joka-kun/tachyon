@@ -5,7 +5,7 @@ Last updated: 2026-12-06
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active fork branch: `product`.
-- Integrated source baseline: `74efa1d6a1fbf7285cff7c731440ad2b64125d6e`.
+- Integrated source baseline: `1d4a2ff4952866b5be17229274547b9520c87fe8`.
 - Remote branch inventory: `main` and `product` only; **0 open PRs**.
 - `main` remains the default branch and is retained because its history is separate from `product`.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains in `product` history.
@@ -59,8 +59,8 @@ Last updated: 2026-12-06
 - [x] Build the Smart Detect probe plan once per tick and reuse the outbound-name set; resolve live leaf outbounds with one `/proxies` request per cycle.
 - [x] Move LKG file persistence off Tokio workers while preserving revision-stable promotion semantics.
 - [x] Use Tokio filesystem reads for Telegram snapshot downloads.
-- [ ] Continue auditing remaining full-Store clones in API, UBUS, diagnostics, subscription and Telegram paths; distinguish required mutation candidates, full-config exports and read-only projections.
-- [ ] Narrow the subscription CLI selector-resolution snapshot and the `service_health_check` read model with parity tests.
+- [ ] Continue auditing remaining full-Store clones in API, UBUS, diagnostics and Telegram paths; distinguish required mutation candidates, full-config exports and read-only projections. Subscription CLI selector and service-health reads now use compact projections.
+- [x] Replace full-Store subscription-selector and service-health CLI snapshots with field-level projections; cover resolver parity and full-vs-projected service-health target parity.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
 
