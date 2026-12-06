@@ -6,7 +6,7 @@ Last updated: 2026-12-06
 
 - Repository: `Joka-kun/tachyon`; active fork branch: `product`.
 - Integrated source baseline: `35b3516a573c467b9f9554e549c19669a16cba2c`.
-- Remote branch inventory: `main`, `product`, and the workflow-managed `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. Its config-plan projection is integrated into `product` at `70a7edf`; qualification run `47699377570` completed successfully, and CI still uses this staging ref for generated frontend assets and ARM64 package qualification.
+- Remote branch inventory: `main`, `product`, and the workflow-managed `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. Its two unique commits (config-plan projection and parity test) are content-equivalent to the change integrated into `product` at `70a7edf`; `product` now has stronger full/projected parity coverage. Qualification run `47699377570` passed, and no active run depends on this specific ref. The workflow supports future qualification refs by pattern; this one is stale and safe to delete, but the current GitHub connection exposes no delete-ref operation.
 - `main` remains the default branch and is retained because its history is separate from `product`.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains in `product` history.
 - The old qualification/stacked-PR queue is consolidated. Do not recreate it or delete `main`.
