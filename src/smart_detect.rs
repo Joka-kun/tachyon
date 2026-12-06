@@ -771,15 +771,15 @@ fn stage_detected_domains_batch(
     candidate: &mut RouterStoreData,
     items: &[(String, String)],
 ) -> anyhow::Result<usize> {
-    let mut changed_count = 0;
+    let mut changed_sections = HashSet::new();
 
     for (section_id, domain_rule) in items {
         if insert_domain_into_section_and_linked_condition(candidate, section_id, domain_rule)? {
-            changed_count += 1;
+            changed_sections.insert(section_id.as_str());
         }
     }
 
-    Ok(changed_count)
+    Ok(changed_sections.len())
 }
 
 pub(crate) async fn apply_detected_domains_batch(
@@ -1987,6 +1987,7 @@ mod tests {
                 ("vpn".to_string(), "one.example".to_string()),
                 ("sec_atomic".to_string(), "two.example".to_string()),
                 ("vpn".to_string(), "one.example".to_string()),
+                ("vpn".to_string(), "three.example".to_string()),
             ],
         )
         .expect("batch staging succeeds");
@@ -1999,6 +2000,15 @@ mod tests {
                 .unwrap()
                 .user_domains
                 .contains(&"one.example".to_string())
+        );
+        assert!(
+            candidate
+                .sections
+                .iter()
+                .find(|s| s.id == "vpn")
+                .unwrap()
+                .user_domains
+                .contains(&"three.example".to_string())
         );
         assert!(
             candidate
