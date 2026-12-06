@@ -7618,8 +7618,9 @@ pub(crate) fn build_all_source_outbounds_from_sources(
                     .map(outbound_dedup_key_pub)
                     .filter(|k| !k.is_empty())
                     .collect();
+                let mut stack = Vec::new();
                 for dep_id in &src.merged_subscription_ids {
-                    let mut stack = vec![dep_id.as_str()];
+                    stack.push(dep_id.as_str());
                     while let Some(cur_id) = stack.pop() {
                         if !seen_ids.insert(cur_id) {
                             continue;
@@ -7650,8 +7651,8 @@ pub(crate) fn build_all_source_outbounds_from_sources(
         for (tag, val, _) in &mut pairs {
             let unique_tag = make_unique_tag(tag, &mut global_taken);
             if unique_tag != *tag {
-                rename_map.insert(tag.clone(), unique_tag.clone());
-                *tag = unique_tag.clone();
+                let previous_tag = std::mem::replace(tag, unique_tag.clone());
+                rename_map.insert(previous_tag, unique_tag.clone());
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("tag".into(), json!(unique_tag));
                 }
