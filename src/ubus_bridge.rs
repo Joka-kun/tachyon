@@ -12466,14 +12466,12 @@ async fn execute_cli_store_independent_early_methods(
         "get_fptn_status" => {
             let active = {
                 let store = state.data.read().await;
-                store
-                    .outbound_sources
+                store.outbound_sources.iter().any(|source| {
+                    source.enabled && matches!(source.source_type.as_str(), "fptn" | "fptnb")
+                }) || store
+                    .sections
                     .iter()
-                    .any(|source| source.enabled && matches!(source.source_type.as_str(), "fptn" | "fptnb"))
-                    || store
-                        .sections
-                        .iter()
-                        .any(|section| section.enabled && section.connection_type == "fptn")
+                    .any(|section| section.enabled && section.connection_type == "fptn")
             };
             let core_running = state.live.read().await.core_running;
             json!({
@@ -12551,25 +12549,32 @@ async fn execute_cli_store_independent_early_methods(
                 } else {
                     None
                 };
-                found.unwrap_or_else(|| json!({
-                    "success": false,
-                    "job_id": job_id,
-                    "kind": "service",
-                    "status": "not_found",
-                    "running": false,
-                    "completed": false,
-                    "exit_code": 1,
-                    "error": "Service job not found"
-                }))
+                found.unwrap_or_else(|| {
+                    json!({
+                        "success": false,
+                        "job_id": job_id,
+                        "kind": "service",
+                        "status": "not_found",
+                        "running": false,
+                        "completed": false,
+                        "exit_code": 1,
+                        "error": "Service job not found"
+                    })
+                })
             })
             .await
-            .unwrap_or_else(|error| json!({
-                "success": false,
-                "error": format!("Service job status worker failed: {error}")
-            }))
+            .unwrap_or_else(|error| {
+                json!({
+                    "success": false,
+                    "error": format!("Service job status worker failed: {error}")
+                })
+            })
         }
         "latency_test_status" => {
-            let job_id = rest.first().cloned().unwrap_or_else(|| "rust-lat-Main".to_string());
+            let job_id = rest
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "rust-lat-Main".to_string());
             tokio::task::spawn_blocking(move || {
                 let found = if is_safe_sub_job_id(&job_id) {
                     let job_path = crate::store::runtime_state_dir()
@@ -12581,22 +12586,26 @@ async fn execute_cli_store_independent_early_methods(
                 } else {
                     None
                 };
-                found.unwrap_or_else(|| json!({
-                    "success": false,
-                    "job_id": job_id,
-                    "kind": "latency",
-                    "status": "not_found",
-                    "running": false,
-                    "completed": false,
-                    "exit_code": 1,
-                    "error": "Latency job not found"
-                }))
+                found.unwrap_or_else(|| {
+                    json!({
+                        "success": false,
+                        "job_id": job_id,
+                        "kind": "latency",
+                        "status": "not_found",
+                        "running": false,
+                        "completed": false,
+                        "exit_code": 1,
+                        "error": "Latency job not found"
+                    })
+                })
             })
             .await
-            .unwrap_or_else(|error| json!({
-                "success": false,
-                "error": format!("Latency job status worker failed: {error}")
-            }))
+            .unwrap_or_else(|error| {
+                json!({
+                    "success": false,
+                    "error": format!("Latency job status worker failed: {error}")
+                })
+            })
         }
         "ui_action_ack" | "component_action_ack" => {
             let subscription_job = rest.first().map(String::as_str) == Some("subscription");
@@ -24938,12 +24947,7 @@ mod cli_early_store_independent_tests {
 
         let set_engine = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            execute_pure_rust_tachyon_cli(
-                "set_engine",
-                &["native".to_string()],
-                &state,
-                &core,
-            ),
+            execute_pure_rust_tachyon_cli("set_engine", &["native".to_string()], &state, &core),
         )
         .await
         .expect("set_engine must not wait for a detached Store snapshot");
