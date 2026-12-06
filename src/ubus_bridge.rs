@@ -7762,10 +7762,13 @@ fn collect_store_section_leaf_tags(
 ) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let all_built = crate::config_gen::build_all_source_outbounds(store);
+    // Direct proxy links and desync sources do not consume the compiled outbound map.
+    let mut all_built = None;
     for (owner_sec, src, _hidden) in collect_section_sources_with_owner(store, section) {
         let sec_owner = store.sections.iter().find(|s| s.id == owner_sec);
         if src.source_type == "subscription" {
+            let all_built = all_built
+                .get_or_insert_with(|| crate::config_gen::build_all_source_outbounds(store));
             for (tag, out_val, _visible) in all_built.get(&src.id).map(Vec::as_slice).unwrap_or(&[])
             {
                 if out_val.get("type").and_then(Value::as_str) == Some("urltest") {
@@ -7795,6 +7798,8 @@ fn collect_store_section_leaf_tags(
                 }
             }
         } else if src.source_type != "desync" {
+            let all_built = all_built
+                .get_or_insert_with(|| crate::config_gen::build_all_source_outbounds(store));
             for (tag, out_val, _visible) in all_built.get(&src.id).map(Vec::as_slice).unwrap_or(&[])
             {
                 let otype = out_val
@@ -21756,6 +21761,35 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
         assert_eq!(cached["proxies"], original["proxies"]);
         assert_eq!(cached["telemetry"], original["telemetry"]);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn collect_store_leaf_tags_keeps_direct_proxy_links_and_empty_sections() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.outbound_sources.clear();
+        store.sections.clear();
+        store.outbound_sources.push(crate::store::OutboundSource {
+            id: "direct_links".to_string(),
+            enabled: true,
+            source_type: "proxy_links".to_string(),
+            proxy_links: vec![
+                "vless://11111111-1111-1111-1111-111111111111@198.51.100.1:443#Direct".to_string(),
+            ],
+            ..Default::default()
+        });
+        store.sections.push(crate::store::RoutingSection {
+            id: "TEST".to_string(),
+            enabled: true,
+            action: "proxy".to_string(),
+            outbound_source_refs: vec!["direct_links".to_string()],
+            ..Default::default()
+        });
+
+        assert_eq!(
+            collect_store_section_leaf_tags(&store, "TEST"),
+            vec!["Direct".to_string()]
+        );
+        assert!(collect_store_section_leaf_tags(&store, "missing").is_empty());
     }
 
     #[test]
