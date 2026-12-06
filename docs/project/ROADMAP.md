@@ -40,7 +40,7 @@ Last updated: 2026-12-06
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
-- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47700059391](https://github.com/Joka-kun/tachyon/actions/runs/47700059391).
+- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for latest code-equivalent workflow [47700982615](https://github.com/Joka-kun/tachyon/actions/runs/47700982615). The previous run passed Rust checks and reached ARM packaging but was cancelled by a newer push.
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
