@@ -770,10 +770,6 @@ async fn handle_conn(
     .await
 }
 
-async fn sync_committed_store_to_json(state: &Arc<AppState>) {
-    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
-}
-
 /// Reject an edit prepared against an older Store revision before cloning it.
 fn clone_store_at_revision(
     current: &RouterStoreData,
@@ -791,8 +787,9 @@ async fn commit_and_sync(
     state: &Arc<AppState>,
     candidate: RouterStoreData,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
+    let _uci_guard = ubus_bridge::lock_uci_transaction().await;
     let plan = transaction::commit_transaction(state, candidate).await?;
-    sync_committed_store_to_json(state).await;
+    ubus_bridge::sync_app_state_to_json_and_cache_uci_locked(state).await;
     Ok(plan)
 }
 
@@ -803,8 +800,10 @@ async fn commit_and_sync_replacement(
     source: &str,
     replacement_sections: Option<crate::store::MirrorSectionsSeed>,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
-    // Keep the full replacement on the heap across awaits. Both replacement
-    // variants use the same checked transaction and atomic mirror-seed boundary.
+    // Serialize replacement commits with native UCI edits and keep mirror publication
+    // inside the same gate. This prevents a staged UCI change or apply from interleaving
+    // between the Store commit and its JSON/UCI mirror refresh.
+    let _uci_guard = ubus_bridge::lock_uci_transaction().await;
     candidate.base_revision = expected_revision;
     let plan = transaction::commit_transaction_boxed_in_history_dir_with_mirror_seed(
         state,
@@ -814,7 +813,7 @@ async fn commit_and_sync_replacement(
         replacement_sections,
     )
     .await?;
-    sync_committed_store_to_json(state).await;
+    ubus_bridge::sync_app_state_to_json_and_cache_uci_locked(state).await;
     Ok(plan)
 }
 

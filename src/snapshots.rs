@@ -1263,15 +1263,15 @@ pub async fn snapshot_restore(
     let dir = snapshots_dir(state);
     let path = resolve_snapshot_path(&dir, file_arg)
         .ok_or_else(|| anyhow::anyhow!("Снапшот '{file_arg}' не найден"))?;
-    let base_revision = state.data.revision();
     let mut prof = load_snapshot_profile_from_disk(&path)?;
     if prof.store_data.sections.is_empty() && !prof.config_sections.is_empty() {
         prof.store_data
             .import_from_json_sections(&prof.config_sections);
     }
-    // Capture the newest extension-field seed after loading the snapshot. The
-    // transaction rechecks base_revision, so any intervening Store commit aborts.
-    let sections = crate::ubus_bridge::capture_json_sections_seed(state)
+    // Keep UCI edits from interleaving between the extension-field capture and commit.
+    let uci_guard = crate::ubus_bridge::lock_uci_transaction().await;
+    let base_revision = state.data.revision();
+    let sections = crate::ubus_bridge::capture_json_sections_seed_uci_locked(state)
         .await
         .with_sections(prof.config_sections.clone());
     transaction::commit_transaction_replacement_with_mirror_seed(
@@ -1282,6 +1282,7 @@ pub async fn snapshot_restore(
         sections,
     )
     .await?;
+    drop(uci_guard);
     restore_certs(state, &prof.certs);
     Ok(prof)
 }
@@ -1981,10 +1982,12 @@ pub async fn snapshot_import(
             }
         };
 
-        // Capture Store and extension fields under one mirror gate. A seeded
-        // transaction cannot publish one revision while this import reads another.
+        // Keep the UCI gate from the paired Store/mirror capture through commit.
+        // This lets a concurrent UCI apply run against the imported revision rather
+        // than failing midway with a stale candidate or splitting Store and mirror state.
+        let uci_guard = crate::ubus_bridge::lock_uci_transaction().await;
         let (current_store, captured_sections) =
-            crate::ubus_bridge::capture_store_and_json_sections_seed(state).await;
+            crate::ubus_bridge::capture_store_and_seed_uci_locked(state, false).await;
         let current_sections = current_sections.unwrap_or(captured_sections);
         // Save automatic pre-transfer snapshot first.
         let _ = snapshot_save(state, &current_sections, "pre-transfer").await;
@@ -2003,6 +2006,7 @@ pub async fn snapshot_import(
             }));
         }
 
+        drop(uci_guard);
         restore_certs(state, &prof.certs);
         return ImportOutcome::AppliedState {
             response: json!({
@@ -2111,8 +2115,10 @@ pub async fn snapshot_import(
 }
 
 pub async fn reset_settings_to_defaults(state: &std::sync::Arc<AppState>) -> anyhow::Result<Value> {
+    let uci_guard = crate::ubus_bridge::lock_uci_transaction().await;
     let base_revision = state.data.revision();
-    let current_sections = crate::ubus_bridge::capture_json_sections_seed(state).await;
+    let current_sections =
+        crate::ubus_bridge::capture_json_sections_seed_uci_locked(state).await;
     let backup = snapshot_save(state, &current_sections, "pre-reset").await;
     let backup_file = backup
         .get("file")
@@ -2130,6 +2136,7 @@ pub async fn reset_settings_to_defaults(state: &std::sync::Arc<AppState>) -> any
         default_sections,
     )
     .await?;
+    drop(uci_guard);
 
     let resp = json!({
         "success": true,
@@ -3567,6 +3574,31 @@ mod tests {
         assert_eq!(projected.sections[0].id, "route-1");
         assert!(projected.device_registry.is_empty());
         assert!(projected.applied_migrations.is_empty());
+    }
+
+    #[tokio::test]
+    async fn uci_transaction_gate_serializes_replacement_and_native_writers() {
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+        let uci_guard = crate::ubus_bridge::lock_uci_transaction().await;
+        let (acquired_tx, mut acquired_rx) = tokio::sync::oneshot::channel();
+
+        let writer = tokio::spawn(async move {
+            let _writer_guard = crate::ubus_bridge::lock_uci_transaction().await;
+            let _ = acquired_tx.send(());
+        });
+
+        tokio::task::yield_now().await;
+        assert!(
+            acquired_rx.try_recv().is_err(),
+            "a native UCI writer must wait while a replacement owns the transaction gate"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), acquired_rx)
+            .await
+            .expect("waiting UCI writer should acquire the gate")
+            .expect("waiting UCI writer should signal acquisition");
+        writer.await.expect("UCI writer task should complete");
     }
 
     #[tokio::test]
