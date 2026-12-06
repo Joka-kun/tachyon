@@ -5276,7 +5276,12 @@ mod tests {
                 .err()
                 .expect("stale source request must not resurrect a deleted source");
             assert!(error.to_string().contains("Transaction conflict"));
-            assert!(!current.outbound_sources.iter().any(|source| source.id == id));
+            assert!(
+                !current
+                    .outbound_sources
+                    .iter()
+                    .any(|source| source.id == id)
+            );
             assert!(clone_store_at_revision(&current, state.data.revision()).is_ok());
         }
         assert_eq!(std::fs::read(&state.path).unwrap(), before);
