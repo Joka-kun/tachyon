@@ -17848,12 +17848,11 @@ async fn handle_probe_outbound_url_batch(
 }
 
 pub fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
-    let existing = Value::Object(get_json_sections_snapshot());
-    if let Value::Object(new_map) =
-        crate::store::sync_store_to_json_sections(store, Some(&existing))
-    {
-        set_json_sections_snapshot(new_map);
-    }
+    let new_map = {
+        let existing = json_sections_store().read().ok();
+        crate::store::sync_store_to_json_sections_map(store, existing.as_deref())
+    };
+    set_json_sections_snapshot(new_map);
     sync_section_cache(store);
 }
 

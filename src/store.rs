@@ -9555,7 +9555,18 @@ fn json_passthrough_section(
 }
 
 pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Value>) -> Value {
-    let existing_map = existing.and_then(Value::as_object);
+    Value::Object(sync_store_to_json_sections_map(
+        store,
+        existing.and_then(Value::as_object),
+    ))
+}
+
+/// Serialize managed Store fields while preserving fields from a borrowed JSON section map.
+/// The mirror hot path uses this form to avoid cloning the entire existing map into a Value.
+pub fn sync_store_to_json_sections_map(
+    store: &RouterStoreData,
+    existing_map: Option<&serde_json::Map<String, Value>>,
+) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     let mut idx = 0usize;
 
@@ -10087,7 +10098,7 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
         }
     }
 
-    Value::Object(out)
+    out
 }
 
 struct LegacyUciBlock {
@@ -17009,5 +17020,29 @@ config section 'discord_tcp'
         store.settings.selective_tproxy = false;
         assert!(!store.apply_selective_tproxy_default_v1());
         assert!(!store.settings.selective_tproxy);
+    }
+
+    #[test]
+    fn borrowed_json_section_serializer_matches_value_wrapper() {
+        let mut store = RouterStoreData::default();
+        store.settings.listen_port = 18080;
+        store.settings.lang = "en".to_string();
+        let existing = serde_json::json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                "ui_prefs_json": r#"{"theme":"dark"}"#,
+                "frontend_extension": "preserve"
+            },
+            "custom_section": {
+                ".type": "custom",
+                "custom_option": "keep"
+            }
+        });
+        let existing_map = existing.as_object().expect("existing section map");
+
+        let borrowed = sync_store_to_json_sections_map(&store, Some(existing_map));
+        let wrapped = sync_store_to_json_sections(&store, Some(&existing));
+        assert_eq!(Value::Object(borrowed), wrapped);
     }
 }
