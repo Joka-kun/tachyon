@@ -18954,6 +18954,7 @@ pub(crate) async fn capture_json_sections_seed_uci_locked(state: &AppState) -> M
 }
 
 /// Capture the canonical Store and its JSON/UCI extension fields under UCI -> mirror order.
+#[cfg(test)]
 pub(crate) async fn capture_store_and_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
