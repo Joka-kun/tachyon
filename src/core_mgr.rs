@@ -7096,13 +7096,7 @@ impl CoreManager {
         );
 
         let data_dir = crate::snapshots::data_dir_for_state(&self.state);
-        let (backup_enabled, core_bin_cfg) = {
-            let d = self.state.data.read().await;
-            (
-                d.settings.component_backup_enabled,
-                d.settings.core_bin_path.clone(),
-            )
-        };
+        let core_bin_cfg = self.state.data.read().await.settings.core_bin_path.clone();
         let platform_core_bin = crate::platform::paths().bin_dir.join("tachyon-core");
         let core_bin_path =
             if !core_bin_cfg.trim().is_empty() && Path::new(core_bin_cfg.trim()).is_file() {
@@ -7120,32 +7114,6 @@ impl CoreManager {
                 live.core_version.clone()
             }
         };
-
-        if matches!(action, "update" | "install" | "reinstall") && backup_enabled {
-            if component == "tachyon" {
-                let src = crate::snapshots::resolve_tachyon_daemon_bin_path();
-                let dd = data_dir.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::snapshots::backup_binary(
-                        &dd,
-                        "tachyon",
-                        &src,
-                        crate::store::TACHYON_VERSION,
-                    )
-                })
-                .await;
-            } else if crate::snapshots::normalize_backup_component(component)
-                == Some("tachyon-core")
-            {
-                let src = core_bin_path.clone();
-                let dd = data_dir.clone();
-                let cv = core_ver.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::snapshots::backup_binary(&dd, "tachyon-core", &src, &cv)
-                })
-                .await;
-            }
-        }
 
         let res = match (component, action) {
             ("subscriptions", _) => {
