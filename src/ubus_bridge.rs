@@ -11555,6 +11555,23 @@ async fn execute_pure_rust_tachyon_cli(
     if let Some(res) = execute_cli_part_dns_fuzzer_boxed(method, rest, state, core).await {
         return res;
     }
+
+    // JSON trace_rules reads only conditions, sections and balancer labels.
+    // Use that narrow projection instead of cloning the full RouterStoreData.
+    if method == "trace_rules"
+        && let Some(first) = rest.first().map(String::as_str)
+        && first.trim_start().starts_with('{')
+        && let Ok(payload) = serde_json::from_str::<Value>(first)
+    {
+        let snapshot = {
+            let store = state.data.read().await;
+            store.trace_rules_projection()
+        };
+        let result = crate::diagnostics::trace_rules_two_mode(&snapshot, &payload);
+        let serialized = serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string());
+        return (0, format!("{serialized}\n"), String::new());
+    }
+
     if !is_cli_snapshot_method(method) {
         let s = serde_json::to_string(&json!({
             "success": false,
