@@ -4183,6 +4183,41 @@ async fn try_fast_ui_and_settings(
     }
 }
 
+fn collect_lan_client_bypass_ips(
+    store: &crate::store::RouterStoreData,
+) -> std::collections::HashSet<String> {
+    store
+        .conditions
+        .iter()
+        .flat_map(|condition| condition.exclude_client_ips.iter().cloned())
+        .collect()
+}
+
+fn build_lan_clients_payload(
+    clients: Vec<crate::sys_info::LanDevice>,
+    bypassed_ips: &std::collections::HashSet<String>,
+) -> Value {
+    let clients: Vec<Value> = clients
+        .into_iter()
+        .map(|client| {
+            let bypassed = bypassed_ips.contains(&client.ip);
+            json!({
+                "ip": client.ip,
+                "mac": client.mac,
+                "hostname": client.hostname,
+                "is_online": client.reachable,
+                "mode": if bypassed { "direct" } else { "proxied" }
+            })
+        })
+        .collect();
+    let total = clients.len();
+    json!({
+        "success": true,
+        "clients": clients,
+        "total": total,
+    })
+}
+
 async fn try_fast_core_and_crypto(
     method: &str,
     rest: &[String],
@@ -4306,29 +4341,13 @@ async fn try_fast_core_and_crypto(
         }
         "lan_clients" => {
             state.touch_telemetry_access();
-            let d = state.data.read().await;
-            let clients: Vec<Value> = sys_info::discover_lan_devices()
-                .into_iter()
-                .map(|c| {
-                    let bypassed = d
-                        .conditions
-                        .iter()
-                        .any(|cond| cond.exclude_client_ips.iter().any(|ip| ip == &c.ip));
-                    json!({
-                        "ip": c.ip,
-                        "mac": c.mac,
-                        "hostname": c.hostname,
-                        "is_online": c.reachable,
-                        "mode": if bypassed { "direct" } else { "proxied" }
-                    })
-                })
-                .collect();
-            let total = clients.len();
-            let val = json!({
-                "success": true,
-                "clients": clients,
-                "total": total,
-            });
+            // Copy only the bypass IP set; release the Store guard before reading
+            // DHCP leases / ARP and building the response.
+            let bypassed_ips = {
+                let store = state.data.read().await;
+                collect_lan_client_bypass_ips(&store)
+            };
+            let val = build_lan_clients_payload(sys_info::discover_lan_devices(), &bypassed_ips);
             let s = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
             Some((0, format!("{s}\n"), String::new()))
         }
@@ -7192,7 +7211,7 @@ async fn handle_clash_set_group_proxy(
         .unwrap_or_default();
         return Some((1, format!("{s}\n"), String::new()));
     }
-    let d_snap = state.data.read().await.clone();
+    let d_snap = state.data.read().await.clash_proxy_lookup_projection();
     let proxies_val = core.clash_request("GET", "/proxies", None).await.ok();
     let proxies_map = proxies_val
         .as_ref()
@@ -7469,12 +7488,12 @@ async fn handle_clash_get_proxy_latencies(
                 (tag, ms)
             });
         }
-        let mut l = state.live.write().await;
         while let Some(Ok((tag, ms_opt))) = join_set.join_next().await {
             if let Some(ms) = ms_opt {
                 delays.insert(tag.clone(), json!(ms));
-                if l.node_latencies_ms.len() < crate::store::MAX_NODE_LATENCIES {
-                    l.node_latencies_ms.insert(tag, ms as u32);
+                let mut live = state.live.write().await;
+                if live.node_latencies_ms.len() < crate::store::MAX_NODE_LATENCIES {
+                    live.node_latencies_ms.insert(tag, ms as u32);
                 }
             } else {
                 delays.insert(tag, json!(0));
@@ -7486,8 +7505,10 @@ async fn handle_clash_get_proxy_latencies(
             .as_ref()
             .and_then(|v| v.get("proxies"))
             .and_then(Value::as_object);
-        let d_snap = state.data.read().await;
-        let group_tag = resolve_clash_group_for_target(&d_snap, proxies_map, arg);
+        let group_tag = {
+            let store = state.data.read().await;
+            resolve_clash_group_for_target(&store, proxies_map, arg)
+        };
         let encoded_tag = url_encode_component(&group_tag);
         let path = format!(
             "/group/{encoded_tag}/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=5000"
@@ -19566,11 +19587,23 @@ mod tests {
     }
 
     #[test]
-    fn leak_check_main_route_resolver_preserves_store_leaf_fallback() {
+    fn clash_proxy_lookup_projection_preserves_leaf_fallback_without_runtime_state() {
         let store = crate::store::RouterStoreData {
             sections: vec![RoutingSection {
                 id: "Main".to_string(),
-                outbound_source_refs: vec!["links".to_string()],
+                balancer_refs: vec!["main-balancer".to_string()],
+                ..Default::default()
+            }],
+            balancers: vec![crate::store::BalancerConfig {
+                id: "main-balancer".to_string(),
+                enabled: true,
+                outbound_group_levels: vec!["main-group".to_string()],
+                ..Default::default()
+            }],
+            outbound_groups: vec![crate::store::OutboundGroup {
+                id: "main-group".to_string(),
+                enabled: true,
+                source_refs: vec!["links".to_string()],
                 ..Default::default()
             }],
             outbound_sources: vec![OutboundSource {
@@ -19589,10 +19622,34 @@ mod tests {
             "Fallback Node": { "type": "VLESS" }
         });
 
+        let expected = resolve_clash_group_for_target(&store, proxies.as_object(), "Main");
+        assert_eq!(expected, "Fallback Node");
+
+        let projected = store.clash_proxy_lookup_projection();
         assert_eq!(
-            resolve_clash_group_for_target(&store, proxies.as_object(), "Main"),
-            "Fallback Node"
+            resolve_clash_group_for_target(&projected, proxies.as_object(), "Main"),
+            expected
         );
+        assert_eq!(
+            serde_json::to_value(&projected.sections).unwrap(),
+            serde_json::to_value(&store.sections).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.outbound_sources).unwrap(),
+            serde_json::to_value(&store.outbound_sources).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.balancers).unwrap(),
+            serde_json::to_value(&store.balancers).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.outbound_groups).unwrap(),
+            serde_json::to_value(&store.outbound_groups).unwrap()
+        );
+
+        assert!(projected.conditions.is_empty());
+        assert!(projected.device_registry.is_empty());
+        assert!(projected.applied_migrations.is_empty());
     }
 
     #[test]
@@ -24015,5 +24072,62 @@ tls=TLSv1.3
         assert_eq!(sn_meta["nodeCount"], json!(2));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod lan_client_projection_tests {
+    use super::*;
+
+    #[test]
+    fn lan_client_payload_preserves_bypass_semantics_without_store_guard() {
+        let store = crate::store::RouterStoreData {
+            conditions: vec![
+                crate::store::TrafficCondition {
+                    exclude_client_ips: vec![
+                        "192.168.1.20".to_string(),
+                        "192.168.1.20".to_string(),
+                    ],
+                    ..Default::default()
+                },
+                crate::store::TrafficCondition {
+                    exclude_client_ips: vec!["192.168.1.30".to_string()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let bypassed_ips = collect_lan_client_bypass_ips(&store);
+        assert_eq!(bypassed_ips.len(), 2);
+
+        let clients = vec![
+            crate::sys_info::LanDevice {
+                ip: "192.168.1.20".to_string(),
+                mac: "AA:BB:CC:DD:EE:20".to_string(),
+                hostname: "direct-client".to_string(),
+                reachable: true,
+                ..Default::default()
+            },
+            crate::sys_info::LanDevice {
+                ip: "192.168.1.40".to_string(),
+                mac: "AA:BB:CC:DD:EE:40".to_string(),
+                hostname: "proxied-client".to_string(),
+                reachable: false,
+                ..Default::default()
+            },
+        ];
+
+        let payload = build_lan_clients_payload(clients, &bypassed_ips);
+        assert_eq!(payload["success"], true);
+        assert_eq!(payload["total"], 2);
+        assert_eq!(payload["clients"][0]["ip"], "192.168.1.20");
+        assert_eq!(payload["clients"][0]["mac"], "AA:BB:CC:DD:EE:20");
+        assert_eq!(payload["clients"][0]["hostname"], "direct-client");
+        assert_eq!(payload["clients"][0]["is_online"], true);
+        assert_eq!(payload["clients"][0]["mode"], "direct");
+        assert_eq!(payload["clients"][1]["ip"], "192.168.1.40");
+        assert_eq!(payload["clients"][1]["is_online"], false);
+        assert_eq!(payload["clients"][1]["mode"], "proxied");
     }
 }
