@@ -903,6 +903,66 @@ async fn finish_store_replacement(
     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
 }
 
+#[inline(never)]
+async fn handle_restore(
+    stream: &mut TcpStream,
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    body: &[u8],
+) -> anyhow::Result<()> {
+    let base_revision = state.data.revision();
+    let restore_seed = ubus_bridge::capture_json_sections_seed(state).await;
+    let _ = snapshots::snapshot_save(state, &restore_seed, "pre-restore").await;
+
+    if let Ok(prof) = serde_json::from_slice::<snapshots::TachyonProfileV1>(body)
+        && prof.format == snapshots::PROFILE_FORMAT
+    {
+        let config_sections = prof.config_sections;
+        let mut candidate = prof.store_data;
+        if !config_sections.is_empty() {
+            candidate.import_from_json_sections(&config_sections);
+        }
+        let replacement_sections = (!config_sections.is_empty())
+            .then(|| restore_seed.with_sections(config_sections));
+        return match commit_and_sync_replacement(
+            state,
+            candidate,
+            base_revision,
+            "restore",
+            replacement_sections,
+        )
+        .await
+        {
+            Ok(plan) => {
+                let _ = snapshots::restore_certs(state, &prof.certs);
+                let _ = core.apply_or_reload().await;
+                send_json(
+                    stream,
+                    200,
+                    &json!({"ok": true, "format": prof.format, "counts": prof.counts, "plan": plan}),
+                )
+                .await
+            }
+            Err(e) => {
+                send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
+            }
+        };
+    }
+
+    let Ok(candidate) = serde_json::from_slice::<RouterStoreData>(body) else {
+        return send_json(stream, 400, &json!({"error": "invalid backup JSON"})).await;
+    };
+    match commit_and_sync_replacement(state, candidate, base_revision, "restore", None).await {
+        Ok(plan) => {
+            let _ = core.apply_or_reload().await;
+            send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
+        }
+        Err(e) => {
+            send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
+        }
+    }
+}
+
 async fn run_route_trace(state: &Arc<AppState>, core: &Arc<CoreManager>, body: &[u8]) -> Value {
     let val = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
     let client_ip = val
@@ -2588,59 +2648,7 @@ async fn dispatch_api(
             send_json(stream, 200, &json!(prof)).await
         }
         ("POST", "/api/restore") => {
-            let base_revision = state.data.revision();
-            let restore_seed = ubus_bridge::capture_json_sections_seed(state).await;
-            let _ = snapshots::snapshot_save(state, &restore_seed, "pre-restore").await;
-
-            if let Ok(prof) = serde_json::from_slice::<snapshots::TachyonProfileV1>(body)
-                && prof.format == snapshots::PROFILE_FORMAT
-            {
-                let config_sections = prof.config_sections;
-                let mut candidate = prof.store_data;
-                if !config_sections.is_empty() {
-                    candidate.import_from_json_sections(&config_sections);
-                }
-                let replacement_sections = (!config_sections.is_empty())
-                    .then(|| restore_seed.with_sections(config_sections));
-                return match commit_and_sync_replacement(
-                    state,
-                    candidate,
-                    base_revision,
-                    "restore",
-                    replacement_sections,
-                )
-                .await
-                {
-                    Ok(plan) => {
-                        let _ = snapshots::restore_certs(state, &prof.certs);
-                        let _ = core.apply_or_reload().await;
-                        send_json(
-                            stream,
-                            200,
-                            &json!({"ok": true, "format": prof.format, "counts": prof.counts, "plan": plan}),
-                        )
-                        .await
-                    }
-                    Err(e) => {
-                        send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
-                    }
-                };
-            }
-
-            let Ok(candidate) = serde_json::from_slice::<RouterStoreData>(body) else {
-                return send_json(stream, 400, &json!({"error": "invalid backup JSON"})).await;
-            };
-            match commit_and_sync_replacement(state, candidate, base_revision, "restore", None)
-                .await
-            {
-                Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
-                    send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
-                }
-                Err(e) => {
-                    send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
-                }
-            }
+            Box::pin(handle_restore(stream, state, core, body)).await
         }
         ("GET", "/api/snapshots") => {
             let res = snapshots::snapshot_list(state);
