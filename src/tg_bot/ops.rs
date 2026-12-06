@@ -2675,6 +2675,7 @@ fn describe_bot_proxy(d: &RouterStoreData, core_running: bool, ru: bool) -> Stri
 }
 
 async fn render_bot_settings(state: &Arc<AppState>) -> BotReply {
+    let core_running = state.live.read().await.core_running;
     let (
         ru,
         router_name,
@@ -2689,7 +2690,6 @@ async fn render_bot_settings(state: &Arc<AppState>) -> BotReply {
         admins_str,
     ) = {
         let data = state.data.read().await;
-        let live = state.live.read().await;
         let tg = &data.telegram;
         let ru = is_ru(&data);
         let admins_str = if tg.admin_ids.is_empty() {
@@ -2704,7 +2704,7 @@ async fn render_bot_settings(state: &Arc<AppState>) -> BotReply {
         (
             ru,
             tg.router_name.clone(),
-            describe_bot_proxy(&data, live.core_running, ru),
+            describe_bot_proxy(&data, core_running, ru),
             tg.quiet_hours_enabled,
             tg.quiet_hours_start.clone(),
             tg.quiet_hours_end.clone(),
@@ -3567,11 +3567,11 @@ async fn toggle_feature_setting_reply(
 }
 
 async fn render_bot_proxy_menu(state: &Arc<AppState>) -> BotReply {
+    let core_running = state.live.read().await.core_running;
     let (ru, current, sections) = {
         let data = state.data.read().await;
-        let live = state.live.read().await;
         let ru = is_ru(&data);
-        let current = describe_bot_proxy(&data, live.core_running, ru);
+        let current = describe_bot_proxy(&data, core_running, ru);
         let sections = data
             .sections
             .iter()
