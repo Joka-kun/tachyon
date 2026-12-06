@@ -66,12 +66,13 @@ pub(crate) fn parse_dns_fakeip_response(
     let rcode = buf[3] & 0x0f;
     let qdcount = u16::from_be_bytes([buf[4], buf[5]]) as usize;
     let ancount = u16::from_be_bytes([buf[6], buf[7]]) as usize;
-    if ancount == 0 {
+    // Do not interpret unconsumed questions as answers when the work limit is hit.
+    if ancount == 0 || qdcount > 32 {
         return (false, String::new(), rcode);
     }
 
     let mut pos = 12usize;
-    for _ in 0..qdcount.min(32) {
+    for _ in 0..qdcount {
         let Some(next) = skip_dns_name(buf, pos) else {
             return (false, String::new(), rcode);
         };
@@ -145,4 +146,32 @@ pub(crate) fn build_dns_query_packet(domain: &str, qtype: u16) -> Option<Vec<u8>
     pkt.extend_from_slice(&qtype.to_be_bytes());
     pkt.extend_from_slice(&[0x00, 0x01]);
     Some(pkt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fakeip_response_rejects_unconsumed_questions() {
+        let mut packet = vec![0u8; 12];
+        packet[2] = 0x80;
+        packet[5] = 32;
+        packet[7] = 1;
+        for _ in 0..32 {
+            packet.extend_from_slice(&[0, 0, 1, 0, 1]);
+        }
+        packet.extend_from_slice(&[0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4, 198, 18, 0, 1]);
+
+        assert_eq!(
+            parse_dns_fakeip_response(&packet, "198.18.0.0/15", "fc00::/18"),
+            (true, "198.18.0.1".to_string(), 0)
+        );
+
+        packet[5] = 33;
+        assert_eq!(
+            parse_dns_fakeip_response(&packet, "198.18.0.0/15", "fc00::/18"),
+            (false, String::new(), 0)
+        );
+    }
 }
