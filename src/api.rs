@@ -5949,19 +5949,17 @@ mod tests {
         let (mut server_stream, _) = server_result.unwrap();
         let mut client_stream = client_result.unwrap();
 
-        Box::pin(async {
-            dispatch_api(
-                &mut server_stream,
-                state,
-                core,
-                method,
-                path,
-                "",
-                body,
-                None,
-            )
-            .await
-        })
+        // Pin the dispatcher itself, rather than a wrapper future that embeds it.
+        Box::pin(dispatch_api(
+            &mut server_stream,
+            state,
+            core,
+            method,
+            path,
+            "",
+            body,
+            None,
+        ))
         .await
         .expect("dispatch test API request");
         server_stream.shutdown().await.unwrap();
@@ -5983,7 +5981,7 @@ mod tests {
         let (mut server_stream, _) = server_result.unwrap();
         let mut client_stream = client_result.unwrap();
 
-        finish_store_replacement(&mut server_stream, state, core, prepared)
+        Box::pin(finish_store_replacement(&mut server_stream, state, core, prepared))
             .await
             .expect("finish prepared replacement");
         server_stream.shutdown().await.unwrap();
@@ -6076,7 +6074,7 @@ mod tests {
                 replacement["settings"]["tun_mtu"] = json!(1380);
                 serde_json::to_vec(&replacement).unwrap()
             };
-            let prepared = prepare_store_replacement(&state, &core, &body)
+            let prepared = Box::pin(prepare_store_replacement(&state, &core, &body))
                 .await
                 .expect("prepare API replacement");
 
