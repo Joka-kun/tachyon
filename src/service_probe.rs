@@ -421,14 +421,9 @@ pub(crate) async fn probe_service_target(
     let url = format!("https://{clean_domain}{path}");
 
     let args = service_probe_curl_args(&url, socks_proxy.as_deref());
-    let mut curl_cmd = Command::new("curl");
-
-    let mut last_out = None;
-    for attempt in 0..2u8 {
-        if attempt > 0 {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            curl_cmd = Command::new("curl");
-        }
+    let mut retries_left = 1u8;
+    let last_out = loop {
+        let mut curl_cmd = Command::new("curl");
         curl_cmd
             .args(&args)
             .stdin(std::process::Stdio::null())
@@ -448,13 +443,14 @@ pub(crate) async fn probe_service_target(
             }
             _ => true,
         };
-        last_out = Some(res);
-        if !retryable {
-            break;
+        if !retryable || retries_left == 0 {
+            break res;
         }
-    }
+        retries_left -= 1;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
 
-    match last_out.expect("at least one attempt") {
+    match last_out {
         Ok(Ok(out)) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let mut parts = stdout.trim().split('|');
