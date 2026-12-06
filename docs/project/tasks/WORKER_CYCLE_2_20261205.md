@@ -49,7 +49,7 @@
 - #291 → #273: network projection test, `fix_dnsmasq` projection и engineering note перенесены.
 
 **Остальные действия**
-- #208 остаётся открытым до завершения CI #253; полезное упрощение `set_lite_mode` уже перенесено, legacy `language` alias synchronization сохранён намеренно.
+- #208 закрыт как superseded: полезное упрощение `set_lite_mode` перенесено в #253; legacy `language` alias synchronization сохранён намеренно, а внешний повторный UCI lock не перенесён из-за риска deadlock.
 - #293 — отдельный Draft cleanup PR для удаления неиспользуемого `tmp_msg.txt` и точного ignore-паттерна.
 - Tachyon Core, router runtime и deployment не затрагивались.
 
