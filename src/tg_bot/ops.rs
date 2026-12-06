@@ -595,7 +595,7 @@ async fn run_trace_reply(
         .filter(|s| !s.is_empty())
         .unwrap_or("192.168.1.100");
 
-    let d = diagnostics::route_explain_snapshot_from_state(state).await;
+    let d = state.data.read().await.clone();
     let nft_active = state.live.read().await.nft_table_active;
 
     let mut trace = Box::pin(diagnostics::explain_route_with_engine(
