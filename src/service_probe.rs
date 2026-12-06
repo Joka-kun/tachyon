@@ -104,25 +104,22 @@ mod service_http_outcome_tests {
     #[test]
     fn direct_probe_forces_direct_transport_and_secure_https() {
         let args = super::service_probe_curl_args("https://example.com/", None);
-        assert_eq!(args.first().map(String::as_str), Some("-q"));
-        assert!(!args.iter().any(|arg| arg == "-k" || arg == "--insecure"));
+        assert_eq!(args.first().copied(), Some("-q"));
+        assert!(!args.iter().any(|arg| *arg == "-k" || *arg == "--insecure"));
         let option = |name: &str| {
             let index = args
                 .iter()
-                .position(|arg| arg == name)
+                .position(|arg| *arg == name)
                 .expect("option exists");
             args.get(index + 1)
-                .map(String::as_str)
+                .copied()
                 .expect("option value exists")
         };
         assert_eq!(option("--proto"), "=https");
         assert_eq!(option("--proto-redir"), "=https");
         assert_eq!(option("--noproxy"), "*");
-        assert!(!args.iter().any(|arg| arg == "-x"));
-        assert_eq!(
-            args.last().map(String::as_str),
-            Some("https://example.com/")
-        );
+        assert!(!args.iter().any(|arg| *arg == "-x"));
+        assert_eq!(args.last().copied(), Some("https://example.com/"));
     }
 
     #[test]
@@ -131,18 +128,15 @@ mod service_http_outcome_tests {
         let args = super::service_probe_curl_args("https://example.com/", Some(proxy));
         let no_proxy = args
             .iter()
-            .position(|arg| arg == "--noproxy")
+            .position(|arg| *arg == "--noproxy")
             .expect("noproxy exists");
-        assert_eq!(args.get(no_proxy + 1).map(String::as_str), Some(""));
+        assert_eq!(args.get(no_proxy + 1).copied(), Some(""));
         let proxy_option = args
             .iter()
-            .position(|arg| arg == "-x")
+            .position(|arg| *arg == "-x")
             .expect("proxy exists");
-        assert_eq!(args.get(proxy_option + 1).map(String::as_str), Some(proxy));
-        assert_eq!(
-            args.last().map(String::as_str),
-            Some("https://example.com/")
-        );
+        assert_eq!(args.get(proxy_option + 1).copied(), Some(proxy));
+        assert_eq!(args.last().copied(), Some("https://example.com/"));
     }
 
     #[test]
@@ -153,45 +147,42 @@ mod service_http_outcome_tests {
     }
 }
 
-fn service_probe_curl_args(url: &str, socks_proxy: Option<&str>) -> Vec<String> {
-    let mut args = vec![
-        "-q".to_string(), // Ignore ~/.curlrc; diagnostic transport must be explicit.
-        "-4".to_string(),
-        "-sS".to_string(),
-        "--proto".to_string(),
-        "=https".to_string(),
-        "--proto-redir".to_string(),
-        "=https".to_string(),
-        "-L".to_string(),
-        "--max-redirs".to_string(),
-        "2".to_string(),
-        "--connect-timeout".to_string(),
-        "6".to_string(),
-        "--max-time".to_string(),
-        "10".to_string(),
-        "-A".to_string(),
-        "Mozilla/5.0 (X11; Linux aarch64) TachyonProbe/2.0".to_string(),
-        "-r".to_string(),
-        "0-4095".to_string(),
-        "-o".to_string(),
-        "/dev/null".to_string(),
-        "-w".to_string(),
-        "%{http_code}|%{remote_ip}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{time_starttransfer}".to_string(),
-    ];
+fn service_probe_curl_args<'a>(url: &'a str, socks_proxy: Option<&'a str>) -> Vec<&'a str> {
+    let mut args = Vec::with_capacity(27);
+    args.extend([
+        "-q", // Ignore ~/.curlrc; diagnostic transport must be explicit.
+        "-4",
+        "-sS",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "-L",
+        "--max-redirs",
+        "2",
+        "--connect-timeout",
+        "6",
+        "--max-time",
+        "10",
+        "-A",
+        "Mozilla/5.0 (X11; Linux aarch64) TachyonProbe/2.0",
+        "-r",
+        "0-4095",
+        "-o",
+        "/dev/null",
+        "-w",
+        "%{http_code}|%{remote_ip}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{time_starttransfer}",
+    ]);
 
     // An empty --noproxy list forces the selected proxy for every host.
     // For a direct probe, "*" prevents inherited proxy environment variables.
-    args.push("--noproxy".to_string());
-    args.push(if socks_proxy.is_some() {
-        String::new()
-    } else {
-        "*".to_string()
-    });
+    args.push("--noproxy");
+    args.push(if socks_proxy.is_some() { "" } else { "*" });
     if let Some(proxy) = socks_proxy {
-        args.push("-x".to_string());
-        args.push(proxy.to_string());
+        args.push("-x");
+        args.push(proxy);
     }
-    args.push(url.to_string());
+    args.push(url);
     args
 }
 
