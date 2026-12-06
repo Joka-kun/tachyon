@@ -6627,7 +6627,7 @@ impl CoreManager {
             }
 
             let Some(cf) = registered_cf else {
-                let selected = snapshot.settings.warp_proxy_section.trim();
+                let selected = snapshot.raw_target.trim();
                 let hint = if selected.is_empty() {
                     ". Проверьте доступность api.cloudflareclient.com или выберите секцию с туннелем/прокси в «Расширенных настройках» (Прокси для регистрации WARP).".to_string()
                 } else {
