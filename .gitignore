@@ -12,6 +12,7 @@ AGENTS.md
 CLAUDE.md
 opencode.json
 REFACTORING_PROGRESS.md
+/tmp_msg.txt
 *.tar.gz
 *.zip
 *.ipk
