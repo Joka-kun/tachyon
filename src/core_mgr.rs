@@ -3709,7 +3709,7 @@ impl CoreManager {
                 .await;
             sel_map.insert(group.clone(), tag.clone());
         }
-        if !store_sec_updates.is_empty() {
+        let store_changed = if !store_sec_updates.is_empty() {
             let mut d = self.state.data.write().await;
             let mut changed = false;
             for (sec_id, next_tag) in store_sec_updates {
@@ -3720,9 +3720,17 @@ impl CoreManager {
                     changed = true;
                 }
             }
-            if changed {
-                let _ = self.state.save_locked(&d);
+            if changed && let Err(error) = self.state.save_locked(&d) {
+                eprintln!("[tachyon] failed to persist restored selector state: {error:#}");
             }
+            changed
+        } else {
+            false
+        };
+        if store_changed {
+            // This method runs under CoreManager::reload_lock. Queue the UCI -> mirror
+            // publisher without awaiting it or acquiring UCI from the reload path.
+            crate::ubus_bridge::schedule_app_state_mirror_sync(&self.state);
         }
         if pruned_dirty && let Ok(raw) = serde_json::to_string_pretty(&sel_map) {
             let sel_path = crate::store::runtime_state_dir().join("selector_state.json");
@@ -3868,6 +3876,9 @@ impl CoreManager {
             Self::save_selector_choice(&format!("sel-{sec_id}"), tag);
         }
         let _ = self.state.save().await;
+        // Core reload owns reload_lock here; publication is deliberately detached so
+        // the task can acquire UCI -> mirror without creating a reload/UCI lock cycle.
+        crate::ubus_bridge::schedule_app_state_mirror_sync(&self.state);
     }
 
     /// Fetch an HTTP(S) URL via `curl` with optional local proxy and automatic DoH fallback
