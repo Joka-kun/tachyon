@@ -1,6 +1,6 @@
 # Tachyon Fork — Architecture
 
-Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `20ea43105111ce6446f21ed22c05310d3e1c9ad8`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
+Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `35b3516a573c467b9f9554e549c19669a16cba2c`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
 
 ## Source-of-truth boundary
 
@@ -11,7 +11,7 @@ Canonical source-derived architecture map for Joka-kun/tachyon. Current integrat
 
 ## Evidence inspected
 
-Exact source baseline: `20ea43105111ce6446f21ed22c05310d3e1c9ad8`.
+Exact source baseline: `35b3516a573c467b9f9554e549c19669a16cba2c`.
 
 - Cargo.toml — `1afb91411c170e5ff4e9de15c4157ca05f79313a`
 - Cargo.lock — `b954d8b1a8bcdc47de44c5e254dc256a837815a0`
@@ -20,7 +20,7 @@ Exact source baseline: `20ea43105111ce6446f21ed22c05310d3e1c9ad8`.
 - src/config_gen.rs — `01f55e4b1001173c5b5bff1777d0ef502f63274e`
 - src/core_mgr.rs — `489686fb106f238b21612a702dec8688d6b55944`
 - src/api.rs — `e8193d9675fd92c66292ae5bc1118ee5b0056483`
-- src/ubus_bridge.rs — `d7d9874cb239069abe8380075e59ca7b50e5253d`
+- src/ubus_bridge.rs — `7194957dfa0cc057a6d91700264afdd39ff14922`
 - src/snapshots.rs — `56b2e1eed0524726bd19903d8b3631a32f22c595`
 - src/diagnostics.rs — `37478db4afe630f6c1c4ed3b2e220c57772fd0a9`
 - src/net_stack.rs — `08ab2ec492f4111282e52e99ef468e821ba60345`
@@ -116,12 +116,12 @@ This is a target boundary model, not a claim that the current source already has
 
 ## Source concentration
 
-Current line counts from the exact product source baseline `20ea43105111ce6446f21ed22c05310d3e1c9ad8`:
+Current line counts from the exact product source baseline `35b3516a573c467b9f9554e549c19669a16cba2c`:
 
 | File | Lines |
 |---|---:|
 | src/config_gen.rs | 36,228 |
-| src/ubus_bridge.rs | 27,215 |
+| src/ubus_bridge.rs | 27,263 |
 | src/store.rs | 17,592 |
 | src/diagnostics.rs | 14,347 |
 | src/core_mgr.rs | 13,240 |
@@ -151,6 +151,7 @@ The following changes are present in the audited `product` baseline:
 - **Telegram snapshots:** file downloads use `tokio::fs::read` rather than synchronous reads on Tokio workers.
 - **Config-plan API:** uses `startup_projection()` rather than cloning the full Store; report, compiled Core JSON and nftables output are regression-tested against the full Store.
 - **Profile import and UCI serialization:** propagates transaction errors; REST mutations keep the UCI gate through commit and mirror publication; profile/snapshot/reset replacements hold it across capture-to-commit, with a competing-writer regression.
+- **UCI import no-op detection:** compares only Store fields the importer/migration can mutate, excluding `device_registry`; regression coverage confirms unrelated device changes do not force a Store rewrite.
 - **CoreManager lifecycle:** component actions propagate transaction, apply/reload and stop failures; persisted-but-not-applied states are distinguished from full success.
 - **CLI Store-read boundaries:** Store-independent commands dispatch before a full snapshot; server-fleet operations use the dedicated fleet projection; subscription selector resolution uses a graph-only projection without subscription payloads/credentials/cache; service-health checks use route-only section/condition/source fields and are parity-tested against full Store targets; unclassified configuration-dependent and mutation commands keep the safe full-Store fallback.
 

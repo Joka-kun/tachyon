@@ -5,7 +5,7 @@ Last updated: 2026-12-06
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active fork branch: `product`.
-- Integrated source baseline: `20ea43105111ce6446f21ed22c05310d3e1c9ad8`.
+- Integrated source baseline: `35b3516a573c467b9f9554e549c19669a16cba2c`.
 - Remote branch inventory: `main`, `product`, and the workflow-managed `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. Its config-plan projection is integrated into `product` at `70a7edf`; qualification run `47699377570` completed successfully, and CI still uses this staging ref for generated frontend assets and ARM64 package qualification.
 - `main` remains the default branch and is retained because its history is separate from `product`.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains in `product` history.
@@ -42,7 +42,7 @@ Last updated: 2026-12-06
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
-- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47702711266](https://github.com/Joka-kun/tachyon/actions/runs/47702711266). ShellCheck/packager and frontend/locale checks passed; Rust checks and tests are running, with ARM64 qualification pending.
+- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47702856137](https://github.com/Joka-kun/tachyon/actions/runs/47702856137). ShellCheck/packager passed; frontend/locale checks are running; Rust checks and ARM64 qualification are pending.
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
@@ -52,6 +52,7 @@ Last updated: 2026-12-06
 - [x] Replace device-list index callbacks with stable IP identity and fail closed when the selected device disappears.
 - [x] Keep mutation candidates as versioned full-Store snapshots; do not weaken transaction checks to optimize read-only paths.
 - [x] Avoid cloning the full UCI candidate a second time after precomputing the small active-selector delta.
+- [x] Restrict UCI no-op comparison to importer-mutated Store fields; exclude `device_registry` serialization and regression-test both unchanged and changed config fields.
 - [x] Narrow Telegram DNS, notification, fuzzer-apply, bot-settings, quick-toggle and proxy-menu read snapshots.
 - [x] Remove the redundant post-commit full Store clone from Telegram settings updates.
 - [x] Use `network_stack_projection` for firewall quick-toggle application instead of a full Store clone.
@@ -68,7 +69,7 @@ Last updated: 2026-12-06
 
 ## P2 — Repository hygiene and branch consolidation
 
-- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,807,472 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
+- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,808,977 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
 - [x] Check duplicate blobs, temporary/backup names and tracked build-output directories; no safe file deletion candidate was identified.
 - [x] Integrate the config-plan `startup_projection` and full/projected output parity tests into `product` (`70a7edf`). Qualification run `47699377570` passed; retain the single staging ref because the CI workflow still uses it for generated frontend commits and ARM64 package qualification.
 - [x] Verify PR #286 merged and PR #273's head is preserved in `product` history despite being closed unmerged.
