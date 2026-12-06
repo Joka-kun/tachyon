@@ -2325,7 +2325,7 @@ async fn handle_file_exec(args: &Value, state: &Arc<AppState>, core: &Arc<CoreMa
     }
 
     let mut cmd = Command::new(command);
-    cmd.args(&params);
+    cmd.args(&params).kill_on_drop(true);
 
     match tokio::time::timeout(Duration::from_secs(60), cmd.output()).await {
         Ok(Ok(out)) => {
@@ -4183,6 +4183,41 @@ async fn try_fast_ui_and_settings(
     }
 }
 
+fn collect_lan_client_bypass_ips(
+    store: &crate::store::RouterStoreData,
+) -> std::collections::HashSet<String> {
+    store
+        .conditions
+        .iter()
+        .flat_map(|condition| condition.exclude_client_ips.iter().cloned())
+        .collect()
+}
+
+fn build_lan_clients_payload(
+    clients: Vec<crate::sys_info::LanDevice>,
+    bypassed_ips: &std::collections::HashSet<String>,
+) -> Value {
+    let clients: Vec<Value> = clients
+        .into_iter()
+        .map(|client| {
+            let bypassed = bypassed_ips.contains(&client.ip);
+            json!({
+                "ip": client.ip,
+                "mac": client.mac,
+                "hostname": client.hostname,
+                "is_online": client.reachable,
+                "mode": if bypassed { "direct" } else { "proxied" }
+            })
+        })
+        .collect();
+    let total = clients.len();
+    json!({
+        "success": true,
+        "clients": clients,
+        "total": total,
+    })
+}
+
 async fn try_fast_core_and_crypto(
     method: &str,
     rest: &[String],
@@ -4306,29 +4341,13 @@ async fn try_fast_core_and_crypto(
         }
         "lan_clients" => {
             state.touch_telemetry_access();
-            let d = state.data.read().await;
-            let clients: Vec<Value> = sys_info::discover_lan_devices()
-                .into_iter()
-                .map(|c| {
-                    let bypassed = d
-                        .conditions
-                        .iter()
-                        .any(|cond| cond.exclude_client_ips.iter().any(|ip| ip == &c.ip));
-                    json!({
-                        "ip": c.ip,
-                        "mac": c.mac,
-                        "hostname": c.hostname,
-                        "is_online": c.reachable,
-                        "mode": if bypassed { "direct" } else { "proxied" }
-                    })
-                })
-                .collect();
-            let total = clients.len();
-            let val = json!({
-                "success": true,
-                "clients": clients,
-                "total": total,
-            });
+            // Copy only the bypass IP set; release the Store guard before reading
+            // DHCP leases / ARP and building the response.
+            let bypassed_ips = {
+                let store = state.data.read().await;
+                collect_lan_client_bypass_ips(&store)
+            };
+            let val = build_lan_clients_payload(sys_info::discover_lan_devices(), &bypassed_ips);
             let s = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
             Some((0, format!("{s}\n"), String::new()))
         }
@@ -7187,7 +7206,7 @@ async fn handle_clash_set_group_proxy(
         .unwrap_or_default();
         return Some((1, format!("{s}\n"), String::new()));
     }
-    let d_snap = state.data.read().await.clone();
+    let d_snap = state.data.read().await.clash_proxy_lookup_projection();
     let proxies_val = core.clash_request("GET", "/proxies", None).await.ok();
     let proxies_map = proxies_val
         .as_ref()
@@ -7464,12 +7483,12 @@ async fn handle_clash_get_proxy_latencies(
                 (tag, ms)
             });
         }
-        let mut l = state.live.write().await;
         while let Some(Ok((tag, ms_opt))) = join_set.join_next().await {
             if let Some(ms) = ms_opt {
                 delays.insert(tag.clone(), json!(ms));
-                if l.node_latencies_ms.len() < crate::store::MAX_NODE_LATENCIES {
-                    l.node_latencies_ms.insert(tag, ms as u32);
+                let mut live = state.live.write().await;
+                if live.node_latencies_ms.len() < crate::store::MAX_NODE_LATENCIES {
+                    live.node_latencies_ms.insert(tag, ms as u32);
                 }
             } else {
                 delays.insert(tag, json!(0));
@@ -7481,8 +7500,10 @@ async fn handle_clash_get_proxy_latencies(
             .as_ref()
             .and_then(|v| v.get("proxies"))
             .and_then(Value::as_object);
-        let d_snap = state.data.read().await;
-        let group_tag = resolve_clash_group_for_target(&d_snap, proxies_map, arg);
+        let group_tag = {
+            let store = state.data.read().await;
+            resolve_clash_group_for_target(&store, proxies_map, arg)
+        };
         let encoded_tag = url_encode_component(&group_tag);
         let path = format!(
             "/group/{encoded_tag}/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=5000"
@@ -11381,8 +11402,32 @@ async fn execute_pure_rust_tachyon_cli(
         return res;
     }
 
+    // Early commands that only read Core/live state must not clone the full Store.
+    if cli_early_store_requirement(method) == CliEarlyStoreRequirement::Independent {
+        let early_live = {
+            let live = state.live.read().await;
+            CliEarlyLiveSnapshot {
+                core_running: live.core_running,
+                core_version: live.core_version.clone(),
+            }
+        };
+        if let Some(res) =
+            execute_cli_part_early_boxed(method, rest, state, core, None, &early_live).await
+        {
+            return res;
+        }
+    }
+
+    // Component commands that do not depend on the detached store run before the full snapshot.
+    if !cli_component_requires_store(method)
+        && let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, None).await
+    {
+        return res;
+    }
+
     let d = Box::new(state.data.read().await.clone());
-    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, &d).await {
+    if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, Some(&d)).await
+    {
         return res;
     }
 
@@ -11394,7 +11439,7 @@ async fn execute_pure_rust_tachyon_cli(
         }
     };
     if let Some(res) =
-        execute_cli_part_early_boxed(method, rest, state, core, &d, &early_live).await
+        execute_cli_part_early_boxed(method, rest, state, core, Some(&d), &early_live).await
     {
         return res;
     }
@@ -11414,7 +11459,7 @@ fn execute_cli_part_early_boxed<'a>(
     rest: &'a [String],
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
-    d: &'a crate::store::RouterStoreData,
+    d: Option<&'a crate::store::RouterStoreData>,
     live: &'a CliEarlyLiveSnapshot,
 ) -> BoxedCliFuture<'a, Option<CliExecOutput>> {
     Box::pin(execute_cli_part_early(method, rest, state, core, d, live))
@@ -11426,7 +11471,7 @@ fn execute_cli_part_components_boxed<'a>(
     rest: &'a [String],
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
-    d: &'a crate::store::RouterStoreData,
+    d: Option<&'a crate::store::RouterStoreData>,
 ) -> BoxedCliFuture<'a, Option<CliExecOutput>> {
     Box::pin(execute_cli_part_components(method, rest, state, core, d))
 }
@@ -11582,7 +11627,7 @@ async fn read_syslog_tachyon_lines() -> String {
     let args = ["-e", "tachyon", "-l", "500"];
     match tokio::time::timeout(
         Duration::from_secs(2),
-        Command::new(bin).args(args).output(),
+        Command::new(bin).args(args).kill_on_drop(true).output(),
     )
     .await
     {
@@ -11591,21 +11636,52 @@ async fn read_syslog_tachyon_lines() -> String {
     }
 }
 
+fn read_cli_status_json_sync(path: &Path) -> Option<Value> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<Value>(&raw).ok()
+}
+
+async fn read_cli_status_json(path: PathBuf) -> Option<Value> {
+    tokio::task::spawn_blocking(move || read_cli_status_json_sync(&path))
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn write_cli_status_json(path: PathBuf, value: Value) -> bool {
+    tokio::task::spawn_blocking(move || crypto_gen::write_json_if_changed(path, &value).is_ok())
+        .await
+        .unwrap_or(false)
+}
+
+async fn cleanup_finished_cli_status(path: PathBuf) {
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Some(value) = read_cli_status_json_sync(&path)
+            && value.get("running").and_then(Value::as_bool) != Some(true)
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    })
+    .await;
+}
+
 async fn execute_cli_part_early(
     method: &str,
     rest: &[String],
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
-    d: &crate::store::RouterStoreData,
+    d: Option<&crate::store::RouterStoreData>,
     live: &CliEarlyLiveSnapshot,
 ) -> Option<CliExecOutput> {
     match method {
         "check_proxy" => {
+            let d = d?;
             let (code, text) =
                 Box::pin(diagnostics::run_proxy_check_cli(d, live.core_running)).await;
             return Some((code, text, String::new()));
         }
         "global_check" => {
+            let d = d?;
             let masked = rest.first().map(String::as_str) == Some("masked");
             let sys = sys_info::collect_host_info();
             let doc = Box::pin(diagnostics::run_local_doctor_with_core(state, core)).await;
@@ -11656,6 +11732,7 @@ async fn execute_cli_part_early(
 
     let out_val = match method {
         "check_sing_box" | "check_tachyon_core" | "check_core" => {
+            let d = d?;
             let wan6_cache = tokio::task::spawn_blocking(crate::store::probe_wan6_runtime_state)
                 .await
                 .unwrap_or_default();
@@ -11665,6 +11742,7 @@ async fn execute_cli_part_early(
             build_core_health_check_payload(d, live.core_running, &live.core_version, ipv6_active)
         }
         "check_dns" | "check_dns_available" => {
+            let d = d?;
             let dns_srv = d
                 .settings
                 .dns_servers
@@ -11755,6 +11833,7 @@ async fn execute_cli_part_early(
             payload
         }
         "check_fakeip" => {
+            let d = d?;
             let f4 = d.settings.fakeip_inet4_range.clone();
             let f6 = d.settings.fakeip_inet6_range.clone();
             let (_lan_v6, wan_v6, _) =
@@ -11779,6 +11858,7 @@ async fn execute_cli_part_early(
             })
         }
         "check_nft" | "check_nft_rules" => {
+            let d = d?;
             let table_active = net_stack::check_nft_table_active().await;
             let use_iptables =
                 crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables;
@@ -11827,13 +11907,14 @@ async fn execute_cli_part_early(
                 })
             } else {
                 let mut summary = NftTableSummary::default();
-                if let Ok(Ok(out)) = tokio::time::timeout(
-                    Duration::from_secs(3),
-                    Command::new("nft")
-                        .args(["list", "table", "inet", "TachyonTable"])
-                        .output(),
-                )
-                .await
+                // The command is already Tokio-backed; kill_on_drop ensures a timed-out
+                // request does not leave the nft child running in the background.
+                let mut nft_command = tokio::process::Command::new("nft");
+                nft_command
+                    .kill_on_drop(true)
+                    .args(["list", "table", "inet", "TachyonTable"]);
+                if let Ok(Ok(out)) =
+                    tokio::time::timeout(Duration::from_secs(3), nft_command.output()).await
                     && out.status.success()
                 {
                     let text = String::from_utf8_lossy(&out.stdout);
@@ -11877,14 +11958,16 @@ async fn execute_cli_part_early(
                 })
             }
         }
-        "check_inbounds_config" => json!({
-            "success": true,
-            "enabled_count": d.preserved_servers_counts().1,
-        }),
+        "check_inbounds_config" => {
+            let d = d?;
+            json!({
+                "success": true,
+                "enabled_count": d.preserved_servers_counts().1,
+            })
+        }
         "check_inbounds" => {
             #[cfg(not(feature = "server-inbounds"))]
             {
-                let _ = d;
                 json!({
                     "success": true,
                     "enabled_count": 0,
@@ -11894,6 +11977,7 @@ async fn execute_cli_part_early(
             }
             #[cfg(feature = "server-inbounds")]
             {
+                let d = d?;
                 let d_clone = Box::new(d.clone());
                 tokio::task::spawn_blocking(move || build_check_inbounds_result(&d_clone))
                     .await
@@ -11911,6 +11995,7 @@ async fn execute_cli_part_early(
             "not_applicable": 1,
         }),
         "get_wdtt_status" => {
+            let d = d?;
             let active = d
                 .outbound_sources
                 .iter()
@@ -11923,6 +12008,7 @@ async fn execute_cli_part_early(
             })
         }
         "get_olcrtc_status" => {
+            let d = d?;
             let active = d
                 .outbound_sources
                 .iter()
@@ -11935,6 +12021,7 @@ async fn execute_cli_part_early(
             })
         }
         "get_fptn_status" => {
+            let d = d?;
             let active = d
                 .outbound_sources
                 .iter()
@@ -11950,6 +12037,7 @@ async fn execute_cli_part_early(
             })
         }
         "get_tailscale_peers" | "get_tailscale_status" => {
+            let d = d?;
             let ts = Box::pin(core.get_tailscale_status()).await;
             let enabled = net_stack::is_tailscale_enabled(d);
             json!({
@@ -11976,6 +12064,7 @@ async fn execute_cli_part_early(
             ]
         }),
         "engine_plan" => {
+            let d = d?;
             let plan = transaction::analyze_config_plan(d);
             json!({
                 "success": true,
@@ -12008,17 +12097,14 @@ async fn execute_cli_part_early(
         }
         "service_action_status" => {
             let job_id = rest.first().map(String::as_str).unwrap_or("");
-            let mut found: Option<Value> = None;
-            if is_safe_sub_job_id(job_id) {
+            let found = if is_safe_sub_job_id(job_id) {
                 let job_path = crate::store::runtime_state_dir()
                     .join("service-jobs")
                     .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(v) = serde_json::from_str::<Value>(&raw)
-                {
-                    found = Some(v);
-                }
-            }
+                read_cli_status_json(job_path).await
+            } else {
+                None
+            };
             found.unwrap_or_else(|| {
                 json!({
                     "success": false,
@@ -12033,6 +12119,7 @@ async fn execute_cli_part_early(
             })
         }
         "latency_test_async" | "latency_test_start" => {
+            let d = d?;
             let ltype = rest.first().map(String::as_str).unwrap_or("group");
             let section = rest.get(1).map(String::as_str).unwrap_or("Main");
             let raw_tag = rest.get(2).map(String::as_str).unwrap_or("");
@@ -12063,7 +12150,7 @@ async fn execute_cli_part_early(
             let safe_sec = sanitize_job_slug(section);
             let job_id = format!("rust-lat-{safe_sec}-{}-{seq}", crate::store::unix_now_u64());
             let jobs_dir = crate::store::runtime_state_dir().join("latency-jobs");
-            let _ = std::fs::create_dir_all(&jobs_dir);
+            let _ = tokio::fs::create_dir_all(&jobs_dir).await;
             let job_path = jobs_dir.join(format!("{job_id}.json"));
 
             let total = target_tags.len();
@@ -12086,7 +12173,7 @@ async fn execute_cli_part_early(
                 },
                 "results": {}
             });
-            let _ = crypto_gen::write_json_if_changed(&job_path, &start_payload);
+            let _ = write_cli_status_json(job_path.clone(), start_payload.clone()).await;
 
             let core_c = Arc::clone(core);
             let state_c = Arc::clone(state);
@@ -12166,7 +12253,7 @@ async fn execute_cli_part_early(
                                 "results": results_map
                             });
                             let _ =
-                                crypto_gen::write_json_if_changed(&job_path_bg, &progress_payload);
+                                write_cli_status_json(job_path_bg.clone(), progress_payload).await;
                         }
                     }
                     if !live_updates.is_empty() {
@@ -12243,7 +12330,7 @@ async fn execute_cli_part_early(
                     obj.insert("error".to_string(), json!(err));
                     obj.insert("message".to_string(), json!(err));
                 }
-                let _ = crypto_gen::write_json_if_changed(&job_path_bg, &done_payload);
+                let _ = write_cli_status_json(job_path_bg.clone(), done_payload.clone()).await;
                 done_payload
             });
 
@@ -12258,17 +12345,14 @@ async fn execute_cli_part_early(
         }
         "latency_test_status" => {
             let job_id = rest.first().map(String::as_str).unwrap_or("rust-lat-Main");
-            let mut found: Option<Value> = None;
-            if is_safe_sub_job_id(job_id) {
+            let found = if is_safe_sub_job_id(job_id) {
                 let job_path = crate::store::runtime_state_dir()
                     .join("latency-jobs")
                     .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(v) = serde_json::from_str::<Value>(&raw)
-                {
-                    found = Some(v);
-                }
-            }
+                read_cli_status_json(job_path).await
+            } else {
+                None
+            };
             found.unwrap_or_else(|| {
                 json!({
                     "success": false,
@@ -12290,12 +12374,7 @@ async fn execute_cli_part_early(
                 let job_path = crate::store::runtime_state_dir()
                     .join("subscription-jobs")
                     .join(format!("{job_id}.json"));
-                if let Ok(raw) = std::fs::read_to_string(&job_path)
-                    && let Ok(val) = serde_json::from_str::<Value>(&raw)
-                    && val.get("running").and_then(Value::as_bool) != Some(true)
-                {
-                    let _ = std::fs::remove_file(&job_path);
-                }
+                cleanup_finished_cli_status(job_path).await;
             }
             json!({
                 "success": true
@@ -12871,12 +12950,78 @@ async fn execute_cli_engine_commands(
     Some((0, format!("{s}\n"), String::new()))
 }
 
+/// Returns whether an early CLI command needs the detached Store snapshot.
+/// `None` means the method belongs to another dispatcher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CliEarlyStoreRequirement {
+    NeedsStore,
+    Independent,
+    NotHandled,
+}
+
+/// Classify commands handled by the early CLI dispatcher.
+/// Commands routed through engine/component dispatchers are explicitly NotHandled.
+fn cli_early_store_requirement(method: &str) -> CliEarlyStoreRequirement {
+    match method {
+        "check_proxy"
+        | "global_check"
+        | "check_sing_box"
+        | "check_tachyon_core"
+        | "check_core"
+        | "check_dns"
+        | "check_dns_available"
+        | "check_fakeip"
+        | "check_nft"
+        | "check_nft_rules"
+        | "check_inbounds_config"
+        | "get_wdtt_status"
+        | "get_olcrtc_status"
+        | "get_fptn_status"
+        | "get_tailscale_peers"
+        | "get_tailscale_status"
+        | "engine_plan"
+        | "latency_test_async"
+        | "latency_test_start" => CliEarlyStoreRequirement::NeedsStore,
+        #[cfg(feature = "server-inbounds")]
+        "check_inbounds" => CliEarlyStoreRequirement::NeedsStore,
+        #[cfg(not(feature = "server-inbounds"))]
+        "check_inbounds" => CliEarlyStoreRequirement::Independent,
+        "check_zapret_runtime"
+        | "check_zapret2_runtime"
+        | "check_byedpi_runtime"
+        | "get_zapret_status"
+        | "get_zapret2_status"
+        | "get_byedpi_status"
+        | "get_engine_info"
+        | "engine_info"
+        | "set_engine"
+        | "service_action_async"
+        | "service_action_start"
+        | "service_action_status"
+        | "latency_test_status"
+        | "ui_action_ack"
+        | "component_action_ack" => CliEarlyStoreRequirement::Independent,
+        _ => CliEarlyStoreRequirement::NotHandled,
+    }
+}
+/// Component CLI branches that read the detached store passed by the dispatcher.
+/// Other branches either use AppState directly or do not need persistent configuration.
+fn cli_component_requires_store(method: &str) -> bool {
+    matches!(
+        method,
+        "subscription_update"
+            | "subscription_update_async"
+            | "subscription_update_if_due"
+            | "service_health_check"
+    )
+}
+
 async fn execute_cli_part_components(
     method: &str,
     rest: &[String],
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
-    d: &crate::store::RouterStoreData,
+    d: Option<&crate::store::RouterStoreData>,
 ) -> Option<CliExecOutput> {
     let out_val = match method {
         "edition_preflight" => {
@@ -12964,12 +13109,18 @@ async fn execute_cli_part_components(
                     let arg_set = format!("luci.main.lang={lang}");
                     let _ = tokio::time::timeout(
                         Duration::from_secs(3),
-                        Command::new("uci").args(["-q", "set", &arg_set]).status(),
+                        Command::new("uci")
+                            .args(["-q", "set", &arg_set])
+                            .kill_on_drop(true)
+                            .status(),
                     )
                     .await;
                     let _ = tokio::time::timeout(
                         Duration::from_secs(3),
-                        Command::new("uci").args(["-q", "commit", "luci"]).status(),
+                        Command::new("uci")
+                            .args(["-q", "commit", "luci"])
+                            .kill_on_drop(true)
+                            .status(),
                     )
                     .await;
                 }
@@ -13064,6 +13215,7 @@ async fn execute_cli_part_components(
         }
         "list_update_status" => crate::updater::read_list_update_status(),
         "subscription_update" => {
+            let d = d?;
             let target = rest.first().map(String::as_str).unwrap_or("");
             let selector = rest.get(1).map(String::as_str).unwrap_or("");
             let eff_target = resolve_subscription_cli_target(d, target, selector);
@@ -13100,6 +13252,7 @@ async fn execute_cli_part_components(
             }
         }
         "subscription_update_async" => {
+            let d = d?;
             let target = rest.first().map(String::as_str).unwrap_or("").to_string();
             let selector = rest.get(1).map(String::as_str).unwrap_or("").to_string();
             let eff_target = resolve_subscription_cli_target(d, &target, &selector);
@@ -13110,7 +13263,7 @@ async fn execute_cli_part_components(
                 sanitize_job_slug(if target.is_empty() { "all" } else { &target }),
             );
             let jobs_dir = crate::store::runtime_state_dir().join("subscription-jobs");
-            let _ = std::fs::create_dir_all(&jobs_dir);
+            let _ = tokio::fs::create_dir_all(&jobs_dir).await;
             let job_path = jobs_dir.join(format!("{job_id}.json"));
             let start_payload = json!({
                 "success": true,
@@ -13184,6 +13337,7 @@ async fn execute_cli_part_components(
             }
         }
         "subscription_update_if_due" => {
+            let d = d?;
             let target = rest.first().map(String::as_str);
             let selector = rest.get(1).map(String::as_str).unwrap_or("");
             let eff_target = target.map(|t| resolve_subscription_cli_target(d, t, selector));
@@ -13260,7 +13414,10 @@ async fn execute_cli_part_components(
             {
                 match tokio::time::timeout(
                     Duration::from_secs(10),
-                    Command::new(init_script).arg(method).output(),
+                    Command::new(init_script)
+                        .arg(method)
+                        .kill_on_drop(true)
+                        .output(),
                 )
                 .await
                 {
@@ -13310,6 +13467,7 @@ async fn execute_cli_part_components(
             Box::pin(build_ubus_ai_doctor_payload(state, core, method, rest)).await
         }
         "service_health_check" => {
+            let d = d?;
             let sub = rest.first().map(String::as_str).unwrap_or("get-targets");
             match sub {
                 "get-targets" => {
@@ -13406,7 +13564,7 @@ async fn execute_cli_part_components(
         }
         "leak_check_async" | "leak_check_status" | "leak_check" => {
             let jobs_dir = crate::store::runtime_state_dir().join("leak-jobs");
-            let _ = std::fs::create_dir_all(&jobs_dir);
+            let _ = tokio::fs::create_dir_all(&jobs_dir).await;
             if method == "leak_check_async" {
                 let now = crate::store::unix_now_secs();
                 let job_id = format!("rust-leak-{}", crate::store::unix_now_u64());
@@ -13421,8 +13579,8 @@ async fn execute_cli_part_components(
                     "stage": "probing",
                     "started_at": now,
                 });
-                let _ = crypto_gen::write_json_if_changed(&job_path, &init_payload);
-                let _ = crypto_gen::write_json_if_changed(&latest_path, &init_payload);
+                let _ = write_cli_status_json(job_path.clone(), init_payload.clone()).await;
+                let _ = write_cli_status_json(latest_path.clone(), init_payload.clone()).await;
                 let state_c = Arc::clone(state);
                 let core_c = Arc::clone(core);
                 let job_id_bg = job_id.clone();
@@ -13440,8 +13598,8 @@ async fn execute_cli_part_components(
                         "finished_at": finished,
                         "data": data,
                     });
-                    let _ = crypto_gen::write_json_if_changed(&job_path, &done_payload);
-                    let _ = crypto_gen::write_json_if_changed(&latest_path, &done_payload);
+                    let _ = write_cli_status_json(job_path.clone(), done_payload.clone()).await;
+                    let _ = write_cli_status_json(latest_path.clone(), done_payload.clone()).await;
                 });
                 init_payload
             } else if method == "leak_check_status" {
@@ -13451,9 +13609,7 @@ async fn execute_cli_part_components(
                 } else {
                     jobs_dir.join("latest.json")
                 };
-                if let Ok(raw) = std::fs::read_to_string(&target_path)
-                    && let Ok(val) = serde_json::from_str::<Value>(&raw)
-                {
+                if let Some(val) = read_cli_status_json(target_path).await {
                     val
                 } else {
                     json!({
@@ -16082,7 +16238,7 @@ async fn handle_service_action_async(
     let act = act.to_string();
     let job_id = format!("rust-svc-{}", crate::store::unix_now_u64());
     let jobs_dir = crate::store::runtime_state_dir().join("service-jobs");
-    let _ = std::fs::create_dir_all(&jobs_dir);
+    let _ = tokio::fs::create_dir_all(&jobs_dir).await;
     let job_path = jobs_dir.join(format!("{job_id}.json"));
     let sync_err = if act == "stop" {
         core.set_manual_stop(true);
@@ -16103,8 +16259,8 @@ async fn handle_service_action_async(
     };
     let payload = match action_res {
         Ok(()) => {
-            let d_now = state.data.read().await.clone();
-            sync_section_cache(&d_now);
+            // sync_uci_to_rust_store already refreshes the derived section cache
+            // when it commits a changed Store; an unchanged import needs no rebuild.
             json!({
                 "success": true,
                 "job_id": job_id,
@@ -16130,7 +16286,7 @@ async fn handle_service_action_async(
             "message": err
         }),
     };
-    let _ = crypto_gen::write_json_if_changed(&job_path, &payload);
+    let _ = write_cli_status_json(job_path, payload.clone()).await;
     payload
 }
 
@@ -16582,6 +16738,7 @@ async fn call_router_ubus_cli(object: &str, method: &str, args: &Value) -> Optio
         Duration::from_secs(15),
         Command::new(ubus_bin)
             .args(["call", object, method, &args_str])
+            .kill_on_drop(true)
             .output(),
     )
     .await
@@ -19772,11 +19929,23 @@ mod tests {
     }
 
     #[test]
-    fn leak_check_main_route_resolver_preserves_store_leaf_fallback() {
+    fn clash_proxy_lookup_projection_preserves_leaf_fallback_without_runtime_state() {
         let store = crate::store::RouterStoreData {
             sections: vec![RoutingSection {
                 id: "Main".to_string(),
-                outbound_source_refs: vec!["links".to_string()],
+                balancer_refs: vec!["main-balancer".to_string()],
+                ..Default::default()
+            }],
+            balancers: vec![crate::store::BalancerConfig {
+                id: "main-balancer".to_string(),
+                enabled: true,
+                outbound_group_levels: vec!["main-group".to_string()],
+                ..Default::default()
+            }],
+            outbound_groups: vec![crate::store::OutboundGroup {
+                id: "main-group".to_string(),
+                enabled: true,
+                source_refs: vec!["links".to_string()],
                 ..Default::default()
             }],
             outbound_sources: vec![OutboundSource {
@@ -19795,10 +19964,34 @@ mod tests {
             "Fallback Node": { "type": "VLESS" }
         });
 
+        let expected = resolve_clash_group_for_target(&store, proxies.as_object(), "Main");
+        assert_eq!(expected, "Fallback Node");
+
+        let projected = store.clash_proxy_lookup_projection();
         assert_eq!(
-            resolve_clash_group_for_target(&store, proxies.as_object(), "Main"),
-            "Fallback Node"
+            resolve_clash_group_for_target(&projected, proxies.as_object(), "Main"),
+            expected
         );
+        assert_eq!(
+            serde_json::to_value(&projected.sections).unwrap(),
+            serde_json::to_value(&store.sections).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.outbound_sources).unwrap(),
+            serde_json::to_value(&store.outbound_sources).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.balancers).unwrap(),
+            serde_json::to_value(&store.balancers).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.outbound_groups).unwrap(),
+            serde_json::to_value(&store.outbound_groups).unwrap()
+        );
+
+        assert!(projected.conditions.is_empty());
+        assert!(projected.device_registry.is_empty());
+        assert!(projected.applied_migrations.is_empty());
     }
 
     #[test]
@@ -24226,5 +24419,328 @@ tls=TLSv1.3
         assert_eq!(sn_meta["nodeCount"], json!(2));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod cli_component_store_snapshot_tests {
+    use super::cli_component_requires_store;
+
+    #[test]
+    fn only_store_dependent_component_commands_request_a_detached_snapshot() {
+        for method in [
+            "subscription_update",
+            "subscription_update_async",
+            "subscription_update_if_due",
+            "service_health_check",
+        ] {
+            assert!(
+                cli_component_requires_store(method),
+                "{method} must receive the detached store snapshot"
+            );
+        }
+
+        for method in [
+            "edition_preflight",
+            "switch_edition",
+            "component_install_version",
+            "component_action",
+            "component_action_async",
+            "component_action_start",
+            "component_action_status",
+            "server_auto_configure",
+            "component_list_releases",
+            "list_update",
+            "list_update_async",
+            "list_update_if_due",
+            "list_update_status",
+            "component_updates_if_due",
+            "subscription_update_status",
+            "start",
+            "stop",
+            "restart",
+            "reload",
+            "enable",
+            "disable",
+            "apply_quick_fix",
+            "ai_doctor",
+            "ai_doctor_last",
+            "leak_check_async",
+            "leak_check_status",
+            "leak_check",
+        ] {
+            assert!(
+                !cli_component_requires_store(method),
+                "{method} should be dispatched before cloning the store"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod cli_early_store_snapshot_tests {
+    use super::{CliEarlyStoreRequirement, cli_early_store_requirement};
+
+    #[test]
+    fn early_commands_are_classified_by_detached_store_requirements() {
+        for method in [
+            "check_proxy",
+            "global_check",
+            "check_sing_box",
+            "check_tachyon_core",
+            "check_core",
+            "check_dns",
+            "check_dns_available",
+            "check_fakeip",
+            "check_nft",
+            "check_nft_rules",
+            "check_inbounds_config",
+            "get_wdtt_status",
+            "get_olcrtc_status",
+            "get_fptn_status",
+            "get_tailscale_peers",
+            "get_tailscale_status",
+            "engine_plan",
+            "latency_test_async",
+            "latency_test_start",
+        ] {
+            assert_eq!(
+                cli_early_store_requirement(method),
+                CliEarlyStoreRequirement::NeedsStore,
+                "{method} must retain the Store snapshot"
+            );
+        }
+
+        for method in [
+            "check_zapret_runtime",
+            "check_zapret2_runtime",
+            "check_byedpi_runtime",
+            "get_zapret_status",
+            "get_zapret2_status",
+            "get_byedpi_status",
+            "get_engine_info",
+            "engine_info",
+            "set_engine",
+            "service_action_async",
+            "service_action_start",
+            "service_action_status",
+            "latency_test_status",
+            "ui_action_ack",
+            "component_action_ack",
+        ] {
+            assert_eq!(
+                cli_early_store_requirement(method),
+                CliEarlyStoreRequirement::Independent,
+                "{method} should run before cloning the Store"
+            );
+        }
+
+        #[cfg(feature = "server-inbounds")]
+        assert_eq!(
+            cli_early_store_requirement("check_inbounds"),
+            CliEarlyStoreRequirement::NeedsStore,
+            "check_inbounds reads the Store when server-inbounds is enabled"
+        );
+        #[cfg(not(feature = "server-inbounds"))]
+        assert_eq!(
+            cli_early_store_requirement("check_inbounds"),
+            CliEarlyStoreRequirement::Independent,
+            "check_inbounds is a static response without server-inbounds"
+        );
+
+        for method in [
+            "engine_status",
+            "engine_apply",
+            "engine_reload",
+            "config_validate",
+            "diagnose_json",
+            "config_import",
+            "job_list",
+            "subscription_update",
+            "component_action",
+            "unknown",
+        ] {
+            assert_eq!(
+                cli_early_store_requirement(method),
+                CliEarlyStoreRequirement::NotHandled,
+                "{method} belongs to another dispatcher"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod cli_status_file_io_tests {
+    use super::{cleanup_finished_cli_status, read_cli_status_json, write_cli_status_json};
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn temp_status_path(kind: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "tachyon-cli-{kind}-{}-{}.json",
+            std::process::id(),
+            crate::store::unix_now_u64()
+        ))
+    }
+
+    #[tokio::test]
+    async fn status_json_writer_persists_payload() {
+        let path = temp_status_path("written");
+        let payload = json!({"status": "running", "progress": 8});
+        assert!(write_cli_status_json(path.clone(), payload.clone()).await);
+        assert_eq!(
+            read_cli_status_json(path.clone()).await,
+            Some(payload),
+            "the async writer should persist the complete JSON status"
+        );
+        std::fs::remove_file(path).expect("remove written fixture");
+    }
+
+    #[tokio::test]
+    async fn status_json_is_read_and_parsed() {
+        let path = temp_status_path("status");
+        std::fs::write(&path, r#"{"status":"completed","progress":3}"#)
+            .expect("write temporary status fixture");
+
+        let value = read_cli_status_json(path.clone())
+            .await
+            .expect("status JSON should be parsed");
+        assert_eq!(value, json!({"status": "completed", "progress": 3}));
+        std::fs::remove_file(path).expect("remove temporary status fixture");
+    }
+
+    #[tokio::test]
+    async fn status_json_returns_none_for_missing_or_invalid_files() {
+        let missing = temp_status_path("missing");
+        assert!(read_cli_status_json(missing).await.is_none());
+
+        let invalid = temp_status_path("invalid");
+        std::fs::write(&invalid, "{not-json").expect("write invalid fixture");
+        assert!(read_cli_status_json(invalid.clone()).await.is_none());
+        std::fs::remove_file(invalid).expect("remove invalid fixture");
+    }
+
+    #[tokio::test]
+    async fn acknowledgement_removes_finished_jobs_but_keeps_running_jobs() {
+        let finished = temp_status_path("finished");
+        std::fs::write(&finished, r#"{"running":false}"#).expect("write finished job");
+        cleanup_finished_cli_status(finished.clone()).await;
+        assert!(!finished.exists());
+
+        let running = temp_status_path("running");
+        std::fs::write(&running, r#"{"running":true}"#).expect("write running job");
+        cleanup_finished_cli_status(running.clone()).await;
+        assert!(running.exists());
+        std::fs::remove_file(running).expect("remove running fixture");
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod subprocess_timeout_tests {
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn timed_out_output_future_kills_the_direct_child() {
+        let pid_path = std::env::temp_dir().join(format!(
+            "tachyon-kill-on-drop-{}-{}.pid",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let mut command = tokio::process::Command::new("sh");
+        command
+            .args(["-c", "echo $$ > \"$TACHYON_TEST_PID_FILE\"; exec sleep 30"])
+            .env("TACHYON_TEST_PID_FILE", &pid_path)
+            .kill_on_drop(true);
+
+        let result = tokio::time::timeout(Duration::from_millis(250), command.output()).await;
+        assert!(
+            result.is_err(),
+            "the long-running child should exceed the test timeout"
+        );
+
+        let pid = tokio::fs::read_to_string(&pid_path)
+            .await
+            .expect("child should publish its pid before timeout")
+            .trim()
+            .parse::<u32>()
+            .expect("child pid should be numeric");
+        let stat_path = format!("/proc/{pid}/stat");
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let state = tokio::fs::read_to_string(&stat_path)
+                    .await
+                    .ok()
+                    .and_then(|stat| {
+                        stat.rsplit_once(')')
+                            .and_then(|(_, rest)| rest.trim_start().chars().next())
+                    });
+                if state.is_none() || state == Some('Z') {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("timed-out direct child should be killed");
+
+        let _ = tokio::fs::remove_file(pid_path).await;
+    }
+}
+
+#[cfg(test)]
+mod lan_client_projection_tests {
+    use super::*;
+
+    #[test]
+    fn lan_client_payload_preserves_bypass_semantics_without_store_guard() {
+        let store = crate::store::RouterStoreData {
+            conditions: vec![
+                crate::store::TrafficCondition {
+                    exclude_client_ips: vec![
+                        "192.168.1.20".to_string(),
+                        "192.168.1.20".to_string(),
+                    ],
+                    ..Default::default()
+                },
+                crate::store::TrafficCondition {
+                    exclude_client_ips: vec!["192.168.1.30".to_string()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let bypassed_ips = collect_lan_client_bypass_ips(&store);
+        assert_eq!(bypassed_ips.len(), 2);
+
+        let clients = vec![
+            crate::sys_info::LanDevice {
+                ip: "192.168.1.20".to_string(),
+                mac: "AA:BB:CC:DD:EE:20".to_string(),
+                hostname: "direct-client".to_string(),
+                reachable: true,
+                ..Default::default()
+            },
+            crate::sys_info::LanDevice {
+                ip: "192.168.1.40".to_string(),
+                mac: "AA:BB:CC:DD:EE:40".to_string(),
+                hostname: "proxied-client".to_string(),
+                reachable: false,
+                ..Default::default()
+            },
+        ];
+
+        let payload = build_lan_clients_payload(clients, &bypassed_ips);
+        assert_eq!(payload["success"], true);
+        assert_eq!(payload["total"], 2);
+        assert_eq!(payload["clients"][0]["ip"], "192.168.1.20");
+        assert_eq!(payload["clients"][0]["mac"], "AA:BB:CC:DD:EE:20");
+        assert_eq!(payload["clients"][0]["hostname"], "direct-client");
+        assert_eq!(payload["clients"][0]["is_online"], true);
+        assert_eq!(payload["clients"][0]["mode"], "direct");
+        assert_eq!(payload["clients"][1]["ip"], "192.168.1.40");
+        assert_eq!(payload["clients"][1]["is_online"], false);
+        assert_eq!(payload["clients"][1]["mode"], "proxied");
     }
 }

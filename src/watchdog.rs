@@ -1948,6 +1948,7 @@ async fn resolve_wan_iface_info(iface: &str) -> WanIfaceRuntime {
         if let Ok(Ok(out)) = tokio::time::timeout(
             Duration::from_secs(2),
             tokio::process::Command::new("ubus")
+                .kill_on_drop(true)
                 .args(["call", &obj, "status"])
                 .output(),
         )
@@ -1969,6 +1970,7 @@ async fn resolve_wan_iface_info(iface: &str) -> WanIfaceRuntime {
         && let Ok(Ok(out)) = tokio::time::timeout(
             Duration::from_secs(2),
             tokio::process::Command::new("ip")
+                .kill_on_drop(true)
                 .args(["-4", "route", "show", "default", "dev", &device])
                 .output(),
         )
@@ -2027,6 +2029,7 @@ async fn probe_wan_iface(info: &WanIfaceRuntime, hosts: &[String]) -> bool {
             tokio::time::timeout(
                 Duration::from_secs(3),
                 tokio::process::Command::new("ping")
+                    .kill_on_drop(true)
                     .args(["-n", "-c", "1", "-W", "2", "-I", &dev, &host])
                     .output(),
             )
@@ -2056,6 +2059,7 @@ async fn apply_wan_default_route_preference(
     let current_routes = tokio::time::timeout(
         Duration::from_secs(2),
         tokio::process::Command::new("ip")
+            .kill_on_drop(true)
             .args(["-4", "route", "show", "default"])
             .output(),
     )
@@ -2090,7 +2094,10 @@ async fn apply_wan_default_route_preference(
 
     let target_ok = tokio::time::timeout(
         Duration::from_secs(2),
-        tokio::process::Command::new("ip").args(&args).status(),
+        tokio::process::Command::new("ip")
+            .kill_on_drop(true)
+            .args(&args)
+            .status(),
     )
     .await
     .is_ok_and(|r| r.is_ok_and(|s| s.success()));
@@ -2112,6 +2119,7 @@ async fn apply_wan_default_route_preference(
             let _ = tokio::time::timeout(
                 Duration::from_secs(2),
                 tokio::process::Command::new("ip")
+                    .kill_on_drop(true)
                     .args(["-4", "route", "del", "default", "dev", &other_rt.device])
                     .status(),
             )
@@ -2134,6 +2142,7 @@ async fn apply_wan_default_route_preference(
         let _ = tokio::time::timeout(
             Duration::from_secs(2),
             tokio::process::Command::new("ip")
+                .kill_on_drop(true)
                 .args(&deprio_args)
                 .status(),
         )

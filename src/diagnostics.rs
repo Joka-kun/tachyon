@@ -8874,7 +8874,7 @@ pub async fn run_network_tool(tool: &str, target: &str) -> Value {
 
     match tokio::time::timeout(
         Duration::from_secs(8),
-        Command::new(bin).args(&args).output(),
+        Command::new(bin).kill_on_drop(true).args(&args).output(),
     )
     .await
     {

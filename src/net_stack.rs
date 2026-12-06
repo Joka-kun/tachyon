@@ -5707,7 +5707,8 @@ pub(crate) fn extract_selective_v4_elements_from_ruleset(ruleset: &str) -> Optio
 
 async fn read_live_nft_set_elements(table: &str, set_name: &str) -> Option<Vec<String>> {
     let mut cmd = Command::new("nft");
-    cmd.args(["list", "set", "inet", table, set_name])
+    cmd.kill_on_drop(true)
+        .args(["list", "set", "inet", table, set_name])
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let out = tokio::time::timeout(Duration::from_secs(5), cmd.output())
@@ -7243,6 +7244,7 @@ async fn sync_openwrt_firewall_rules(store: &RouterStoreData) {
     let uci_show = match tokio::time::timeout(
         Duration::from_secs(3),
         Command::new("uci")
+            .kill_on_drop(true)
             .args(["-q", "show", "firewall"])
             .output(),
     )
@@ -7257,7 +7259,7 @@ async fn sync_openwrt_firewall_rules(store: &RouterStoreData) {
     }
     for args in &cmds {
         let mut cmd = Command::new("uci");
-        cmd.arg("-q");
+        cmd.kill_on_drop(true).arg("-q");
         for arg in args {
             cmd.arg(arg);
         }
@@ -7265,13 +7267,19 @@ async fn sync_openwrt_firewall_rules(store: &RouterStoreData) {
     }
     let _ = tokio::time::timeout(
         Duration::from_secs(4),
-        Command::new("uci").args(["commit", "firewall"]).status(),
+        Command::new("uci")
+            .kill_on_drop(true)
+            .args(["commit", "firewall"])
+            .status(),
     )
     .await;
     if Path::new("/etc/init.d/firewall").exists() {
         let _ = tokio::time::timeout(
             Duration::from_secs(8),
-            Command::new("/etc/init.d/firewall").arg("reload").status(),
+            Command::new("/etc/init.d/firewall")
+                .kill_on_drop(true)
+                .arg("reload")
+                .status(),
         )
         .await;
         // Re-apply fw4 guards after firewall reload flushes runtime chains
@@ -7628,6 +7636,7 @@ async fn resolve_sqm_netdev(raw_iface: &str) -> Option<String> {
         && let Ok(Ok(out)) = tokio::time::timeout(
             Duration::from_secs(2),
             Command::new("ubus")
+                .kill_on_drop(true)
                 .args(["call", &format!("network.interface.{iface}"), "status"])
                 .output(),
         )

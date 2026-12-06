@@ -4207,6 +4207,22 @@ impl RouterStoreData {
         projection
     }
 
+    /// Detached lookup snapshot for Clash proxy-group resolution.
+    ///
+    /// The resolver and its leaf-tag fallback read only these four collections.
+    /// Keep unrelated settings, condition graphs, inbound/parental/Telegram state,
+    /// device metadata and migration markers out of this request-path snapshot.
+    pub(crate) fn clash_proxy_lookup_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.sections.clone_from(&self.sections);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.balancers.clone_from(&self.balancers);
+        projection.outbound_groups.clone_from(&self.outbound_groups);
+        projection
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
