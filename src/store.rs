@@ -4213,14 +4213,7 @@ impl RouterStoreData {
     /// Keep unrelated settings, condition graphs, inbound/parental/Telegram state,
     /// device metadata and migration markers out of this request-path snapshot.
     pub(crate) fn clash_proxy_lookup_projection(&self) -> Self {
-        let mut projection = Self::empty_base();
-        projection.sections.clone_from(&self.sections);
-        projection
-            .outbound_sources
-            .clone_from(&self.outbound_sources);
-        projection.balancers.clone_from(&self.balancers);
-        projection.outbound_groups.clone_from(&self.outbound_groups);
-        projection
+        self.section_cache_projection()
     }
 
     /// Detached inputs required by the JSON two-mode route tracer.
