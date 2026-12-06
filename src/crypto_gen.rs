@@ -525,32 +525,32 @@ pub fn redact_json_value(val: &Value) -> Value {
     }
 }
 
-/// Redact an owned JSON value in place, avoiding a second allocation of its object/array tree.
+/// Redact an owned JSON value in place without recursively walking its object/array tree.
 pub(crate) fn redact_json_value_in_place(val: &mut Value) {
-    match val {
-        Value::Object(map) => {
-            for (key, value) in map.iter_mut() {
-                if is_sensitive_key(key) {
-                    match value {
-                        Value::Array(items) => {
-                            for item in items {
-                                redact_sensitive_value_in_place(item);
+    let mut pending = vec![val];
+
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map.iter_mut() {
+                    if is_sensitive_key(key) {
+                        match child {
+                            Value::Array(items) => {
+                                for item in items {
+                                    redact_sensitive_value_in_place(item);
+                                }
                             }
+                            other => redact_sensitive_value_in_place(other),
                         }
-                        other => redact_sensitive_value_in_place(other),
+                    } else {
+                        pending.push(child);
                     }
-                } else {
-                    redact_json_value_in_place(value);
                 }
             }
+            Value::Array(items) => pending.extend(items.iter_mut()),
+            Value::String(value) => redact_string_in_place(value),
+            _ => {}
         }
-        Value::Array(items) => {
-            for item in items {
-                redact_json_value_in_place(item);
-            }
-        }
-        Value::String(value) => redact_string_in_place(value),
-        _ => {}
     }
 }
 
@@ -1408,6 +1408,27 @@ mod tests {
         let mut actual = input;
         redact_json_value_in_place(&mut actual);
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn redact_json_value_in_place_handles_deeply_nested_values() {
+        const DEPTH: usize = 16_384;
+        let mut value = serde_json::json!({ "token": "deep-private-token" });
+        for _ in 0..DEPTH {
+            value = Value::Array(vec![value]);
+        }
+
+        redact_json_value_in_place(&mut value);
+
+        // Unwrap iteratively as well, so dropping the test fixture does not recurse.
+        let mut current = value;
+        for _ in 0..DEPTH {
+            let Value::Array(mut items) = current else {
+                panic!("expected nested array");
+            };
+            current = items.pop().expect("nested array item");
+        }
+        assert_eq!(current["token"], "[REDACTED]");
     }
 
     #[test]
