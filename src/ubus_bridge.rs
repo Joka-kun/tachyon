@@ -26427,7 +26427,7 @@ mod scheduled_mirror_refresh_tests {
             std::process::id(),
             crate::crypto_gen::generate_hex(4)
         ));
-        let state = Arc::new(AppState::load_or_create(dir.join("tachyon.json")).expect("load Store"));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).expect("load Store");
         let original_sections = get_json_sections_snapshot();
         let initial_store = state.data.read().await.clone();
         let initial_sections = match crate::store::sync_store_to_json_sections(&initial_store, None)
