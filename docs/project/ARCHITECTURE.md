@@ -1,6 +1,6 @@
 # Tachyon Fork — Architecture
 
-Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `b4a0ecaf048dd3888f014f1ce86c2c25da84c7aa`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
+Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `03caec5d66f034eb5b59be3467183d200a2477db`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
 
 ## Source-of-truth boundary
 
@@ -11,18 +11,18 @@ Canonical source-derived architecture map for Joka-kun/tachyon. Current integrat
 
 ## Evidence inspected
 
-Exact source baseline: `b4a0ecaf048dd3888f014f1ce86c2c25da84c7aa`.
+Exact source baseline: `03caec5d66f034eb5b59be3467183d200a2477db`.
 
 - Cargo.toml — `1afb91411c170e5ff4e9de15c4157ca05f79313a`
 - Cargo.lock — `b954d8b1a8bcdc47de44c5e254dc256a837815a0`
 - src/main.rs — `7599293d6d9add4321935045b6e239908808b803`
-- src/store.rs — `924acc65650926ca2d34f2cedee9eaeb0a5e0b3d`
+- src/store.rs — `8f04f0aa6476c3911a6d7203af6ef151e317517a`
 - src/config_gen.rs — `01f55e4b1001173c5b5bff1777d0ef502f63274e`
-- src/core_mgr.rs — `a46237b922772df362ec03b83bbd65a039ebe78a`
-- src/api.rs — `9c17815fc08caf16eb0fc20cfb0c289d5ee71cb6`
-- src/ubus_bridge.rs — `dad974cca50e26fea652a86bff0fd9e1d6285d28`
-- src/snapshots.rs — `44cb06fc28783dc8a3d704789fc0d499f9c4e994`
-- src/diagnostics.rs — `77ca662da8505b93f31818c25631a69245b630ff`
+- src/core_mgr.rs — `93d93494cf8a7c75b1c8c52b9b38019080abba09`
+- src/api.rs — `e8193d9675fd92c66292ae5bc1118ee5b0056483`
+- src/ubus_bridge.rs — `51d32eae0a48b79e0f52c2e42f5a3aa77390581a`
+- src/snapshots.rs — `4be020898fb07083fcd4da1dcd2690f9cb84dc90`
+- src/diagnostics.rs — `37478db4afe630f6c1c4ed3b2e220c57772fd0a9`
 - src/net_stack.rs — `08ab2ec492f4111282e52e99ef468e821ba60345`
 - src/tg_bot.rs — `1c53a21178cd825618876d957fe498ea5fb3c23f`
 - src/tg_bot/ops.rs — `103b62e17888ffb4db5dec8123263420ced0f91f`
@@ -95,8 +95,9 @@ This is a target boundary model, not a claim that the current source already has
 - AppState.data is the versioned StoreDataLock around persistent RouterStoreData. Async read/write guards are the production access path; mutable guards advance an in-memory revision.
 - AppState.live is a separate async lock around volatile LiveTelemetry and bounded runtime observations.
 - Store mutations should continue through the established candidate/validation/transaction path. Candidate revisions are checked before and after validation; a read projection must never become a persisted mutation candidate.
+- Multi-step configuration writes acquire the process-wide UCI transaction gate as the outer lock, then follow UCI -> mirror -> commit -> Store. REST mutation helpers hold the gate through Store commit and JSON/UCI publication; profile, snapshot and reset replacements hold it from paired capture through commit.
 - Read-only handlers should capture the smallest immutable projection they need, release guards before slow I/O, and avoid cloning the full store or live telemetry when a small view will do.
-- Preserve lock acquisition order when multiple state guards are needed. Do not hold a Tokio guard across network, filesystem, process, or other async operations.
+- Preserve lock acquisition order when multiple state guards are needed. Do not hold Store read/write guards across network, filesystem or process I/O. The UCI gate is an intentional outer serialization boundary for the bounded commit/publication sequence; keep network and Core-process awaits outside it.
 - The blocking_read and blocking_write wrappers are test-only fixtures, gated with cfg(test). They are not a production synchronous access path.
 - The current parent boxes the AI Doctor v4 provider/tool-loop future at the production entry point and at the three test call sites to keep it off constrained 512 KiB thread stacks. The exact-head test run must confirm this is sufficient; do not raise RUST_MIN_STACK to hide the failure.
 - Do not replace a short clone with serialization or network work while holding a read lock unless measured lock wait/hold data demonstrates that the trade-off is safe.
@@ -115,23 +116,23 @@ This is a target boundary model, not a claim that the current source already has
 
 ## Source concentration
 
-Current line counts from the exact product source baseline `b4a0ecaf048dd3888f014f1ce86c2c25da84c7aa`:
+Current line counts from the exact product source baseline `03caec5d66f034eb5b59be3467183d200a2477db`:
 
 | File | Lines |
 |---|---:|
-| src/config_gen.rs | 36,229 |
-| src/ubus_bridge.rs | 27,209 |
-| src/store.rs | 17,581 |
-| src/diagnostics.rs | 14,318 |
-| src/core_mgr.rs | 13,156 |
-| src/net_stack.rs | 10,929 |
-| src/api.rs | 7,117 |
-| src/tg_bot/menus.rs | 6,675 |
-| src/tg_bot/ops.rs | 4,227 |
-| src/snapshots.rs | 3,678 |
-| src/tg_bot.rs | 3,310 |
-| src/transaction.rs | 2,373 |
-| src/smart_detect.rs | 2,193 |
+| src/config_gen.rs | 36,228 |
+| src/ubus_bridge.rs | 27,214 |
+| src/store.rs | 17,592 |
+| src/diagnostics.rs | 14,347 |
+| src/core_mgr.rs | 13,155 |
+| src/net_stack.rs | 10,928 |
+| src/api.rs | 7,115 |
+| src/tg_bot/menus.rs | 6,674 |
+| src/tg_bot/ops.rs | 4,226 |
+| src/snapshots.rs | 3,713 |
+| src/tg_bot.rs | 3,309 |
+| src/transaction.rs | 2,372 |
+| src/smart_detect.rs | 2,192 |
 
 These figures identify review and ownership pressure, not runtime bottlenecks. Split only cohesive responsibilities with explicit inputs/outputs and regression coverage. Do not split a file solely to reduce line count.
 
@@ -149,7 +150,7 @@ The following changes are present in the audited `product` baseline:
 - **LKG promotion:** automatic and manual paths share an async helper that moves file persistence to `spawn_blocking`; the captured Store revision remains stable through promotion.
 - **Telegram snapshots:** file downloads use `tokio::fs::read` rather than synchronous reads on Tokio workers.
 - **Config-plan API:** uses `startup_projection()` rather than cloning the full Store; report, compiled Core JSON and nftables output are regression-tested against the full Store.
-- **Profile import:** propagates transaction errors; a staged-UCI-JSON/concurrent-extension regression protects merge semantics.
+- **Profile import and UCI serialization:** propagates transaction errors; REST mutations keep the UCI gate through commit and mirror publication; profile/snapshot/reset replacements hold it across capture-to-commit, with a competing-writer regression.
 - **CLI Store-read boundaries:** Store-independent commands dispatch before a full snapshot; server-fleet operations use the dedicated fleet projection; subscription selector resolution uses a graph-only projection without subscription payloads/credentials/cache; service-health checks use route-only section/condition/source fields and are parity-tested against full Store targets; unclassified configuration-dependent and mutation commands keep the safe full-Store fallback.
 
 ## Remaining improvement candidates

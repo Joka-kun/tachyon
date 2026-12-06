@@ -5,7 +5,7 @@ Last updated: 2026-12-06 (UTC)
 ## Git and PR state
 
 - Repository: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
-- Active fork source of truth: `product` at `b4a0ecaf048dd3888f014f1ce86c2c25da84c7aa`.
+- Active fork source of truth: `product` at `03caec5d66f034eb5b59be3467183d200a2477db`.
 - Remote branch inventory: **3 branches** — `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`.
 - The workflow-managed qualification branch has no PR and contains the same config-plan projection now integrated into `product` at `70a7edf`. Its validation run [47699377570](https://github.com/Joka-kun/tachyon/actions/runs/47699377570) remains active; keep the staging ref until it completes.
 - `main` remains the default branch. Keep it: it has a separate history from `product` and no merge base was found for a direct branch consolidation.
@@ -17,6 +17,7 @@ Last updated: 2026-12-06 (UTC)
 
 - Store mutations use revision-checked transaction candidates; full replacements use explicit expected-revision semantics.
 - JSON/UCI publication uses compact projections. Mutation candidates remain full and revision-bound where required.
+- REST mutation helpers serialize Store commit and mirror publication with the native UCI gate. Profile, snapshot and reset replacements hold the same gate from paired capture through commit, preventing native UCI writes from interleaving.
 - The Telegram route-trace handler deliberately retains its full Store snapshot because Core route-check reconciliation consumes fields outside the narrower route-matching projection.
 - Tachyon Core remains an external, unchanged component. The live router, deployed services, mini-PC and packages were not modified.
 
@@ -29,13 +30,13 @@ Last updated: 2026-12-06 (UTC)
 - Smart Detect compiles the probe plan and resolves live leaf outbounds once per tick, then reuses that plan across candidate domains.
 - Automatic and manual LKG promotion share an async helper that moves file persistence to the blocking pool while preserving revision-stable promotion semantics.
 - The config-plan API uses `startup_projection()` and `spawn_blocking`; parity tests compare the full/projected report, compiled Core JSON and nftables output.
-- Profile import propagates transaction failures; a UCI merge regression covers staged JSON edits racing with concurrent extension-field changes.
+- Profile import propagates transaction failures; staged UCI extension edits are covered by merge regression, and a competing-writer test verifies the shared UCI transaction gate.
 - Telegram snapshot file reads use Tokio filesystem I/O rather than synchronous reads on runtime workers.
 - These changes reduce copying, repeated API work and blocking I/O. No matched-device benchmark has been run; no CPU/RAM percentage improvement is claimed.
 
 ## Exact-tree hygiene audit
 
-- Recursive tree: **745 entries**, **647 tracked files**, **28,800,078 bytes**.
+- Recursive tree: **745 entries**, **647 tracked files**, **28,802,399 bytes**.
 - Source inventory: 42 Rust files, 373 TypeScript/TSX files and 82 JavaScript files.
 - Cargo manifest: 10 direct dependencies; Cargo.lock: 58 package records.
 - Duplicate blob groups: 0. No suspicious temporary/backup paths or tracked `node_modules`, `target`, `dist` or `coverage` directories were found.
@@ -43,6 +44,6 @@ Last updated: 2026-12-06 (UTC)
 
 ## Verification and release boundary
 
-- Latest code-equivalent workflow: [run 47700982615](https://github.com/Joka-kun/tachyon/actions/runs/47700982615), for source baseline `b4a0eca` (workflow head `4c3a23a`). ShellCheck passed; frontend is running. The previous run passed formatting, Clippy, unit tests, service-probe, Pure-Rust, MIPS32 and musl checks, then was cancelled during ARM packaging by the newer push.
+- Exact-head workflow: [run 47701379314](https://github.com/Joka-kun/tachyon/actions/runs/47701379314), for source baseline `03caec5`. ShellCheck/packager passed; frontend CI is running and Rust qualification is pending.
 - The prior `f6ba629` run exposed a compile error in the WARP compact-snapshot failure hint; commit `74efa1d` fixes the stale field access.
 - No release, package promotion, installation or deployment was performed.
