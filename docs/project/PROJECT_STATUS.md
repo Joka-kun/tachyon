@@ -35,7 +35,7 @@ Last updated: 2026-12-06 (UTC)
 
 ## Exact-tree hygiene audit
 
-- Recursive tree: **745 entries**, **647 tracked files**, **28,797,987 bytes**.
+- Recursive tree: **745 entries**, **647 tracked files**, **28,800,078 bytes**.
 - Source inventory: 42 Rust files, 373 TypeScript/TSX files and 82 JavaScript files.
 - Cargo manifest: 10 direct dependencies; Cargo.lock: 58 package records.
 - Duplicate blob groups: 0. No suspicious temporary/backup paths or tracked `node_modules`, `target`, `dist` or `coverage` directories were found.
