@@ -21989,22 +21989,40 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
     }
 
     #[tokio::test]
-    async fn execute_tachyon_cli_normalizes_hyphens_and_rejects_unknown_methods() {
-        let dir = std::env::temp_dir().join(format!("tachyon_cli_norm_{}", std::process::id()));
+    async fn execute_tachyon_cli_normalizes_hyphens() {
+        let dir = std::env::temp_dir().join(format!("tachyon_cli_version_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create dir");
         let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
         let core = CoreManager::new(Arc::clone(&state));
 
-        let (code, stdout, _) =
-            execute_tachyon_cli(&["show-version".to_string()], &state, &core).await;
+        let (code, stdout, _) = Box::pin(execute_tachyon_cli(
+            &["show-version".to_string()],
+            &state,
+            &core,
+        ))
+        .await;
         assert_eq!(code, 0);
         assert_eq!(stdout.trim(), crate::store::TACHYON_VERSION);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
-        let (unk_code, unk_stdout, _) =
-            execute_tachyon_cli(&["nonexistent-rpc-method".to_string()], &state, &core).await;
-        assert_eq!(unk_code, 0);
-        let parsed: Value = serde_json::from_str(unk_stdout.trim()).unwrap();
+    #[tokio::test]
+    async fn execute_tachyon_cli_returns_json_for_unknown_methods() {
+        let dir = std::env::temp_dir().join(format!("tachyon_cli_unknown_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
+        let core = CoreManager::new(Arc::clone(&state));
+
+        let (code, stdout, _) = Box::pin(execute_tachyon_cli(
+            &["nonexistent-rpc-method".to_string()],
+            &state,
+            &core,
+        ))
+        .await;
+        assert_eq!(code, 0);
+        let parsed: Value = serde_json::from_str(stdout.trim()).unwrap();
         assert_eq!(parsed.get("success").and_then(Value::as_bool), Some(false));
         assert!(
             parsed
@@ -25880,6 +25898,9 @@ mod json_mirror_merge_tests {
         std::fs::create_dir_all(&dir).expect("create temp dir");
         let state = Arc::new(AppState::load_or_create(dir.join("store.json")).expect("load store"));
         let original_sections = get_json_sections_snapshot();
+        // Force a real first write instead of depending on global mirror state
+        // left by whichever test happened to run before this one.
+        set_json_sections_snapshot(Map::new());
 
         let (mirror_guard, revision, snapshot, base_sections) =
             capture_mirror_sync_snapshot(&state).await;
