@@ -6,8 +6,8 @@ Last audited: 2026-12-06 (UTC)
 
 - Repository: `Joka-kun/tachyon`
 - Branch: `product`
-- Source commit: `b4a0ecaf048dd3888f014f1ce86c2c25da84c7aa`
-- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,800,078 bytes**
+- Source commit: `35b3516a573c467b9f9554e549c19669a16cba2c`
+- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,808,977 bytes**
 - Source inventory: **42 Rust**, **373 TypeScript/TSX**, **82 JavaScript**
 - Cargo manifest: **10 direct dependencies**
 - Cargo.lock: **58 package records**
@@ -18,7 +18,7 @@ Last audited: 2026-12-06 (UTC)
 - Temporary/backup/scratch/old/unused/deprecated/log/archive path matches: **0**
 - Tracked `node_modules/`, `target/`, `dist/` or `coverage/` directories: **0**
 - Remote branches: **3** (`main`, `product`, `qualification/product-upstream-config-plan-projection-20261206`).
-- The workflow-managed qualification branch has no PR; its config-plan `startup_projection` change is integrated into `product` at `70a7edf`. Validation run `47699377570` remains active; retain the staging ref until completion and confirm the frontend/package workflow no longer references it before removal.
+- The workflow-managed qualification branch has no PR; its config-plan `startup_projection` change is integrated into `product` at `70a7edf`. Validation run `47699377570` completed successfully. The CI workflow still uses qualification refs for generated frontend commits and ARMv6/ARMv7 package qualification, so retain this workflow-managed staging ref; do not create another one.
 - Open pull requests: **0**
 - Default branch: `main`; retained because its history is separate from the integrated `product` line.
 - No safe tracked-file deletion candidate was established. **No tracked file was deleted.**
@@ -47,6 +47,6 @@ The old candidate paths `tachyon.ru.lmo`, `divider_stream.svg`, `fe-app-tachyon/
 
 ## Verification and safety boundary
 
-- Latest code-equivalent CI: [workflow run 47700982615](https://github.com/Joka-kun/tachyon/actions/runs/47700982615), source baseline `b4a0eca`, workflow head `4c3a23a`. ShellCheck passed; frontend is running. The previous run passed all Rust and compatibility checks, then was cancelled during ARM packaging by the newer push.
+- Latest exact-source CI: [workflow run 47702856137](https://github.com/Joka-kun/tachyon/actions/runs/47702856137), source baseline `35b3516`. ShellCheck/packager passed; frontend/locale checks are running; Rust checks and ARM64 qualification are pending.
 - No matched-device benchmark was run; no CPU/RAM percentage improvement is claimed.
 - This is a repository-only audit. It does not touch Tachyon Core, the live router, running services, the mini-PC or deployed packages.
