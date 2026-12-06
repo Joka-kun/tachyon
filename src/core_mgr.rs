@@ -6807,7 +6807,7 @@ impl CoreManager {
             candidate.outbound_sources.push(warp_src);
         }
         transaction::commit_transaction(&self.state, candidate).await?;
-        let _ = self.apply_or_reload().await;
+        self.apply_or_reload().await?;
 
         Ok(prov.payload)
     }
@@ -7391,15 +7391,34 @@ impl CoreManager {
                 if sub_outcome.any_changed || plain_outcome.any_changed {
                     any_changed = true;
                 }
-                if any_changed {
-                    let _ = self.apply_or_reload().await;
-                }
+                let apply_error = if any_changed {
+                    self.apply_or_reload().await.err().map(|error| error.to_string())
+                } else {
+                    None
+                };
                 let info = self.check_updates().await;
                 let cnt = info
                     .get("lists_installed_count")
                     .and_then(Value::as_u64)
                     .unwrap_or(0);
-                json!({ "ok": true, "component": component, "action": action, "lists_count": cnt, "message": format!("Синхронизировано наборов правил (.trs/.srs): {cnt}") })
+                if let Some(error) = apply_error {
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": action,
+                        "lists_count": cnt,
+                        "lists_updated": true,
+                        "error": format!("Списки обновлены, но применить конфигурацию не удалось: {error}")
+                    })
+                } else {
+                    json!({
+                        "ok": true,
+                        "component": component,
+                        "action": action,
+                        "lists_count": cnt,
+                        "message": format!("Синхронизировано наборов правил (.trs/.srs): {cnt}")
+                    })
+                }
             }
             ("torrserver_direct", "toggle" | "restart" | "update" | "start" | "stop") => {
                 let mut candidate = self.state.data.read().await.clone();
@@ -7639,8 +7658,20 @@ impl CoreManager {
             }
             (_, "reload" | "restart") => {
                 let disp = crate::updater::component_display_name(component);
-                let _ = self.apply_or_reload().await;
-                json!({ "ok": true, "component": component, "action": action, "message": format!("{disp} перезапущен") })
+                match self.apply_or_reload().await {
+                    Ok(()) => json!({
+                        "ok": true,
+                        "component": component,
+                        "action": action,
+                        "message": format!("{disp} перезапущен")
+                    }),
+                    Err(error) => json!({
+                        "ok": false,
+                        "component": component,
+                        "action": action,
+                        "error": format!("Не удалось перезапустить {disp}: {error}")
+                    }),
+                }
             }
             _ => {
                 let disp = crate::updater::component_display_name(component);
