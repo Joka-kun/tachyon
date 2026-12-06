@@ -685,6 +685,17 @@ pub fn write_file_if_changed_durable(path: &Path, content: &[u8]) -> std::io::Re
         return Ok(false);
     }
 
+    write_file_durable_with(path, |file| file.write_all(content))?;
+    Ok(true)
+}
+
+/// Stage a replacement in the same directory and publish it only after the
+/// supplied writer succeeds and the file is synced. Parent sync is best-effort.
+/// The writer can stream large inputs and set permissions before publication.
+pub(crate) fn write_file_durable_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -731,7 +742,7 @@ pub fn write_file_if_changed_durable(path: &Path, content: &[u8]) -> std::io::Re
     };
 
     let write_res = (|| -> std::io::Result<()> {
-        file.write_all(content)?;
+        write(&mut file)?;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp_path, path)?;
@@ -746,7 +757,7 @@ pub fn write_file_if_changed_durable(path: &Path, content: &[u8]) -> std::io::Re
     #[cfg(unix)]
     sync_parent_dir(path);
 
-    Ok(true)
+    Ok(())
 }
 
 /// Best-effort persistence of a renamed directory entry on Unix filesystems.
@@ -1083,6 +1094,50 @@ tmpfs /tmp tmpfs rw 0 0
         assert!(write_file_if_changed_durable(&target, b"{\"v\":2}\n").unwrap());
         assert_eq!(std::fs::read(&target).unwrap(), b"{\"v\":2}\n");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_durable_writer_callback_failure_never_publishes_partial_file() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-platform-writer-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("config.json");
+
+        // A failed first write must not create the destination.
+        let result = write_file_durable_with(&target, |file| {
+            file.write_all(b"partial")?;
+            assert!(!target.exists());
+            Err(std::io::Error::other("injected write failure"))
+        });
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Other);
+        assert!(!target.exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+
+        std::fs::write(&target, b"old").unwrap();
+        let result = write_file_durable_with(&target, |file| {
+            file.write_all(b"partial")?;
+            assert_eq!(std::fs::read(&target)?, b"old");
+            Err(std::io::Error::other("injected write failure"))
+        });
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Other);
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        write_file_durable_with(&target, |file| {
+            file.write_all(b"new")?;
+            assert_eq!(std::fs::read(&target)?, b"old");
+            file.write_all(b" complete")
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new complete");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
