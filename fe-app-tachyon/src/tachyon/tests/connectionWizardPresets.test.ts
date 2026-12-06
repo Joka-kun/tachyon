@@ -42,7 +42,9 @@ describe('connectionWizard Quick Start Presets', () => {
       expect(preset?.directBypassLists).toContain('google_services');
     }
 
-    const essential = WIZARD_QUICK_PRESETS.find((item) => item.id === 'ru_essential');
+    const essential = WIZARD_QUICK_PRESETS.find(
+      (item) => item.id === 'ru_essential',
+    );
     expect(essential?.presetIds).toContain('ai');
     expect(essential?.enableDirectGamesBypass).toBe(false);
   });
