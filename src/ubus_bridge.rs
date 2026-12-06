@@ -19942,28 +19942,7 @@ mod tests {
     use super::*;
     use crate::store::{OutboundSource, RoutingSection};
 
-    // CI sets RUST_MIN_STACK=512 KiB for the test harness. The production
-    // current-thread runtime runs on the process main thread stack, so exercise
-    // this UBUS integration path on an 8 MiB thread to match that environment.
-    fn run_on_large_test_stack<F, Fut>(make_future: F)
-    where
-        F: FnOnce() -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + 'static,
-    {
-        std::thread::Builder::new()
-            .name("tachyon-ubus-large-stack-test".to_string())
-            .stack_size(8 * 1024 * 1024)
-            .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("build large-stack test runtime");
-                runtime.block_on(make_future());
-            })
-            .expect("spawn large-stack test thread")
-            .join()
-            .expect("large-stack test thread panicked");
-    }
+
 
     #[tokio::test]
     async fn lightweight_cli_log_handler_uses_only_recent_log_snapshot() {
@@ -26159,6 +26138,29 @@ mod section_cache_projection_tests {
 mod ubus_mutation_cancellation_tests {
     use super::*;
     use std::time::Duration;
+
+    // CI sets RUST_MIN_STACK=512 KiB for the test harness. The production
+    // current-thread runtime runs on the process main thread stack, so exercise
+    // this UBUS integration path on an 8 MiB thread to match that environment.
+    fn run_on_large_test_stack<F, Fut>(make_future: F)
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + 'static,
+    {
+        std::thread::Builder::new()
+            .name("tachyon-ubus-large-stack-test".to_string())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("build large-stack test runtime");
+                runtime.block_on(make_future());
+            })
+            .expect("spawn large-stack test thread")
+            .join()
+            .expect("large-stack test thread panicked");
+    }
 
     struct RestoreSections(Map<String, Value>);
 
