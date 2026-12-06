@@ -8,7 +8,7 @@ export function extractTranslationKeys(source, fileName = 'generated.js') {
         fileName,
         source,
         ts.ScriptTarget.Latest,
-        true,
+        false, // The visitor never reads parent pointers.
         ts.ScriptKind.JS,
     );
     const keys = new Set();
