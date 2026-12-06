@@ -3441,7 +3441,8 @@ async fn verify_luci_ubus_session(username: &str, password: &str) -> Result<bool
     })
     .to_string();
     let mut cmd = tokio::process::Command::new("ubus");
-    cmd.args(["call", "session", "login", &payload]);
+    cmd.kill_on_drop(true)
+        .args(["call", "session", "login", &payload]);
     let out = tokio::time::timeout(Duration::from_secs(3), cmd.output())
         .await
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "ubus timed out"))??;
@@ -4075,6 +4076,7 @@ async fn resolve_peer_mac_if_needed(
         && let Ok(Ok(out)) = tokio::time::timeout(
             Duration::from_millis(400),
             tokio::process::Command::new("ip")
+                .kill_on_drop(true)
                 .args(["-6", "neigh", "show", &v6.to_string()])
                 .output(),
         )
