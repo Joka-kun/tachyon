@@ -7997,9 +7997,8 @@ pub(crate) fn build_all_source_outbounds_from_sources(
     for src in sources {
         let mut pairs =
             if src.source_type == "subscription" && !src.merged_subscription_ids.is_empty() {
-                let src_map = src_map.get_or_insert_with(|| {
-                    sources.iter().map(|s| (s.id.as_str(), s)).collect()
-                });
+                let src_map = src_map
+                    .get_or_insert_with(|| sources.iter().map(|s| (s.id.as_str(), s)).collect());
                 let mut merged = src.clone();
                 let mut seen_ids = HashSet::from([src.id.as_str()]);
                 let mut seen_node_keys: HashSet<String> = merged
