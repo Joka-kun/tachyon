@@ -9108,6 +9108,57 @@ mod core_mgr_tests {
     }
 
     #[tokio::test]
+    async fn rejected_legacy_binary_actions_preserve_existing_backups() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-rejected-binary-action-{}",
+            crate::crypto_gen::generate_hex(8)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let binary = dir.join("core");
+        std::fs::write(&binary, b"previous").unwrap();
+        for component in ["tachyon", "tachyon-core"] {
+            crate::snapshots::backup_binary(&dir, component, &binary, "1.0.0").unwrap();
+        }
+        let backups = crate::snapshots::backups_dir(&dir);
+        let before: Vec<_> = ["tachyon", "tachyon-core"]
+            .into_iter()
+            .map(|component| {
+                let folder = backups.join(component);
+                (
+                    folder.clone(),
+                    std::fs::read(folder.join("binary")).unwrap(),
+                    std::fs::read(folder.join("meta.json")).unwrap(),
+                )
+            })
+            .collect();
+
+        std::fs::write(&binary, b"installed").unwrap();
+        {
+            let mut data = state.data.write().await;
+            data.settings.core_bin_path = binary.to_string_lossy().into_owned();
+            data.settings.component_backup_enabled = true;
+        }
+        let core = CoreManager::new(Arc::clone(&state));
+        for component in ["tachyon", "tachyon-core", "sing_box", "sing-box"] {
+            for action in ["update", "install", "reinstall"] {
+                let result = boxed_fut(|| core.component_action(component, action, None)).await;
+                assert_eq!(result["ok"], false);
+                assert!(
+                    result["result"]["message"]
+                        .as_str()
+                        .is_some_and(|msg| msg.contains("updater"))
+                );
+            }
+        }
+        for (folder, binary_bytes, meta_bytes) in before {
+            assert_eq!(std::fs::read(folder.join("binary")).unwrap(), binary_bytes);
+            assert_eq!(std::fs::read(folder.join("meta.json")).unwrap(), meta_bytes);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn refresh_subscription_source_parses_single_node_local_file() {
         let dir = std::env::temp_dir().join(format!(
             "tachyon_sub_local_file_{}_{}",
