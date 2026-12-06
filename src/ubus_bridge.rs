@@ -11386,6 +11386,52 @@ async fn execute_cli_lightweight_methods(
 }
 
 #[inline(never)]
+fn is_cli_snapshot_method(method: &str) -> bool {
+    // Keep this preflight in sync with the match arms in the components,
+    // early and routes/state dispatchers below. It avoids cloning the full
+    // RouterStoreData for an unsupported method.
+    matches!(
+        method,
+        "ai_doctor" | "ai_doctor_last" | "apply_quick_fix" | "check-batch"
+        "check-custom" | "check-domain" | "check-single" | "check_batch"
+        "check_byedpi_runtime" | "check_core" | "check_custom" | "check_dns"
+        "check_dns_available" | "check_domain" | "check_fakeip" | "check_inbounds"
+        "check_inbounds_config" | "check_nft" | "check_nft_rules" | "check_proxy"
+        "check_sing_box" | "check_single" | "check_tachyon_core" | "check_zapret2_runtime"
+        "check_zapret_runtime" | "component_action" | "component_action_ack" | "component_action_async"
+        "component_action_start" | "component_action_status" | "component_install_version" | "component_list_releases"
+        "component_updates_if_due" | "diagnose" | "disable" | "edition_preflight"
+        "emergency_status" | "enable" | "engine_info" | "engine_plan"
+        "escalation_status" | "event_clear" | "event_query" | "event_record"
+        "event_stats" | "event_tail" | "get-targets" | "get_byedpi_status"
+        "get_engine_info" | "get_fptn_status" | "get_olcrtc_status" | "get_tailscale_peers"
+        "get_tailscale_status" | "get_targets" | "get_wdtt_status" | "get_zapret2_status"
+        "get_zapret_status" | "global_check" | "hosts_list_status" | "hosts_list_update"
+        "job_cancel" | "job_gc" | "job_list" | "job_query"
+        "job_request_cancel" | "known_good" | "known_good_clear" | "known_good_list"
+        "known_good_promote" | "known_good_restore" | "known_good_save" | "lang"
+        "latency_test_async" | "latency_test_start" | "latency_test_status" | "leak_check"
+        "leak_check_async" | "leak_check_status" | "list_update" | "list_update_async"
+        "list_update_if_due" | "list_update_status" | "manual" | "override"
+        "probe_outbound_url" | "reload" | "reset_settings" | "resolve_domain"
+        "restart" | "route_explain" | "run" | "server_auto_configure"
+        "server_best" | "server_probe" | "server_probe_all" | "server_query"
+        "server_stats" | "server_stats_reset" | "service_action_async" | "service_action_start"
+        "service_action_status" | "service_health_check" | "set-lang" | "set_engine"
+        "set_lang" | "sing-box" | "sing_box" | "singbox"
+        "snapshot_delete" | "snapshot_diff" | "snapshot_export" | "snapshot_import"
+        "snapshot_list" | "snapshot_restore" | "snapshot_save" | "stability_report"
+        "stability_status" | "start" | "start-runtime" | "start_runtime"
+        "stop" | "stop-runtime" | "stop_runtime" | "subscription_update"
+        "subscription_update_async" | "subscription_update_if_due" | "subscription_update_status" | "switch_edition"
+        "tachyon-core" | "tachyon_core" | "tachyoncore" | "telegram"
+        "telegram_diagnose" | "telegram_set_lang" | "telegram_start" | "telegram_status"
+        "telegram_stop" | "telegram_test" | "test" | "toggle_client_bypass"
+        "trace_rules" | "ui_action_ack" | "wan_failover_check" | "wan_failover_status"
+        "watchdog" | "watchdog_start" | "watchdog_stop"
+    )
+}
+
 async fn execute_pure_rust_tachyon_cli(
     method: &str,
     rest: &[String],
@@ -11398,6 +11444,14 @@ async fn execute_pure_rust_tachyon_cli(
     // Resolve commands that do not need store/live state before allocating snapshots.
     if let Some(res) = execute_cli_part_dns_fuzzer_boxed(method, rest, state, core).await {
         return res;
+    }
+    if !is_cli_snapshot_method(method) {
+        let s = serde_json::to_string(&json!({
+            "success": false,
+            "error": format!("Unsupported method: {method}")
+        }))
+        .unwrap_or_else(|_| "{}".to_string());
+        return (0, format!("{s}\n"), String::new());
     }
 
     let d = Box::new(state.data.read().await.clone());
@@ -25917,6 +25971,10 @@ mod json_mirror_merge_tests {
         // Force the first publication to persist a non-empty mirror so the
         // test does not depend on whatever another test left in the global cache.
         set_json_sections_snapshot(Map::new());
+        {
+            let mut store = state.data.write().await;
+            store.settings.listen_port = 18081;
+        }
 
         let (mirror_guard, revision, snapshot, base_sections) =
             capture_mirror_sync_snapshot(&state).await;
