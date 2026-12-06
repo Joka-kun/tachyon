@@ -7131,6 +7131,74 @@ impl CoreManager {
         })
     }
 
+    fn lkg_rollback_response(
+        component: &str,
+        commit_result: anyhow::Result<()>,
+        apply_result: Option<anyhow::Result<()>>,
+    ) -> Value {
+        match commit_result {
+            Err(err) => {
+                // A failed persistence rollback means disk and in-memory state may diverge.
+                // Never report "unchanged" unless the transaction confirms restoration.
+                let rollback_confirmed = !format!("{err:#}").contains("store rollback failed");
+                let message = format!("Не удалось сохранить конфигурацию Last Known Good: {err:#}");
+                json!({
+                    "ok": false,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": if rollback_confirmed { Value::Bool(false) } else { Value::Null },
+                    "commit_succeeded": false,
+                    "rollback_confirmed": rollback_confirmed,
+                    "stage": if rollback_confirmed { "commit" } else { "commit_rollback" },
+                    "message": message,
+                    "error": message
+                })
+            }
+            Ok(()) => match apply_result {
+                Some(Ok(())) => json!({
+                    "ok": true,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": true,
+                    "commit_succeeded": true,
+                    "applied": true,
+                    "message": "Выполнен откат к проверенной конфигурации (Last Known Good)"
+                }),
+                Some(Err(err)) => {
+                    let message = format!(
+                        "Конфигурация Last Known Good записана, но её применение не подтверждено: {err:#}"
+                    );
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": "rollback",
+                        "commit_succeeded": true,
+                        "changed": true,
+                        "applied": false,
+                        "stage": "apply",
+                        "message": message,
+                        "error": message
+                    })
+                }
+                None => {
+                    let message =
+                        "Конфигурация Last Known Good записана, но применение не запускалось";
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": "rollback",
+                        "commit_succeeded": true,
+                        "changed": true,
+                        "applied": false,
+                        "stage": "apply",
+                        "message": message,
+                        "error": message
+                    })
+                }
+            },
+        }
+    }
+
     /// Run a background component/lists update or lifecycle action and record progress in `LiveTelemetry.jobs`.
     pub async fn run_update_job(&self, target: &str) -> Value {
         self.component_action(target, "update", None).await
@@ -7415,33 +7483,39 @@ impl CoreManager {
                             "error": format!("{e}")
                         }),
                     }
-                } else if let Some((restored, base_revision)) = {
-                    let base_revision = self.state.data.revision();
-                    transaction::load_known_good(&self.state.lkg_path)
-                        .ok()
-                        .map(|restored| (restored, base_revision))
-                } {
-                    match transaction::commit_transaction_replacement(
-                        &self.state,
-                        restored,
-                        base_revision,
-                        "rollback",
-                    )
-                    .await
-                    {
-                        Ok(_) => {
-                            let _ = self.apply_or_reload().await;
-                            json!({ "ok": true, "component": component, "action": "rollback", "changed": true, "message": "Выполнен откат к проверенной конфигурации (Last Known Good)" })
-                        }
-                        Err(e) => json!({
-                            "ok": false,
-                            "component": component,
-                            "action": "rollback",
-                            "error": format!("{e:#}")
-                        }),
-                    }
                 } else {
-                    json!({ "ok": false, "component": component, "error": "Резервная копия или снимок Last Known Good не найдены" })
+                    let base_revision = self.state.data.revision();
+                    match transaction::load_known_good(&self.state.lkg_path) {
+                        Ok(restored) => {
+                            let commit_result = transaction::commit_transaction_replacement(
+                                &self.state,
+                                restored,
+                                base_revision,
+                                "rollback",
+                            )
+                            .await
+                            .map(|_| ());
+                            let apply_result = if commit_result.is_ok() {
+                                Some(self.apply_or_reload().await)
+                            } else {
+                                None
+                            };
+                            Self::lkg_rollback_response(component, commit_result, apply_result)
+                        }
+                        Err(err) => {
+                            let message = format!(
+                                "Не удалось загрузить конфигурацию Last Known Good: {err:#}"
+                            );
+                            json!({
+                                "ok": false,
+                                "component": component,
+                                "action": "rollback",
+                                "changed": false,
+                                "message": message,
+                                "error": message
+                            })
+                        }
+                    }
                 }
             }
             (_, "check") => {
@@ -9507,6 +9581,78 @@ mod core_mgr_tests {
             .kill_on_drop(true)
             .spawn()
             .expect("spawn dummy long-lived child")
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_commit_failure() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Err(anyhow::anyhow!("validation failed")),
+            None,
+        );
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], false);
+        assert_eq!(response["commit_succeeded"], false);
+        assert_eq!(response["rollback_confirmed"], true);
+        assert_eq!(response["stage"], "commit");
+        assert!(
+            response["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("validation failed"))
+        );
+    }
+
+    #[test]
+    fn lkg_rollback_response_reports_unknown_state_when_persistence_rollback_fails() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Err(anyhow::anyhow!(
+                "Transaction commit failed writing core config: disk error; store rollback failed: read-only filesystem"
+            )),
+            None,
+        );
+        assert_eq!(response["ok"], false);
+        assert!(response["changed"].is_null());
+        assert_eq!(response["commit_succeeded"], false);
+        assert_eq!(response["rollback_confirmed"], false);
+        assert_eq!(response["stage"], "commit_rollback");
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_apply_failure_after_commit() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Ok(()),
+            Some(Err(anyhow::anyhow!("core binary missing"))),
+        );
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], false);
+        assert_eq!(response["stage"], "apply");
+        assert!(
+            response["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("core binary missing"))
+        );
+    }
+
+    #[test]
+    fn lkg_rollback_response_succeeds_only_after_commit_and_apply() {
+        let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), Some(Ok(())));
+        assert_eq!(response["ok"], true);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], true);
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_missing_apply_receipt() {
+        let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), None);
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], false);
     }
 
     #[tokio::test]
