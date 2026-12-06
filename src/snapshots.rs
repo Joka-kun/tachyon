@@ -2118,8 +2118,7 @@ pub async fn snapshot_import(
 pub async fn reset_settings_to_defaults(state: &std::sync::Arc<AppState>) -> anyhow::Result<Value> {
     let uci_guard = crate::ubus_bridge::lock_uci_transaction().await;
     let base_revision = state.data.revision();
-    let current_sections =
-        crate::ubus_bridge::capture_json_sections_seed_uci_locked(state).await;
+    let current_sections = crate::ubus_bridge::capture_json_sections_seed_uci_locked(state).await;
     let backup = snapshot_save(state, &current_sections, "pre-reset").await;
     let backup_file = backup
         .get("file")
