@@ -7,9 +7,9 @@ Last updated: 2026-12-06 (UTC)
 - Repository: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
 - Active fork source of truth: `product` at `35b3516a573c467b9f9554e549c19669a16cba2c`.
 - Remote branch inventory: **3 branches** — `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`.
-- The workflow-managed qualification branch has no PR and contains the same config-plan projection now integrated into `product` at `70a7edf`. Its validation run [47699377570](https://github.com/Joka-kun/tachyon/actions/runs/47699377570) completed successfully; the CI workflow still uses this staging ref for generated frontend commits and ARM64 package qualification.
+- The qualification branch has no PR. Its two unique commits contain the config-plan projection and parity test, both content-equivalent to the change integrated into `product` at `70a7edf`; `product` now includes stronger parity coverage. Run [47699377570](https://github.com/Joka-kun/tachyon/actions/runs/47699377570) passed. No active run depends on this specific ref; it is stale and safe to delete, but the current GitHub connection has no delete-ref action.
 - `main` remains the default branch. Keep it: it has a separate history from `product` and no merge base was found for a direct branch consolidation.
-- Open pull requests: **0**. The old stacked-PR queue is gone; retain only the single workflow-managed qualification staging ref alongside `main` and `product` while the pipeline uses it.
+- Open pull requests: **0**. The old stacked-PR queue is gone. The only redundant ref is the completed qualification staging branch; `main` and `product` are the two branches to retain.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains an ancestor of `product`; its code history is preserved.
 - Closed PR records are historical audit data; there is no open PR backlog to close.
 
