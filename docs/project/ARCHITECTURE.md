@@ -6,7 +6,7 @@ Canonical source-derived architecture map for Joka-kun/tachyon. Current integrat
 
 - Derive the target architecture from this fork's actual repository, locked dependencies, tests, build/package metadata, official upstream Tachyon source/documentation and verified behavior of this fork.
 - The installed HomeLab deployment is not the architectural baseline or target source of truth; it is being replaced by our own system. Do not copy its topology, configuration or assumptions into Tachyon. Use it only as a migration/compatibility reference when explicitly required.
-- Use the integrated `product` branch as the current fork source of truth. Closed PRs and removed qualification refs are historical provenance; do not reconstruct the product from stale PR heads. `main` remains the default branch and is retained.
+- Use the integrated `product` branch as the current fork source of truth. Closed PRs are historical provenance; do not reconstruct the product from stale PR heads. `main` remains the default branch. The single `qualification/product-upstream-config-plan-projection-20261206` ref is workflow-managed staging and must remain while its qualification run is active.
 
 
 ## Evidence inspected
