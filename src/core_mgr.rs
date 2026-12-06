@@ -8517,7 +8517,6 @@ fn apply_subscription_memory_only_updates(
     apply_subscription_memory_only_updates_plan(store, applicable)
 }
 
-
 fn build_subscription_refresh_commit_plan(
     store: &crate::store::RouterStoreData,
     snapshot: &SubscriptionRefreshSnapshot,
