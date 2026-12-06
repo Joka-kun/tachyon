@@ -12344,7 +12344,12 @@ async fn execute_pure_rust_tachyon_cli(
     {
         return res;
     }
-    let d = Box::new(state.data.read().await.clone());
+    let d = {
+        let store = state.data.read().await;
+        Box::new(
+            cli_component_store_projection(method, &store).unwrap_or_else(|| (*store).clone()),
+        )
+    };
     if let Some(res) = execute_cli_part_components_boxed(method, rest, state, core, Some(&d)).await
     {
         return res;
@@ -13923,6 +13928,19 @@ fn cli_component_requires_store(method: &str) -> bool {
             | "subscription_update_if_due"
             | "service_health_check"
     )
+}
+
+fn cli_component_store_projection(
+    method: &str,
+    store: &crate::store::RouterStoreData,
+) -> Option<crate::store::RouterStoreData> {
+    match method {
+        "subscription_update" | "subscription_update_async" | "subscription_update_if_due" => {
+            Some(store.section_cache_projection())
+        }
+        "service_health_check" => Some(store.service_health_projection()),
+        _ => None,
+    }
 }
 
 #[inline(never)]
@@ -21933,44 +21951,76 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
     }
 
     #[test]
-    fn resolve_subscription_cli_target_resolves_single_source_and_case_insensitive_section() {
+    fn resolve_subscription_cli_target_preserves_full_and_projected_resolution() {
         let mut store = crate::store::RouterStoreData::default();
         store.outbound_sources = ["src_a", "src_b", "src_c", "src_d"]
             .into_iter()
             .map(|id| crate::store::OutboundSource {
                 id: id.to_string(),
+                name: if id == "src_c" {
+                    "Provider C".to_string()
+                } else {
+                    String::new()
+                },
                 source_type: "subscription".to_string(),
                 ..Default::default()
             })
             .collect();
+        store.outbound_groups.push(crate::store::OutboundGroup {
+            id: "group-subs".to_string(),
+            enabled: true,
+            source_refs: vec!["src_d".to_string()],
+            ..Default::default()
+        });
+        store.balancers.push(crate::store::BalancerConfig {
+            id: "balancer-subs".to_string(),
+            enabled: true,
+            outbound_group_levels: vec!["group-subs".to_string()],
+            ..Default::default()
+        });
         store.sections.push(crate::store::RoutingSection {
             id: "Main".to_string(),
             outbound_source_refs: vec![
                 "src_a".to_string(),
                 "src_b".to_string(),
                 "src_c".to_string(),
-                "src_d".to_string(),
             ],
             ..Default::default()
         });
+        store.sections.push(crate::store::RoutingSection {
+            id: "Group".to_string(),
+            connection_type: "group".to_string(),
+            outbound_group_ref: "group-subs".to_string(),
+            ..Default::default()
+        });
+        store.sections.push(crate::store::RoutingSection {
+            id: "Balancer".to_string(),
+            balancer_refs: vec!["balancer-subs".to_string()],
+            ..Default::default()
+        });
 
-        assert_eq!(resolve_subscription_cli_target(&store, "Main", ""), "Main");
-        assert_eq!(
-            resolve_subscription_cli_target(&store, "Main", "src_b"),
-            "src_b"
-        );
-        assert_eq!(
-            resolve_subscription_cli_target(&store, "Main", "2"),
-            "src_b"
-        );
-        assert_eq!(
-            resolve_subscription_cli_target(&store, "main", "2"),
-            "src_b"
-        );
-        assert_eq!(
-            resolve_subscription_cli_target(&store, "Main", "99"),
-            "__missing_subscription_index__:99"
-        );
+        let projection = store.section_cache_projection();
+        for (section, selector, expected) in [
+            ("Main", "", "Main"),
+            ("Main", "src_b", "src_b"),
+            ("Main", "2", "src_b"),
+            ("main", "2", "src_b"),
+            ("main", "provider c", "src_c"),
+            ("Main", "99", "__missing_subscription_index__:99"),
+            ("Group", "1", "src_d"),
+            ("Balancer", "1", "src_d"),
+        ] {
+            assert_eq!(
+                resolve_subscription_cli_target(&store, section, selector),
+                expected,
+                "full Store resolution for {section}/{selector}"
+            );
+            assert_eq!(
+                resolve_subscription_cli_target(&projection, section, selector),
+                expected,
+                "projected resolution for {section}/{selector}"
+            );
+        }
     }
 
     #[test]
@@ -25084,6 +25134,56 @@ mod cli_component_store_snapshot_tests {
                 "{method} should be dispatched before cloning the store"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod cli_component_projection_tests {
+    use super::*;
+
+    #[test]
+    fn component_commands_capture_only_their_required_store_inputs() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.settings.proxy_mode = "socks".to_string();
+        store.settings.fakeip_enabled = true;
+        store.sections.push(crate::store::RoutingSection {
+            id: "main".to_string(),
+            ..Default::default()
+        });
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "condition".to_string(),
+            ..Default::default()
+        });
+        store.outbound_sources.push(crate::store::OutboundSource {
+            id: "source".to_string(),
+            ..Default::default()
+        });
+        store.outbound_groups.push(crate::store::OutboundGroup {
+            id: "group".to_string(),
+            ..Default::default()
+        });
+
+        let subscription = cli_component_store_projection("subscription_update", &store)
+            .expect("subscription command projection");
+        assert_eq!(subscription.sections.len(), 1);
+        assert_eq!(subscription.outbound_sources.len(), 1);
+        assert_eq!(subscription.outbound_groups.len(), 1);
+        assert!(subscription.conditions.is_empty());
+        assert!(!subscription.settings.fakeip_enabled);
+
+        let health = cli_component_store_projection("service_health_check", &store)
+            .expect("service-health projection");
+        assert_eq!(health.settings.proxy_mode, "socks");
+        assert_eq!(health.sections.len(), 1);
+        assert_eq!(health.outbound_sources.len(), 1);
+        assert_eq!(health.conditions.len(), 1);
+        assert!(health.outbound_groups.is_empty());
+        assert!(!health.settings.fakeip_enabled);
+
+        assert!(
+            cli_component_store_projection("component_action", &store).is_none(),
+            "unrelated component commands must not request a Store projection"
+        );
     }
 }
 

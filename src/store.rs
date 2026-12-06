@@ -4264,6 +4264,25 @@ impl RouterStoreData {
         projection
     }
 
+    /// Detached inputs for service-health route selection and probe target construction.
+    ///
+    /// The CLI health check reads only proxy mode, routing sections, conditions and
+    /// outbound-source metadata. Keep unrelated config, server, parental and UI state
+    /// out of this request-path snapshot.
+    pub(crate) fn service_health_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection
+            .settings
+            .proxy_mode
+            .clone_from(&self.settings.proxy_mode);
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
@@ -12831,6 +12850,60 @@ mod tests {
         assert!(projection.applied_migrations.is_empty());
         assert!(projection.settings.admin_pass_hash.is_empty());
         assert!(projection.settings.session_secret.is_empty());
+    }
+
+    #[test]
+    fn service_health_projection_keeps_route_inputs_and_omits_unrelated_state() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.proxy_mode = "socks".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.admin_pass_hash = "not-copied".to_string();
+        store.sections.push(RoutingSection {
+            id: "health-main".to_string(),
+            connection_type: "proxy".to_string(),
+            ..Default::default()
+        });
+        store.conditions.push(TrafficCondition {
+            id: "health-condition".to_string(),
+            domains: vec!["api.openai.com".to_string()],
+            ..Default::default()
+        });
+        store.outbound_sources.push(OutboundSource {
+            id: "health-source".to_string(),
+            source_type: "desync".to_string(),
+            ..Default::default()
+        });
+        store.outbound_groups.push(OutboundGroup {
+            id: "unused-group".to_string(),
+            ..Default::default()
+        });
+        store.balancers.push(BalancerConfig {
+            id: "unused-balancer".to_string(),
+            ..Default::default()
+        });
+        store.device_registry.insert(
+            "aa:bb:cc:dd:ee:ff".to_string(),
+            DeviceMeta::default(),
+        );
+
+        let projection = store.service_health_projection();
+
+        assert_eq!(projection.settings.proxy_mode, "socks");
+        assert!(!projection.settings.fakeip_enabled);
+        assert!(projection.settings.admin_pass_hash.is_empty());
+        assert_eq!(projection.sections.len(), 1);
+        assert_eq!(projection.sections[0].id, "health-main");
+        assert_eq!(projection.conditions.len(), 1);
+        assert_eq!(projection.conditions[0].id, "health-condition");
+        assert_eq!(projection.outbound_sources.len(), 1);
+        assert_eq!(projection.outbound_sources[0].id, "health-source");
+        assert!(projection.outbound_groups.is_empty());
+        assert!(projection.balancers.is_empty());
+        assert!(projection.servers.is_empty());
+        assert!(projection.profiles.is_empty());
+        assert!(projection.schedules.is_empty());
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
     }
 
     #[test]
