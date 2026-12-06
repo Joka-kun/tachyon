@@ -795,10 +795,8 @@ pub async fn promote_to_known_good_async(
     let store = state.data.read().await;
     let snapshot = store.clone();
     let lkg_path = state.lkg_path.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        promote_to_known_good(&lkg_path, &snapshot)
-    })
-    .await;
+    let result =
+        tokio::task::spawn_blocking(move || promote_to_known_good(&lkg_path, &snapshot)).await;
     drop(store);
     result
 }
