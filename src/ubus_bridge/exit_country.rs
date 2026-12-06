@@ -44,12 +44,12 @@ fn exit_country_cache_slot() -> &'static tokio::sync::Mutex<ExitCountryCacheMap>
     EXIT_COUNTRY_CACHE.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-pub(super) fn exit_country_cache_key(active_node: &str) -> String {
+pub(super) fn exit_country_cache_key(active_node: &str) -> &str {
     let trimmed = active_node.trim();
     if trimmed.is_empty() {
-        EXIT_COUNTRY_DEFAULT_CACHE_KEY.to_string()
+        EXIT_COUNTRY_DEFAULT_CACHE_KEY
     } else {
-        trimmed.to_string()
+        trimmed
     }
 }
 
@@ -65,7 +65,7 @@ pub(super) fn exit_country_cache_get(
         return None;
     }
     let key = exit_country_cache_key(active_node);
-    let (entry, cached_gen, cached_epoch) = cache.get(&key)?;
+    let (entry, cached_gen, cached_epoch) = cache.get(key)?;
     if *cached_gen == store_gen
         && *cached_epoch == cred_epoch
         && entry.is_valid_for(active_node, refresh, ttl)
@@ -86,7 +86,7 @@ pub(super) fn exit_country_cache_insert(
 ) {
     let key = exit_country_cache_key(&entry.active_node);
     cache.retain(|k, (cached, cached_gen, cached_epoch)| {
-        k != &key
+        k.as_str() != key
             && *cached_gen == store_gen
             && *cached_epoch == cred_epoch
             && cached.cached_at.elapsed() < ttl
@@ -102,7 +102,7 @@ pub(super) fn exit_country_cache_insert(
         cache.remove(&oldest_key);
     }
     if max_entries > 0 {
-        cache.insert(key, (entry, store_gen, cred_epoch));
+        cache.insert(key.to_owned(), (entry, store_gen, cred_epoch));
     }
 }
 
