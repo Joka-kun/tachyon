@@ -25148,14 +25148,25 @@ mod cli_component_projection_tests {
         store.settings.fakeip_enabled = !projection_default_fakeip;
         store.sections.push(crate::store::RoutingSection {
             id: "main".to_string(),
+            enabled: true,
+            connection_type: "proxy".to_string(),
+            outbound_source_refs: vec!["source".to_string()],
+            condition_refs: vec!["condition".to_string()],
+            domains: vec!["section.example.com".to_string()],
+            community_lists: vec!["youtube".to_string()],
             ..Default::default()
         });
         store.conditions.push(crate::store::TrafficCondition {
             id: "condition".to_string(),
+            enabled: true,
+            domains: vec!["condition.example.com".to_string()],
+            community_lists: vec!["youtube".to_string()],
             ..Default::default()
         });
         store.outbound_sources.push(crate::store::OutboundSource {
             id: "source".to_string(),
+            enabled: true,
+            source_type: "desync".to_string(),
             subscription_urls: vec!["https://example.invalid/sub".to_string()],
             password: "not-copied".to_string(),
             cached_nodes: vec![crate::store::ParsedProxyNode {
@@ -25207,6 +25218,20 @@ mod cli_component_projection_tests {
             health.settings.fakeip_enabled,
             store.settings.fakeip_enabled
         );
+
+        let full_targets = build_service_health_targets(
+            &store.sections,
+            &store.outbound_sources,
+            &store.conditions,
+            false,
+        );
+        let projected_targets = build_service_health_targets(
+            &health.sections,
+            &health.outbound_sources,
+            &health.conditions,
+            false,
+        );
+        assert_eq!(projected_targets, full_targets);
 
         assert!(
             cli_component_store_projection("component_action", &store).is_none(),
