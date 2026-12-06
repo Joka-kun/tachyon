@@ -2624,10 +2624,15 @@ async fn render_lkg_view(state: &Arc<AppState>) -> BotReply {
 }
 
 async fn promote_lkg_reply(state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let text = match transaction::promote_to_known_good(&state.lkg_path, &d) {
-        Ok(true) => format!(
+    let snapshot = state.data.read().await.clone();
+    let lkg_path = state.lkg_path.clone();
+    let ru = is_ru(&snapshot);
+    let promote_result = tokio::task::spawn_blocking(move || {
+        transaction::promote_to_known_good(&lkg_path, &snapshot)
+    })
+    .await;
+    let text = match promote_result {
+        Ok(Ok(true)) => format!(
             "[OK] {}",
             tr(
                 ru,
@@ -2635,7 +2640,7 @@ async fn promote_lkg_reply(state: &Arc<AppState>) -> BotReply {
                 "Current configuration promoted to Last Known Good."
             )
         ),
-        Ok(false) => format!(
+        Ok(Ok(false)) => format!(
             "[OK] {}",
             tr(
                 ru,
@@ -2643,7 +2648,11 @@ async fn promote_lkg_reply(state: &Arc<AppState>) -> BotReply {
                 "Last Known Good is already up to date."
             )
         ),
-        Err(e) => format!("[ERR] {}", escape_html(&e.to_string())),
+        Ok(Err(e)) => format!("[ERR] {}", escape_html(&e.to_string())),
+        Err(e) => format!(
+            "[ERR] {}",
+            escape_html(&format!("LKG snapshot task failed: {e}"))
+        ),
     };
     let kb = inline_kb(vec![vec![
         cb_btn(tr(ru, "Эталон LKG", "LKG View"), "lkg_view"),
