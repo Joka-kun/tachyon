@@ -19942,6 +19942,29 @@ mod tests {
     use super::*;
     use crate::store::{OutboundSource, RoutingSection};
 
+    // Tokio's current-thread test macro runs on the harness's small 2 MiB
+    // stack. The production current-thread runtime uses the process main
+    // thread stack, so exercise the UBUS integration path on an 8 MiB thread.
+    fn run_on_large_test_stack<F, Fut>(make_future: F)
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + 'static,
+    {
+        std::thread::Builder::new()
+            .name("tachyon-ubus-large-stack-test".to_string())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("build large-stack test runtime");
+                runtime.block_on(make_future());
+            })
+            .expect("spawn large-stack test thread")
+            .join()
+            .expect("large-stack test thread panicked");
+    }
+
     #[tokio::test]
     async fn lightweight_cli_log_handler_uses_only_recent_log_snapshot() {
         let dir = std::env::temp_dir().join(format!(
@@ -23453,8 +23476,9 @@ tls=TLSv1.3
         }
     }
 
-    #[tokio::test]
-    async fn ubus_batch_uci_set_coalesces_sync_and_skips_noop_transactions() {
+    #[test]
+    fn ubus_batch_uci_set_coalesces_sync_and_skips_noop_transactions() {
+        run_on_large_test_stack(|| async move {
         Box::pin(async move {
             let _test_uci_guard = test_uci_snapshot_lock().lock().await;
         let dir =
@@ -23614,6 +23638,7 @@ tls=TLSv1.3
         let _ = std::fs::remove_dir_all(&dir);
         })
         .await;
+        });
     }
 
     #[tokio::test]
@@ -26388,8 +26413,9 @@ mod ubus_mutation_cancellation_tests {
         assert!(!ubus_item_requires_cancellation_safe_mutation(&uci_get));
     }
 
-    #[tokio::test]
-    async fn cancelled_ubus_uci_batch_finishes_json_to_store_import() {
+    #[test]
+    fn cancelled_ubus_uci_batch_finishes_json_to_store_import() {
+        run_on_large_test_stack(|| async move {
         let _test_guard = test_uci_snapshot_lock().lock().await;
         clear_uci_rollback_baseline();
 
@@ -26488,6 +26514,7 @@ mod ubus_mutation_cancellation_tests {
 
         clear_uci_rollback_baseline();
         let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     #[tokio::test]
