@@ -17,6 +17,7 @@ mod core_mgr;
 mod crypto_gen;
 mod deflate;
 mod diagnostics;
+mod dns_packet;
 #[cfg(feature = "fuzzer")]
 mod fuzzer;
 mod geo;

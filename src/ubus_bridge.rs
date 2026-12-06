@@ -10061,7 +10061,7 @@ fn query_single_udp_dns(
     qtype: u16,
     timeout: Duration,
 ) -> Option<Vec<String>> {
-    let pkt = diagnostics::build_dns_query_packet(host, qtype)?;
+    let pkt = crate::dns_packet::build_dns_query_packet(host, qtype)?;
     let bind_addr = if server.starts_with('[') {
         "[::]:0"
     } else {

@@ -3908,7 +3908,7 @@ impl CoreManager {
         }
 
         for qtype in [1u16, 28u16] {
-            let query = crate::diagnostics::build_dns_query_packet(&host, qtype)?;
+            let query = crate::dns_packet::build_dns_query_packet(&host, qtype)?;
             for srv in &servers {
                 let bind_addr = if srv.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
                 let Ok(sock) = tokio::net::UdpSocket::bind(bind_addr).await else {
@@ -3927,11 +3927,8 @@ impl CoreManager {
                 else {
                     continue;
                 };
-                let (is_fakeip, ip, rcode) = crate::diagnostics::parse_dns_fakeip_response(
-                    &buf[..n],
-                    &fakeip_v4,
-                    &fakeip_v6,
-                );
+                let (is_fakeip, ip, rcode) =
+                    crate::dns_packet::parse_dns_fakeip_response(&buf[..n], &fakeip_v4, &fakeip_v6);
                 if rcode == 0
                     && !is_fakeip
                     && !ip.is_empty()
@@ -9877,7 +9874,7 @@ mod core_mgr_tests {
             Some("77.88.8.8:53".parse().unwrap())
         );
 
-        let pkt = crate::diagnostics::build_dns_query_packet("sub.skytunnel.pw", 1)
+        let pkt = crate::dns_packet::build_dns_query_packet("sub.skytunnel.pw", 1)
             .expect("dns query packet");
         assert!(pkt.len() > 20);
         // Simulate FakeIP vs Real IP response rejection
@@ -9894,7 +9891,7 @@ mod core_mgr_tests {
             198, 18, 0, 7, // FakeIP
         ]);
         let (is_fake, ip, rcode) =
-            crate::diagnostics::parse_dns_fakeip_response(&fake_resp, "198.18.0.0/15", "fc00::/18");
+            crate::dns_packet::parse_dns_fakeip_response(&fake_resp, "198.18.0.0/15", "fc00::/18");
         assert_eq!(rcode, 0);
         assert!(is_fake);
         assert_eq!(ip, "198.18.0.7");
