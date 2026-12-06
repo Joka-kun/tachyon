@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::crypto_gen;
-use crate::store::{AppState, RouterStoreData, unix_now_secs};
+use crate::store::{AppState, MirrorSectionsSeed, RouterStoreData, unix_now_secs};
 use crate::transaction;
 
 pub const PROFILE_FORMAT: &str = "tachyon-profile-v1";
@@ -1051,7 +1051,7 @@ pub async fn snapshot_diff(
 pub async fn snapshot_restore(
     state: &std::sync::Arc<AppState>,
     file_arg: &str,
-) -> anyhow::Result<(TachyonProfileV1, Map<String, Value>)> {
+) -> anyhow::Result<TachyonProfileV1> {
     let dir = snapshots_dir(state);
     let path = resolve_snapshot_path(&dir, file_arg)
         .ok_or_else(|| anyhow::anyhow!("Снапшот '{file_arg}' не найден"))?;
@@ -1061,22 +1061,21 @@ pub async fn snapshot_restore(
         prof.store_data
             .import_from_json_sections(&prof.config_sections);
     }
-    transaction::commit_transaction_replacement(
+    // Capture the newest extension-field seed after loading the snapshot. The
+    // transaction rechecks base_revision, so any intervening Store commit aborts.
+    let sections = crate::ubus_bridge::capture_json_sections_seed(state)
+        .await
+        .with_sections(prof.config_sections.clone());
+    transaction::commit_transaction_replacement_with_mirror_seed(
         state,
         prof.store_data.clone(),
         base_revision,
         "snapshot",
+        sections,
     )
     .await?;
     restore_certs(state, &prof.certs);
-    let committed = state.data.read().await.clone();
-    let existing_val = Value::Object(prof.config_sections.clone());
-    let sections = match crate::store::sync_store_to_json_sections(&committed, Some(&existing_val))
-    {
-        Value::Object(map) => map,
-        _ => prof.config_sections.clone(),
-    };
-    Ok((prof, sections))
+    Ok(prof)
 }
 
 /// Escape non-ASCII chars as `\uXXXX` so UTF-8 byte offsets and JS UTF-16 `.length` match 1:1
@@ -1623,10 +1622,7 @@ fn apply_profile_to_state_data(
 
 pub enum ImportOutcome {
     ResponseOnly(Value),
-    AppliedState {
-        response: Value,
-        new_sections: Map<String, Value>,
-    },
+    AppliedState { response: Value },
 }
 
 async fn offload_import_blocking<T, F>(f: F) -> anyhow::Result<T>
@@ -1652,7 +1648,7 @@ where
 
 pub async fn snapshot_import(
     state: &std::sync::Arc<AppState>,
-    current_sections: &Map<String, Value>,
+    current_sections: Option<MirrorSectionsSeed>,
     arg: Option<&str>,
 ) -> ImportOutcome {
     let raw_arg = arg.unwrap_or("/tmp/tachyon-snapshot-import.json").trim();
@@ -1756,20 +1752,30 @@ pub async fn snapshot_import(
             }
         };
 
-        // Save automatic pre-transfer snapshot first
-        let _ = snapshot_save(state, current_sections, "pre-transfer").await;
+        // Capture Store and extension fields under one mirror gate. A seeded
+        // transaction cannot publish one revision while this import reads another.
+        let (current_store, captured_sections) =
+            crate::ubus_bridge::capture_store_and_json_sections_seed(state).await;
+        let current_sections = current_sections.unwrap_or(captured_sections);
+        // Save automatic pre-transfer snapshot first.
+        let _ = snapshot_save(state, &current_sections, "pre-transfer").await;
 
-        let current_store = state.data.read().await.clone();
         let (mut next_store, next_sections) =
-            apply_profile_to_state_data(&current_store, current_sections, &prof, mode);
+            apply_profile_to_state_data(&current_store, &current_sections, &prof, mode);
         next_store.base_revision = current_store.base_revision;
         if let Ok(mut guard) = import_buffer().lock() {
             guard.clear();
             guard.shrink_to_fit();
         }
 
-        if let Err(e) =
-            transaction::commit_transaction_with_source(state, next_store, "import").await
+        let new_sections = current_sections.with_sections(next_sections);
+        if let Err(e) = transaction::commit_transaction_with_source_and_mirror_seed(
+            state,
+            next_store,
+            "import",
+            new_sections,
+        )
+        .await
         {
             return ImportOutcome::ResponseOnly(json!({
                 "success": false,
@@ -1785,7 +1791,6 @@ pub async fn snapshot_import(
                 "scope": prof.scope,
                 "counts": prof.counts
             }),
-            new_sections: next_sections,
         };
     }
 
@@ -1885,38 +1890,33 @@ pub async fn snapshot_import(
     }))
 }
 
-pub async fn reset_settings_to_defaults(
-    state: &std::sync::Arc<AppState>,
-    current_sections: &Map<String, Value>,
-) -> anyhow::Result<(Value, Map<String, Value>)> {
-    let backup = snapshot_save(state, current_sections, "pre-reset").await;
+pub async fn reset_settings_to_defaults(state: &std::sync::Arc<AppState>) -> anyhow::Result<Value> {
+    let base_revision = state.data.revision();
+    let current_sections = crate::ubus_bridge::capture_json_sections_seed(state).await;
+    let backup = snapshot_save(state, &current_sections, "pre-reset").await;
     let backup_file = backup
         .get("file")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
 
-    let base_revision = state.data.revision();
     let default_store = RouterStoreData::factory_defaults();
-    transaction::commit_transaction_replacement(
+    let default_sections = current_sections.with_sections(Map::new());
+    transaction::commit_transaction_replacement_with_mirror_seed(
         state,
-        default_store.clone(),
+        default_store,
         base_revision,
         "reset",
+        default_sections,
     )
     .await?;
-
-    let default_sections = match crate::store::sync_store_to_json_sections(&default_store, None) {
-        Value::Object(map) => map,
-        _ => Map::new(),
-    };
 
     let resp = json!({
         "success": true,
         "backup_file": backup_file,
         "message": "Настройки сброшены к заводским значениям"
     });
-    Ok((resp, default_sections))
+    Ok(resp)
 }
 
 // ---------------------------------------------------------------------------
@@ -2306,7 +2306,6 @@ pub async fn build_client_transfer_ticket(state: &AppState) -> Value {
 
 pub async fn import_client_transfer_ticket(
     state: &std::sync::Arc<AppState>,
-    current_sections: &Map<String, Value>,
     raw_ticket: &str,
 ) -> ImportOutcome {
     let ticket = match decode_client_transfer_ticket(raw_ticket) {
@@ -2420,21 +2419,12 @@ pub async fn import_client_transfer_ticket(
         }));
     }
 
-    let committed = state.data.read().await.clone();
-    let existing_val = Value::Object(current_sections.clone());
-    let new_sections =
-        match crate::store::sync_store_to_json_sections(&committed, Some(&existing_val)) {
-            Value::Object(m) => m,
-            _ => current_sections.clone(),
-        };
-
     ImportOutcome::AppliedState {
         response: json!({
             "success": true,
             "added_subscriptions": added_subs,
             "added_nodes": added_nodes,
         }),
-        new_sections,
     }
 }
 
@@ -2520,6 +2510,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_snapshot_lifecycle_retention_diff_and_restore() {
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
         let tmp = std::env::temp_dir().join(format!("tachyon_snap_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let state = make_test_state(&tmp);
@@ -2598,7 +2589,7 @@ mod tests {
         assert!(!diff_txt.contains("rotated-secret-value"));
 
         // Restore and verify dns_type rolled back
-        let (_prof, _restored_sec) = snapshot_restore(&state, &newest_file)
+        let _prof = snapshot_restore(&state, &newest_file)
             .await
             .expect("restore ok");
         assert_eq!(state.data.read().await.settings.dns_type, "doh");
@@ -2610,9 +2601,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    fn transfer_test_lock() -> &'static tokio::sync::Mutex<()> {
+        static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+        LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
+
     #[tokio::test]
-    async fn test_transfer_code_inspect_apply_merge_and_chunked_export() {
-        let tmp = std::env::temp_dir().join(format!("tachyon_xfer_test_{}", std::process::id()));
+    async fn test_transfer_code_inspect_apply_merge() {
+        let _transfer_guard = transfer_test_lock().lock().await;
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon_xfer_apply_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let state = make_test_state(&tmp);
 
@@ -2622,55 +2621,79 @@ mod tests {
             json!({ ".type": "section", ".name": "Gaming", "name": "Игровой профиль" }),
         );
 
-        let exp = snapshot_export(&state, &sections, Some("code:routes")).await;
+        let exp = Box::pin(snapshot_export(&state, &sections, Some("code:routes"))).await;
         assert_eq!(exp.get("success").and_then(Value::as_bool), Some(true));
         let code = exp
             .get("code")
             .and_then(Value::as_str)
-            .expect("transfer code");
+            .expect("transfer code")
+            .to_string();
         assert!(code.starts_with("tachyon://rs2/routes/"));
 
-        // Inspect transfer code
-        let inspect =
-            match snapshot_import(&state, &Map::new(), Some(&format!("code-inspect:{code}"))).await
-            {
-                ImportOutcome::ResponseOnly(v) => v,
-                ImportOutcome::AppliedState { response, .. } => response,
-            };
+        let inspect = match Box::pin(snapshot_import(
+            &state,
+            None,
+            Some(&format!("code-inspect:{code}")),
+        ))
+        .await
+        {
+            ImportOutcome::ResponseOnly(v) => v,
+            ImportOutcome::AppliedState { response, .. } => response,
+        };
         assert_eq!(inspect.get("success").and_then(Value::as_bool), Some(true));
         assert_eq!(inspect.get("scope").and_then(Value::as_str), Some("routes"));
 
-        // Merge into existing sections
         let mut target_sections = Map::new();
         target_sections.insert(
             "Existing".to_string(),
             json!({ ".type": "section", ".name": "Existing", "name": "Текущий" }),
         );
-        match snapshot_import(
+        match Box::pin(snapshot_import(
             &state,
-            &target_sections,
+            Some(state.new_mirror_sections_seed(target_sections)),
             Some(&format!("code-apply:merge:{code}")),
-        )
+        ))
         .await
         {
-            ImportOutcome::AppliedState {
-                response,
-                new_sections,
-            } => {
+            ImportOutcome::AppliedState { response } => {
                 assert_eq!(response.get("success").and_then(Value::as_bool), Some(true));
+                let new_sections = state
+                    .pending_mirror_sections_seed()
+                    .expect("committed import seed");
                 assert!(new_sections.contains_key("Existing"));
                 assert!(new_sections.contains_key("Gaming"));
             }
             ImportOutcome::ResponseOnly(v) => panic!("expected AppliedState, got {v}"),
         }
 
-        // Chunked export reader preserves UTF-8 / Cyrillic names cleanly
-        let _ = snapshot_export(&state, &sections, Some("current")).await;
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_chunked_export_reader_preserves_utf8() {
+        let _transfer_guard = transfer_test_lock().lock().await;
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon_xfer_chunk_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let state = make_test_state(&tmp);
+
+        let mut sections = Map::new();
+        sections.insert(
+            "Gaming".to_string(),
+            json!({ ".type": "section", ".name": "Gaming", "name": "Игровой профиль" }),
+        );
+        let _ = Box::pin(snapshot_export(&state, &sections, Some("current"))).await;
+
         let mut assembled = String::new();
         let mut offset = 0usize;
         loop {
-            let chunk_res =
-                snapshot_export(&state, &sections, Some(&format!("read-chunk:{offset}:512"))).await;
+            let chunk_res = Box::pin(snapshot_export(
+                &state,
+                &sections,
+                Some(&format!("read-chunk:{offset}:512")),
+            ))
+            .await;
             let piece = chunk_res.get("chunk").and_then(Value::as_str).unwrap_or("");
             assembled.push_str(piece);
             offset += piece.encode_utf16().count();
@@ -2735,20 +2758,13 @@ mod tests {
         custom.settings.dns_type = "dot".to_string();
         custom.settings.listen_port = 18080;
         let state = AppState::load_or_create(&store_path).expect("state");
-        {
-            let mut w = state.data.blocking_write();
-            *w = custom;
-        }
         rt.block_on(async {
+            {
+                let mut w = state.data.write().await;
+                *w = custom;
+            }
             state.save().await.expect("save custom");
-            let cur_secs =
-                match crate::store::sync_store_to_json_sections(&*state.data.read().await, None) {
-                    Value::Object(m) => m,
-                    _ => Map::new(),
-                };
-            let (resp, _default_secs) = reset_settings_to_defaults(&state, &cur_secs)
-                .await
-                .expect("reset");
+            let resp = reset_settings_to_defaults(&state).await.expect("reset");
             assert_eq!(resp.get("success").and_then(Value::as_bool), Some(true));
             let after = state.data.read().await;
             let expected = RouterStoreData::factory_defaults();
@@ -2822,8 +2838,7 @@ mod tests {
             w.sections.clear();
             w.outbound_sources.clear();
         }
-        let outcome =
-            import_client_transfer_ticket(&dst_state, &serde_json::Map::new(), ticket_uri).await;
+        let outcome = import_client_transfer_ticket(&dst_state, ticket_uri).await;
         match outcome {
             ImportOutcome::AppliedState { response, .. } => {
                 assert_eq!(response["success"], true);

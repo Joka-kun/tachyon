@@ -9,7 +9,7 @@
     "lint": "eslint src --ext .ts,.tsx",
     "lint:fix": "eslint src --ext .ts,.tsx --fix",
     "build:views": "node --no-warnings build-views.js",
-    "build": "tsc --noEmit && tsup src/main.ts && npm run build:views",
+    "build": "tsc --noEmit && tsup src/main.ts && npm run build:views && npm run locales:distribute",
     "build:light": "node build-light.js",
     "dev": "tsup src/main.ts --watch",
     "test": "vitest",

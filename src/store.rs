@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::crypto_gen;
@@ -4050,14 +4050,52 @@ impl RouterStoreData {
         projection
     }
 
+    /// Server-fleet views use the same four collections as section-cache views.
     pub(crate) fn server_fleet_projection(&self) -> Self {
+        self.section_cache_projection()
+    }
+
+    /// Owned inputs required to publish the JSON/UCI mirror and section caches.
+    ///
+    /// Reuses the config projection for section-cache inputs, then adds the fields
+    /// serialized by sync_store_to_json_sections. The LAN device registry is
+    /// intentionally excluded: neither mirror serialization nor section-cache
+    /// generation reads it.
+    pub(crate) fn mirror_sync_projection(&self) -> Self {
+        let mut projection = self.core_config_projection();
+        projection.guest_mode.clone_from(&self.guest_mode);
+        projection.telegram.clone_from(&self.telegram);
+        projection
+            .applied_migrations
+            .clone_from(&self.applied_migrations);
+        projection
+    }
+
+    /// Detached inputs used by `sync_section_cache`.
+    ///
+    /// The cache builder and its transitive helpers read only these four collections:
+    /// sections, outbound sources, outbound groups and balancers. Keep unrelated
+    /// settings, runtime state and the LAN device registry out of this copy.
+    pub(crate) fn section_cache_projection(&self) -> Self {
         let mut projection = Self::empty_base();
         projection.sections.clone_from(&self.sections);
         projection
             .outbound_sources
             .clone_from(&self.outbound_sources);
-        projection.balancers.clone_from(&self.balancers);
         projection.outbound_groups.clone_from(&self.outbound_groups);
+        projection.balancers.clone_from(&self.balancers);
+        projection
+    }
+
+    /// Detached inputs required by the JSON two-mode route tracer.
+    ///
+    /// The analyzer reads only conditions, sections and balancer labels. Avoid
+    /// cloning unrelated settings, subscriptions, server state and telemetry.
+    pub(crate) fn trace_rules_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection.balancers.clone_from(&self.balancers);
         projection
     }
 
@@ -9393,7 +9431,18 @@ fn json_passthrough_section(
 }
 
 pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Value>) -> Value {
-    let existing_map = existing.and_then(Value::as_object);
+    Value::Object(sync_store_to_json_sections_map(
+        store,
+        existing.and_then(Value::as_object),
+    ))
+}
+
+/// Serialize managed Store fields while preserving fields from a borrowed JSON section map.
+/// The mirror hot path uses this form to avoid cloning the entire existing map into a Value.
+pub fn sync_store_to_json_sections_map(
+    store: &RouterStoreData,
+    existing_map: Option<&serde_json::Map<String, Value>>,
+) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     let mut idx = 0usize;
 
@@ -9925,7 +9974,7 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
         }
     }
 
-    Value::Object(out)
+    out
 }
 
 struct LegacyUciBlock {
@@ -11854,6 +11903,9 @@ pub(crate) fn persist_web_sessions_in(
 pub struct StoreDataLock {
     inner: RwLock<RouterStoreData>,
     revision: PortableAtomicU64,
+    /// Shared with AppState's mirror publisher: Store writers and mirror publication
+    /// must never cross the snapshot-to-persistence boundary.
+    mirror_sync_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub struct StoreDataReadGuard<'a> {
@@ -11872,6 +11924,8 @@ pub struct StoreDataWriteGuard<'a> {
     guard: RwLockWriteGuard<'a, RouterStoreData>,
     revision: &'a PortableAtomicU64,
     mutated: bool,
+    // Drop the Store write guard before releasing the shared publication gate.
+    _mirror_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
 impl StoreDataWriteGuard<'_> {
@@ -11911,6 +11965,7 @@ impl StoreDataLock {
         Self {
             inner: RwLock::new(data),
             revision: PortableAtomicU64::new(INITIAL_REVISION),
+            mirror_sync_gate: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -11920,12 +11975,34 @@ impl StoreDataLock {
         }
     }
 
+    /// Acquire the shared mirror gate before the Store write lock. This prevents a
+    /// publisher from persisting a snapshot older than a concurrent Store mutation.
     pub async fn write(&self) -> StoreDataWriteGuard<'_> {
+        let mirror_guard = Arc::clone(&self.mirror_sync_gate).lock_owned().await;
+        let guard = self.inner.write().await;
         StoreDataWriteGuard {
-            guard: self.inner.write().await,
+            guard,
             revision: &self.revision,
             mutated: false,
+            _mirror_guard: Some(mirror_guard),
         }
+    }
+
+    /// Write while the caller already owns this Store's mirror publication gate.
+    /// Keep this crate-private and use it only for transaction commits that acquired
+    /// AppState::mirror_sync_lock before entering the Store.
+    pub(crate) async fn write_under_mirror_gate(&self) -> StoreDataWriteGuard<'_> {
+        let guard = self.inner.write().await;
+        StoreDataWriteGuard {
+            guard,
+            revision: &self.revision,
+            mutated: false,
+            _mirror_guard: None,
+        }
+    }
+
+    pub(crate) fn mirror_sync_gate(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.mirror_sync_gate)
     }
 
     // Synchronous lock access is intentionally available only to unit-test fixtures.
@@ -11936,17 +12013,81 @@ impl StoreDataLock {
         }
     }
 
-    #[cfg(test)]
-    pub fn blocking_write(&self) -> StoreDataWriteGuard<'_> {
-        StoreDataWriteGuard {
-            guard: self.inner.blocking_write(),
-            revision: &self.revision,
-            mutated: false,
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MirrorSectionsSeed {
+    pub generation: u64,
+    base_sections: Arc<Map<String, Value>>,
+    sections: Arc<Map<String, Value>>,
+}
+
+impl MirrorSectionsSeed {
+    pub(crate) fn payload_shared(sections: Arc<Map<String, Value>>) -> Self {
+        Self {
+            generation: 0,
+            base_sections: Arc::clone(&sections),
+            sections,
         }
     }
 
-    pub fn revision(&self) -> u64 {
-        self.revision.load(Ordering::Acquire)
+    #[cfg(test)]
+    pub fn new(generation: u64, sections: Map<String, Value>) -> Self {
+        let sections = Arc::new(sections);
+        Self {
+            generation,
+            base_sections: Arc::clone(&sections),
+            sections,
+        }
+    }
+
+    pub fn with_sections(self, sections: Map<String, Value>) -> Self {
+        Self {
+            generation: self.generation,
+            base_sections: self.base_sections,
+            sections: Arc::new(sections),
+        }
+    }
+
+    pub fn with_shared_sections(self, sections: Arc<Map<String, Value>>) -> Self {
+        Self {
+            generation: self.generation,
+            base_sections: self.base_sections,
+            sections,
+        }
+    }
+
+    /// Rebase a retry seed on the mirror state produced by its previous publication
+    /// attempt, retaining the original committed generation.
+    pub(crate) fn with_current_baseline(self, current: Arc<Map<String, Value>>) -> Self {
+        Self {
+            generation: self.generation,
+            base_sections: Arc::clone(&current),
+            sections: current,
+        }
+    }
+
+    pub fn shared_sections(&self) -> Arc<Map<String, Value>> {
+        Arc::clone(&self.sections)
+    }
+
+    pub fn shared_base_sections(&self) -> Arc<Map<String, Value>> {
+        Arc::clone(&self.base_sections)
+    }
+
+    pub fn base_sections(&self) -> &Map<String, Value> {
+        &self.base_sections
+    }
+}
+
+impl Deref for MirrorSectionsSeed {
+    type Target = Map<String, Value>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.sections
     }
 }
 
@@ -11954,6 +12095,14 @@ pub struct AppState {
     pub path: PathBuf,
     pub lkg_path: PathBuf,
     pub data: StoreDataLock,
+    /// Serializes publication of JSON/UCI mirrors and derived caches for this daemon.
+    pub(crate) mirror_sync_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Monotonic publication order assigned only after a successful seeded Store commit.
+    pub(crate) mirror_sections_generation: PortableAtomicU64,
+    /// Highest replacement seed already published to the JSON/UCI mirror.
+    pub(crate) mirror_published_sections_generation: PortableAtomicU64,
+    /// Latest committed replacement waiting for serialized mirror publication.
+    pub(crate) pending_mirror_sections_seed: std::sync::Mutex<Option<MirrorSectionsSeed>>,
     pub live: RwLock<LiveTelemetry>,
     /// Session token -> expiry unix timestamp (bounded to `MAX_SESSIONS`).
     pub sessions: RwLock<HashMap<String, i64>>,
@@ -11969,6 +12118,80 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(crate) fn next_mirror_sections_generation(&self) -> u64 {
+        self.mirror_sections_generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_mirror_sections_seed(
+        &self,
+        sections: Map<String, Value>,
+    ) -> MirrorSectionsSeed {
+        MirrorSectionsSeed::new(self.next_mirror_sections_generation(), sections)
+    }
+
+    pub(crate) fn reseed_mirror_sections_seed(
+        &self,
+        seed: &MirrorSectionsSeed,
+    ) -> MirrorSectionsSeed {
+        MirrorSectionsSeed {
+            generation: self.next_mirror_sections_generation(),
+            base_sections: seed.shared_base_sections(),
+            sections: seed.shared_sections(),
+        }
+    }
+
+    pub(crate) fn register_mirror_sections_seed(&self, seed: MirrorSectionsSeed) {
+        if seed.generation
+            <= self
+                .mirror_published_sections_generation
+                .load(Ordering::Acquire)
+        {
+            return;
+        }
+
+        if let Ok(mut pending) = self.pending_mirror_sections_seed.lock() {
+            let published = self
+                .mirror_published_sections_generation
+                .load(Ordering::Acquire);
+            if seed.generation <= published {
+                return;
+            }
+            if pending
+                .as_ref()
+                .is_none_or(|current| current.generation < seed.generation)
+            {
+                *pending = Some(seed);
+            }
+        }
+    }
+
+    pub(crate) fn pending_mirror_sections_seed(&self) -> Option<MirrorSectionsSeed> {
+        let published = self
+            .mirror_published_sections_generation
+            .load(Ordering::Acquire);
+        self.pending_mirror_sections_seed
+            .lock()
+            .ok()?
+            .as_ref()
+            .filter(|seed| seed.generation > published)
+            .cloned()
+    }
+
+    pub(crate) fn mark_mirror_sections_published(&self, generation: u64) {
+        self.mirror_published_sections_generation
+            .store(generation, Ordering::Release);
+        if let Ok(mut pending) = self.pending_mirror_sections_seed.lock()
+            && pending
+                .as_ref()
+                .is_some_and(|seed| seed.generation <= generation)
+        {
+            *pending = None;
+        }
+    }
+
     pub fn store_generation(&self) -> u64 {
         self.store_generation.load(Ordering::Acquire)
     }
@@ -12312,10 +12535,16 @@ impl AppState {
         #[cfg(test)]
         let (loaded_sessions, loaded_users) = (HashMap::new(), HashMap::new());
 
+        let data = StoreDataLock::new(data);
+        let mirror_sync_lock = data.mirror_sync_gate();
         Ok(Arc::new(Self {
             path,
             lkg_path,
-            data: StoreDataLock::new(data),
+            data,
+            mirror_sync_lock,
+            mirror_sections_generation: PortableAtomicU64::new(0),
+            mirror_published_sections_generation: PortableAtomicU64::new(0),
+            pending_mirror_sections_seed: std::sync::Mutex::new(None),
             live: RwLock::new(live),
             sessions: RwLock::new(loaded_sessions),
             session_users: RwLock::new(loaded_users),
@@ -16719,5 +16948,29 @@ config section 'discord_tcp'
         store.settings.selective_tproxy = false;
         assert!(!store.apply_selective_tproxy_default_v1());
         assert!(!store.settings.selective_tproxy);
+    }
+
+    #[test]
+    fn borrowed_json_section_serializer_matches_value_wrapper() {
+        let mut store = RouterStoreData::default();
+        store.settings.listen_port = 18080;
+        store.settings.lang = "en".to_string();
+        let existing = serde_json::json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                "ui_prefs_json": r#"{"theme":"dark"}"#,
+                "frontend_extension": "preserve"
+            },
+            "custom_section": {
+                ".type": "custom",
+                "custom_option": "keep"
+            }
+        });
+        let existing_map = existing.as_object().expect("existing section map");
+
+        let borrowed = sync_store_to_json_sections_map(&store, Some(existing_map));
+        let wrapped = sync_store_to_json_sections(&store, Some(&existing));
+        assert_eq!(Value::Object(borrowed), wrapped);
     }
 }

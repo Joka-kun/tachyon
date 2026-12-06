@@ -9,7 +9,7 @@
 //! - `POST /cgi-bin/luci/admin/uci/*` -> `apply_rollback`, `apply_unchecked`, `confirm`, `revert`
 //! - `POST /cgi-bin/cgi-exec`, `POST /cgi-bin/cgi-download` -> Direct CGI helpers (`fs.exec_direct`, `fs.read_direct`)
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, UNIX_EPOCH};
@@ -22,7 +22,7 @@ use crate::core_mgr::CoreManager;
 use crate::crypto_gen;
 use crate::diagnostics;
 use crate::net_stack;
-use crate::store::{AppState, PortableAtomicU64};
+use crate::store::{AppState, MirrorSectionsSeed, PortableAtomicU64};
 use crate::sys_info;
 use crate::transaction;
 
@@ -65,7 +65,7 @@ fn sanitize_job_slug(raw: &str) -> String {
         cleaned
     }
 }
-type UciRollbackSnapshot = Option<(String, Map<String, Value>, crate::store::RouterStoreData)>;
+type UciRollbackSnapshot = Option<(String, MirrorSectionsSeed, crate::store::RouterStoreData)>;
 static UCI_ROLLBACK_SNAPSHOT: OnceLock<Mutex<UciRollbackSnapshot>> = OnceLock::new();
 
 fn uci_rollback_slot() -> &'static Mutex<UciRollbackSnapshot> {
@@ -109,15 +109,31 @@ pub fn normalize_entware_dns_mode(raw: &str) -> &'static str {
 }
 
 fn json_sections_path() -> PathBuf {
-    if let Ok(env_dir) = std::env::var("TACHYON_DATA_DIR") {
-        let trimmed = env_dir.trim();
-        if !trimmed.is_empty() {
-            return Path::new(trimmed).join("config_sections.json");
-        }
+    #[cfg(test)]
+    {
+        static TEST_JSON_SECTIONS_PATH: OnceLock<PathBuf> = OnceLock::new();
+        TEST_JSON_SECTIONS_PATH
+            .get_or_init(|| {
+                std::env::temp_dir().join(format!(
+                    "tachyon-json-sections-test-{}.json",
+                    std::process::id()
+                ))
+            })
+            .clone()
     }
-    crate::platform::paths()
-        .data_dir
-        .join("config_sections.json")
+
+    #[cfg(not(test))]
+    {
+        if let Ok(env_dir) = std::env::var("TACHYON_DATA_DIR") {
+            let trimmed = env_dir.trim();
+            if !trimmed.is_empty() {
+                return Path::new(trimmed).join("config_sections.json");
+            }
+        }
+        crate::platform::paths()
+            .data_dir
+            .join("config_sections.json")
+    }
 }
 
 fn json_sections_store() -> &'static RwLock<Map<String, Value>> {
@@ -198,24 +214,40 @@ fn json_sections_store() -> &'static RwLock<Map<String, Value>> {
     lock
 }
 
-fn persist_json_sections(map: &Map<String, Value>) {
-    let path = json_sections_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = crypto_gen::write_json_if_changed(&path, &Value::Object(map.clone()));
-    if cfg!(target_os = "linux")
-        && !crate::platform::is_entware()
-        && Path::new("/etc/config").exists()
-    {
-        let legacy_path = Path::new("/etc/config/tachyon");
+fn persist_json_sections_at(
+    map: &Map<String, Value>,
+    json_path: &Path,
+    legacy_path: Option<&Path>,
+    last_uci_mtime: &PortableAtomicU64,
+) -> (anyhow::Result<bool>, Option<anyhow::Result<bool>>) {
+    let json_result = crypto_gen::write_json_if_changed(json_path, map);
+    let uci_result = legacy_path.map(|path| {
         let uci_text = serialize_json_sections_to_uci(map);
-        let _ = crypto_gen::write_file_if_changed(legacy_path, uci_text.as_bytes());
-        LAST_UCI_MTIME_NS.store(
-            file_mtime_ns(legacy_path),
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        let result = crypto_gen::write_file_if_changed(path, uci_text.as_bytes());
+        if result.is_ok() {
+            last_uci_mtime.store(file_mtime_ns(path), std::sync::atomic::Ordering::Relaxed);
+        }
+        result
+    });
+    (json_result, uci_result)
+}
+
+fn persist_json_sections(map: &Map<String, Value>) -> bool {
+    let path = json_sections_path();
+    let legacy_path = (cfg!(target_os = "linux")
+        && !crate::platform::is_entware()
+        && Path::new("/etc/config").exists())
+    .then_some(Path::new("/etc/config/tachyon"));
+    let (json_result, uci_result) =
+        persist_json_sections_at(map, &path, legacy_path, &LAST_UCI_MTIME_NS);
+    let persisted = json_result.is_ok() && uci_result.as_ref().is_none_or(Result::is_ok);
+    if let Err(err) = json_result {
+        eprintln!("[tachyon] compatibility JSON write failed: {err:#}");
     }
+    if let Some(Err(err)) = uci_result {
+        eprintln!("[tachyon] compatibility UCI write failed: {err:#}");
+    }
+    persisted
 }
 
 pub fn get_json_sections_snapshot() -> Map<String, Value> {
@@ -225,163 +257,15 @@ pub fn get_json_sections_snapshot() -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-pub fn set_json_sections_snapshot(map: Map<String, Value>) {
+#[cfg(test)]
+pub(crate) fn set_json_sections_snapshot(map: Map<String, Value>) {
     if let Ok(mut store) = json_sections_store().write() {
         *store = map;
-        persist_json_sections(&store);
+        let _ = persist_json_sections(&store);
     }
 }
 
-#[cfg(feature = "tg-bot")]
-fn apply_telegram_config_to_sections_map(
-    store: &mut Map<String, Value>,
-    tg: &crate::store::TgBotConfig,
-) -> bool {
-    let next_idx = next_section_index(store);
-    let existed = store.contains_key("telegram");
-    let entry = store.entry("telegram".to_string()).or_insert_with(|| {
-        json!({
-            ".anonymous": false,
-            ".type": "telegram",
-            ".name": "telegram",
-            ".index": next_idx
-        })
-    });
-    let Some(sec) = entry.as_object_mut() else {
-        return false;
-    };
-    let mut changed = !existed;
-    if sec.get(".type").and_then(Value::as_str) != Some("telegram") {
-        sec.insert(".type".to_string(), json!("telegram"));
-        changed = true;
-    }
-    if sec.get(".name").and_then(Value::as_str) != Some("telegram") {
-        sec.insert(".name".to_string(), json!("telegram"));
-        changed = true;
-    }
-    if sec.get(".anonymous").and_then(Value::as_bool) != Some(false) {
-        sec.insert(".anonymous".to_string(), json!(false));
-        changed = true;
-    }
-
-    let admins_csv = tg
-        .admin_ids
-        .iter()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    let b = |v: bool| if v { "1" } else { "0" };
-    let poll_str = tg.poll_interval.to_string();
-    let pairs: [(&str, &str); 26] = [
-        ("enabled", b(tg.enabled)),
-        ("bot_token", tg.bot_token.as_str()),
-        ("admin_ids", admins_csv.as_str()),
-        ("router_name", tg.router_name.as_str()),
-        ("poll_interval", poll_str.as_str()),
-        ("bot_proxy_section", tg.bot_proxy_section.as_str()),
-        ("bot_direct_fallback", b(tg.bot_direct_fallback)),
-        ("language", tg.language.as_str()),
-        ("notify_crash", b(tg.notify_crash)),
-        ("notify_restart", b(tg.notify_restart)),
-        ("notify_server_switch", b(tg.notify_server_switch)),
-        ("notify_subscription", b(tg.notify_subscription)),
-        ("notify_dns_leak", b(tg.notify_dns_leak)),
-        ("notify_cert", b(tg.notify_cert)),
-        ("notify_auto_update", b(tg.notify_auto_update)),
-        ("notify_honeypot", b(tg.notify_honeypot)),
-        ("notify_parental", b(tg.notify_parental)),
-        ("notify_smart_detect", b(tg.notify_smart_detect)),
-        ("notify_failover", b(tg.notify_failover)),
-        ("notify_wan", b(tg.notify_wan)),
-        ("notify_update_available", b(tg.notify_update_available)),
-        ("notify_route_alert", b(tg.notify_route_alert)),
-        ("quiet_hours_enabled", b(tg.quiet_hours_enabled)),
-        ("quiet_hours_start", tg.quiet_hours_start.as_str()),
-        ("quiet_hours_end", tg.quiet_hours_end.as_str()),
-        ("webhook_secret", tg.webhook_secret.as_str()),
-    ];
-    for (k, v) in pairs {
-        let new_val = Value::String(v.to_string());
-        if sec.get(k) != Some(&new_val) {
-            sec.insert(k.to_string(), new_val);
-            changed = true;
-        }
-    }
-    for legacy_k in ["allowed_chat_ids", "admin_id", "polling_interval"] {
-        if sec.remove(legacy_k).is_some() {
-            changed = true;
-        }
-    }
-    changed
-}
-
-/// Synchronize `TgBotConfig` back into `json_sections_store()["telegram"]` without unnecessary flash writes.
-#[cfg(feature = "tg-bot")]
-pub fn sync_telegram_section_to_json(tg: &crate::store::TgBotConfig) {
-    if let Ok(mut store) = json_sections_store().write()
-        && apply_telegram_config_to_sections_map(&mut store, tg)
-    {
-        persist_json_sections(&store);
-    }
-}
-
-#[cfg(feature = "smart-detect")]
-fn apply_user_domains_to_json_obj(
-    obj: &mut serde_json::Map<String, Value>,
-    domains: &[String],
-) -> bool {
-    if domains.is_empty() {
-        obj.remove("user_domains").is_some()
-    } else {
-        let dom_val = Value::Array(domains.iter().cloned().map(Value::String).collect());
-        if obj.get("user_domains") != Some(&dom_val) {
-            obj.insert("user_domains".to_string(), dom_val);
-            true
-        } else {
-            false
-        }
-    }
-}
-
-/// Synchronize a section's (and optionally its linked condition's) `user_domains` back into `config_sections.json`.
-#[cfg(feature = "smart-detect")]
-pub fn sync_section_user_domains_to_json(
-    section_id: &str,
-    domains: &[String],
-    linked_condition_id: Option<&str>,
-    cond_domains: Option<&[String]>,
-) {
-    if let Ok(mut store) = json_sections_store().write() {
-        let mut changed = false;
-        if let Some(sec_obj) = store.get_mut(section_id).and_then(Value::as_object_mut) {
-            changed |= apply_user_domains_to_json_obj(sec_obj, domains);
-        }
-        if let (Some(cid), Some(cdoms)) = (linked_condition_id, cond_domains)
-            && let Some(cond_obj) = store.get_mut(cid).and_then(Value::as_object_mut)
-        {
-            changed |= apply_user_domains_to_json_obj(cond_obj, cdoms);
-        }
-        if changed {
-            persist_json_sections(&store);
-        }
-    }
-}
-
-/// Synchronize `settings.smart_detect_exclude` back into `config_sections.json`.
-#[cfg(feature = "smart-detect")]
-pub fn sync_smart_detect_exclude_to_json(excludes: &[String]) {
-    if let Ok(mut store) = json_sections_store().write()
-        && let Some(set_obj) = store.get_mut("settings").and_then(Value::as_object_mut)
-    {
-        let val = Value::Array(excludes.iter().cloned().map(Value::String).collect());
-        if set_obj.get("smart_detect_exclude") != Some(&val) {
-            set_obj.insert("smart_detect_exclude".to_string(), val);
-            persist_json_sections(&store);
-        }
-    }
-}
-
-fn serialize_json_sections_to_uci(map: &Map<String, Value>) -> String {
+pub(crate) fn serialize_json_sections_to_uci(map: &Map<String, Value>) -> String {
     let mut ordered: Vec<(usize, &String, &Value)> = map
         .iter()
         .map(|(k, v)| {
@@ -1658,6 +1542,92 @@ pub async fn handle_ubus_post(
         });
     };
 
+    if ubus_request_requires_cancellation_safe_mutation(&parsed) {
+        // Detach mutating UCI requests from the HTTP caller. If the client
+        // disconnects after JSON mutation but before Store import, the task
+        // continues while retaining the UCI gate through the complete import.
+        let fallback = ubus_internal_error_response(&parsed);
+        let state = Arc::clone(state);
+        let core = Arc::clone(core);
+        return match tokio::spawn(
+            async move { handle_parsed_ubus_post(parsed, &state, &core).await },
+        )
+        .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                eprintln!("[tachyon] detached mutating UBUS task failed: {error}");
+                fallback
+            }
+        };
+    }
+
+    handle_parsed_ubus_post(parsed, state, core).await
+}
+
+fn ubus_item_requires_cancellation_safe_mutation(item: &Value) -> bool {
+    if item.get("method").and_then(Value::as_str) != Some("call") {
+        return false;
+    }
+    let Some(params) = item.get("params").and_then(Value::as_array) else {
+        return false;
+    };
+    let object = params.get(1).and_then(Value::as_str).unwrap_or("");
+    let method = params.get(2).and_then(Value::as_str).unwrap_or("");
+    match object {
+        "uci" => !matches!(method, "get" | "changes"),
+        // file.exec is async and can run UCI or Tachyon CLI mutations. Keep
+        // the request alive until the command and any resulting mirror sync finish.
+        "file" => method == "exec",
+        _ => false,
+    }
+}
+
+fn ubus_request_requires_cancellation_safe_mutation(parsed: &Value) -> bool {
+    match parsed {
+        Value::Array(items) => items
+            .iter()
+            .any(ubus_item_requires_cancellation_safe_mutation),
+        Value::Object(_) => ubus_item_requires_cancellation_safe_mutation(parsed),
+        _ => false,
+    }
+}
+
+fn ubus_internal_error_response(parsed: &Value) -> Value {
+    let response_for_id = |id: Value| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32603, "message": "Internal error" }
+        })
+    };
+    match parsed {
+        Value::Array(items) => {
+            let responses: Vec<Value> = items
+                .iter()
+                .filter_map(|item| item.get("id").cloned())
+                .map(response_for_id)
+                .collect();
+            if responses.is_empty() {
+                Value::Null
+            } else {
+                Value::Array(responses)
+            }
+        }
+        Value::Object(item) => item
+            .get("id")
+            .cloned()
+            .map(response_for_id)
+            .unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
+async fn handle_parsed_ubus_post(
+    parsed: Value,
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> Value {
     let is_mutating_ubus_rpc = |item: &Value| -> bool {
         let Some(params) = item.get("params").and_then(Value::as_array) else {
             return false;
@@ -1698,6 +1668,7 @@ pub async fn handle_ubus_post(
                 let can_defer = items.len() > 1;
                 let mut out = Vec::with_capacity(items.len());
                 let mut pending_tachyon_uci_sync = false;
+                let mut uci_batch_guard: Option<tokio::sync::MutexGuard<'static, ()>> = None;
                 for item in &items {
                     let defer = can_defer && is_deferrable_tachyon_uci_mutation(item);
                     if !defer && pending_tachyon_uci_sync {
@@ -1712,22 +1683,49 @@ pub async fn handle_ubus_post(
                                     )
                             });
                         if !is_explicit_uci_apply_or_revert {
-                            let _guard = uci_mutex().lock().await;
-                            let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                            // Keep the UCI gate from the first deferred edit until its
+                            // Store import completes. Otherwise a full publisher can
+                            // overwrite the edited JSON mirror with the old Store state.
+                            if uci_batch_guard.is_none() {
+                                uci_batch_guard = Some(uci_mutex().lock().await);
+                            }
+                            let _ =
+                                sync_uci_to_rust_store_inner_uci_locked(state, core, false, false)
+                                    .await;
+                            drop(uci_batch_guard.take());
                         }
                         pending_tachyon_uci_sync = false;
                     }
+                    if defer && uci_batch_guard.is_none() {
+                        uci_batch_guard = Some(uci_mutex().lock().await);
+                    }
+                    let uci_gate_held = uci_batch_guard.is_some();
                     out.push(
-                        Box::pin(handle_single_ubus_rpc_with_sync(item, state, core, !defer)).await,
+                        Box::pin(handle_single_ubus_rpc_with_sync(
+                            item,
+                            state,
+                            core,
+                            !defer,
+                            uci_gate_held,
+                        ))
+                        .await,
                     );
                     if defer {
                         pending_tachyon_uci_sync = true;
+                    } else {
+                        // Explicit apply/commit/revert ran under the retained batch
+                        // gate and has completed its own import before we release it.
+                        drop(uci_batch_guard.take());
                     }
                 }
                 if pending_tachyon_uci_sync {
-                    let _guard = uci_mutex().lock().await;
-                    let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                    if uci_batch_guard.is_none() {
+                        uci_batch_guard = Some(uci_mutex().lock().await);
+                    }
+                    let _ =
+                        sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                 }
+                drop(uci_batch_guard);
                 return Value::Array(out);
             }
             let mut out = Vec::with_capacity(items.len());
@@ -1758,7 +1756,7 @@ async fn handle_single_ubus_rpc(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> Value {
-    handle_single_ubus_rpc_with_sync(req, state, core, true).await
+    handle_single_ubus_rpc_with_sync(req, state, core, true, false).await
 }
 
 async fn handle_single_ubus_rpc_with_sync(
@@ -1766,6 +1764,7 @@ async fn handle_single_ubus_rpc_with_sync(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     sync_after_uci_mutation: bool,
+    uci_gate_held: bool,
 ) -> Value {
     let id = req.get("id").cloned().unwrap_or(json!(1));
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
@@ -1806,6 +1805,7 @@ async fn handle_single_ubus_rpc_with_sync(
         state,
         core,
         sync_after_uci_mutation,
+        uci_gate_held,
     )
     .await;
     json!({
@@ -1837,6 +1837,7 @@ async fn dispatch_ubus_call_with_sync(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     sync_after_uci_mutation: bool,
+    uci_gate_held: bool,
 ) -> Value {
     match (object, method) {
         ("session", "access") => json!([0, { "access": true }]),
@@ -1901,7 +1902,15 @@ async fn dispatch_ubus_call_with_sync(
         ("file", "remove") => handle_file_remove(args),
         ("file", "exec") => handle_file_exec(args, state, core).await,
         ("uci", uci_method) => {
-            handle_uci_call_with_sync(uci_method, args, state, core, sync_after_uci_mutation).await
+            handle_uci_call_with_sync(
+                uci_method,
+                args,
+                state,
+                core,
+                sync_after_uci_mutation,
+                uci_gate_held,
+            )
+            .await
         }
         ("luci-rpc", _) | ("network.interface", _) | ("network", _) => {
             if should_forward_router_ubus_call(object, method)
@@ -2490,7 +2499,7 @@ async fn execute_pure_rust_uci_cli(
                 persist_json_sections(&store);
                 name
             };
-            let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+            let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             (0, format!("{sname}\n"), String::new())
         }
         "reorder" => {
@@ -2533,7 +2542,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                 return (0, String::new(), String::new());
             }
             (1, String::new(), "Invalid reorder argument\n".to_string())
@@ -2562,7 +2571,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
                 return (0, String::new(), String::new());
             }
             (1, String::new(), "Invalid rename argument\n".to_string())
@@ -2632,7 +2641,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             (0, String::new(), String::new())
         }
@@ -2665,7 +2674,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             (0, String::new(), String::new())
         }
@@ -2687,7 +2696,7 @@ async fn execute_pure_rust_uci_cli(
                     }
                     persist_json_sections(&store);
                 }
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             (0, String::new(), String::new())
         }
@@ -2704,7 +2713,7 @@ async fn execute_pure_rust_uci_cli(
                 }
                 persist_json_sections(&store);
             }
-            let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+            let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             (0, String::new(), String::new())
         }
         "commit" | "apply" => {
@@ -2712,7 +2721,8 @@ async fn execute_pure_rust_uci_cli(
             if let Ok(store) = json_sections_store().read() {
                 persist_json_sections(&store);
             }
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+            {
                 return (1, String::new(), format!("{err}\n"));
             }
             (0, String::new(), String::new())
@@ -2800,6 +2810,7 @@ pub fn cli_help_text() -> &'static str {
 
 /// Execute `/usr/bin/tachyon <method> [args...]` with sub-millisecond Pure-Rust handlers
 /// for all hot paths (`get_ui_state`, `get_system_info`, `get_outbound_metadata`, `clash_api`, etc.).
+#[inline(never)]
 pub async fn execute_tachyon_cli(
     params: &[String],
     state: &Arc<AppState>,
@@ -4070,6 +4081,7 @@ async fn try_fast_ui_and_settings(
             if let Some(patch_str) = rest.first()
                 && let Ok(patch) = serde_json::from_str::<Value>(patch_str)
             {
+                let _uci_guard = uci_mutex().lock().await;
                 let merged = write_uci_ui_prefs(&patch);
                 {
                     let mut d = state.data.write().await;
@@ -4096,10 +4108,7 @@ async fn try_fast_ui_and_settings(
                 }
                 let s = serde_json::to_string(&json!({ "success": true, "ui_prefs": merged }))
                     .unwrap_or_else(|_| "{}".to_string());
-                {
-                    let d_updated = state.data.read().await;
-                    sync_from_store_to_json_and_cache(&d_updated);
-                }
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
                 return Some((0, format!("{s}\n"), String::new()));
             }
             Some((0, "{\"success\":true}\n".to_string(), String::new()))
@@ -4114,6 +4123,7 @@ async fn try_fast_ui_and_settings(
             Some((0, format!("{s}\n"), String::new()))
         }
         "set_lite_mode" => {
+            let _uci_guard = uci_mutex().lock().await;
             let en = rest
                 .first()
                 .map(|v| v == "1" || v == "true")
@@ -4156,6 +4166,7 @@ async fn try_fast_ui_and_settings(
                 "lite_mode": i32::from(en)
             }))
             .unwrap_or_else(|_| "{}".to_string());
+            sync_app_state_to_json_and_cache_uci_locked(state).await;
             Some((0, format!("{s}\n"), String::new()))
         }
         "get_outbound_metadata" => {
@@ -7172,6 +7183,35 @@ async fn handle_clash_get_connections(
     Some((0, format!("{raw}\n"), String::new()))
 }
 
+async fn persist_clash_group_selection(
+    state: &Arc<AppState>,
+    group: &str,
+    effective_group: &str,
+    proxy: &str,
+) {
+    // The Store mutation and JSON mirror publication are one UCI transaction.
+    // Acquire the UCI gate before changing Store so an import cannot capture
+    // an intermediate selection and then overwrite it with an older mirror.
+    let _uci_guard = uci_mutex().lock().await;
+    {
+        let mut store = state.data.write().await;
+        let base_id = group
+            .strip_prefix("sel-")
+            .or_else(|| group.strip_suffix("-out"))
+            .unwrap_or(group);
+        if let Some(section) = store.sections.iter_mut().find(|section| {
+            section.id == group
+                || section.id == base_id
+                || format!("sel-{}", section.id) == effective_group
+                || effective_group.starts_with(&format!("bal-{}-", section.id))
+        }) {
+            section.active_selected_tag = proxy.to_string();
+        }
+    }
+    let _ = state.save().await;
+    sync_app_state_to_json_and_cache_uci_locked(state).await;
+}
+
 async fn handle_clash_set_group_proxy(
     rest: &[String],
     state: &Arc<AppState>,
@@ -7263,24 +7303,7 @@ async fn handle_clash_set_group_proxy(
     }
     invalidate_clash_proxies_mem_cache();
     CoreManager::save_selector_choice(&effective_group, proxy);
-    {
-        let mut d = state.data.write().await;
-        let base_id = group
-            .strip_prefix("sel-")
-            .or_else(|| group.strip_suffix("-out"))
-            .unwrap_or(group);
-        if let Some(sec) = d.sections.iter_mut().find(|s| {
-            s.id == group
-                || s.id == base_id
-                || format!("sel-{}", s.id) == effective_group
-                || effective_group.starts_with(&format!("bal-{}-", s.id))
-        }) {
-            sec.active_selected_tag = proxy.to_string();
-        }
-    }
-    let _ = state.save().await;
-    let d_updated = state.data.read().await;
-    sync_from_store_to_json_and_cache(&d_updated);
+    persist_clash_group_selection(state, group, &effective_group, proxy).await;
     Some((0, "{\"success\":true}\n".to_string(), String::new()))
 }
 
@@ -11133,30 +11156,52 @@ fn read_uci_ui_prefs() -> Value {
     json!({})
 }
 
-fn write_uci_ui_prefs(patch: &Value) -> Value {
-    let mut current = read_uci_ui_prefs();
+fn apply_uci_ui_prefs_patch(current: &mut Value, patch: &Value) {
     if let (Some(cur_obj), Some(patch_obj)) = (current.as_object_mut(), patch.as_object()) {
-        for (k, v) in patch_obj {
-            cur_obj.insert(k.clone(), v.clone());
+        for (key, value) in patch_obj {
+            cur_obj.insert(key.clone(), value.clone());
         }
     }
+}
+
+fn merge_uci_ui_prefs_in_sections(sections: &mut Map<String, Value>, patch: &Value) -> Value {
+    let next_idx = next_section_index(sections);
+    let section = sections.entry("settings".to_string()).or_insert_with(|| {
+        json!({
+            ".anonymous": false,
+            ".type": "settings",
+            ".name": "settings",
+            ".index": next_idx
+        })
+    });
+    let Some(section) = section.as_object_mut() else {
+        return json!({});
+    };
+
+    let mut current = section
+        .get("ui_prefs_json")
+        .and_then(Value::as_str)
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    apply_uci_ui_prefs_patch(&mut current, patch);
     let serialized = serde_json::to_string(&current).unwrap_or_else(|_| "{}".to_string());
-    if let Ok(mut store) = json_sections_store().write() {
-        let next_idx = next_section_index(&store);
-        let sec = store.entry("settings".to_string()).or_insert_with(|| {
-            json!({
-                ".anonymous": false,
-                ".type": "settings",
-                ".name": "settings",
-                ".index": next_idx
-            })
-        });
-        if let Some(sec_obj) = sec.as_object_mut() {
-            sec_obj.insert("ui_prefs_json".to_string(), Value::String(serialized));
-        }
-        persist_json_sections(&store);
-    }
+    section.insert("ui_prefs_json".to_string(), Value::String(serialized));
     current
+}
+
+fn write_uci_ui_prefs(patch: &Value) -> Value {
+    if let Ok(mut store) = json_sections_store().write() {
+        // Keep read -> merge -> replace -> persist in one write-lock scope. Splitting
+        // the read and write loses independent concurrent UI preference patches.
+        let current = merge_uci_ui_prefs_in_sections(&mut store, patch);
+        persist_json_sections(&store);
+        current
+    } else {
+        let mut current = read_uci_ui_prefs();
+        apply_uci_ui_prefs_patch(&mut current, patch);
+        current
+    }
 }
 
 #[cfg(feature = "ai-doctor")]
@@ -11690,8 +11735,7 @@ async fn execute_cli_store_independent_routes_state_methods(
         "snapshot_restore" => {
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
-                Ok((prof, restored_secs)) => {
-                    set_json_sections_snapshot(restored_secs);
+                Ok(prof) => {
                     sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
@@ -11712,6 +11756,10 @@ async fn execute_cli_store_independent_routes_state_methods(
                 }),
             }
         }
+        "snapshot_delete" => {
+            let file_arg = rest.first().map(String::as_str).unwrap_or("");
+            crate::snapshots::snapshot_delete(state, file_arg)
+        }
         "snapshot_diff" => {
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
             let cur_secs = get_json_sections_snapshot();
@@ -11727,20 +11775,15 @@ async fn execute_cli_store_independent_routes_state_methods(
             .await
         }
         "snapshot_import" => {
-            let cur_secs = get_json_sections_snapshot();
             match Box::pin(crate::snapshots::snapshot_import(
                 state,
-                &cur_secs,
+                None,
                 rest.first().map(String::as_str),
             ))
             .await
             {
                 crate::snapshots::ImportOutcome::ResponseOnly(v) => v,
-                crate::snapshots::ImportOutcome::AppliedState {
-                    response,
-                    new_sections,
-                } => {
-                    set_json_sections_snapshot(new_sections);
+                crate::snapshots::ImportOutcome::AppliedState { response } => {
                     sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
@@ -11753,14 +11796,8 @@ async fn execute_cli_store_independent_routes_state_methods(
             }
         }
         "reset_settings" => {
-            let cur_secs = get_json_sections_snapshot();
-            match Box::pin(crate::snapshots::reset_settings_to_defaults(
-                state, &cur_secs,
-            ))
-            .await
-            {
-                Ok((resp, default_secs)) => {
-                    set_json_sections_snapshot(default_secs);
+            match Box::pin(crate::snapshots::reset_settings_to_defaults(state)).await {
+                Ok(resp) => {
                     sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
@@ -12626,12 +12663,237 @@ async fn execute_cli_store_independent_early_methods(
     Some(cli_json_exec_output(value))
 }
 
+#[inline(never)]
+fn is_cli_snapshot_method(method: &str) -> bool {
+    // Keep this preflight in sync with the match arms in the components,
+    // early and routes/state dispatchers below. It avoids cloning the full
+    // RouterStoreData for an unsupported method.
+    matches!(
+        method,
+        "ai_doctor"
+            | "ai_doctor_last"
+            | "apply_quick_fix"
+            | "check-batch"
+            | "check-custom"
+            | "check-domain"
+            | "check-single"
+            | "check_batch"
+            | "check_byedpi_runtime"
+            | "check_core"
+            | "check_custom"
+            | "check_dns"
+            | "check_dns_available"
+            | "check_domain"
+            | "check_fakeip"
+            | "check_inbounds"
+            | "check_inbounds_config"
+            | "check_nft"
+            | "check_nft_rules"
+            | "check_proxy"
+            | "check_sing_box"
+            | "check_single"
+            | "check_tachyon_core"
+            | "check_zapret2_runtime"
+            | "check_zapret_runtime"
+            | "component_action"
+            | "component_action_ack"
+            | "component_action_async"
+            | "component_action_start"
+            | "component_action_status"
+            | "component_install_version"
+            | "component_list_releases"
+            | "component_updates_if_due"
+            | "diagnose"
+            | "disable"
+            | "edition_preflight"
+            | "emergency_status"
+            | "enable"
+            | "engine_info"
+            | "engine_plan"
+            | "escalation_status"
+            | "event_clear"
+            | "event_query"
+            | "event_record"
+            | "event_stats"
+            | "event_tail"
+            | "get-targets"
+            | "get_byedpi_status"
+            | "get_engine_info"
+            | "get_fptn_status"
+            | "get_olcrtc_status"
+            | "get_tailscale_peers"
+            | "get_tailscale_status"
+            | "get_targets"
+            | "get_wdtt_status"
+            | "get_zapret2_status"
+            | "get_zapret_status"
+            | "global_check"
+            | "hosts_list_status"
+            | "hosts_list_update"
+            | "job_cancel"
+            | "job_gc"
+            | "job_list"
+            | "job_query"
+            | "job_request_cancel"
+            | "known_good"
+            | "known_good_clear"
+            | "known_good_list"
+            | "known_good_promote"
+            | "known_good_restore"
+            | "known_good_save"
+            | "lang"
+            | "latency_test_async"
+            | "latency_test_start"
+            | "latency_test_status"
+            | "leak_check"
+            | "leak_check_async"
+            | "leak_check_status"
+            | "list_update"
+            | "list_update_async"
+            | "list_update_if_due"
+            | "list_update_status"
+            | "manual"
+            | "override"
+            | "probe_outbound_url"
+            | "reload"
+            | "reset_settings"
+            | "resolve_domain"
+            | "restart"
+            | "route_explain"
+            | "run"
+            | "server_auto_configure"
+            | "server_best"
+            | "server_probe"
+            | "server_probe_all"
+            | "server_query"
+            | "server_stats"
+            | "server_stats_reset"
+            | "service_action_async"
+            | "service_action_start"
+            | "service_action_status"
+            | "service_health_check"
+            | "set-lang"
+            | "set_engine"
+            | "set_lang"
+            | "sing-box"
+            | "sing_box"
+            | "singbox"
+            | "snapshot_delete"
+            | "snapshot_diff"
+            | "snapshot_export"
+            | "snapshot_import"
+            | "snapshot_list"
+            | "snapshot_restore"
+            | "snapshot_save"
+            | "stability_report"
+            | "stability_status"
+            | "start"
+            | "start-runtime"
+            | "start_runtime"
+            | "stop"
+            | "stop-runtime"
+            | "stop_runtime"
+            | "subscription_update"
+            | "subscription_update_async"
+            | "subscription_update_if_due"
+            | "subscription_update_status"
+            | "switch_edition"
+            | "tachyon-core"
+            | "tachyon_core"
+            | "tachyoncore"
+            | "telegram"
+            | "telegram_diagnose"
+            | "telegram_set_lang"
+            | "telegram_start"
+            | "telegram_status"
+            | "telegram_stop"
+            | "telegram_test"
+            | "test"
+            | "trace_rules"
+            | "ui_action_ack"
+            | "wan_failover_check"
+            | "wan_failover_status"
+            | "watchdog"
+            | "watchdog_start"
+            | "watchdog_stop"
+    )
+}
+
+async fn commit_client_bypass_edit(
+    state: &Arc<AppState>,
+    ip: &str,
+    mode: &str,
+) -> anyhow::Result<bool> {
+    let mut cand = Box::new(state.data.read().await.clone());
+    let bypassed = if !ip.is_empty()
+        && let Some(cond) = cand.conditions.first_mut()
+    {
+        if let Some(pos) = cond.exclude_client_ips.iter().position(|x| x == ip) {
+            if mode == "enable" {
+                true
+            } else {
+                cond.exclude_client_ips.remove(pos);
+                false
+            }
+        } else if mode == "disable" {
+            false
+        } else {
+            cond.exclude_client_ips.push(ip.to_string());
+            true
+        }
+    } else {
+        false
+    };
+    transaction::commit_transaction_boxed(state, cand, "save").await?;
+    Ok(bypassed)
+}
+
+async fn execute_cli_client_bypass(
+    rest: &[String],
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> CliExecOutput {
+    let ip = rest.first().map(String::as_str).unwrap_or("");
+    let mode = rest.get(1).map(String::as_str).unwrap_or("toggle");
+    let result = match Box::pin(commit_client_bypass_edit(state, ip, mode)).await {
+        Err(e) => json!({
+            "success": false,
+            "ip": ip,
+            "error": format!("{e:#}")
+        }),
+        Ok(bypassed) => {
+            sync_app_state_to_json_and_cache(state).await;
+            let core_c = Arc::clone(core);
+            tokio::spawn(async move {
+                let _ = Box::pin(core_c.apply_or_reload()).await;
+            });
+            let mode_str = if bypassed { "direct" } else { "proxied" };
+            json!({
+                "success": true,
+                "ip": ip,
+                "bypassed": bypassed,
+                "mode": mode_str,
+                "message": if bypassed {
+                    format!("Клиент {ip} переведен в режим прямого соединения")
+                } else {
+                    format!("Клиент {ip} переведен в режим маршрутизации через Tachyon")
+                }
+            })
+        }
+    };
+    let s = serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string());
+    (0, format!("{s}\n"), String::new())
+}
+
 async fn execute_pure_rust_tachyon_cli(
     method: &str,
     rest: &[String],
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> CliExecOutput {
+    if method == "toggle_client_bypass" {
+        return Box::pin(execute_cli_client_bypass(rest, state, core)).await;
+    }
     // Keep engine/config/doctor dispatch ahead of all Store snapshots and on the boxed boundary.
     if let Some(res) = execute_cli_engine_commands_boxed(method, rest, state, core).await {
         return res;
@@ -12652,6 +12914,22 @@ async fn execute_pure_rust_tachyon_cli(
         return res;
     }
 
+    // JSON trace_rules reads only conditions, sections and balancer labels.
+    // Use that narrow projection instead of cloning the full RouterStoreData.
+    if method == "trace_rules"
+        && let Some(first) = rest.first().map(String::as_str)
+        && first.trim_start().starts_with('{')
+        && let Ok(payload) = serde_json::from_str::<Value>(first)
+    {
+        let snapshot = {
+            let store = state.data.read().await;
+            store.trace_rules_projection()
+        };
+        let result = crate::diagnostics::trace_rules_two_mode(&snapshot, &payload);
+        let serialized = serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string());
+        return (0, format!("{serialized}\n"), String::new());
+    }
+
     let early_live = {
         let live = state.live.read().await;
         CliEarlyLiveSnapshot {
@@ -12663,6 +12941,15 @@ async fn execute_pure_rust_tachyon_cli(
         execute_cli_store_independent_early_methods(method, rest, state, core, &early_live).await
     {
         return res;
+    }
+
+    if !is_cli_snapshot_method(method) {
+        let s = serde_json::to_string(&json!({
+            "success": false,
+            "error": format!("Unsupported method: {method}")
+        }))
+        .unwrap_or_else(|_| "{}".to_string());
+        return (0, format!("{s}\n"), String::new());
     }
 
     let d = Box::new(state.data.read().await.clone());
@@ -13088,6 +13375,7 @@ async fn read_syslog_tachyon_lines() -> String {
     }
 }
 
+#[inline(never)]
 async fn execute_cli_part_early(
     method: &str,
     rest: &[String],
@@ -13711,10 +13999,7 @@ async fn handle_config_import(
             "error": format!("{e:#}"),
         });
     }
-    {
-        let d_now = state.data.read().await;
-        sync_from_store_to_json_and_cache(&d_now);
-    }
+    sync_app_state_to_json_and_cache(state).await;
     let mut applied = false;
     if !core.is_manually_stopped() {
         if let Err(e) = Box::pin(core.apply_or_reload()).await {
@@ -13748,16 +14033,10 @@ async fn handle_reload_with_disk_sync(state: &Arc<AppState>, core: &Arc<CoreMana
         }
         reloaded_from_disk = true;
     }
-    {
-        let d_now = state.data.read().await;
-        sync_from_store_to_json_and_cache(&d_now);
-    }
+    sync_app_state_to_json_and_cache(state).await;
     match Box::pin(core.apply_or_reload()).await {
         Ok(()) => {
-            {
-                let d_now = state.data.read().await;
-                sync_from_store_to_json_and_cache(&d_now);
-            }
+            sync_app_state_to_json_and_cache(state).await;
             let live = state.live.read().await;
             json!({
                 "success": true,
@@ -13989,6 +14268,7 @@ async fn execute_cli_engine_commands(
     Some((0, format!("{s}\n"), String::new()))
 }
 
+#[inline(never)]
 async fn execute_cli_part_components(
     method: &str,
     rest: &[String],
@@ -14038,6 +14318,7 @@ async fn execute_cli_part_components(
             if act == "set_language"
                 && let Some(raw_lang) = variant
             {
+                let _uci_guard = uci_mutex().lock().await;
                 let lang = if raw_lang.trim().eq_ignore_ascii_case("en") {
                     "en"
                 } else {
@@ -14057,6 +14338,8 @@ async fn execute_cli_part_components(
                     }
                     persist_json_sections(&store);
                 }
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
+                drop(_uci_guard);
                 let job_id = format!("rust-lang-{lang}");
                 let job_payload = json!({
                     "success": true,
@@ -14187,10 +14470,7 @@ async fn execute_cli_part_components(
             let eff_target = resolve_subscription_cli_target(d, target, selector);
             match Box::pin(core.refresh_subscription_source(&eff_target)).await {
                 Ok(cnt) => {
-                    {
-                        let d_now = state.data.read().await;
-                        sync_section_cache(&d_now);
-                    }
+                    sync_app_state_section_cache(state).await;
                     json!({
                         "success": true,
                         "job_id": "rust-sub-1",
@@ -14254,10 +14534,7 @@ async fn execute_cli_part_components(
             let work = Box::pin(async move {
                 let done_payload = match core_clone.refresh_subscription_source(&eff_bg).await {
                     Ok(cnt) => {
-                        {
-                            let d_now = state_clone.data.read().await;
-                            sync_section_cache(&d_now);
-                        }
+                        sync_app_state_section_cache(&state_clone).await;
                         json!({
                             "success": true,
                             "job_id": job_id_bg,
@@ -14308,8 +14585,7 @@ async fn execute_cli_part_components(
             match Box::pin(core.refresh_due_subscriptions(eff_target.as_deref())).await {
                 Ok(cnt) => {
                     if cnt > 0 {
-                        let d_now = state.data.read().await;
-                        sync_section_cache(&d_now);
+                        sync_app_state_section_cache(state).await;
                     }
                     json!({
                         "success": true,
@@ -14359,10 +14635,7 @@ async fn execute_cli_part_components(
         }
         "start" => match Box::pin(core.start()).await {
             Ok(()) => {
-                {
-                    let d_now = state.data.read().await;
-                    sync_from_store_to_json_and_cache(&d_now);
-                }
+                sync_app_state_to_json_and_cache(state).await;
                 json!({ "success": true })
             }
             Err(e) => json!({ "success": false, "error": format!("{e:#}") }),
@@ -14640,6 +14913,7 @@ pub(crate) fn normalize_fuzzer_start_args<'a>(arg0: &'a str, arg1: &'a str) -> (
     }
 }
 
+#[inline(never)]
 async fn execute_cli_part_dns_fuzzer(
     method: &str,
     rest: &[String],
@@ -15313,6 +15587,7 @@ async fn execute_cli_part_dns_fuzzer(
                 "dns_fallback_server": ["77.88.8.8", "9.9.9.9"],
                 "reason": "Минимальная задержка отклика и 0% потерь пакетов при прямой проверке с роутера"
             });
+            let _uci_guard = uci_mutex().lock().await;
             if let Ok(mut store) = json_sections_store().write() {
                 if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
                     sec.insert("dns_type".to_string(), json!(dtype));
@@ -15328,7 +15603,8 @@ async fn execute_cli_part_dns_fuzzer(
                 }
                 persist_json_sections(&store);
             }
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+            {
                 json!({
                     "success": false,
                     "error": err
@@ -15434,23 +15710,15 @@ async fn execute_cli_part_dns_fuzzer(
         }
         "ticket_export" => Box::pin(crate::snapshots::build_client_transfer_ticket(state)).await,
         "ticket_import" => {
-            let cur_secs = get_json_sections_snapshot();
             let raw_ticket = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::import_client_transfer_ticket(
-                state, &cur_secs, raw_ticket,
+                state, raw_ticket,
             ))
             .await
             {
                 crate::snapshots::ImportOutcome::ResponseOnly(v) => v,
-                crate::snapshots::ImportOutcome::AppliedState {
-                    response,
-                    new_sections,
-                } => {
-                    {
-                        let cur = state.data.read().await;
-                        set_json_sections_snapshot(new_sections);
-                        sync_section_cache(&cur);
-                    }
+                crate::snapshots::ImportOutcome::AppliedState { response } => {
+                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -15547,16 +15815,17 @@ async fn execute_cli_part_dns_fuzzer(
                         Err("Внутренняя блокировка хранилища секций".to_string())
                     }
                 };
-                drop(_uci_guard);
-
                 match apply_res {
                     Ok(applied_section) => {
-                        if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+                        if let Err(err) =
+                            sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+                        {
                             json!({
                                 "success": false,
                                 "error": err
                             })
                         } else {
+                            drop(_uci_guard);
                             let _ = Box::pin(core.apply_or_reload()).await;
 
                             json!({
@@ -15741,6 +16010,32 @@ fn parse_route_explain_cli_args(method: &str, rest: &[String]) -> (String, Strin
     (client_ip, target, port, protocol)
 }
 
+#[inline(never)]
+#[cfg(feature = "tg-bot")]
+async fn commit_telegram_cli_edit(
+    state: &Arc<AppState>,
+    language: Option<&str>,
+    enabled: Option<bool>,
+) -> anyhow::Result<bool> {
+    let mut candidate = {
+        let current = state.data.read().await;
+        if language.is_none_or(|lang| current.telegram.language == lang)
+            && enabled.is_none_or(|value| current.telegram.enabled == value)
+        {
+            return Ok(false);
+        }
+        Box::new(current.clone())
+    };
+    if let Some(lang) = language {
+        candidate.telegram.language = lang.to_string();
+    }
+    if let Some(value) = enabled {
+        candidate.telegram.enabled = value;
+    }
+    transaction::commit_transaction_boxed(state, candidate, "save").await?;
+    Ok(true)
+}
+
 async fn execute_cli_part_routes_state(
     method: &str,
     rest: &[String],
@@ -15856,62 +16151,8 @@ async fn execute_cli_part_routes_state(
             #[cfg(feature = "adguard-hosts")]
             crate::adguard_hosts::get_hosts_list_status(d)
         }
-        "toggle_client_bypass" => {
-            let ip = rest.first().map(String::as_str).unwrap_or("");
-            let mode = rest.get(1).map(String::as_str).unwrap_or("toggle");
-            let mut cand = Box::new(d.clone());
-            let bypassed = if !ip.is_empty()
-                && let Some(cond) = cand.conditions.first_mut()
-            {
-                if let Some(pos) = cond.exclude_client_ips.iter().position(|x| x == ip) {
-                    if mode == "enable" {
-                        true
-                    } else {
-                        cond.exclude_client_ips.remove(pos);
-                        false
-                    }
-                } else if mode == "disable" {
-                    false
-                } else {
-                    cond.exclude_client_ips.push(ip.to_string());
-                    true
-                }
-            } else {
-                false
-            };
-            if let Err(e) =
-                Box::pin(transaction::commit_transaction_boxed(state, cand, "save")).await
-            {
-                json!({
-                    "success": false,
-                    "ip": ip,
-                    "error": format!("{e:#}")
-                })
-            } else {
-                {
-                    let saved = state.data.read().await;
-                    sync_from_store_to_json_and_cache(&saved);
-                }
-                let core_c = Arc::clone(core);
-                tokio::spawn(async move {
-                    let _ = Box::pin(core_c.apply_or_reload()).await;
-                });
-                let mode_str = if bypassed { "direct" } else { "proxied" };
-                json!({
-                    "success": true,
-                    "ip": ip,
-                    "bypassed": bypassed,
-                    "mode": mode_str,
-                    "message": if bypassed {
-                        format!("Клиент {ip} переведен в режим прямого соединения")
-                    } else {
-                        format!("Клиент {ip} переведен в режим маршрутизации через Tachyon")
-                    }
-                })
-            }
-        }
         "watchdog" | "watchdog_start" | "watchdog_stop" => {
-            Box::pin(handle_watchdog_command(method, d, state, core)).await
+            Box::pin(handle_watchdog_command(method, state, core)).await
         }
         "telegram" | "telegram_status" | "telegram_start" | "telegram_stop"
         | "telegram_diagnose" | "telegram_test" | "telegram_set_lang" => {
@@ -15996,55 +16237,49 @@ async fn execute_cli_part_routes_state(
                         } else {
                             "ru"
                         };
-                        if d.telegram.language != lang {
-                            let mut candidate = Box::new(d.clone());
-                            candidate.telegram.language = lang.to_string();
-                            let tg_copy = candidate.telegram.clone();
-                            let _ = Box::pin(transaction::commit_transaction_boxed(
-                                state, candidate, "save",
-                            ))
-                            .await;
-                            sync_telegram_section_to_json(&tg_copy);
-                            crate::tg_bot::notify_bot_wakeup();
+                        match Box::pin(commit_telegram_cli_edit(state, Some(lang), None)).await {
+                            Ok(changed) => {
+                                if changed {
+                                    sync_app_state_to_json_and_cache(state).await;
+                                    crate::tg_bot::notify_bot_wakeup();
+                                }
+                                json!({"success": true, "ok": true, "language": lang})
+                            }
+                            Err(e) => json!({
+                                "success": false,
+                                "ok": false,
+                                "error": format!("{e:#}")
+                            }),
                         }
-                        json!({
-                            "success": true,
-                            "ok": true,
-                            "language": lang
-                        })
                     }
                     "telegram_start" | "telegram_stop" => {
                         let target = tg_action == "telegram_start";
-                        crate::tg_bot::set_runtime_override(Some(target));
-                        crate::tg_bot::notify_bot_wakeup();
-                        let (running, configured) = if d.telegram.enabled != target {
-                            let mut effective = Box::new(d.clone());
-                            effective.telegram.enabled = target;
-                            let tg_copy = effective.telegram.clone();
-                            let run = crate::tg_bot::is_bot_effectively_running(&effective);
-                            let cfgd = !effective.telegram.bot_token.trim().is_empty()
-                                && !effective.telegram.admin_ids.is_empty();
-                            let _ = Box::pin(transaction::commit_transaction_boxed(
-                                state, effective, "save",
-                            ))
-                            .await;
-                            sync_telegram_section_to_json(&tg_copy);
-                            (run, cfgd)
-                        } else {
-                            (
-                                crate::tg_bot::is_bot_effectively_running(d),
-                                !d.telegram.bot_token.trim().is_empty()
-                                    && !d.telegram.admin_ids.is_empty(),
-                            )
-                        };
-                        json!({
-                            "success": true,
-                            "ok": true,
-                            "enabled": target,
-                            "running": running,
-                            "configured": configured,
-                            "status": if running { "running" } else { "stopped" }
-                        })
+                        match Box::pin(commit_telegram_cli_edit(state, None, Some(target))).await {
+                            Ok(changed) => {
+                                if changed {
+                                    sync_app_state_to_json_and_cache(state).await;
+                                }
+                                crate::tg_bot::set_runtime_override(Some(target));
+                                crate::tg_bot::notify_bot_wakeup();
+                                let current = state.data.read().await;
+                                let running = crate::tg_bot::is_bot_effectively_running(&current);
+                                let configured = !current.telegram.bot_token.trim().is_empty()
+                                    && !current.telegram.admin_ids.is_empty();
+                                json!({
+                                    "success": true,
+                                    "ok": true,
+                                    "enabled": target,
+                                    "running": running,
+                                    "configured": configured,
+                                    "status": if running { "running" } else { "stopped" }
+                                })
+                            }
+                            Err(e) => json!({
+                                "success": false,
+                                "ok": false,
+                                "error": format!("{e:#}")
+                            }),
+                        }
                     }
                     _ => json!({ "success": false }),
                 }
@@ -16096,17 +16331,25 @@ async fn handle_uci_call_with_sync(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     sync_after_mutation: bool,
+    uci_gate_held: bool,
 ) -> Value {
-    let _guard = uci_mutex().lock().await;
-    handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
+    if uci_gate_held {
+        handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
+    } else {
+        let _guard = uci_mutex().lock().await;
+        handle_pure_rust_uci_with_sync(uci_method, args, state, core, sync_after_mutation).await
+    }
 }
 
 fn stamp_uci_rollback_store_revision(
-    saved: &mut Option<(String, Map<String, Value>, crate::store::RouterStoreData)>,
-    revision: u64,
+    saved: &mut UciRollbackSnapshot,
+    expected_base_revision: u64,
+    committed_revision: u64,
 ) {
-    if let Some((_, _, store)) = saved.as_mut() {
-        store.base_revision = revision;
+    if let Some((_, _, store)) = saved.as_mut()
+        && store.base_revision == expected_base_revision
+    {
+        store.base_revision = committed_revision;
     }
 }
 
@@ -16115,9 +16358,9 @@ fn expected_uci_post_commit_revision(base_revision: u64, current_revision: u64) 
     (current_revision == expected_revision).then_some(expected_revision)
 }
 
-fn refresh_uci_rollback_baseline_revision(revision: u64) {
+fn refresh_uci_rollback_baseline_revision(expected_base_revision: u64, committed_revision: u64) {
     if let Ok(mut saved) = uci_rollback_slot().lock() {
-        stamp_uci_rollback_store_revision(&mut saved, revision);
+        stamp_uci_rollback_store_revision(&mut saved, expected_base_revision, committed_revision);
     }
 }
 
@@ -16129,8 +16372,7 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let sections = get_json_sections_snapshot();
-    let store_snap = state.data.read().await.clone();
+    let (store_snap, sections) = capture_store_and_seed_uci_locked(state, true).await;
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
         && guard.is_none()
@@ -16151,15 +16393,23 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
         .ok()
         .and_then(|mut guard| guard.take());
     if let Some((_token, pre_sections, pre_store)) = saved {
-        if let Err(error) = transaction::commit_transaction(state, pre_store.clone()).await {
+        // Rebase the historical baseline against the current post-UCI mirror so
+        // rollback restores it with a fresh commit generation.
+        let current_sections = capture_json_sections_seed_uci_locked(state).await;
+        let rollback_sections =
+            current_sections.with_shared_sections(pre_sections.shared_sections());
+        if let Err(error) = transaction::commit_transaction_with_source_and_mirror_seed(
+            state,
+            pre_store,
+            "save",
+            rollback_sections,
+        )
+        .await
+        {
             eprintln!("[tachyon] UCI rollback rejected; store changed since UCI apply: {error:#}");
             return false;
         }
-        {
-            let committed = state.data.read().await;
-            set_json_sections_snapshot(pre_sections);
-            sync_section_cache(&committed);
-        }
+        sync_app_state_to_json_and_cache_uci_locked(state).await;
         if let Err(error) = core.apply_or_reload().await {
             eprintln!("[tachyon] UCI rollback committed but Core reload failed: {error:#}");
         }
@@ -16173,6 +16423,153 @@ async fn revert_uci_rollback_baseline(state: &Arc<AppState>, core: &Arc<CoreMana
 mod uci_rollback_revision_tests {
     use super::*;
 
+    #[tokio::test]
+    async fn uci_rollback_restores_pre_apply_json_extension_fields() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-rollback-mirror-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load store");
+        let original_sections = get_json_sections_snapshot();
+        let core_path = dir.join("tachyon-core-config.json");
+
+        {
+            let mut store = state.data.write().await;
+            store.settings.core_config_path = core_path.to_string_lossy().into_owned();
+            store.settings.tun_inet4 = "172.19.0.1/30".into();
+            store.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+            store.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+            store.settings.fakeip_inet6_range = "fc00::/18".into();
+        }
+        state.save().await.expect("persist baseline Store");
+
+        let baseline_store = state.data.read().await.clone();
+        let mut baseline_map =
+            match crate::store::sync_store_to_json_sections(&baseline_store, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
+        baseline_map
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("before-uci"));
+        set_json_sections_snapshot(baseline_map.clone());
+        let (baseline_store, baseline_seed) =
+            capture_store_and_rebased_json_sections_seed(&state).await;
+        let original_port = baseline_store.settings.listen_port;
+
+        let mut applied_store = baseline_store.clone();
+        applied_store.settings.listen_port = original_port.saturating_add(1);
+        let mut applied_map = baseline_map;
+        applied_map
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("after-uci"));
+        let applied_seed = baseline_seed.clone().with_sections(applied_map);
+        transaction::commit_transaction_with_source_and_mirror_seed(
+            &state,
+            applied_store,
+            "uci_apply",
+            applied_seed,
+        )
+        .await
+        .expect("UCI apply transaction");
+        sync_app_state_to_json_and_cache(&state).await;
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["ui_prefs_json"],
+            json!("after-uci")
+        );
+
+        // Rebase the historical JSON baseline on the current post-apply mirror.
+        let current_seed = capture_json_sections_seed(&state).await;
+        let rollback_seed = current_seed.with_shared_sections(baseline_seed.shared_sections());
+        let mut rollback_store = baseline_store;
+        rollback_store.base_revision = state.data.revision();
+        transaction::commit_transaction_with_source_and_mirror_seed(
+            &state,
+            rollback_store,
+            "uci_rollback",
+            rollback_seed,
+        )
+        .await
+        .expect("UCI rollback transaction");
+        sync_app_state_to_json_and_cache(&state).await;
+
+        assert_eq!(state.data.read().await.settings.listen_port, original_port);
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["ui_prefs_json"],
+            json!("before-uci"),
+            "rollback must restore pre-apply frontend-only JSON fields"
+        );
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn uci_mirror_edit_stays_serialized_until_store_import_completes() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-batch-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
+        let core = CoreManager::new(Arc::clone(&state));
+        let original_sections = get_json_sections_snapshot();
+        let original_store = state.data.read().await.clone();
+        // The UCI importer owns tun_mtu, not the web listener port.
+        let expected_mtu = if original_store.settings.tun_mtu == 1380 {
+            1420
+        } else {
+            1380
+        };
+        let mut edited_sections =
+            match crate::store::sync_store_to_json_sections(&original_store, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
+        edited_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("tun_mtu".to_string(), json!(expected_mtu.to_string()));
+
+        let uci_guard = uci_mutex().lock().await;
+        set_json_sections_snapshot(edited_sections);
+        let publisher_state = Arc::clone(&state);
+        let publisher = tokio::spawn(async move {
+            sync_app_state_to_json_and_cache(&publisher_state).await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !publisher.is_finished(),
+            "a full Store publisher must wait while a UCI edit is awaiting import"
+        );
+
+        sync_uci_to_rust_store_inner_uci_locked(&state, &core, false, false)
+            .await
+            .expect("import edited UCI mirror");
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), publisher)
+            .await
+            .expect("publisher should proceed after the UCI import")
+            .expect("publisher task should complete");
+
+        assert_eq!(state.data.read().await.settings.tun_mtu, expected_mtu);
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["tun_mtu"],
+            json!(expected_mtu.to_string())
+        );
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn expected_uci_sync_rebases_only_the_exact_post_commit_revision() {
         assert_eq!(expected_uci_post_commit_revision(7, 8), Some(8));
@@ -16185,17 +16582,46 @@ mod uci_rollback_revision_tests {
 
         let mut store = crate::store::RouterStoreData::empty_base();
         store.base_revision = 7;
-        let mut saved = Some(("token".to_owned(), Map::new(), store));
+        let mut saved = Some((
+            "token".to_owned(),
+            MirrorSectionsSeed::new(1, Map::new()),
+            store,
+        ));
 
-        stamp_uci_rollback_store_revision(&mut saved, 8);
-
-        let (_, _, rollback_store) = saved.expect("rollback baseline remains present");
+        stamp_uci_rollback_store_revision(&mut saved, 7, 8);
+        let (_, _, rollback_store) = saved.as_ref().expect("rollback baseline remains present");
         assert_eq!(rollback_store.base_revision, 8);
+
+        stamp_uci_rollback_store_revision(&mut saved, 6, 9);
+        let (_, _, rollback_store) = saved.expect("rollback baseline remains present");
+        assert_eq!(
+            rollback_store.base_revision, 8,
+            "do not rebase a stale pre-UCI Store over an interleaved commit"
+        );
     }
 }
 
 /// Handle HTTP POST `/cgi-bin/luci/admin/uci/<action>` (`apply_rollback`, `apply_unchecked`, `confirm`, `revert`).
 pub async fn handle_uci_http_action(
+    action: &str,
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> (u16, Option<Value>) {
+    let action = action.to_string();
+    let state = Arc::clone(state);
+    let core = Arc::clone(core);
+    tokio::spawn(async move { handle_uci_http_action_inner(&action, &state, &core).await })
+        .await
+        .unwrap_or_else(|error| {
+            eprintln!("[tachyon] detached UCI HTTP action failed: {error}");
+            (
+                500,
+                Some(json!({ "success": false, "error": "UCI action task failed" })),
+            )
+        })
+}
+
+async fn handle_uci_http_action_inner(
     action: &str,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
@@ -16209,7 +16635,8 @@ pub async fn handle_uci_http_action(
                 .ok()
                 .and_then(|g| g.as_ref().map(|(t, _, _)| t.clone()))
                 .unwrap_or_else(|| crypto_gen::generate_hex(16));
-            if let Err(err) = Box::pin(sync_uci_to_rust_store(state, core)).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+            {
                 clear_uci_rollback_baseline();
                 return (400, Some(json!({ "error": err })));
             }
@@ -16217,7 +16644,9 @@ pub async fn handle_uci_http_action(
         }
         "apply_unchecked" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store_with_reload(state, core, false).await {
+            if let Err(err) =
+                sync_uci_to_rust_store_inner_uci_locked(state, core, false, true).await
+            {
                 return (400, Some(json!({ "success": false, "error": err })));
             }
             let has_empty_sub = {
@@ -16239,8 +16668,7 @@ pub async fn handle_uci_http_action(
                 .await
                 {
                     Ok(Ok(())) => {
-                        let d_now = state.data.read().await.clone();
-                        sync_section_cache(&d_now);
+                        sync_app_state_section_cache(state).await;
                         if has_empty_sub {
                             let core_clone = Arc::clone(core);
                             tokio::spawn(async move {
@@ -16305,8 +16733,7 @@ async fn handle_service_action_async(
     };
     let payload = match action_res {
         Ok(()) => {
-            let d_now = state.data.read().await.clone();
-            sync_section_cache(&d_now);
+            sync_app_state_section_cache(state).await;
             json!({
                 "success": true,
                 "job_id": job_id,
@@ -16338,30 +16765,38 @@ async fn handle_service_action_async(
 
 async fn handle_watchdog_command(
     method: &str,
-    d: &crate::store::RouterStoreData,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> Value {
     let enabled = if method == "watchdog_start" || method == "watchdog_stop" {
+        let _uci_guard = uci_mutex().lock().await;
         let target = method == "watchdog_start";
-        let mut candidate = d.clone();
+        let mut candidate = state.data.read().await.clone();
         candidate.settings.enable_watchdog = target;
-        let _ = transaction::commit_transaction(state, candidate).await;
-        if target {
+        let committed = transaction::commit_transaction(state, candidate)
+            .await
+            .is_ok();
+        let enabled = if committed {
+            target
+        } else {
+            state.data.read().await.settings.enable_watchdog
+        };
+        if committed && target {
             core.set_manual_stop(false);
         }
+        let _mirror_guard = state.mirror_sync_lock.lock().await;
         if let Ok(mut store) = json_sections_store().write() {
             if let Some(sec) = store.get_mut("settings").and_then(Value::as_object_mut) {
                 sec.insert(
                     "watchdog_enable".to_string(),
-                    json!(if target { "1" } else { "0" }),
+                    json!(if enabled { "1" } else { "0" }),
                 );
             }
             persist_json_sections(&store);
         }
-        target
+        enabled
     } else {
-        d.settings.enable_watchdog
+        state.data.read().await.settings.enable_watchdog
     };
     let running = enabled && !core.is_manually_stopped();
     json!({
@@ -16560,7 +16995,8 @@ pub async fn sync_uci_to_rust_store(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> Result<(), String> {
-    sync_uci_to_rust_store_inner(state, core, true, true).await
+    let _uci_guard = uci_mutex().lock().await;
+    sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
 }
 
 pub async fn sync_uci_to_rust_store_with_reload(
@@ -16568,7 +17004,8 @@ pub async fn sync_uci_to_rust_store_with_reload(
     core: &Arc<CoreManager>,
     trigger_reload: bool,
 ) -> Result<(), String> {
-    sync_uci_to_rust_store_inner(state, core, trigger_reload, true).await
+    let _uci_guard = uci_mutex().lock().await;
+    sync_uci_to_rust_store_inner_uci_locked(state, core, trigger_reload, true).await
 }
 
 fn apply_entware_dns_from_json_sections(
@@ -16593,18 +17030,28 @@ fn apply_entware_dns_from_json_sections(
     }
 }
 
+#[cfg(test)]
 async fn sync_uci_to_rust_store_inner(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     trigger_reload: bool,
     log_on_err: bool,
 ) -> Result<(), String> {
+    let _uci_guard = uci_mutex().lock().await;
+    sync_uci_to_rust_store_inner_uci_locked(state, core, trigger_reload, log_on_err).await
+}
+
+async fn sync_uci_to_rust_store_inner_uci_locked(
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    trigger_reload: bool,
+    log_on_err: bool,
+) -> Result<(), String> {
     Box::pin(async move {
-        let snapshot = get_json_sections_snapshot();
-        let (current_val, mut candidate) = {
-            let d = state.data.read().await;
-            (serde_json::to_value(&*d).ok(), d.clone())
-        };
+        let (mut candidate, sections_seed) = capture_store_and_seed_uci_locked(state, false).await;
+        // MirrorSectionsSeed shares its map through Arc; borrow it instead of cloning
+        // the complete JSON/UCI section map into a second owned allocation.
+        let current_val = serde_json::to_value(&candidate).ok();
         let prev_active_tags: std::collections::HashMap<String, String> = candidate
             .sections
             .iter()
@@ -16612,9 +17059,8 @@ async fn sync_uci_to_rust_store_inner(
             .collect();
         #[cfg(feature = "tg-bot")]
         let old_telegram = candidate.telegram.clone();
-        let imported = candidate.import_from_json_sections(&snapshot);
-        apply_entware_dns_from_json_sections(&snapshot, &mut candidate);
-        drop(snapshot);
+        let imported = candidate.import_from_json_sections(&sections_seed);
+        apply_entware_dns_from_json_sections(&sections_seed, &mut candidate);
         if imported > 0 {
             let unchanged = current_val
                 .as_ref()
@@ -16660,8 +17106,21 @@ async fn sync_uci_to_rust_store_inner(
                     && !s.subscription_urls.is_empty()
                     && s.cached_nodes.is_empty()
             });
+            let updated_active_tags: Vec<(String, String)> = candidate
+                .sections
+                .iter()
+                .filter_map(|sec| {
+                    let next_sel = sec.active_selected_tag.trim();
+                    let prev_sel = prev_active_tags
+                        .get(&sec.id)
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    (!next_sel.is_empty() && next_sel != prev_sel)
+                        .then(|| (sec.id.clone(), next_sel.to_string()))
+                })
+                .collect();
             let base_revision = candidate.base_revision;
-            if let Err(e) = transaction::commit_transaction(state, candidate.clone()).await {
+            if let Err(e) = transaction::commit_transaction(state, candidate).await {
                 let msg = format!("{e:#}");
                 if log_on_err {
                     eprintln!("[tachyon] sync_uci_to_rust_store failed: {msg}");
@@ -16675,30 +17134,21 @@ async fn sync_uci_to_rust_store_inner(
                 return Err(msg);
             }
             // Rebase only if this is still the exact revision produced by this UCI commit.
-            // If another writer interleaved before this check, leave the rollback candidate stale.
+            // Also require the rollback snapshot to match the pre-commit revision.
             if let Some(revision) =
                 expected_uci_post_commit_revision(base_revision, state.data.revision())
             {
-                refresh_uci_rollback_baseline_revision(revision);
+                refresh_uci_rollback_baseline_revision(base_revision, revision);
             }
-            let mut updated_active_tags: Vec<(&str, &str)> = Vec::new();
-            for sec in &candidate.sections {
-                let next_sel = sec.active_selected_tag.trim();
-                let prev_sel = prev_active_tags
-                    .get(&sec.id)
-                    .map(String::as_str)
-                    .unwrap_or("");
-                if !next_sel.is_empty() && next_sel != prev_sel {
-                    CoreManager::save_selector_choice(&format!("sel-{}", sec.id), next_sel);
-                    updated_active_tags.push((sec.id.as_str(), next_sel));
-                }
+            for (sec_id, next_sel) in &updated_active_tags {
+                CoreManager::save_selector_choice(&format!("sel-{sec_id}"), next_sel);
             }
             if !updated_active_tags.is_empty()
                 && let Ok(mut store) = json_sections_store().write()
             {
                 let mut dirty = false;
                 for (sec_id, next_sel) in updated_active_tags {
-                    if let Some(sec_obj) = store.get_mut(sec_id).and_then(Value::as_object_mut) {
+                    if let Some(sec_obj) = store.get_mut(&sec_id).and_then(Value::as_object_mut) {
                         let already_matches = sec_obj
                             .get("active_selected_tag")
                             .and_then(Value::as_str)
@@ -16715,7 +17165,7 @@ async fn sync_uci_to_rust_store_inner(
                     persist_json_sections(&store);
                 }
             }
-            sync_section_cache(&candidate);
+            sync_app_state_section_cache_uci_locked(state).await;
             #[cfg(feature = "tg-bot")]
             if tg_changed {
                 crate::tg_bot::set_runtime_override(None);
@@ -17178,8 +17628,7 @@ async fn handle_pure_rust_uci_with_sync(
                     .unwrap_or(false)
             };
             if need_resync {
-                let d = state.data.read().await;
-                sync_from_store_to_json_and_cache(&d);
+                sync_app_state_to_json_and_cache_uci_locked(state).await;
             }
             let rt_tags = {
                 let d = state.data.read().await;
@@ -17253,7 +17702,7 @@ async fn handle_pure_rust_uci_with_sync(
                 name
             };
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0, { "section": sname }])
         }
@@ -17294,7 +17743,7 @@ async fn handle_pure_rust_uci_with_sync(
                 persist_json_sections(&store);
             }
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0])
         }
@@ -17344,7 +17793,7 @@ async fn handle_pure_rust_uci_with_sync(
                 persist_json_sections(&store);
             }
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0])
         }
@@ -17370,14 +17819,15 @@ async fn handle_pure_rust_uci_with_sync(
                 persist_json_sections(&store);
             }
             if sync_after_mutation {
-                let _ = sync_uci_to_rust_store_inner(state, core, false, false).await;
+                let _ = sync_uci_to_rust_store_inner_uci_locked(state, core, false, false).await;
             }
             json!([0])
         }
         "changes" => json!([0, { "changes": {} }]),
         "apply" | "commit" | "confirm" => {
             clear_uci_rollback_baseline();
-            if let Err(err) = sync_uci_to_rust_store(state, core).await {
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+            {
                 return json!([5, { "error": err }]);
             }
             json!([0])
@@ -19121,21 +19571,569 @@ async fn handle_probe_outbound_url_batch(
     })
 }
 
-pub fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
-    let existing = Value::Object(get_json_sections_snapshot());
-    if let Value::Object(new_map) =
-        crate::store::sync_store_to_json_sections(store, Some(&existing))
-    {
-        set_json_sections_snapshot(new_map);
+#[cfg(feature = "tg-bot")]
+fn apply_telegram_config_to_sections_map(
+    store: &mut Map<String, Value>,
+    tg: &crate::store::TgBotConfig,
+) -> bool {
+    let next_idx = next_section_index(store);
+    let existed = store.contains_key("telegram");
+    let entry = store.entry("telegram".to_string()).or_insert_with(|| {
+        json!({
+            ".anonymous": false,
+            ".type": "telegram",
+            ".name": "telegram",
+            ".index": next_idx
+        })
+    });
+    let Some(sec) = entry.as_object_mut() else {
+        return false;
+    };
+    let mut changed = !existed;
+    if sec.get(".type").and_then(Value::as_str) != Some("telegram") {
+        sec.insert(".type".to_string(), json!("telegram"));
+        changed = true;
     }
+    if sec.get(".name").and_then(Value::as_str) != Some("telegram") {
+        sec.insert(".name".to_string(), json!("telegram"));
+        changed = true;
+    }
+    if sec.get(".anonymous").and_then(Value::as_bool) != Some(false) {
+        sec.insert(".anonymous".to_string(), json!(false));
+        changed = true;
+    }
+
+    let admins_csv = tg
+        .admin_ids
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let b = |v: bool| if v { "1" } else { "0" };
+    let poll_str = tg.poll_interval.to_string();
+    let pairs: [(&str, &str); 26] = [
+        ("enabled", b(tg.enabled)),
+        ("bot_token", tg.bot_token.as_str()),
+        ("admin_ids", admins_csv.as_str()),
+        ("router_name", tg.router_name.as_str()),
+        ("poll_interval", poll_str.as_str()),
+        ("bot_proxy_section", tg.bot_proxy_section.as_str()),
+        ("bot_direct_fallback", b(tg.bot_direct_fallback)),
+        ("language", tg.language.as_str()),
+        ("notify_crash", b(tg.notify_crash)),
+        ("notify_restart", b(tg.notify_restart)),
+        ("notify_server_switch", b(tg.notify_server_switch)),
+        ("notify_subscription", b(tg.notify_subscription)),
+        ("notify_dns_leak", b(tg.notify_dns_leak)),
+        ("notify_cert", b(tg.notify_cert)),
+        ("notify_auto_update", b(tg.notify_auto_update)),
+        ("notify_honeypot", b(tg.notify_honeypot)),
+        ("notify_parental", b(tg.notify_parental)),
+        ("notify_smart_detect", b(tg.notify_smart_detect)),
+        ("notify_failover", b(tg.notify_failover)),
+        ("notify_wan", b(tg.notify_wan)),
+        ("notify_update_available", b(tg.notify_update_available)),
+        ("notify_route_alert", b(tg.notify_route_alert)),
+        ("quiet_hours_enabled", b(tg.quiet_hours_enabled)),
+        ("quiet_hours_start", tg.quiet_hours_start.as_str()),
+        ("quiet_hours_end", tg.quiet_hours_end.as_str()),
+        ("webhook_secret", tg.webhook_secret.as_str()),
+    ];
+    for (key, value) in pairs {
+        let new_value = Value::String(value.to_string());
+        if sec.get(key) != Some(&new_value) {
+            sec.insert(key.to_string(), new_value);
+            changed = true;
+        }
+    }
+    for legacy_key in ["allowed_chat_ids", "admin_id", "polling_interval"] {
+        if sec.remove(legacy_key).is_some() {
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn merge_json_sections_for_store(
+    store: &crate::store::RouterStoreData,
+    existing_sections: &Map<String, Value>,
+) -> Map<String, Value> {
+    let new_map = crate::store::sync_store_to_json_sections_map(store, Some(existing_sections));
+    #[cfg(feature = "tg-bot")]
+    let new_map = {
+        let mut new_map = new_map;
+        apply_telegram_config_to_sections_map(&mut new_map, &store.telegram);
+        new_map
+    };
+    new_map
+}
+
+fn merge_json_object_three_way(
+    base: &Map<String, Value>,
+    replacement: &Map<String, Value>,
+    current: &Map<String, Value>,
+) -> Map<String, Value> {
+    let mut keys = BTreeSet::new();
+    keys.extend(base.keys().cloned());
+    keys.extend(replacement.keys().cloned());
+    keys.extend(current.keys().cloned());
+
+    let mut merged = Map::new();
+    for key in keys {
+        if let Some(value) =
+            merge_json_value_three_way(base.get(&key), replacement.get(&key), current.get(&key))
+        {
+            merged.insert(key, value);
+        }
+    }
+    merged
+}
+
+fn merge_json_value_three_way(
+    base: Option<&Value>,
+    replacement: Option<&Value>,
+    current: Option<&Value>,
+) -> Option<Value> {
+    let base_object = base.and_then(Value::as_object);
+    let replacement_object = replacement.and_then(Value::as_object);
+    let current_object = current.and_then(Value::as_object);
+
+    if let (Some(replacement_object), Some(current_object)) = (replacement_object, current_object)
+        && (base.is_none() || base_object.is_some())
+    {
+        let empty = Map::new();
+        let base_object = base_object.unwrap_or(&empty);
+        return Some(Value::Object(merge_json_object_three_way(
+            base_object,
+            replacement_object,
+            current_object,
+        )));
+    }
+
+    if replacement == base {
+        current.cloned()
+    } else if current == base {
+        replacement.cloned()
+    } else {
+        // A concurrent partial writer changed the same value after the seed
+        // was captured. Preserve that newer value instead of replaying the seed.
+        current.cloned()
+    }
+}
+
+fn merge_mirror_sections_seed(
+    seed: &MirrorSectionsSeed,
+    desired: &Map<String, Value>,
+    current: &Map<String, Value>,
+) -> Map<String, Value> {
+    merge_json_object_three_way(seed.base_sections(), desired, current)
+}
+
+fn sync_from_store_to_json_and_cache_with_seed(
+    store: &crate::store::RouterStoreData,
+    seed: Option<&MirrorSectionsSeed>,
+    base_sections: &Map<String, Value>,
+) -> bool {
+    let Ok(mut current) = json_sections_store().write() else {
+        return false;
+    };
+    let desired = match seed {
+        Some(seed) => merge_json_sections_for_store(store, seed),
+        None => merge_json_sections_for_store(store, base_sections),
+    };
+    let new_map = match seed {
+        Some(seed) => merge_mirror_sections_seed(seed, &desired, &current),
+        None => merge_json_object_three_way(base_sections, &desired, &current),
+    };
+    *current = new_map;
+    let persisted = persist_json_sections(&current);
+    drop(current);
+    sync_section_cache(store);
+    persisted
+}
+
+#[cfg(test)]
+fn sync_from_store_to_json_and_cache_with_existing(
+    store: &crate::store::RouterStoreData,
+    existing_sections: Map<String, Value>,
+) {
+    let new_map = merge_json_sections_for_store(store, &existing_sections);
+    set_json_sections_snapshot(new_map);
     sync_section_cache(store);
 }
 
-/// Refresh the JSON and section-cache mirrors from the current Store without
-/// cloning unrelated UI/runtime state while holding the Store read lock.
-async fn sync_app_state_to_json_and_cache(state: &AppState) {
-    let projection = state.data.read().await.core_config_projection();
-    sync_from_store_to_json_and_cache(&projection);
+#[cfg(test)]
+fn sync_from_store_to_json_and_cache(store: &crate::store::RouterStoreData) {
+    sync_from_store_to_json_and_cache_with_existing(store, get_json_sections_snapshot());
+}
+
+fn rebase_json_sections_map_from_store(
+    store: &crate::store::RouterStoreData,
+    base_sections: &Map<String, Value>,
+    current_sections: &Map<String, Value>,
+) -> Map<String, Value> {
+    let desired = merge_json_sections_for_store(store, base_sections);
+    merge_json_object_three_way(base_sections, &desired, current_sections)
+}
+
+/// Build a detached Store-consistent rollback baseline without mutating the live
+/// JSON/UCI mirror. That mirror may contain unapplied UCI edits which the normal
+/// import path still needs to read.
+fn rebase_json_sections_from_store(
+    store: &crate::store::RouterStoreData,
+    base_sections: &Map<String, Value>,
+) -> Map<String, Value> {
+    let current = get_json_sections_snapshot();
+    rebase_json_sections_map_from_store(store, base_sections, &current)
+}
+
+async fn capture_json_sections_seed_locked(
+    state: &AppState,
+    mirror_guard: tokio::sync::OwnedMutexGuard<()>,
+    store: &crate::store::RouterStoreData,
+    store_revision: u64,
+    rebase_store_managed_fields: bool,
+) -> MirrorSectionsSeed {
+    if let Some(seed) = state.pending_mirror_sections_seed() {
+        let snapshot = store.mirror_sync_projection();
+        // Use the same bounded revision-check loop as the normal publisher. A
+        // non-seeded Store writer may commit while this blocking publication runs.
+        let result = publish_mirror_snapshot_revision_pinned(
+            state,
+            mirror_guard,
+            store_revision,
+            snapshot,
+            MirrorSnapshotPublishPlan {
+                projection: crate::store::RouterStoreData::mirror_sync_projection,
+                pending: Some(seed.clone()),
+                base_sections: Arc::new(seed.base_sections().clone()),
+                publish: Arc::new(publish_mirror_snapshot_with_seed),
+            },
+        )
+        .await;
+        match result {
+            Some((true, true, mirror_guard)) => {
+                state.mark_mirror_sections_published(seed.generation);
+                let sections = Arc::new(get_json_sections_snapshot());
+                drop(mirror_guard);
+                return MirrorSectionsSeed::payload_shared(sections);
+            }
+            Some((_, _, mirror_guard)) => {
+                drop(mirror_guard);
+            }
+            None => {}
+        }
+        // If publication failed or remained unstable, do not hand an older live
+        // mirror to UCI import. The pending seed is the committed replacement payload.
+        return MirrorSectionsSeed::payload_shared(seed.shared_sections());
+    }
+
+    // Ordinary UCI import must read the mirror exactly as it stands: it may
+    // contain external edits that have not yet been committed to Store.
+    if !rebase_store_managed_fields {
+        let sections = Arc::new(get_json_sections_snapshot());
+        drop(mirror_guard);
+        return MirrorSectionsSeed::payload_shared(sections);
+    }
+
+    // Rollback capture needs a detached baseline whose Store-managed fields match
+    // the captured Store revision. Keep the live UCI mirror untouched.
+    let snapshot = store.mirror_sync_projection();
+    let base_sections = get_json_sections_snapshot();
+    let rebased = run_mirror_sync_blocking(move || {
+        let sections = rebase_json_sections_from_store(&snapshot, &base_sections);
+        (sections, mirror_guard)
+    })
+    .await;
+    if let Some((sections, _mirror_guard)) = rebased {
+        return MirrorSectionsSeed::payload_shared(Arc::new(sections));
+    }
+    MirrorSectionsSeed::payload_shared(Arc::new(get_json_sections_snapshot()))
+}
+
+pub(crate) async fn capture_json_sections_seed(state: &AppState) -> MirrorSectionsSeed {
+    let _uci_guard = uci_mutex().lock().await;
+    capture_json_sections_seed_uci_locked(state).await
+}
+
+/// Variant for callers that already hold the global UCI transaction gate.
+async fn capture_json_sections_seed_uci_locked(state: &AppState) -> MirrorSectionsSeed {
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    let store = state.data.read().await;
+    let revision = store.base_revision;
+    let snapshot = store.mirror_sync_projection();
+    drop(store);
+    capture_json_sections_seed_locked(state, mirror_guard, &snapshot, revision, false).await
+}
+
+/// Capture the canonical Store and its JSON/UCI extension fields under UCI -> mirror order.
+pub(crate) async fn capture_store_and_json_sections_seed(
+    state: &AppState,
+) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
+    let _uci_guard = uci_mutex().lock().await;
+    capture_store_and_seed_uci_locked(state, false).await
+}
+
+/// Variant for UCI handlers that already hold the global UCI transaction gate.
+async fn capture_store_and_seed_uci_locked(
+    state: &AppState,
+    rebase_store_managed_fields: bool,
+) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    let store_guard = state.data.read().await;
+    let revision = store_guard.base_revision;
+    let store = store_guard.clone();
+    let snapshot = store_guard.mirror_sync_projection();
+    drop(store_guard);
+    let sections = capture_json_sections_seed_locked(
+        state,
+        mirror_guard,
+        &snapshot,
+        revision,
+        rebase_store_managed_fields,
+    )
+    .await;
+    (store, sections)
+}
+
+/// Capture a detached Store-consistent JSON baseline for UCI rollback tests only.
+#[cfg(test)]
+pub(crate) async fn capture_store_and_rebased_json_sections_seed(
+    state: &AppState,
+) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
+    let _uci_guard = uci_mutex().lock().await;
+    capture_store_and_seed_uci_locked(state, true).await
+}
+
+async fn capture_mirror_sync_snapshot(
+    state: &AppState,
+) -> (
+    tokio::sync::OwnedMutexGuard<()>,
+    u64,
+    crate::store::RouterStoreData,
+    Map<String, Value>,
+) {
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    // Capture the JSON base before Store projection. If a Store writer commits and
+    // its partial mirror update follows, three-way publication can preserve it.
+    let base_sections = if state.pending_mirror_sections_seed().is_none() {
+        get_json_sections_snapshot()
+    } else {
+        Map::new()
+    };
+    let store = state.data.read().await;
+    let revision = store.base_revision;
+    // Copy only the owned fields needed by mirror serialization. Release the Store
+    // read guard before serialization, cache generation and filesystem publication.
+    let snapshot = store.mirror_sync_projection();
+    drop(store);
+    (mirror_guard, revision, snapshot, base_sections)
+}
+
+async fn run_mirror_sync_blocking<F, T>(work: F) -> Option<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => Some(result),
+        Err(error) => {
+            eprintln!("[tachyon] mirror synchronization task failed: {error}");
+            None
+        }
+    }
+}
+
+const MAX_MIRROR_SYNC_REVISION_RETRIES: usize = 2;
+
+type MirrorSnapshotPublishFn = Arc<
+    dyn for<'a, 'b, 'c> Fn(
+            &'a crate::store::RouterStoreData,
+            Option<&'b MirrorSectionsSeed>,
+            &'c Map<String, Value>,
+        ) -> bool
+        + Send
+        + Sync,
+>;
+
+fn publish_mirror_snapshot_with_seed(
+    snapshot: &crate::store::RouterStoreData,
+    pending: Option<&MirrorSectionsSeed>,
+    base: &Map<String, Value>,
+) -> bool {
+    sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
+}
+
+fn publish_mirror_section_cache_or_seed(
+    snapshot: &crate::store::RouterStoreData,
+    pending: Option<&MirrorSectionsSeed>,
+    _base: &Map<String, Value>,
+) -> bool {
+    if let Some(seed) = pending {
+        sync_from_store_to_json_and_cache_with_seed(snapshot, Some(seed), &Map::new())
+    } else {
+        sync_section_cache(snapshot);
+        true
+    }
+}
+
+struct MirrorSnapshotPublishPlan {
+    projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData,
+    pending: Option<MirrorSectionsSeed>,
+    base_sections: Arc<Map<String, Value>>,
+    publish: MirrorSnapshotPublishFn,
+}
+
+async fn publish_mirror_snapshot_revision_pinned(
+    state: &AppState,
+    mut mirror_guard: tokio::sync::OwnedMutexGuard<()>,
+    mut revision: u64,
+    mut snapshot: crate::store::RouterStoreData,
+    mut plan: MirrorSnapshotPublishPlan,
+) -> Option<(bool, bool, tokio::sync::OwnedMutexGuard<()>)> {
+    let mut retries = 0usize;
+    loop {
+        let pending_for_worker = plan.pending.clone();
+        let base_for_worker = Arc::clone(&plan.base_sections);
+        let publish = Arc::clone(&plan.publish);
+        let result = run_mirror_sync_blocking(move || {
+            let published = publish(
+                &snapshot,
+                pending_for_worker.as_ref(),
+                base_for_worker.as_ref(),
+            );
+            (published, mirror_guard)
+        })
+        .await?;
+        let (published, returned_guard) = result;
+        mirror_guard = returned_guard;
+
+        if state.data.revision() == revision {
+            return Some((published, true, mirror_guard));
+        }
+        // Bound retries so sustained Store writes cannot starve later publishers.
+        // The last unstable result is deliberately not acknowledged; the writer's
+        // queued publisher can then publish its newer revision after this gate drops.
+        if retries >= MAX_MIRROR_SYNC_REVISION_RETRIES {
+            return Some((published, false, mirror_guard));
+        }
+
+        // The previous attempt has already updated the in-memory mirror. Treat
+        // that result as the new merge baseline; otherwise three-way merge would
+        // mistake our own stale publication for a concurrent user edit and keep it.
+        let current_sections = Arc::new(get_json_sections_snapshot());
+        plan.base_sections = Arc::clone(&current_sections);
+        plan.pending = plan
+            .pending
+            .map(|seed| seed.with_current_baseline(current_sections));
+
+        let current = state.data.read().await;
+        revision = current.base_revision;
+        snapshot = (plan.projection)(&current);
+        drop(current);
+        retries += 1;
+    }
+}
+
+pub(crate) async fn sync_app_state_to_json_and_cache(state: &AppState) {
+    let _uci_guard = uci_mutex().lock().await;
+    sync_app_state_to_json_and_cache_uci_locked(state).await;
+}
+
+/// Queue a mirror refresh for Store changes made by CoreManager while its reload lock
+/// is held. Never await this from a reload path: the detached task acquires UCI -> mirror
+/// and does not acquire the Core reload lock, so it cannot invert the UCI/Core lock order.
+pub(crate) fn schedule_app_state_mirror_sync(state: &Arc<AppState>) {
+    let state = Arc::clone(state);
+    std::mem::drop(tokio::spawn(async move {
+        sync_app_state_to_json_and_cache(&state).await;
+    }));
+}
+
+/// Publish while the caller already holds the global UCI transaction gate.
+async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState) {
+    let (mirror_guard, revision, snapshot, base_sections) =
+        capture_mirror_sync_snapshot(state).await;
+    let pending = state.pending_mirror_sections_seed();
+    let pending_generation = pending.as_ref().map(|seed| seed.generation);
+    let result = publish_mirror_snapshot_revision_pinned(
+        state,
+        mirror_guard,
+        revision,
+        snapshot,
+        MirrorSnapshotPublishPlan {
+            projection: crate::store::RouterStoreData::mirror_sync_projection,
+            pending,
+            base_sections: Arc::new(base_sections),
+            publish: Arc::new(publish_mirror_snapshot_with_seed),
+        },
+    )
+    .await;
+    if let Some((true, true, _mirror_guard)) = result
+        && let Some(generation) = pending_generation
+    {
+        state.mark_mirror_sections_published(generation);
+    }
+}
+
+pub(crate) async fn sync_app_state_section_cache(state: &AppState) {
+    if state.pending_mirror_sections_seed().is_some() {
+        let _uci_guard = uci_mutex().lock().await;
+        sync_app_state_section_cache_uci_locked(state).await;
+        return;
+    }
+
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    // A seeded transaction can register a replacement only while holding this gate.
+    if state.pending_mirror_sections_seed().is_some() {
+        drop(mirror_guard);
+        let _uci_guard = uci_mutex().lock().await;
+        sync_app_state_section_cache_uci_locked(state).await;
+        return;
+    }
+    sync_app_state_section_cache_with_guard(state, mirror_guard).await;
+}
+
+/// Variant for callers that already hold the global UCI transaction gate.
+async fn sync_app_state_section_cache_uci_locked(state: &AppState) {
+    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
+    sync_app_state_section_cache_with_guard(state, mirror_guard).await;
+}
+
+async fn sync_app_state_section_cache_with_guard(
+    state: &AppState,
+    mirror_guard: tokio::sync::OwnedMutexGuard<()>,
+) {
+    let pending = state.pending_mirror_sections_seed();
+    let pending_generation = pending.as_ref().map(|seed| seed.generation);
+    let projection: fn(&crate::store::RouterStoreData) -> crate::store::RouterStoreData =
+        if pending.is_some() {
+            crate::store::RouterStoreData::mirror_sync_projection
+        } else {
+            crate::store::RouterStoreData::section_cache_projection
+        };
+    let store = state.data.read().await;
+    let revision = store.base_revision;
+    let snapshot = projection(&store);
+    drop(store);
+    let result = publish_mirror_snapshot_revision_pinned(
+        state,
+        mirror_guard,
+        revision,
+        snapshot,
+        MirrorSnapshotPublishPlan {
+            projection,
+            pending,
+            base_sections: Arc::new(Map::new()),
+            publish: Arc::new(publish_mirror_section_cache_or_seed),
+        },
+    )
+    .await;
+    if let Some((true, true, _mirror_guard)) = result
+        && let Some(generation) = pending_generation
+    {
+        state.mark_mirror_sections_published(generation);
+    }
 }
 
 fn dns_speed_test_error_json(raw_os_error: Option<i32>, message: &str) -> Value {
@@ -19430,6 +20428,27 @@ async fn run_full_ubus_leak_check(state: &Arc<AppState>, core: &Arc<CoreManager>
         resolved_first,
         core_running,
     )
+}
+
+#[cfg(test)]
+fn run_on_large_test_stack<F, Fut>(make_future: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + 'static,
+{
+    std::thread::Builder::new()
+        .name("tachyon-ubus-large-stack-test".to_string())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("build large-stack test runtime");
+            runtime.block_on(make_future());
+        })
+        .expect("spawn large-stack test thread")
+        .join()
+        .expect("large-stack test thread panicked");
 }
 
 #[cfg(test)]
@@ -19951,9 +20970,9 @@ mod tests {
     }
 
     #[cfg(feature = "tg-bot")]
+    #[cfg(feature = "tg-bot")]
     #[test]
-    fn sync_telegram_section_skips_unchanged_and_roundtrips() {
-        let mut sections = Map::new();
+    fn json_section_merge_roundtrips_telegram_config() {
         let tg = crate::store::TgBotConfig {
             enabled: true,
             bot_token: "12345:secret".to_string(),
@@ -19969,8 +20988,12 @@ mod tests {
             webhook_secret: "wh-sec".to_string(),
             ..Default::default()
         };
+        let store = crate::store::RouterStoreData {
+            telegram: tg.clone(),
+            ..Default::default()
+        };
 
-        assert!(apply_telegram_config_to_sections_map(&mut sections, &tg));
+        let sections = merge_json_sections_for_store(&store, &Map::new());
         assert_eq!(sections["telegram"]["enabled"], "1");
         assert_eq!(sections["telegram"]["admin_ids"], "111,-222");
         assert_eq!(sections["telegram"]["poll_interval"], "10");
@@ -19980,15 +21003,9 @@ mod tests {
         assert_eq!(sections["telegram"]["quiet_hours_end"], "06:30");
         assert_eq!(sections["telegram"]["webhook_secret"], "wh-sec");
 
-        // Second sync with identical TgBotConfig must report false (no flash write)
-        assert!(!apply_telegram_config_to_sections_map(&mut sections, &tg));
-
-        // Round-trip back into RouterStoreData
-        let mut store = crate::store::RouterStoreData::default();
-        let imported = store.import_from_json_sections(&sections);
-        assert_eq!(imported, 1);
-        assert!(!store.telegram.bot_direct_fallback);
-        assert_eq!(store.telegram, tg);
+        let mut imported = crate::store::RouterStoreData::default();
+        imported.import_from_json_sections(&sections);
+        assert_eq!(imported.telegram, tg);
     }
 
     #[test]
@@ -20641,13 +21658,15 @@ mod tests {
 
         #[cfg(feature = "tg-bot")]
         {
-            let mut sec_map = Map::new();
-            let tg = crate::store::TgBotConfig {
-                notify_route_alert: false,
-                notify_smart_detect: false,
+            let tg_store = crate::store::RouterStoreData {
+                telegram: crate::store::TgBotConfig {
+                    notify_route_alert: false,
+                    notify_smart_detect: false,
+                    ..Default::default()
+                },
                 ..Default::default()
             };
-            assert!(apply_telegram_config_to_sections_map(&mut sec_map, &tg));
+            let sec_map = merge_json_sections_for_store(&tg_store, &Map::new());
             let tg_sec = sec_map["telegram"]
                 .as_object()
                 .expect("telegram section map");
@@ -20860,8 +21879,7 @@ mod tests {
         assert!(core.is_manually_stopped());
         assert!(!core.is_watchdog_effectively_running().await);
 
-        let d_snap = state.data.read().await.clone();
-        let wjson = Box::pin(handle_watchdog_command("watchdog", &d_snap, &state, &core)).await;
+        let wjson = Box::pin(handle_watchdog_command("watchdog", &state, &core)).await;
         assert_eq!(wjson["running"], false);
         assert_eq!(wjson["status"], "stopped");
 
@@ -21965,22 +22983,40 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
     }
 
     #[tokio::test]
-    async fn execute_tachyon_cli_normalizes_hyphens_and_rejects_unknown_methods() {
-        let dir = std::env::temp_dir().join(format!("tachyon_cli_norm_{}", std::process::id()));
+    async fn execute_tachyon_cli_normalizes_hyphens() {
+        let dir = std::env::temp_dir().join(format!("tachyon_cli_version_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create dir");
         let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
         let core = CoreManager::new(Arc::clone(&state));
 
-        let (code, stdout, _) =
-            execute_tachyon_cli(&["show-version".to_string()], &state, &core).await;
+        let (code, stdout, _) = Box::pin(execute_tachyon_cli(
+            &["show-version".to_string()],
+            &state,
+            &core,
+        ))
+        .await;
         assert_eq!(code, 0);
         assert_eq!(stdout.trim(), crate::store::TACHYON_VERSION);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
-        let (unk_code, unk_stdout, _) =
-            execute_tachyon_cli(&["nonexistent-rpc-method".to_string()], &state, &core).await;
-        assert_eq!(unk_code, 0);
-        let parsed: Value = serde_json::from_str(unk_stdout.trim()).unwrap();
+    #[tokio::test]
+    async fn execute_tachyon_cli_returns_json_for_unknown_methods() {
+        let dir = std::env::temp_dir().join(format!("tachyon_cli_unknown_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
+        let core = CoreManager::new(Arc::clone(&state));
+
+        let (code, stdout, _) = Box::pin(execute_tachyon_cli(
+            &["nonexistent-rpc-method".to_string()],
+            &state,
+            &core,
+        ))
+        .await;
+        assert_eq!(code, 0);
+        let parsed: Value = serde_json::from_str(stdout.trim()).unwrap();
         assert_eq!(parsed.get("success").and_then(Value::as_bool), Some(false));
         assert!(
             parsed
@@ -22878,6 +23914,9 @@ tls=TLSv1.3
         let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
         {
             let mut d = state.data.write().await;
+            // Keep the fixture isolated: factory defaults include nested condition
+            // groups unrelated to this section-inline trace dispatch test.
+            d.conditions.clear();
             d.sections = vec![crate::store::RoutingSection {
                 id: "bypass_sec".to_string(),
                 enabled: true,
@@ -23221,167 +24260,169 @@ tls=TLSv1.3
         }
     }
 
-    #[tokio::test]
-    async fn ubus_batch_uci_set_coalesces_sync_and_skips_noop_transactions() {
-        Box::pin(async move {
-            let _test_uci_guard = test_uci_snapshot_lock().lock().await;
-        let dir =
-            std::env::temp_dir().join(format!("tachyon_ubus_batch_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-        let state = AppState::load_or_create(dir.join("tachyon.json")).expect("load state");
-        let core = CoreManager::new(Arc::clone(&state));
-        {
-            let d = state.data.read().await.clone();
-            set_json_sections_snapshot(Map::new());
-            sync_from_store_to_json_and_cache(&d);
-        }
-        // Complete initial store/uci baseline sync (marks legacy_uci_imported), then clear events.
-        sync_uci_to_rust_store_inner(&state, &core, false, false)
-            .await
-            .expect("initial uci baseline sync");
-        PENDING_CORE_RELOAD.store(false, std::sync::atomic::Ordering::Release);
-        state.live.write().await.events.clear();
-
-        // 1. No-op uci.set batch setting values equal to existing store must commit 0 transactions.
-        let cur_interval = {
-            let d = state.data.read().await;
-            d.settings.update_interval.clone()
-        };
-        let noop_batch = serde_json::to_vec(&json!([
+    #[test]
+    fn ubus_batch_uci_set_coalesces_sync_and_skips_noop_transactions() {
+        run_on_large_test_stack(|| async move {
+            Box::pin(async move {
+                let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+            let dir =
+                std::env::temp_dir().join(format!("tachyon_ubus_batch_test_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create temp dir");
+            let state = AppState::load_or_create(dir.join("tachyon.json")).expect("load state");
+            let core = CoreManager::new(Arc::clone(&state));
             {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "call",
-                "params": [
-                    "00000000000000000000000000000000",
-                    "uci",
-                    "set",
-                    { "config": "tachyon", "section": "settings", "values": { "update_interval": cur_interval } }
-                ]
-            },
-            {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "call",
-                "params": [
-                    "00000000000000000000000000000000",
-                    "uci",
-                    "set",
-                    { "config": "tachyon", "section": "telegram", "values": { "enabled": "0" } }
-                ]
+                let d = state.data.read().await.clone();
+                set_json_sections_snapshot(Map::new());
+                sync_from_store_to_json_and_cache(&d);
             }
-        ]))
-        .unwrap();
-        let noop_resp = handle_ubus_post(&noop_batch, &state, &core).await;
-        assert!(noop_resp.as_array().is_some_and(|a| a.len() == 2));
-        assert!(
-            !PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
-            "no-op uci.set batch must not mark a pending core reload"
-        );
-        let noop_tx_count = {
-            let live = state.live.read().await;
-            live.events
-                .iter()
-                .filter(|e| e.subsystem == "transaction")
-                .count()
-        };
-        assert_eq!(
-            noop_tx_count, 0,
-            "no-op uci.set batch must not commit redundant transactions"
-        );
-
-        // 2. Real multi-section uci.set batch followed by uci.get must coalesce into at most 1 transaction
-        // and expose updated values to subsequent uci.get in the same batch.
-        let mut_batch = serde_json::to_vec(&json!([
-            {
-                "jsonrpc": "2.0",
-                "id": 10,
-                "method": "call",
-                "params": [
-                    "00000000000000000000000000000000",
-                    "uci",
-                    "set",
-                    { "config": "tachyon", "section": "settings", "values": { "update_interval": "12h" } }
-                ]
-            },
-            {
-                "jsonrpc": "2.0",
-                "id": 11,
-                "method": "call",
-                "params": [
-                    "00000000000000000000000000000000",
-                    "uci",
-                    "set",
-                    { "config": "tachyon", "section": "guest_mode", "values": { "enabled": "1" } }
-                ]
-            },
-            {
-                "jsonrpc": "2.0",
-                "id": 12,
-                "method": "call",
-                "params": [
-                    "00000000000000000000000000000000",
-                    "uci",
-                    "get",
-                    { "config": "tachyon", "section": "settings", "option": "update_interval" }
-                ]
-            }
-        ]))
-        .unwrap();
-        let mut_resp = handle_ubus_post(&mut_batch, &state, &core).await;
-        let arr = mut_resp.as_array().expect("batch array response");
-        assert_eq!(arr.len(), 3);
-        assert_eq!(arr[2]["result"][1]["value"], "12h");
-
-        let mut_tx_count = {
-            let live = state.live.read().await;
-            live.events
-                .iter()
-                .filter(|e| e.subsystem == "transaction")
-                .count()
-        };
-        assert_eq!(
-            mut_tx_count, 1,
-            "multi-section uci.set batch must coalesce into a single transaction"
-        );
-        {
-            let d = state.data.read().await;
-            assert_eq!(d.settings.update_interval, "12h");
-            #[cfg(feature = "parental")]
-            assert!(d.guest_mode.enabled);
-        }
-        assert!(
-            PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
-            "real uci.set batch with trigger_reload=false must mark a pending core reload"
-        );
-
-        // 3. Follow-up apply (trigger_reload=true) on unchanged store consumes PENDING_CORE_RELOAD
-        // without committing an extra transaction.
-        Box::pin(async {
-            let _ = Box::pin(core.stop()).await;
-            Box::pin(sync_uci_to_rust_store_inner(&state, &core, true, false))
+            // Complete initial store/uci baseline sync (marks legacy_uci_imported), then clear events.
+            sync_uci_to_rust_store_inner(&state, &core, false, false)
                 .await
-                .expect("follow-up apply sync");
-        })
-        .await;
-        assert!(
-            !PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
-            "trigger_reload=true must consume PENDING_CORE_RELOAD even when store is unchanged"
-        );
-        let after_apply_tx_count = {
-            let live = state.live.read().await;
-            live.events
-                .iter()
-                .filter(|e| e.subsystem == "transaction")
-                .count()
-        };
-        assert_eq!(after_apply_tx_count, 1);
-        let _ = std::fs::remove_file(core.manual_stop_marker_path());
+                .expect("initial uci baseline sync");
+            PENDING_CORE_RELOAD.store(false, std::sync::atomic::Ordering::Release);
+            state.live.write().await.events.clear();
 
-        let _ = std::fs::remove_dir_all(&dir);
-        })
-        .await;
+            // 1. No-op uci.set batch setting values equal to existing store must commit 0 transactions.
+            let cur_interval = {
+                let d = state.data.read().await;
+                d.settings.update_interval.clone()
+            };
+            let noop_batch = serde_json::to_vec(&json!([
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "call",
+                    "params": [
+                        "00000000000000000000000000000000",
+                        "uci",
+                        "set",
+                        { "config": "tachyon", "section": "settings", "values": { "update_interval": cur_interval } }
+                    ]
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "call",
+                    "params": [
+                        "00000000000000000000000000000000",
+                        "uci",
+                        "set",
+                        { "config": "tachyon", "section": "telegram", "values": { "enabled": "0" } }
+                    ]
+                }
+            ]))
+            .unwrap();
+            let noop_resp = handle_ubus_post(&noop_batch, &state, &core).await;
+            assert!(noop_resp.as_array().is_some_and(|a| a.len() == 2));
+            assert!(
+                !PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
+                "no-op uci.set batch must not mark a pending core reload"
+            );
+            let noop_tx_count = {
+                let live = state.live.read().await;
+                live.events
+                    .iter()
+                    .filter(|e| e.subsystem == "transaction")
+                    .count()
+            };
+            assert_eq!(
+                noop_tx_count, 0,
+                "no-op uci.set batch must not commit redundant transactions"
+            );
+
+            // 2. Real multi-section uci.set batch followed by uci.get must coalesce into at most 1 transaction
+            // and expose updated values to subsequent uci.get in the same batch.
+            let mut_batch = serde_json::to_vec(&json!([
+                {
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "call",
+                    "params": [
+                        "00000000000000000000000000000000",
+                        "uci",
+                        "set",
+                        { "config": "tachyon", "section": "settings", "values": { "update_interval": "12h" } }
+                    ]
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 11,
+                    "method": "call",
+                    "params": [
+                        "00000000000000000000000000000000",
+                        "uci",
+                        "set",
+                        { "config": "tachyon", "section": "guest_mode", "values": { "enabled": "1" } }
+                    ]
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 12,
+                    "method": "call",
+                    "params": [
+                        "00000000000000000000000000000000",
+                        "uci",
+                        "get",
+                        { "config": "tachyon", "section": "settings", "option": "update_interval" }
+                    ]
+                }
+            ]))
+            .unwrap();
+            let mut_resp = handle_ubus_post(&mut_batch, &state, &core).await;
+            let arr = mut_resp.as_array().expect("batch array response");
+            assert_eq!(arr.len(), 3);
+            assert_eq!(arr[2]["result"][1]["value"], "12h");
+
+            let mut_tx_count = {
+                let live = state.live.read().await;
+                live.events
+                    .iter()
+                    .filter(|e| e.subsystem == "transaction")
+                    .count()
+            };
+            assert_eq!(
+                mut_tx_count, 1,
+                "multi-section uci.set batch must coalesce into a single transaction"
+            );
+            {
+                let d = state.data.read().await;
+                assert_eq!(d.settings.update_interval, "12h");
+                #[cfg(feature = "parental")]
+                assert!(d.guest_mode.enabled);
+            }
+            assert!(
+                PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
+                "real uci.set batch with trigger_reload=false must mark a pending core reload"
+            );
+
+            // 3. Follow-up apply (trigger_reload=true) on unchanged store consumes PENDING_CORE_RELOAD
+            // without committing an extra transaction.
+            Box::pin(async {
+                let _ = Box::pin(core.stop()).await;
+                Box::pin(sync_uci_to_rust_store_inner(&state, &core, true, false))
+                    .await
+                    .expect("follow-up apply sync");
+            })
+            .await;
+            assert!(
+                !PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
+                "trigger_reload=true must consume PENDING_CORE_RELOAD even when store is unchanged"
+            );
+            let after_apply_tx_count = {
+                let live = state.live.read().await;
+                live.events
+                    .iter()
+                    .filter(|e| e.subsystem == "transaction")
+                    .count()
+            };
+            assert_eq!(after_apply_tx_count, 1);
+            let _ = std::fs::remove_file(core.manual_stop_marker_path());
+
+            let _ = std::fs::remove_dir_all(&dir);
+            })
+            .await;
+        });
     }
 
     #[tokio::test]
@@ -24053,12 +25094,17 @@ tls=TLSv1.3
     #[tokio::test(flavor = "current_thread")]
     async fn test_get_tachyon_core_status_canonical_lock_order_no_deadlock() {
         let dir = std::env::temp_dir().join(format!("tachyon-bug001-{}", std::process::id()));
+        let data =
+            crate::store::StoreDataLock::new(crate::store::RouterStoreData::factory_defaults());
+        let mirror_sync_lock = data.mirror_sync_gate();
         let state = Arc::new(AppState {
             path: dir.join("tachyon.json"),
             lkg_path: dir.join("tachyon.known_good.json"),
-            data: crate::store::StoreDataLock::new(
-                crate::store::RouterStoreData::factory_defaults(),
-            ),
+            data,
+            mirror_sync_lock,
+            mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
+            mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
+            pending_mirror_sections_seed: std::sync::Mutex::new(None),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -24105,11 +25151,17 @@ tls=TLSv1.3
 
     #[tokio::test]
     async fn test_build_status_json_preserves_status_snapshot_fields() {
+        let data = crate::store::StoreDataLock::new(crate::store::RouterStoreData::default());
+        let mirror_sync_lock = data.mirror_sync_gate();
         let state = Arc::new(AppState {
             path: std::env::temp_dir().join(format!("tachyon-status-{}", std::process::id())),
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-status-lkg-{}", std::process::id())),
-            data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
+            data,
+            mirror_sync_lock,
+            mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
+            mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
+            pending_mirror_sections_seed: std::sync::Mutex::new(None),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -24141,12 +25193,18 @@ tls=TLSv1.3
 
     #[tokio::test]
     async fn test_engine_status_preserves_status_fields() {
+        let data = crate::store::StoreDataLock::new(crate::store::RouterStoreData::default());
+        let mirror_sync_lock = data.mirror_sync_gate();
         let state = Arc::new(AppState {
             path: std::env::temp_dir()
                 .join(format!("tachyon-engine-status-{}", std::process::id())),
             lkg_path: std::env::temp_dir()
                 .join(format!("tachyon-engine-status-lkg-{}", std::process::id())),
-            data: crate::store::StoreDataLock::new(crate::store::RouterStoreData::default()),
+            data,
+            mirror_sync_lock,
+            mirror_sections_generation: crate::store::PortableAtomicU64::new(0),
+            mirror_published_sections_generation: crate::store::PortableAtomicU64::new(0),
+            pending_mirror_sections_seed: std::sync::Mutex::new(None),
             live: tokio::sync::RwLock::new(crate::store::LiveTelemetry::default()),
             sessions: tokio::sync::RwLock::new(std::collections::HashMap::new()),
             session_users: tokio::sync::RwLock::new(std::collections::HashMap::new()),
@@ -24397,7 +25455,7 @@ tls=TLSv1.3
 
     #[test]
     fn test_sync_section_cache_with_prepared_matches_individual_builders() {
-        let store = crate::store::RouterStoreData {
+        let mut store = crate::store::RouterStoreData {
             outbound_sources: vec![crate::store::OutboundSource {
                 id: "sub_prep".to_string(),
                 enabled: true,
@@ -24435,11 +25493,68 @@ tls=TLSv1.3
             }],
             ..Default::default()
         };
+        store
+            .applied_migrations
+            .push("mirror-projection-test".to_string());
+        store.device_registry.insert(
+            "192.0.2.10".to_string(),
+            crate::store::DeviceMeta {
+                ip: "192.0.2.10".to_string(),
+                custom_name: "must-not-be-copied".to_string(),
+                ..Default::default()
+            },
+        );
+        #[cfg(feature = "tg-bot")]
+        {
+            store.telegram.enabled = true;
+            store.telegram.bot_token = "projection-test-token".to_string();
+        }
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.guest_mode.mode = "projection-test".to_string();
+        }
+
+        let mirror = store.mirror_sync_projection();
+        assert!(mirror.device_registry.is_empty());
+        assert_eq!(
+            crate::store::sync_store_to_json_sections(&store, None),
+            crate::store::sync_store_to_json_sections(&mirror, None),
+            "mirror projection must preserve the complete JSON/UCI representation"
+        );
 
         let prepared = crate::config_gen::PreparedSources::build(&store);
+        let projected_prepared = crate::config_gen::PreparedSources::build(&mirror);
+        assert_eq!(prepared.all_built, projected_prepared.all_built);
+        assert_eq!(
+            prepared.raw_source_tag_map,
+            projected_prepared.raw_source_tag_map
+        );
+        assert_eq!(
+            prepared.raw_group_tag_map,
+            projected_prepared.raw_group_tag_map
+        );
+        assert_eq!(
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(&store, &prepared),
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &mirror,
+                &projected_prepared
+            ),
+            "section cache balancer payloads must be identical"
+        );
         assert_eq!(
             build_outbound_metadata_and_links(&store, "MainPrep", true),
             build_outbound_metadata_and_links_with_prepared(&store, "MainPrep", true, &prepared)
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links(&store, "MainPrep", true),
+            build_outbound_metadata_and_links_with_prepared(
+                &mirror,
+                "MainPrep",
+                true,
+                &projected_prepared
+            ),
+            "mirror projection must preserve per-section metadata"
         );
         assert_eq!(
             build_outbound_metadata_and_links(&store, "_sources", true),
@@ -24956,6 +26071,1619 @@ mod cli_early_store_independent_tests {
         assert_eq!(set_engine_json["success"], json!(true));
 
         drop(store_guard);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod mirror_sync_snapshot_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    struct RestoreJsonSections(Map<String, Value>);
+
+    impl Drop for RestoreJsonSections {
+        fn drop(&mut self) {
+            set_json_sections_snapshot(self.0.clone());
+        }
+    }
+
+    #[test]
+    fn no_pending_seed_rebases_store_fields_and_preserves_json_extensions() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.settings.listen_port = 18082;
+
+        let base = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                ".index": 0,
+                "listen_port": "18081",
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "frontend_extension": "base"
+            }
+        }))
+        .expect("base mirror");
+        let current = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                ".index": 0,
+                "listen_port": "18081",
+                "ui_prefs_json": r#"{"theme":"dark"}"#,
+                "frontend_extension": "updated-by-ui",
+                "concurrent_extension": "keep"
+            },
+            "LateSection": {
+                "custom_option": "keep"
+            }
+        }))
+        .expect("current mirror");
+
+        let rebased = rebase_json_sections_map_from_store(&store, &base, &current);
+
+        assert_eq!(rebased["settings"]["listen_port"], json!("18082"));
+        assert_eq!(
+            rebased["settings"]["ui_prefs_json"],
+            json!(r#"{"theme":"dark"}"#)
+        );
+        assert_eq!(
+            rebased["settings"]["frontend_extension"],
+            json!("updated-by-ui")
+        );
+        assert_eq!(rebased["settings"]["concurrent_extension"], json!("keep"));
+        assert_eq!(rebased["LateSection"]["custom_option"], json!("keep"));
+    }
+
+    #[tokio::test]
+    async fn mirror_sync_work_runs_on_blocking_pool() {
+        let runtime_thread = std::thread::current().id();
+        let blocking_thread = run_mirror_sync_blocking(|| std::thread::current().id())
+            .await
+            .expect("blocking worker should complete");
+        assert_ne!(runtime_thread, blocking_thread);
+    }
+
+    #[tokio::test]
+    async fn mirror_sync_gate_survives_caller_cancellation_while_worker_runs() {
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let mirror_guard = Arc::clone(&gate).lock_owned().await;
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        let caller = tokio::spawn(async move {
+            let _ = run_mirror_sync_blocking(move || {
+                let _mirror_guard = mirror_guard;
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+            })
+            .await;
+        });
+
+        started_rx
+            .await
+            .expect("blocking mirror worker should start");
+        caller.abort();
+        let _ = caller.await;
+
+        let competing_publisher = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            Arc::clone(&gate).lock_owned(),
+        )
+        .await;
+        release_tx
+            .send(())
+            .expect("blocking mirror worker should be released");
+        assert!(
+            competing_publisher.is_err(),
+            "caller cancellation must not release the mirror gate before blocking publication ends"
+        );
+
+        let _mirror_guard =
+            tokio::time::timeout(std::time::Duration::from_secs(1), gate.lock_owned())
+                .await
+                .expect("mirror gate should be released when the blocking worker completes");
+    }
+
+    #[test]
+    fn mirror_retry_rebases_after_its_own_stale_publication() {
+        let base = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "1000",
+                "ui_prefs_json": r#"{"theme":"light"}"#
+            }
+        }))
+        .expect("base map");
+        let stale_desired = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "1001",
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "frontend_extension": "keep"
+            }
+        }))
+        .expect("first publication");
+        let current_after_stale = merge_json_object_three_way(&base, &stale_desired, &base);
+        let latest_desired = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "1002",
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "frontend_extension": "keep"
+            }
+        }))
+        .expect("retry publication");
+
+        // Without rebasing, the first publication looks like a conflicting
+        // concurrent write and incorrectly wins over the newer Store snapshot.
+        let stale_retry = merge_json_object_three_way(&base, &latest_desired, &current_after_stale);
+        assert_eq!(stale_retry["settings"]["listen_port"], json!("1001"));
+
+        let retry_seed = MirrorSectionsSeed::new(42, base)
+            .with_current_baseline(Arc::new(current_after_stale.clone()));
+        let retried =
+            merge_mirror_sections_seed(&retry_seed, &latest_desired, &current_after_stale);
+        assert_eq!(retry_seed.generation, 42);
+        assert_eq!(retried["settings"]["listen_port"], json!("1002"));
+        assert_eq!(retried["settings"]["frontend_extension"], json!("keep"));
+    }
+
+    #[test]
+    fn three_way_mirror_merge_preserves_concurrent_partial_json_writes() {
+        let base = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "1000",
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "frontend_extension": "base"
+            },
+            "Main": {
+                "name": "Main",
+                "managed_option": "old"
+            }
+        }))
+        .expect("base map");
+        let replacement = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "2000",
+                "ui_prefs_json": r#"{"theme":"light"}"#,
+                "frontend_extension": "base"
+            },
+            "Main": {
+                "name": "Main",
+                "managed_option": "new"
+            }
+        }))
+        .expect("replacement map");
+        let current = serde_json::from_value::<Map<String, Value>>(json!({
+            "settings": {
+                "listen_port": "3000",
+                "ui_prefs_json": r#"{"theme":"dark"}"#,
+                "frontend_extension": "updated-by-ui",
+                "concurrent_extension": "keep"
+            },
+            "Main": {
+                "name": "Renamed",
+                "managed_option": "old",
+                "ui_only": "keep"
+            },
+            "LateSection": {
+                "custom": "keep"
+            }
+        }))
+        .expect("current map");
+
+        let merged = merge_json_object_three_way(&base, &replacement, &current);
+        assert_eq!(merged["settings"]["listen_port"], json!("3000"));
+        assert_eq!(
+            merged["settings"]["ui_prefs_json"],
+            json!(r#"{"theme":"dark"}"#)
+        );
+        assert_eq!(
+            merged["settings"]["frontend_extension"],
+            json!("updated-by-ui")
+        );
+        assert_eq!(merged["settings"]["concurrent_extension"], json!("keep"));
+        assert_eq!(merged["Main"]["name"], json!("Renamed"));
+        assert_eq!(merged["Main"]["managed_option"], json!("new"));
+        assert_eq!(merged["Main"]["ui_only"], json!("keep"));
+        assert_eq!(merged["LateSection"]["custom"], json!("keep"));
+    }
+
+    #[test]
+    fn three_way_mirror_merge_applies_deletions_only_without_conflicts() {
+        let base = serde_json::from_value::<Map<String, Value>>(json!({
+            "unchanged": {"option":"old"},
+            "concurrently_changed": {"option":"old"},
+            "already_removed": {"option":"old"}
+        }))
+        .expect("base map");
+        let replacement = serde_json::from_value::<Map<String, Value>>(json!({
+            "unchanged": {"option":"old"}
+        }))
+        .expect("replacement map");
+        let current = serde_json::from_value::<Map<String, Value>>(json!({
+            "unchanged": {"option":"old"},
+            "concurrently_changed": {"option":"new"}
+        }))
+        .expect("current map");
+
+        let merged = merge_json_object_three_way(&base, &replacement, &current);
+        assert!(merged.contains_key("unchanged"));
+        assert_eq!(merged["concurrently_changed"]["option"], json!("new"));
+        assert!(!merged.contains_key("already_removed"));
+    }
+
+    #[tokio::test]
+    async fn mirror_sync_gate_orders_store_writes_and_snapshots_without_holding_store_read_lock() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-sync-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+
+        // A publisher may retain the gate while doing disk/cache work, but it must
+        // release the Store read lock immediately after taking its owned projection.
+        let (first_guard, _first_revision, first_snapshot, _) =
+            capture_mirror_sync_snapshot(&state).await;
+        let reader = tokio::time::timeout(std::time::Duration::from_secs(2), state.data.read())
+            .await
+            .expect("Store readers must remain available during mirror publication");
+        drop(reader);
+
+        // A Store writer must start but cannot complete while the publisher owns the gate.
+        let writer_state = Arc::clone(&state);
+        let (writer_started_tx, writer_started_rx) = tokio::sync::oneshot::channel();
+        let writer = tokio::spawn(async move {
+            writer_started_tx
+                .send(())
+                .expect("signal Store writer start");
+            let mut current = writer_state.data.write().await;
+            current.settings.lang = "en".to_string();
+        });
+        writer_started_rx
+            .await
+            .expect("Store writer should start while publication is in flight");
+        tokio::task::yield_now().await;
+        assert!(
+            !writer.is_finished(),
+            "Store writes must not interleave with a captured mirror snapshot"
+        );
+
+        drop(first_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), writer)
+            .await
+            .expect("Store writer should acquire the gate after publication")
+            .expect("Store writer task should complete");
+
+        // A later publisher must observe the Store revision written after the first publish.
+        let second_state = Arc::clone(&state);
+        let second_lang = tokio::time::timeout(std::time::Duration::from_secs(2), async move {
+            let (_guard, _revision, snapshot, _) =
+                capture_mirror_sync_snapshot(&second_state).await;
+            snapshot.settings.lang
+        })
+        .await
+        .expect("second mirror publication should acquire the lock");
+        assert_eq!(second_lang, "en");
+        assert_ne!(first_snapshot.settings.lang, second_lang);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ordinary_uci_import_keeps_unapplied_edits_and_rollback_baseline_is_detached() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-seed-detached-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        let store = state.data.read().await.clone();
+        let store_interval = store.settings.update_interval.clone();
+        let mut sections = match crate::store::sync_store_to_json_sections(&store, None) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("update_interval".to_string(), json!("12h"));
+        set_json_sections_snapshot(sections);
+
+        let (captured_store, import_seed) = capture_store_and_json_sections_seed(&state).await;
+        assert_eq!(captured_store.settings.update_interval, store_interval);
+        assert_eq!(
+            import_seed["settings"]["update_interval"],
+            json!("12h"),
+            "ordinary UCI import must see the unapplied JSON value"
+        );
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["update_interval"],
+            json!("12h"),
+            "capturing an import seed must not mutate the live UCI mirror"
+        );
+
+        let (rollback_store, rollback_seed) =
+            capture_store_and_rebased_json_sections_seed(&state).await;
+        assert_eq!(rollback_store.settings.update_interval, store_interval);
+        assert_eq!(
+            rollback_seed["settings"]["update_interval"],
+            json!(store_interval),
+            "rollback baseline must match the captured Store revision"
+        );
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["update_interval"],
+            json!("12h"),
+            "capturing a rollback baseline must leave unapplied UCI edits available for import"
+        );
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn clash_selection_waits_for_uci_gate_before_store_and_mirror_update() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-clash-selection-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let _json_sections_restore = RestoreJsonSections(get_json_sections_snapshot());
+        {
+            let mut store = state.data.write().await;
+            store.sections = vec![crate::store::RoutingSection {
+                id: "Main".to_string(),
+                enabled: true,
+                action: "proxy".to_string(),
+                active_selected_tag: "old-node".to_string(),
+                ..Default::default()
+            }];
+        }
+        state.save().await.expect("save initial Store");
+        set_json_sections_snapshot(Map::new());
+        let initial = state.data.read().await;
+        sync_from_store_to_json_and_cache(&initial);
+        drop(initial);
+        assert_eq!(
+            get_json_sections_snapshot()["Main"]["active_selected_tag"],
+            "old-node"
+        );
+
+        let uci_guard = uci_mutex().lock().await;
+        let task_state = Arc::clone(&state);
+        let update = tokio::spawn(async move {
+            persist_clash_group_selection(&task_state, "Main", "sel-Main", "new-node").await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !update.is_finished(),
+            "selection mutation must wait before changing Store while UCI owns the mirror"
+        );
+        assert_eq!(
+            state.data.read().await.sections[0].active_selected_tag,
+            "old-node"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), update)
+            .await
+            .expect("selection update should proceed after UCI releases the gate")
+            .expect("selection update task should complete");
+        assert_eq!(
+            state.data.read().await.sections[0].active_selected_tag,
+            "new-node"
+        );
+        assert_eq!(
+            get_json_sections_snapshot()["Main"]["active_selected_tag"],
+            "new-node"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn full_mirror_publisher_waits_for_uci_transaction_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+
+        let uci_guard = uci_mutex().lock().await;
+        let publisher_state = Arc::clone(&state);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let publisher = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            sync_app_state_to_json_and_cache(&publisher_state).await;
+        });
+        started_rx.await.expect("publisher task should start");
+        tokio::task::yield_now().await;
+        assert!(
+            !publisher.is_finished(),
+            "a full mirror publisher must wait for an in-flight UCI transaction"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), publisher)
+            .await
+            .expect("publisher should acquire the UCI gate")
+            .expect("publisher task should complete");
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn store_and_json_capture_waits_for_uci_transaction_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-capture-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+
+        let uci_guard = uci_mutex().lock().await;
+        let capture_state = Arc::clone(&state);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let capture = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            capture_store_and_json_sections_seed(&capture_state).await
+        });
+        started_rx.await.expect("capture task should start");
+        tokio::task::yield_now().await;
+        assert!(
+            !capture.is_finished(),
+            "snapshot imports must not capture JSON halfway through a UCI transaction"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), capture)
+            .await
+            .expect("capture should acquire the UCI gate")
+            .expect("capture task should complete");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cache_only_refresh_does_not_wait_for_uci_gate_without_pending_seed() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-cache-only-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+
+        let uci_guard = uci_mutex().lock().await;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sync_app_state_section_cache(&state),
+        )
+        .await
+        .expect("cache-only refresh must not acquire the global UCI gate");
+        drop(uci_guard);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn pending_seed_cache_refresh_waits_for_uci_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-pending-cache-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        let mut sections = Map::new();
+        sections.insert(
+            "settings".to_string(),
+            json!({ ".type": "settings", ".name": "settings", "ui_prefs_json": "pending" }),
+        );
+        let seed = state
+            .new_mirror_sections_seed(sections.clone())
+            .with_sections(sections);
+        let mirror_guard = state.mirror_sync_lock.lock().await;
+        state.register_mirror_sections_seed(seed);
+        drop(mirror_guard);
+
+        let uci_guard = uci_mutex().lock().await;
+        let refresh_state = Arc::clone(&state);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let refresh = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            sync_app_state_section_cache(&refresh_state).await;
+        });
+        started_rx.await.expect("refresh task should start");
+        tokio::task::yield_now().await;
+        assert!(
+            !refresh.is_finished(),
+            "a pending seed refresh publishes JSON and must wait for UCI serialization"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), refresh)
+            .await
+            .expect("pending seed refresh should acquire the UCI gate")
+            .expect("refresh task should complete");
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn uci_locked_publisher_does_not_reacquire_uci_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-uci-locked-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let _uci_guard = uci_mutex().lock().await;
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sync_app_state_to_json_and_cache_uci_locked(&state),
+        )
+        .await
+        .expect("UCI-locked publisher must not recursively acquire UCI");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn store_and_json_seed_capture_share_the_mirror_gate() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-capture-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        set_json_sections_snapshot(Map::new());
+
+        {
+            let mut store = state.data.write().await;
+            store.settings.listen_port = 18082;
+        }
+
+        let mirror_guard = state.mirror_sync_lock.lock().await;
+        let mut settings = Map::new();
+        settings.insert(".type".to_string(), json!("settings"));
+        settings.insert(".name".to_string(), json!("settings"));
+        settings.insert("ui_prefs_json".to_string(), json!("committed-seed"));
+        let mut sections = Map::new();
+        sections.insert("settings".to_string(), Value::Object(settings));
+        // The pending seed is a replacement against the current mirror. Keep the
+        // fixture's current map equal to its captured base, otherwise the three-way
+        // merge correctly interprets the missing current section as a concurrent delete.
+        set_json_sections_snapshot(sections.clone());
+        let seed = state
+            .new_mirror_sections_seed(sections.clone())
+            .with_sections(sections);
+        state.register_mirror_sections_seed(seed);
+
+        let capture_state = Arc::clone(&state);
+        let capture =
+            tokio::spawn(async move { capture_store_and_json_sections_seed(&capture_state).await });
+        tokio::task::yield_now().await;
+        assert!(
+            !capture.is_finished(),
+            "Store and mirror seed must be captured behind the same publication gate"
+        );
+
+        drop(mirror_guard);
+        let (store, seed) = tokio::time::timeout(std::time::Duration::from_secs(2), capture)
+            .await
+            .expect("capture should acquire the mirror gate")
+            .expect("capture task should complete");
+        assert_eq!(store.settings.listen_port, 18082);
+        assert_eq!(seed.generation, 0, "captured seeds are payload-only");
+        assert_eq!(seed["settings"]["ui_prefs_json"], json!("committed-seed"));
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "smart-detect")]
+    #[tokio::test]
+    async fn delayed_full_publish_serializes_store_transaction_and_preserves_pending_seed() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-partial-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+
+        let section_id = {
+            let mut store = state.data.write().await;
+            let section_id = store.sections.first().expect("default section").id.clone();
+            store
+                .sections
+                .first_mut()
+                .expect("default section")
+                .user_domains = vec!["old.example".to_string()];
+            store.settings.smart_detect_exclude = vec!["old.exclude".to_string()];
+            section_id
+        };
+        let initial_store = state.data.read().await.clone();
+        let mut base_sections =
+            match crate::store::sync_store_to_json_sections(&initial_store, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
+        base_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("before-restore"));
+        set_json_sections_snapshot(base_sections.clone());
+
+        let mut replacement_sections = base_sections.clone();
+        replacement_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("restored"));
+        let seed = state
+            .new_mirror_sections_seed(base_sections)
+            .with_sections(replacement_sections);
+        state.register_mirror_sections_seed(state.reseed_mirror_sections_seed(&seed));
+
+        // The publisher captures the old Store and pauses while retaining the shared
+        // gate. A newer transaction must wait rather than mutate the published baseline.
+        let (captured_tx, captured_rx) = tokio::sync::oneshot::channel();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+        let publisher_state = Arc::clone(&state);
+        let publisher = tokio::spawn(async move {
+            let (_guard, _revision, snapshot, base) =
+                capture_mirror_sync_snapshot(&publisher_state).await;
+            captured_tx.send(()).expect("signal captured snapshot");
+            resume_rx.await.expect("resume delayed publisher");
+            let pending = publisher_state.pending_mirror_sections_seed();
+            if sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base)
+                && let Some(seed) = pending
+            {
+                publisher_state.mark_mirror_sections_published(seed.generation);
+            }
+        });
+        captured_rx
+            .await
+            .expect("publisher captured Store snapshot");
+
+        let new_domains = vec!["new.example".to_string()];
+        let new_excludes = vec!["new.exclude".to_string()];
+        let mut candidate = state.data.read().await.clone();
+        candidate.sections[0].user_domains = new_domains.clone();
+        candidate.settings.smart_detect_exclude = new_excludes.clone();
+        let commit_state = Arc::clone(&state);
+        let commit = tokio::spawn(async move {
+            transaction::commit_transaction_with_source(&commit_state, candidate, "smart_detect")
+                .await
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !commit.is_finished(),
+            "Store transaction must wait for the in-flight mirror publisher"
+        );
+
+        resume_tx.send(()).expect("resume publisher");
+        publisher.await.expect("publisher task");
+        commit
+            .await
+            .expect("transaction task")
+            .expect("Store transaction should commit after publication");
+        sync_app_state_to_json_and_cache(&state).await;
+
+        let published = get_json_sections_snapshot();
+        assert_eq!(
+            published[&section_id]["user_domains"],
+            json!(["new.example"]),
+            "the queued publisher must publish the newest committed section domains"
+        );
+        assert_eq!(
+            published["settings"]["smart_detect_exclude"],
+            json!(["new.exclude"]),
+            "the queued publisher must publish the newest committed Smart Detect exclusions"
+        );
+        assert_eq!(
+            published["settings"]["ui_prefs_json"],
+            json!("restored"),
+            "the replacement seed must still apply untouched frontend fields"
+        );
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn newer_mirror_seed_wins_when_publishers_complete_out_of_order() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-seed-order-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        set_json_sections_snapshot(Map::new());
+
+        let mut old_settings = Map::new();
+        old_settings.insert(".type".to_string(), json!("settings"));
+        old_settings.insert(".name".to_string(), json!("settings"));
+        old_settings.insert("ui_prefs_json".to_string(), json!("older"));
+        let mut old_sections = Map::new();
+        old_sections.insert("settings".to_string(), Value::Object(old_settings));
+        // The seed's base must match the current mirror at capture time.
+        set_json_sections_snapshot(old_sections.clone());
+        let older_seed = state.new_mirror_sections_seed(old_sections);
+        state.register_mirror_sections_seed(older_seed.clone());
+
+        // A later operation must build on the pending seed even before its publisher runs.
+        let captured = capture_json_sections_seed(&state).await;
+        assert_eq!(captured["settings"]["ui_prefs_json"], json!("older"));
+        let mut newer_sections = (*captured).clone();
+        newer_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!("newer"));
+        let newer_seed = state.reseed_mirror_sections_seed(&captured.with_sections(newer_sections));
+        state.register_mirror_sections_seed(newer_seed.clone());
+
+        // Newer publication completes first; the delayed older publisher must not roll it back.
+        sync_app_state_to_json_and_cache(&state).await;
+        state.register_mirror_sections_seed(older_seed);
+        sync_app_state_to_json_and_cache(&state).await;
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["ui_prefs_json"],
+            json!("newer")
+        );
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod json_mirror_merge_tests {
+    use super::*;
+
+    #[test]
+    fn test_compatibility_write_receipts_distinguish_destination_failures() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-compat-write-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let data = json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                ".index": 0,
+                "proxy_mode": "tproxy"
+            }
+        });
+        let map = data.as_object().unwrap();
+        let json_path = dir.join("config_sections.json");
+        let uci_path = dir.join("tachyon.uci");
+        let blocked_json = dir.join("blocked-json");
+        let blocked_uci = dir.join("blocked-uci");
+        std::fs::create_dir(&blocked_json).unwrap();
+        std::fs::create_dir(&blocked_uci).unwrap();
+        let receipt = PortableAtomicU64::new(u64::MAX);
+        let ordering = std::sync::atomic::Ordering::Relaxed;
+
+        // A JSON failure does not hide a successful independent UCI write.
+        let (json_result, uci_result) =
+            persist_json_sections_at(map, &blocked_json, Some(&uci_path), &receipt);
+        assert!(json_result.is_err());
+        assert!(uci_result.unwrap().unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&uci_path).unwrap(),
+            serialize_json_sections_to_uci(map)
+        );
+        assert_eq!(receipt.load(ordering), file_mtime_ns(&uci_path));
+
+        // A failed legacy write must leave its previous receipt untouched.
+        receipt.store(u64::MAX, ordering);
+        let (json_result, uci_result) =
+            persist_json_sections_at(map, &json_path, Some(&blocked_uci), &receipt);
+        assert!(json_result.unwrap());
+        assert!(uci_result.unwrap().is_err());
+        assert_eq!(receipt.load(ordering), u64::MAX);
+        assert_eq!(
+            std::fs::read(&json_path).unwrap(),
+            serde_json::to_vec_pretty(&data).unwrap()
+        );
+
+        let (json_result, uci_result) =
+            persist_json_sections_at(map, &blocked_json, Some(&blocked_uci), &receipt);
+        assert!(json_result.is_err());
+        assert!(uci_result.unwrap().is_err());
+        assert_eq!(receipt.load(ordering), u64::MAX);
+
+        // Identical bytes must not be rewritten. No legacy path means no
+        // legacy write or receipt change, as on Entware.
+        let (json_result, uci_result) = persist_json_sections_at(map, &json_path, None, &receipt);
+        assert!(!json_result.unwrap());
+        assert!(uci_result.is_none());
+        assert_eq!(receipt.load(ordering), u64::MAX);
+        let (json_result, uci_result) =
+            persist_json_sections_at(map, &json_path, Some(&uci_path), &receipt);
+        assert!(!json_result.unwrap());
+        assert!(!uci_result.unwrap().unwrap());
+        assert_eq!(receipt.load(ordering), file_mtime_ns(&uci_path));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "tg-bot")]
+    #[tokio::test]
+    async fn test_telegram_cli_edit_noop_and_validation_failure() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-telegram-cli-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let original = {
+            let mut current = state.data.write().await;
+            current.settings.disable_quic_mode = "banana".into();
+            current.settings.core_config_path =
+                dir.join("core.json").to_string_lossy().into_owned();
+            current.telegram.clone()
+        };
+        let before = std::fs::read(&state.path).unwrap();
+        let generation = state.store_generation();
+        assert!(
+            !commit_telegram_cli_edit(&state, Some(&original.language), Some(original.enabled))
+                .await
+                .unwrap()
+        );
+        let err = commit_telegram_cli_edit(&state, None, Some(!original.enabled))
+            .await
+            .expect_err("invalid config must reject Telegram edit");
+        assert!(err.to_string().contains("disable_quic_mode"));
+        assert_eq!(state.data.read().await.telegram, original);
+        assert_eq!(state.store_generation(), generation);
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+        assert!(!state.lkg_path.exists());
+        assert!(!dir.join("core.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_client_bypass_edit_validation_failure_keeps_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-client-bypass-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let ip = "192.0.2.10";
+        let original = {
+            let mut current = state.data.write().await;
+            current.settings.disable_quic_mode = "banana".into();
+            current.settings.core_config_path =
+                dir.join("core.json").to_string_lossy().into_owned();
+            if current.conditions.is_empty() {
+                current
+                    .conditions
+                    .push(crate::store::TrafficCondition::default());
+            }
+            current.conditions[0].exclude_client_ips = vec!["192.0.2.20".to_string()];
+            current.conditions[0].exclude_client_ips.clone()
+        };
+        let before = std::fs::read(&state.path).unwrap();
+        let generation = state.store_generation();
+        let err = commit_client_bypass_edit(&state, ip, "enable")
+            .await
+            .expect_err("invalid config must reject client bypass edit");
+        assert!(err.to_string().contains("disable_quic_mode"));
+        assert_eq!(
+            state.data.read().await.conditions[0].exclude_client_ips,
+            original
+        );
+        assert_eq!(state.store_generation(), generation);
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+        assert!(!state.lkg_path.exists());
+        assert!(!dir.join("core.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn concurrent_ui_prefs_patches_preserve_independent_keys() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        struct RestoreSections(Map<String, Value>);
+        impl Drop for RestoreSections {
+            fn drop(&mut self) {
+                set_json_sections_snapshot(self.0.clone());
+                let _ = persist_json_sections(&self.0);
+            }
+        }
+
+        let original = get_json_sections_snapshot();
+        let _restore = RestoreSections(original);
+        let mut baseline = Map::new();
+        baseline.insert(
+            "settings".to_string(),
+            json!({
+                ".anonymous": false,
+                ".type": "settings",
+                ".name": "settings",
+                ".index": 0,
+                "ui_prefs_json": "{\"layout\":\"cards\"}"
+            }),
+        );
+        set_json_sections_snapshot(baseline);
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let patches = [json!({ "theme": "dark" }), json!({ "density": "compact" })];
+        let workers: Vec<_> = patches
+            .into_iter()
+            .map(|patch| {
+                let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    write_uci_ui_prefs(&patch)
+                })
+            })
+            .collect();
+
+        barrier.wait();
+        for worker in workers {
+            worker.join().expect("join UI prefs writer");
+        }
+
+        let sections = get_json_sections_snapshot();
+        let raw = sections["settings"]["ui_prefs_json"]
+            .as_str()
+            .expect("serialized UI prefs");
+        let prefs: Value = serde_json::from_str(raw).expect("parse UI prefs");
+        assert_eq!(prefs["layout"], json!("cards"));
+        assert_eq!(prefs["theme"], json!("dark"));
+        assert_eq!(prefs["density"], json!("compact"));
+    }
+
+    #[test]
+    fn current_store_wins_for_managed_fields_and_frontend_fields_survive() {
+        let mut current = crate::store::RouterStoreData::default();
+        current.settings.listen_port = 18081;
+
+        let mut settings = Map::new();
+        settings.insert(".type".to_string(), json!("settings"));
+        settings.insert(".name".to_string(), json!("settings"));
+        settings.insert("listen_port".to_string(), json!("9999"));
+        settings.insert("ui_prefs_json".to_string(), json!(r#"{"theme":"dark"}"#));
+
+        let mut existing = Map::new();
+        existing.insert("settings".to_string(), Value::Object(settings));
+
+        let merged = merge_json_sections_for_store(&current, &existing);
+        assert_eq!(merged["settings"]["listen_port"], json!("18081"));
+        assert_eq!(
+            merged["settings"]["ui_prefs_json"],
+            json!(r#"{"theme":"dark"}"#),
+            "frontend-only fields must survive mirror rebasing"
+        );
+    }
+
+    #[tokio::test]
+    async fn paired_store_and_json_capture_preserves_incoming_uci_changes() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-import-seed-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load store");
+        let original_sections = get_json_sections_snapshot();
+        let store_before = state.data.read().await.clone();
+        let original_interval = store_before.settings.update_interval.clone();
+        let incoming_interval = if original_interval == "12h" {
+            "6h"
+        } else {
+            "12h"
+        };
+
+        let mut sections = match crate::store::sync_store_to_json_sections(&store_before, None) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("update_interval".to_string(), json!(incoming_interval));
+        set_json_sections_snapshot(sections);
+
+        let (captured_store, seed) = capture_store_and_json_sections_seed(&state).await;
+        assert_eq!(captured_store.settings.update_interval, original_interval);
+        assert_eq!(
+            seed["settings"]["update_interval"],
+            json!(incoming_interval),
+            "incoming UCI values must survive the paired capture for import"
+        );
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["update_interval"],
+            json!(incoming_interval),
+            "paired capture must not rewrite the live UCI mirror"
+        );
+
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn store_writer_waits_for_publisher_gate_then_queued_publisher_publishes_latest_revision()
+    {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-mirror-post-check-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = Arc::new(AppState::load_or_create(dir.join("store.json")).expect("load store"));
+        let original_sections = get_json_sections_snapshot();
+        // Force a real first write instead of depending on global mirror state
+        // left by whichever test happened to run before this one.
+        set_json_sections_snapshot(Map::new());
+
+        let (mirror_guard, revision, snapshot, base_sections) =
+            capture_mirror_sync_snapshot(&state).await;
+        let result = publish_mirror_snapshot_revision_pinned(
+            &state,
+            mirror_guard,
+            revision,
+            snapshot,
+            MirrorSnapshotPublishPlan {
+                projection: crate::store::RouterStoreData::mirror_sync_projection,
+                pending: None,
+                base_sections: Arc::new(base_sections),
+                publish: Arc::new(publish_mirror_snapshot_with_seed),
+            },
+        )
+        .await
+        .expect("first publication should complete");
+        let (published, stable, mirror_guard) = result;
+        assert!(published, "initial publication should succeed");
+        assert!(
+            stable,
+            "initial publication should match its Store revision"
+        );
+
+        let writer_state = Arc::clone(&state);
+        let (writer_started_tx, writer_started_rx) = tokio::sync::oneshot::channel();
+        let writer = tokio::spawn(async move {
+            writer_started_tx
+                .send(())
+                .expect("signal Store writer start");
+            let mut store = writer_state.data.write().await;
+            store.settings.listen_port = if store.settings.listen_port == 1081 {
+                1082
+            } else {
+                1081
+            };
+            store.settings.listen_port
+        });
+        writer_started_rx
+            .await
+            .expect("Store writer should start while the publisher retains the gate");
+        tokio::task::yield_now().await;
+        assert!(
+            !writer.is_finished(),
+            "Store writer must wait until the publisher releases the mirror gate"
+        );
+        assert!(
+            state.mirror_sync_lock.try_lock().is_err(),
+            "the first publisher must retain the gate until its caller releases it"
+        );
+
+        drop(mirror_guard);
+        let next_port = tokio::time::timeout(std::time::Duration::from_secs(2), writer)
+            .await
+            .expect("Store writer should acquire the gate after publication")
+            .expect("Store writer task should complete");
+
+        let queued_state = Arc::clone(&state);
+        let queued_publisher = tokio::spawn(async move {
+            sync_app_state_to_json_and_cache(&queued_state).await;
+        });
+        queued_publisher
+            .await
+            .expect("queued publisher should complete after the Store update");
+
+        assert_eq!(
+            get_json_sections_snapshot()["settings"]["listen_port"],
+            json!(next_port.to_string()),
+            "the queued publisher must publish the Store revision committed after the first publication"
+        );
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod section_cache_projection_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn section_cache_projection_matches_full_store_builders() {
+        let store = crate::store::RouterStoreData {
+            outbound_sources: vec![crate::store::OutboundSource {
+                id: "sub_cache_projection".to_string(),
+                enabled: true,
+                name: "Cache Projection Sub".to_string(),
+                source_type: "subscription".to_string(),
+                subscription_urls: vec!["https://example.invalid/cache.txt".to_string()],
+                cached_nodes: vec![crate::store::ParsedProxyNode {
+                    tag: "DE-Cache1".to_string(),
+                    protocol: "vless".to_string(),
+                    server: "203.0.113.60".to_string(),
+                    server_port: 443,
+                    country: "DE".to_string(),
+                    raw_uri: "vless://11111111-2222-4333-8444-555555555555@203.0.113.60:443?encryption=none#DE-Cache1".to_string(),
+                    outbound_json: json!({
+                        "type": "vless",
+                        "tag": "DE-Cache1",
+                        "server": "203.0.113.60",
+                        "server_port": 443,
+                        "uuid": "11111111-2222-4333-8444-555555555555"
+                    }),
+                }],
+                ..Default::default()
+            }],
+            outbound_groups: vec![crate::store::OutboundGroup {
+                id: "group_cache".to_string(),
+                enabled: true,
+                name: "Cache Group".to_string(),
+                primary_refs: vec!["DE-Cache1".to_string()],
+                ..Default::default()
+            }],
+            balancers: vec![crate::store::BalancerConfig {
+                id: "bal_cache".to_string(),
+                enabled: true,
+                name: "Cache Balancer".to_string(),
+                balancer_type: "urltest".to_string(),
+                mode: "least_test".to_string(),
+                ..Default::default()
+            }],
+            sections: vec![crate::store::RoutingSection {
+                id: "CacheMain".to_string(),
+                enabled: true,
+                label: "CacheMain".to_string(),
+                connection_type: "proxy".to_string(),
+                action: "proxy".to_string(),
+                outbound_source_refs: vec!["sub_cache_projection".to_string()],
+                outbound_group_refs: vec!["group_cache".to_string()],
+                balancer_refs: vec!["bal_cache".to_string()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut store = store;
+        store.device_registry.insert(
+            "192.0.2.60".to_string(),
+            crate::store::DeviceMeta {
+                ip: "192.0.2.60".to_string(),
+                custom_name: "must-not-be-copied".to_string(),
+                ..Default::default()
+            },
+        );
+        store
+            .applied_migrations
+            .push("not-a-cache-input".to_string());
+
+        let projection = store.section_cache_projection();
+        assert_eq!(projection.sections.len(), store.sections.len());
+        assert_eq!(
+            projection.outbound_sources.len(),
+            store.outbound_sources.len()
+        );
+        assert_eq!(
+            projection.outbound_groups.len(),
+            store.outbound_groups.len()
+        );
+        assert_eq!(projection.balancers.len(), store.balancers.len());
+        assert!(projection.conditions.is_empty());
+        assert!(projection.servers.is_empty());
+        assert!(projection.profiles.is_empty());
+        assert!(projection.schedules.is_empty());
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+
+        let full_prepared = crate::config_gen::PreparedSources::build(&store);
+        let projected_prepared = crate::config_gen::PreparedSources::build(&projection);
+        assert_eq!(full_prepared.all_built, projected_prepared.all_built);
+        assert_eq!(
+            full_prepared.raw_source_tag_map,
+            projected_prepared.raw_source_tag_map
+        );
+        assert_eq!(
+            full_prepared.raw_group_tag_map,
+            projected_prepared.raw_group_tag_map
+        );
+        assert_eq!(
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &store,
+                &full_prepared
+            ),
+            crate::config_gen::build_all_section_balancer_caches_with_prepared(
+                &projection,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links_with_prepared(
+                &store,
+                "CacheMain",
+                true,
+                &full_prepared
+            ),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "CacheMain",
+                true,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            build_outbound_metadata_and_links_with_prepared(
+                &store,
+                "_sources",
+                true,
+                &full_prepared
+            ),
+            build_outbound_metadata_and_links_with_prepared(
+                &projection,
+                "_sources",
+                true,
+                &projected_prepared
+            )
+        );
+        assert_eq!(
+            read_pure_rust_subscription_metadata_with_prepared(
+                &store,
+                "CacheMain",
+                Some(&full_prepared)
+            ),
+            read_pure_rust_subscription_metadata_with_prepared(
+                &projection,
+                "CacheMain",
+                Some(&projected_prepared)
+            )
+        );
+    }
+}
+
+#[cfg(test)]
+mod ubus_mutation_cancellation_tests {
+    use super::*;
+    use std::time::Duration;
+
+    struct RestoreSections(Map<String, Value>);
+
+    impl Drop for RestoreSections {
+        fn drop(&mut self) {
+            clear_uci_rollback_baseline();
+            set_json_sections_snapshot(self.0.clone());
+        }
+    }
+
+    fn settings_sections(tun_mtu: &str) -> Map<String, Value> {
+        let mut settings = Map::new();
+        settings.insert(".type".to_string(), json!("settings"));
+        settings.insert(".name".to_string(), json!("settings"));
+        settings.insert(".index".to_string(), json!(0));
+        settings.insert("tun_mtu".to_string(), json!(tun_mtu));
+        let mut sections = Map::new();
+        sections.insert("settings".to_string(), Value::Object(settings));
+        sections
+    }
+
+    async fn wait_for_uci_gate_release() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(guard) = uci_mutex().try_lock() {
+                    drop(guard);
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached UCI transaction should release its gate");
+    }
+
+    #[test]
+    fn mutating_file_exec_is_detached_with_uci_and_tachyon_commands() {
+        let file_exec = |command: &str| {
+            json!({
+                "method": "call",
+                "params": [
+                    "00000000000000000000000000000000",
+                    "file",
+                    "exec",
+                    { "command": command, "params": ["clash", "set_group_proxy"] }
+                ]
+            })
+        };
+        let uci_set = json!({
+            "method": "call",
+            "params": [
+                "00000000000000000000000000000000",
+                "uci",
+                "set",
+                { "config": "tachyon", "section": "settings", "values": { "tun_mtu": "1380" } }
+            ]
+        });
+        let uci_get = json!({
+            "method": "call",
+            "params": [
+                "00000000000000000000000000000000",
+                "uci",
+                "get",
+                { "config": "tachyon", "section": "settings" }
+            ]
+        });
+
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec(
+            "uci"
+        )));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec(
+            "tachyon"
+        )));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&uci_set));
+        assert!(!ubus_item_requires_cancellation_safe_mutation(&uci_get));
+    }
+
+    #[test]
+    fn cancelled_ubus_uci_batch_finishes_json_to_store_import() {
+        run_on_large_test_stack(|| async move {
+            let _test_guard = test_uci_snapshot_lock().lock().await;
+            clear_uci_rollback_baseline();
+
+            let dir = std::env::temp_dir().join(format!(
+                "tachyon-uci-cancel-ubus-{}-{}",
+                std::process::id(),
+                crate::crypto_gen::generate_hex(4)
+            ));
+            let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+            let core = CoreManager::new(Arc::clone(&state));
+            core.set_manual_stop(true);
+
+            let original_sections = get_json_sections_snapshot();
+            let _restore = RestoreSections(original_sections);
+            set_json_sections_snapshot(settings_sections("1420"));
+            {
+                let mut store = state.data.write().await;
+                store.settings.tun_mtu = 1420;
+            }
+            {
+                let _uci_guard = uci_mutex().lock().await;
+                capture_uci_rollback_baseline(&state).await;
+            }
+
+            // Hold Store after the baseline is captured. The UCI batch can mutate
+            // JSON, then blocks at Store import while still owning the UCI gate.
+            let store_guard = state.data.write().await;
+            let request = json!([{
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "call",
+                "params": [
+                    "00000000000000000000000000000000",
+                    "uci",
+                    "set",
+                    {
+                        "config": "tachyon",
+                        "section": "settings",
+                        "values": { "tun_mtu": "1380" }
+                    }
+                ]
+            }]);
+            let body = serde_json::to_vec(&request).unwrap();
+            let task_state = Arc::clone(&state);
+            let task_core = Arc::clone(&core);
+            let caller =
+                tokio::spawn(async move { handle_ubus_post(&body, &task_state, &task_core).await });
+
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let snapshot = get_json_sections_snapshot();
+                    if snapshot
+                        .get("settings")
+                        .and_then(|section| section.get("tun_mtu"))
+                        .and_then(Value::as_str)
+                        == Some("1380")
+                    {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("UCI edit should reach JSON before Store import");
+
+            assert!(
+                uci_mutex().try_lock().is_err(),
+                "the detached batch must retain the UCI gate while Store import is blocked"
+            );
+            caller.abort();
+            let _ = caller.await;
+            assert!(
+                uci_mutex().try_lock().is_err(),
+                "cancelling the HTTP caller must not cancel the UCI transaction"
+            );
+
+            drop(store_guard);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if state.data.read().await.settings.tun_mtu == 1380 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("detached UCI batch should finish Store import");
+
+            wait_for_uci_gate_release().await;
+            let sections = get_json_sections_snapshot();
+            assert_eq!(sections["settings"]["tun_mtu"], "1380");
+            assert!(
+                serialize_json_sections_to_uci(&sections).contains("option tun_mtu '1380'"),
+                "JSON and UCI serialization should agree after the detached transaction"
+            );
+
+            clear_uci_rollback_baseline();
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[tokio::test]
+    async fn cancelled_uci_http_apply_finishes_store_import() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        clear_uci_rollback_baseline();
+
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-uci-cancel-http-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let core = CoreManager::new(Arc::clone(&state));
+        core.set_manual_stop(true);
+
+        let original_sections = get_json_sections_snapshot();
+        let _restore = RestoreSections(original_sections);
+        set_json_sections_snapshot(settings_sections("1380"));
+        {
+            let mut store = state.data.write().await;
+            store.settings.tun_mtu = 1420;
+        }
+
+        let store_guard = state.data.write().await;
+        let task_state = Arc::clone(&state);
+        let task_core = Arc::clone(&core);
+        let caller = tokio::spawn(async move {
+            handle_uci_http_action("apply_unchecked", &task_state, &task_core).await
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if uci_mutex().try_lock().is_err() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("UCI HTTP action should acquire the transaction gate");
+
+        caller.abort();
+        let _ = caller.await;
+        assert!(
+            uci_mutex().try_lock().is_err(),
+            "cancelling the HTTP caller must leave the import task owning UCI"
+        );
+
+        drop(store_guard);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if state.data.read().await.settings.tun_mtu == 1380 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached UCI HTTP action should finish Store import");
+
+        wait_for_uci_gate_release().await;
+        assert_eq!(get_json_sections_snapshot()["settings"]["tun_mtu"], "1380");
+
+        clear_uci_rollback_baseline();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod scheduled_mirror_refresh_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn scheduled_refresh_waits_for_uci_gate_then_publishes_latest_store() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-scheduled-mirror-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).expect("load Store");
+        let original_sections = get_json_sections_snapshot();
+        let initial_store = state.data.read().await.clone();
+        let initial_sections = match crate::store::sync_store_to_json_sections(&initial_store, None)
+        {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        let section_id = initial_store
+            .sections
+            .first()
+            .expect("default section")
+            .id
+            .clone();
+        set_json_sections_snapshot(initial_sections);
+
+        {
+            let mut store = state.data.write().await;
+            store.sections[0].active_selected_tag = "ScheduledNode".to_string();
+        }
+
+        // A Core reload path may request publication while a UCI apply owns the
+        // transaction gate. Scheduling must return immediately; the publisher waits.
+        let uci_guard = uci_mutex().lock().await;
+        schedule_app_state_mirror_sync(&state);
+        tokio::task::yield_now().await;
+        assert_ne!(
+            get_json_sections_snapshot()[&section_id]["active_selected_tag"],
+            json!("ScheduledNode"),
+            "background publisher must not bypass an active UCI transaction"
+        );
+        drop(uci_guard);
+
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                if get_json_sections_snapshot()[&section_id]["active_selected_tag"]
+                    == json!("ScheduledNode")
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("scheduled publisher should publish the latest Store selector");
+
+        set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

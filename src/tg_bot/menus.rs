@@ -886,9 +886,9 @@ fn format_reload_warn(warn: Option<String>) -> String {
         .unwrap_or_default()
 }
 
-fn sync_tg_store_json_and_cache(store: &RouterStoreData) {
+async fn sync_tg_store_json_and_cache(state: &AppState) {
     if std::env::var_os("TACHYON_DATA_DIR").is_some() || cfg!(not(test)) {
-        crate::ubus_bridge::sync_from_store_to_json_and_cache(store);
+        crate::ubus_bridge::sync_app_state_to_json_and_cache(state).await;
     }
 }
 
@@ -900,8 +900,7 @@ async fn commit_and_sync_tg_tx_boxed(
         state, candidate, "save",
     ))
     .await?;
-    let saved = state.data.read().await;
-    sync_tg_store_json_and_cache(&saved);
+    sync_tg_store_json_and_cache(state).await;
     Ok(())
 }
 

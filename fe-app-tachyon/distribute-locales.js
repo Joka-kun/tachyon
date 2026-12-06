@@ -6,6 +6,7 @@ import { copyLocaleIfChanged } from './locales-utils.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Canonical catalogs live in this package; LuCI PO/POT files are generated build outputs.
 const sourceDir = path.resolve(__dirname, 'locales');
 const targetRoot = path.resolve(__dirname, '../luci-app-tachyon/po');
 
