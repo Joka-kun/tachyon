@@ -64,6 +64,10 @@ async function buildViews() {
     }
   }
 
+  // Reuse translation keys from the exact generated view text instead of
+  // reopening every view from disk during Light locale generation.
+  const generatedViews = new Set();
+  const usedKeys = new Set();
   for (const tsFile of tsFiles) {
     const srcPath = path.join(viewsSrcDir, tsFile);
     const outFile = tsFile.replace(/\.ts$/, '.js');
@@ -141,6 +145,10 @@ async function buildViews() {
     if (existing !== luciJs) {
       await fs.writeFile(outPath, luciJs, 'utf8');
     }
+    if (isLightEdition && outFile !== 'i18n_ru.js') {
+      generatedViews.add(outFile);
+      for (const key of extractTranslationKeys(luciJs, outFile)) usedKeys.add(key);
+    }
   }
 
   // ponytail: precompile locales/tachyon.ru.po into static i18n_ru.js so Rust binary drops 582 KB .rodata
@@ -187,9 +195,8 @@ async function buildViews() {
     let finalTrMap = trMap;
     if (isLightEdition) {
       const outFiles = await fs.readdir(viewsOutDir);
-      const usedKeys = new Set();
       for (const fname of outFiles) {
-        if (!fname.endsWith('.js') || fname === 'i18n_ru.js') continue;
+        if (!fname.endsWith('.js') || fname === 'i18n_ru.js' || generatedViews.has(fname)) continue;
         const generated = await fs.readFile(path.join(viewsOutDir, fname), 'utf8');
         for (const key of extractTranslationKeys(generated, fname)) {
           usedKeys.add(key);
