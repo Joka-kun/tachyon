@@ -705,21 +705,28 @@ async fn run_trace_reply(
 }
 
 async fn render_dns_menu(state: &Arc<AppState>) -> BotReply {
-    let (d, dns_healthy) = {
-        let data = state.data.read().await.clone();
-        let live = state.live.read().await;
-        (data, live.dns_healthy)
+    let (ru, dns_type, dns_servers, bootstrap_dns_servers, fakeip_enabled, block_doh, webrtc_leak_protect) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.settings.dns_type.clone(),
+            data.settings.dns_servers.clone(),
+            data.settings.bootstrap_dns_servers.clone(),
+            data.settings.fakeip_enabled,
+            data.settings.block_doh,
+            data.settings.webrtc_leak_protect,
+        )
     };
-    let ru = is_ru(&d);
-    let servers = if d.settings.dns_servers.is_empty() {
+    let dns_healthy = state.live.read().await.dns_healthy;
+    let servers = if dns_servers.is_empty() {
         "-".to_string()
     } else {
-        d.settings.dns_servers.join(", ")
+        dns_servers.join(", ")
     };
-    let boot = if d.settings.bootstrap_dns_servers.is_empty() {
+    let boot = if bootstrap_dns_servers.is_empty() {
         "-".to_string()
     } else {
-        d.settings.bootstrap_dns_servers.join(", ")
+        bootstrap_dns_servers.join(", ")
     };
 
     let text = format!(
@@ -733,21 +740,13 @@ async fn render_dns_menu(state: &Arc<AppState>) -> BotReply {
         tr(ru, "Состояние", "Health"),
         if dns_healthy { "[OK]" } else { "[!]" },
         tr(ru, "Тип DNS", "DNS Type"),
-        escape_html(&d.settings.dns_type),
+        escape_html(&dns_type),
         tr(ru, "Серверы", "Servers"),
         escape_html(&servers),
         escape_html(&boot),
-        if d.settings.fakeip_enabled {
-            "ON"
-        } else {
-            "OFF"
-        },
-        if d.settings.block_doh { "ON" } else { "OFF" },
-        if d.settings.webrtc_leak_protect {
-            "ON"
-        } else {
-            "OFF"
-        }
+        if fakeip_enabled { "ON" } else { "OFF" },
+        if block_doh { "ON" } else { "OFF" },
+        if webrtc_leak_protect { "ON" } else { "OFF" }
     );
 
     let kb = inline_kb(vec![
@@ -2881,20 +2880,22 @@ fn parse_quiet_window(raw: &str) -> Option<(String, String)> {
 }
 
 async fn render_quiet_hours_view(state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let tg = &d.telegram;
+    let (ru, enabled, start, end) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.telegram.quiet_hours_enabled,
+            data.telegram.quiet_hours_start.clone(),
+            data.telegram.quiet_hours_end.clone(),
+        )
+    };
     let text = format!(
         "<b>{}</b>\n{}: {} (<code>{} - {}</code>)",
         tr(ru, "Тихие часы уведомлений", "Quiet Hours"),
         tr(ru, "Статус", "Status"),
-        if tg.quiet_hours_enabled {
-            "[ON]"
-        } else {
-            "[OFF]"
-        },
-        escape_html(&tg.quiet_hours_start),
-        escape_html(&tg.quiet_hours_end)
+        if enabled { "[ON]" } else { "[OFF]" },
+        escape_html(&start),
+        escape_html(&end)
     );
     let kb = inline_kb(vec![
         vec![
@@ -2976,57 +2977,49 @@ async fn set_quiet_hours_window_reply(state: &Arc<AppState>, raw: &str) -> BotRe
                 escape_html(&start),
                 escape_html(&end)
             ),
-            inline_kb(vec![vec![
-                cb_btn(tr(ru, "Настройки бота", "Bot Settings"), "bot_cfg"),
-                cb_btn(tr(ru, "Главное меню", "Main Menu"), "menu"),
-            ]]),
-        ),
-        Err(e) => BotReply::text(format!("[ERR] {}", escape_html(&e.to_string()))),
-    }
+          fn notify_menu_flags(tg: &TgBotConfig) -> [bool; 14] {
+    [
+        tg.notify_smart_detect,
+        tg.notify_crash,
+        tg.notify_restart,
+        tg.notify_server_switch,
+        tg.notify_failover,
+        tg.notify_wan,
+        tg.notify_dns_leak,
+        tg.notify_subscription,
+        tg.notify_update_available,
+        tg.notify_auto_update,
+        tg.notify_parental,
+        tg.notify_cert,
+        tg.notify_route_alert,
+        tg.notify_honeypot,
+    ]
 }
 
 async fn render_notify_menu(state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let tg = &d.telegram;
+    let (ru, flags) = {
+        let data = state.data.read().await;
+        (is_ru(&data), notify_menu_flags(&data.telegram))
+    };
 
     let items: [(&str, &str, &str, bool); 14] = [
-        (
-            "smart_detect",
-            "Smart Detect",
-            "Smart Detect",
-            tg.notify_smart_detect,
-        ),
-        ("crash", "Сбои ядра", "Core Crash", tg.notify_crash),
-        ("restart", "Перезапуски", "Restarts", tg.notify_restart),
-        (
-            "server_switch",
-            "Смена сервера",
-            "Server Switch",
-            tg.notify_server_switch,
-        ),
-        ("failover", "Failover", "Failover", tg.notify_failover),
-        ("wan", "Статус WAN", "WAN Status", tg.notify_wan),
-        ("dns_leak", "DNS / Утечки", "DNS Leak", tg.notify_dns_leak),
-        (
-            "subscription",
-            "Подписки",
-            "Subscriptions",
-            tg.notify_subscription,
-        ),
-        (
-            "update_available",
-            "Новые версии",
-            "Updates Available",
-            tg.notify_update_available,
-        ),
-        (
-            "auto_update",
-            "Автообновление",
-            "Auto Update",
-            tg.notify_auto_update,
-        ),
-        ("parental", "Семейный режим", "Parental", tg.notify_parental),
+        ("smart_detect", "Smart Detect", "Smart Detect", flags[0]),
+        ("crash", "Сбои ядра", "Core Crash", flags[1]),
+        ("restart", "Перезапуски", "Restarts", flags[2]),
+        ("server_switch", "Смена сервера", "Server Switch", flags[3]),
+        ("failover", "Failover", "Failover", flags[4]),
+        ("wan", "Статус WAN", "WAN Status", flags[5]),
+        ("dns_leak", "DNS / Утечки", "DNS Leak", flags[6]),
+        ("subscription", "Подписки", "Subscriptions", flags[7]),
+        ("update_available", "Новые версии", "Updates Available", flags[8]),
+        ("auto_update", "Автообновление", "Auto Update", flags[9]),
+        ("parental", "Семейный режим", "Parental", flags[10]),
+        ("cert", "Сертификаты", "Certificates", flags[11]),
+        ("route_alert", "Проблемы маршрута", "Route Alerts", flags[12]),
+        ("honeypot", "Honeypot", "Honeypot", flags[13]),
+    ];
+
+ntal),
         ("cert", "Сертификаты", "Certificates", tg.notify_cert),
         (
             "route_alert",
@@ -3063,6 +3056,38 @@ async fn render_notify_menu(state: &Arc<AppState>) -> BotReply {
     ]);
     rows.push(vec![cb_btn(tr(ru, "Главное меню", "Main Menu"), "menu")]);
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
+}
+
+#[cfg(test)]
+mod read_projection_tests {
+    use super::*;
+
+    #[test]
+    fn notify_menu_flags_keep_the_configured_order() {
+        let mut tg = TgBotConfig::default();
+        tg.notify_smart_detect = false;
+        tg.notify_crash = true;
+        tg.notify_restart = false;
+        tg.notify_server_switch = true;
+        tg.notify_failover = false;
+        tg.notify_wan = true;
+        tg.notify_dns_leak = false;
+        tg.notify_subscription = true;
+        tg.notify_update_available = false;
+        tg.notify_auto_update = true;
+        tg.notify_parental = false;
+        tg.notify_cert = true;
+        tg.notify_route_alert = false;
+        tg.notify_honeypot = true;
+
+        assert_eq!(
+            notify_menu_flags(&tg),
+            [
+                false, true, false, true, false, true, false,
+                true, false, true, false, true, false, true,
+            ]
+        );
+    }
 }
 
 async fn toggle_notify_field_reply(state: &Arc<AppState>, field: &str) -> BotReply {
