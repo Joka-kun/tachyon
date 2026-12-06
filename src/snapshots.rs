@@ -3247,10 +3247,11 @@ mod tests {
         let original_sections = crate::ubus_bridge::get_json_sections_snapshot();
 
         let initial_store = state.data.read().await.clone();
-        let mut base_sections = match crate::store::sync_store_to_json_sections(&initial_store, None) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
+        let mut base_sections =
+            match crate::store::sync_store_to_json_sections(&initial_store, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
         base_sections
             .get_mut("settings")
             .and_then(Value::as_object_mut)
@@ -3302,10 +3303,7 @@ mod tests {
             .get_mut("settings")
             .and_then(Value::as_object_mut)
             .expect("staged settings section");
-        staged_settings.insert(
-            "ui_prefs_json".to_string(),
-            json!(r#"{"theme":"dark"}"#),
-        );
+        staged_settings.insert("ui_prefs_json".to_string(), json!(r#"{"theme":"dark"}"#));
         staged_settings.insert(
             "frontend_extension".to_string(),
             json!("staged-during-import"),
@@ -3319,12 +3317,10 @@ mod tests {
 
         let committed_store = state.data.read().await;
         assert_eq!(committed_store.settings.tun_mtu, imported_mtu);
-        let expected_sections =
-            crate::store::sync_store_to_json_sections(&committed_store, None);
+        let expected_sections = crate::store::sync_store_to_json_sections(&committed_store, None);
         let actual_sections = crate::ubus_bridge::get_json_sections_snapshot();
         assert_eq!(
-            actual_sections["settings"]["tun_mtu"],
-            expected_sections["settings"]["tun_mtu"],
+            actual_sections["settings"]["tun_mtu"], expected_sections["settings"]["tun_mtu"],
             "the imported Store-managed field must win over the captured baseline"
         );
         assert_eq!(
