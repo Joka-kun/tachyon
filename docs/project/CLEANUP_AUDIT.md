@@ -6,8 +6,8 @@ Last audited: 2026-12-07 (UTC)
 
 - Repository: `Joka-kun/tachyon`
 - Branch: `product`
-- Verified source/generated baseline: `d8113bbb7bbbf83b644caa26d52142a11ba1e1b9`; this status refresh changes documentation only.
-- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,811,862 bytes**.
+- Verified source/generated baseline: `2fd2a16d354f0223085cd219387f81f5367dd9e2`; this status refresh changes documentation only.
+- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,824,588 bytes**.
 - No tracked paths were added or removed; the changes are limited to existing source, tests, workflow, generated frontend outputs and project documentation.
 - Source inventory: **42 Rust**, **373 TypeScript/TSX**, **82 JavaScript**
 - Cargo manifest: **10 direct dependencies**
@@ -48,6 +48,6 @@ The old candidate paths `tachyon.ru.lmo`, `divider_stream.svg`, `fe-app-tachyon/
 
 ## Verification and safety boundary
 
-- Exact-source CI: [workflow run 47707661691](https://github.com/Joka-kun/tachyon/actions/runs/47707661691). Frontend/locale, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe, Pure-Rust dependency audit, MIPS32 atomics and six musl cross-target checks passed. ARMv6/ARMv7 packaging is in progress; the separate ARM64 job is skipped on push. The workflow now commits generated frontend assets directly on `product`.
+- Exact-source CI: [workflow run 47711452756](https://github.com/Joka-kun/tachyon/actions/runs/47711452756). Frontend/locale, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe, Pure-Rust dependency audit, MIPS32 atomics and six musl cross-target checks passed. ARMv6/ARMv7 packaging is in progress; the separate ARM64 job is skipped on push.
 - No matched-device benchmark was run; no CPU/RAM percentage improvement is claimed.
 - This is a repository-only audit. It does not touch Tachyon Core, the live router, running services, the mini-PC or deployed packages.

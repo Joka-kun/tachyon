@@ -5,7 +5,7 @@ Last updated: 2026-12-07 (UTC)
 ## Git and PR state
 
 - Repository: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
-- Active fork source of truth: `product`; verified source/generated baseline `d8113bbb7bbbf83b644caa26d52142a11ba1e1b9`.
+- Active fork source of truth: `product`; verified source/generated baseline `2fd2a16d354f0223085cd219387f81f5367dd9e2`.
 - Remote branch inventory: **3 branches** — `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`.
 - The qualification branch has no PR. Its two unique commits contain the config-plan projection and parity test, both content-equivalent to the change integrated into `product` at `70a7edf`; `product` now includes stronger parity coverage. Run [47699377570](https://github.com/Joka-kun/tachyon/actions/runs/47699377570) passed. No active run depends on this specific ref; it is stale and safe to delete, but the current GitHub connection has no delete-ref action.
 - `main` remains the default branch. Keep it: it has a separate history from `product` and no merge base was found for a direct branch consolidation.
@@ -18,7 +18,7 @@ Last updated: 2026-12-07 (UTC)
 - Store mutations use revision-checked transaction candidates; full replacements use explicit expected-revision semantics.
 - JSON/UCI publication uses compact projections. Mutation candidates remain full and revision-bound where required.
 - REST mutation helpers serialize Store commit and mirror publication with the native UCI gate. Profile, snapshot and reset replacements hold the same gate from paired capture through commit, preventing native UCI writes from interleaving.
-- The Telegram route-trace handler deliberately retains its full Store snapshot because Core route-check reconciliation consumes fields outside the narrower route-matching projection.
+- Telegram route trace now uses `core_config_projection()` rather than cloning the full Store; regression coverage verifies engine route-source metadata is retained.
 - Tachyon Core remains an external, unchanged component. The live router, deployed services, mini-PC and packages were not modified.
 
 ## Performance and simplification work integrated
@@ -30,16 +30,20 @@ Last updated: 2026-12-07 (UTC)
 - Smart Detect compiles the probe plan and resolves live leaf outbounds once per tick, then reuses that plan across candidate domains.
 - Automatic and manual LKG promotion share an async helper that moves file persistence to the blocking pool while preserving revision-stable promotion semantics.
 - The config-plan API uses `startup_projection()` and `spawn_blocking`; parity tests compare the full/projected report, compiled Core JSON and nftables output.
+- Route-trace reconciliation uses `core_config_projection()` and preserves source metadata while avoiding a full Store snapshot.
+- Subscription tags `direct` and `block` are renamed on collision with built-in outbounds; relay detour references are rewritten to the renamed tags.
 - Profile import propagates transaction failures; staged UCI extension edits are covered by merge regression, and a competing-writer test verifies the shared UCI transaction gate.
 - UCI import no-op detection serializes only importer-mutated fields, excluding the unrelated device registry from the comparison.
 - CoreManager component actions propagate transaction, apply/reload and stop failures; persisted-but-not-applied outcomes are reported distinctly.
 
 ## P0 source-to-runtime findings — implemented 2026-12-07
 
-- Google routing is separated: the AI wizard preset contains only `ai_all` and `google_ai`; ordinary `google_services` is exposed as a direct-bypass option and is selected in direct quick presets. The legacy `ai_lists_1_8` migration no longer infers `google_services` from `google_ai`.
-- Existing explicit Google Services selections are preserved. Older configurations may retain a previously auto-added entry because the Store has no provenance marker to distinguish it from a user choice; no destructive cleanup migration was added.
-- The wizard's generated `AdBlock_Tachyon` policy now includes `android_ads_block` (including Yandex ad domains) through the existing ruleset pipeline.
-- Regression tests cover AI/direct preset separation, explicit route preservation, combined/split AI conditions and AdBlock list inclusion.
+- Google routing is separated: the AI wizard preset contains only `ai_all` and `google_ai`; ordinary `google_services` is exposed as a direct-bypass option and is selected in direct quick presets. The legacy `ai_lists_1_8` migration no longer infers `google_services` from `google_ai`; explicit user selections are preserved.
+- The direct Google exclusion set is the exact 21-domain intersection of current `google_ai.lst` and `google_services.lst` under Core suffix matching, down from 58 entries.
+- The wizard's generated `AdBlock_Tachyon` policy includes `android_ads_block` through the existing ruleset pipeline.
+- Telegram `community_subnets=false` no longer injects implicit DC CIDRs into Core route rules or Selective TProxy; explicit `rule_set_with_subnets` remains honored.
+- Route trace uses the compact Core-config projection; subscription outbounds cannot shadow built-in `direct`/`block` tags.
+- Exact-head CI: [run 47711452756](https://github.com/Joka-kun/tachyon/actions/runs/47711452756). Frontend/locale, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe, Pure-Rust audit, MIPS32 and six musl target checks passed; ARMv6/ARMv7 packaging remains in progress.
 
 ## Upstream compatibility
 
@@ -58,6 +62,6 @@ Last updated: 2026-12-07 (UTC)
 
 ## Verification and release boundary
 
-- Exact-head workflow: [run 47707661691](https://github.com/Joka-kun/tachyon/actions/runs/47707661691). Frontend/locale, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe, Pure-Rust, MIPS32 and six musl target checks passed. ARMv6/ARMv7 packaging is in progress; the separate ARM64 job is skipped on push. Generated frontend assets are auto-committed on `product` and qualification refs.
+- Exact-head workflow: [run 47711452756](https://github.com/Joka-kun/tachyon/actions/runs/47711452756). Frontend/locale, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe, Pure-Rust, MIPS32 and six musl target checks passed. ARMv6/ARMv7 packaging is in progress; the separate ARM64 job is skipped on push. Generated frontend assets are auto-committed on `product`.
 - The prior `f6ba629` run exposed a compile error in the WARP compact-snapshot failure hint; commit `74efa1d` fixes the stale field access.
 - No release, package promotion, installation or deployment was performed.

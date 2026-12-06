@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active fork branch: `product`.
-- Verified source/generated baseline: `d8113bbb7bbbf83b644caa26d52142a11ba1e1b9` (generated frontend assets are synchronized; this status update is documentation-only).
+- Verified source/generated baseline: `2fd2a16d354f0223085cd219387f81f5367dd9e2` (generated frontend assets are synchronized).
 - Remote branch inventory: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. The qualification ref has two unique commits and is 50 commits behind `product`. Its `src/api.rs` `startup_projection` change and `src/store.rs` parity assertions are superseded by the current product implementation, which retains the projection path and adds config-validation projection parity; its only other differing path is an older `ROADMAP.md`. Qualification run `47699377570` passed 4/4 jobs, and no active run depends on this ref. It is safe to delete, but the current GitHub connection exposes no delete-ref operation; leave it until a supported deletion path is available. Do not create a replacement branch.
 - `main` remains the default branch and is retained because its history is separate from `product`.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains in `product` history.
@@ -23,7 +23,9 @@ Last updated: 2026-12-07
 ## P0 — Correctness and qualification
 
 - [x] Separate Google AI from ordinary Google Services in migration and wizard. `AI_PRESET_KEYS` now contains only `ai_all` and `google_ai`; Google Services is exposed as a direct-bypass choice and included in direct quick presets. The legacy migration still fills `qwen`/`kimi` but no longer infers `google_services`; explicit existing selections are preserved. Regression tests cover combined/split AI conditions and explicit route preservation.
-- [x] Wire the existing `android_ads_block` list into the wizard's AdBlock policy. It now reuses the existing ruleset pipeline alongside HaGeZi Pro and telemetry/privacy lists; no new engine, daemon or dependency was added.
+- [x] Wire the existing `android_ads_block` list into the wizard's AdBlock policy. It reuses the existing ruleset pipeline alongside HaGeZi Pro and telemetry/privacy lists; no new engine, daemon or dependency was added.
+- [x] Reduce Google direct-route exclusions from 58 to the exact 21-domain intersection of current `google_ai.lst` and `google_services.lst` under Core `domain_suffix` matching; 37 non-overlapping entries were removed.
+- [x] Respect `community_subnets` for Telegram in Core config generation and Selective TProxy. Explicit `rule_set_with_subnets` entries still emit required Telegram DC CIDRs.
 - [ ] Audit the 97 upstream-only commits through `Dushnilin/tachyon` v2.0.1-rc.11. Prioritize routing, DNS, Entware, subscription and Core-contract correctness fixes; assess YAML persistence and protocol changes separately; defer WARP Auto and the independent `tachyon-stream` service until their complexity and router resource costs are justified.
 
 - [x] Move country/flag detection into pure `geo.rs`; retain compatibility re-exports.
@@ -40,13 +42,14 @@ Last updated: 2026-12-07
 - [x] Capture the Store snapshot and JSON/UCI extension seed under one mirror gate for snapshot/profile/ticket import and UCI synchronization.
 - [x] Keep UCI rollback baselines revision-bound; do not rebase a pre-UCI snapshot across an intervening Store commit.
 - [x] Remove redundant mirror-seed return values and duplicate post-commit seed registration from REST, UBUS and Telegram callers.
+- [x] Reserve built-in `direct` and `block` outbound tags so subscription nodes cannot shadow system routes; relay `detour` references are rewritten when collisions are renamed.
 - [x] Add a regression for a staged UCI JSON edit racing with profile-merge import; verify changed imported fields win while unrelated concurrent extension fields survive.
 - [x] Serialize REST Store mutations and JSON/UCI publication with the UCI gate; hold it across profile/snapshot/reset replacement capture-to-commit; test that a competing UCI writer waits.
 - [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
-- [ ] Finish exact product CI run [47707661691](https://github.com/Joka-kun/tachyon/actions/runs/47707661691). Frontend/locale sync, generated asset commit (`d8113bbb`), ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic checks and all six musl cross-target checks have passed. ARMv6/ARMv7 package build is still in progress; the separate ARM64 package job is qualification-ref-only and did not run on `product`. Do not claim full package qualification until ARMv6/ARMv7 finishes.
+- [ ] Exact product CI [run 47711452756](https://github.com/Joka-kun/tachyon/actions/runs/47711452756): Frontend/locale, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32 atomics and all six musl cross-target checks passed. ARMv6/ARMv7 release packaging is still running; the separate ARM64 package job is qualification-ref-only and did not run on `product`. Do not claim full package qualification until ARMv6/ARMv7 finishes.
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
@@ -61,12 +64,12 @@ Last updated: 2026-12-07
 - [x] Remove the redundant post-commit full Store clone from Telegram settings updates.
 - [x] Use `network_stack_projection` for firewall quick-toggle application instead of a full Store clone.
 - [x] Avoid nested Store/runtime read-lock acquisition in Telegram settings and proxy menus.
-- [x] Retain the full Store in Telegram route-trace reconciliation after confirming that the Core route-check consumer needs fields outside the route-matching projection.
+- [x] Replace the Telegram route-trace full Store clone with `core_config_projection()`; regression coverage verifies engine route-source metadata is preserved.
 - [x] Replace the full WARP registration Store clone with a compact transport snapshot; preserve service-mixed and section-proxy fallback order.
 - [x] Build the Smart Detect probe plan once per tick and reuse the outbound-name set; resolve live leaf outbounds with one `/proxies` request per cycle.
 - [x] Move LKG file persistence off Tokio workers while preserving revision-stable promotion semantics.
 - [x] Use Tokio filesystem reads for Telegram snapshot downloads.
-- [x] Complete the remaining full-Store clone audit across API, UBUS, diagnostics and Telegram. API full snapshots are versioned mutation candidates; diagnostics retains config-change rollback snapshots; UBUS keeps full Store for UCI mutation candidates and explicit full-config export, while background mirror sync uses `mirror_sync_projection`; Telegram route trace still needs fields outside the route-matching projection and LKG promotion serializes the full config. No safe read-only full-Store clone removal remains; keep transaction checks intact.
+- [x] Complete the remaining full-Store clone audit across API, UBUS, diagnostics and Telegram. API full snapshots are versioned mutation candidates; diagnostics retains config-change rollback snapshots; UBUS keeps full Store for UCI mutation candidates and explicit full-config export, while background mirror sync uses `mirror_sync_projection`; Telegram route trace now uses `core_config_projection()` and LKG promotion serializes the full config. No further safe read-only full-Store clone removal is currently established; keep transaction checks intact.
 - [x] Replace full-Store subscription-selector and service-health CLI snapshots with field-level projections; cover resolver parity and full-vs-projected service-health target parity.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
