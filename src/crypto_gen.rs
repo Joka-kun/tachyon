@@ -248,17 +248,15 @@ fn redact_string_in_place(out: &mut String) {
         let mut search_from = 0;
         while let Some(pos) = out[search_from..].find(scheme) {
             let start = search_from + pos + scheme.len();
-            if let Some(at_rel) = out[start..].find('@') {
-                let at_idx = start + at_rel;
-                let line_end = out[start..]
-                    .find(char::is_whitespace)
-                    .unwrap_or(out.len() - start)
-                    + start;
-                if at_idx < line_end {
-                    out.replace_range(start..at_idx, "[REDACTED]");
-                    search_from = start + "[REDACTED]".len() + 1;
-                    continue;
-                }
+            // Search only the current URI token. A later @ in another
+            // token must not cause repeated scans of the remaining log.
+            let token_end = out[start..]
+                .find(char::is_whitespace)
+                .map_or(out.len(), |rel| start + rel);
+            if let Some(at_rel) = out[start..token_end].find('@') {
+                out.replace_range(start..start + at_rel, "[REDACTED]");
+                search_from = start + "[REDACTED]".len() + 1;
+                continue;
             }
             search_from = start;
         }
@@ -1152,6 +1150,14 @@ mod tests {
         assert_eq!(r.private_key.len(), 43);
         let wg = generate_wg_keypair();
         assert_eq!(wg.private_key.len(), 44);
+    }
+
+    #[test]
+    fn redact_uri_userinfo_does_not_cross_whitespace_boundaries() {
+        let public = "https://example.org/path ".repeat(128);
+        let input = format!("{public}https://example.org/path\u{2003}contact@example.org https://user:pass@example.org/path");
+        let expected = format!("{public}https://example.org/path\u{2003}contact@example.org https://[REDACTED]@example.org/path");
+        assert_eq!(redact_string(&input), expected);
     }
 
     #[test]
