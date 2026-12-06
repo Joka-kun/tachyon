@@ -25671,6 +25671,11 @@ mod mirror_sync_snapshot_tests {
         let original_sections = get_json_sections_snapshot();
         set_json_sections_snapshot(Map::new());
 
+        {
+            let mut store = state.data.write().await;
+            store.settings.listen_port = 18082;
+        }
+
         let mirror_guard = state.mirror_sync_lock.lock().await;
         let mut settings = Map::new();
         settings.insert(".type".to_string(), json!("settings"));
@@ -25686,11 +25691,6 @@ mod mirror_sync_snapshot_tests {
             .new_mirror_sections_seed(sections.clone())
             .with_sections(sections);
         state.register_mirror_sections_seed(seed);
-
-        {
-            let mut store = state.data.write().await;
-            store.settings.listen_port = 18082;
-        }
 
         let capture_state = Arc::clone(&state);
         let capture =
