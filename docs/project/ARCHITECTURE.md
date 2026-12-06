@@ -1,6 +1,6 @@
 # Tachyon Fork — Architecture
 
-Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `1d4a2ff4952866b5be17229274547b9520c87fe8`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
+Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `b4a0ecaf048dd3888f014f1ce86c2c25da84c7aa`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
 
 ## Source-of-truth boundary
 
@@ -11,7 +11,7 @@ Canonical source-derived architecture map for Joka-kun/tachyon. Current integrat
 
 ## Evidence inspected
 
-Exact source baseline: `1d4a2ff4952866b5be17229274547b9520c87fe8`.
+Exact source baseline: `b4a0ecaf048dd3888f014f1ce86c2c25da84c7aa`.
 
 - Cargo.toml — `1afb91411c170e5ff4e9de15c4157ca05f79313a`
 - Cargo.lock — `b954d8b1a8bcdc47de44c5e254dc256a837815a0`
@@ -115,22 +115,22 @@ This is a target boundary model, not a claim that the current source already has
 
 ## Source concentration
 
-Current line counts from the exact product source baseline `74efa1d6a1fbf7285cff7c731440ad2b64125d6e`:
+Current line counts from the exact product source baseline `b4a0ecaf048dd3888f014f1ce86c2c25da84c7aa`:
 
 | File | Lines |
 |---|---:|
 | src/config_gen.rs | 36,229 |
 | src/ubus_bridge.rs | 27,209 |
-| src/store.rs | 17,563 |
+| src/store.rs | 17,581 |
 | src/diagnostics.rs | 14,318 |
 | src/core_mgr.rs | 13,156 |
 | src/net_stack.rs | 10,929 |
-| src/api.rs | 7,125 |
+| src/api.rs | 7,117 |
 | src/tg_bot/menus.rs | 6,675 |
 | src/tg_bot/ops.rs | 4,227 |
-| src/snapshots.rs | 3,562 |
+| src/snapshots.rs | 3,678 |
 | src/tg_bot.rs | 3,310 |
-| src/transaction.rs | 2,329 |
+| src/transaction.rs | 2,373 |
 | src/smart_detect.rs | 2,193 |
 
 These figures identify review and ownership pressure, not runtime bottlenecks. Split only cohesive responsibilities with explicit inputs/outputs and regression coverage. Do not split a file solely to reduce line count.
@@ -146,8 +146,10 @@ The following changes are present in the audited `product` baseline:
 - **Lock lifetime:** Telegram settings and proxy menus read runtime state separately from Store state rather than nesting those locks.
 - **WARP registration:** `WarpRegistrationSnapshot` copies only the raw target, selected-section transport fields and bounded mixed-proxy ports. Fallback order and duplicate-port handling have regression coverage; the error hint now reads the compact snapshot.
 - **Smart Detect:** compile the outbound probe plan and resolve live leaf outbounds once per poll cycle, then reuse the same probe-name set across candidate domains. The worker uses a bounded read projection rather than cloning the full Store.
-- **LKG promotion:** synchronous snapshot persistence runs on the blocking pool. The Store read guard remains held until the write completes so a concurrent commit cannot make the promoted snapshot stale; this deliberately trades writer wait time for revision stability.
+- **LKG promotion:** automatic and manual paths share an async helper that moves file persistence to `spawn_blocking`; the captured Store revision remains stable through promotion.
 - **Telegram snapshots:** file downloads use `tokio::fs::read` rather than synchronous reads on Tokio workers.
+- **Config-plan API:** uses `startup_projection()` rather than cloning the full Store; report, compiled Core JSON and nftables output are regression-tested against the full Store.
+- **Profile import:** propagates transaction errors; a staged-UCI-JSON/concurrent-extension regression protects merge semantics.
 - **CLI Store-read boundaries:** Store-independent commands dispatch before a full snapshot; server-fleet operations use the dedicated fleet projection; subscription selector resolution uses a graph-only projection without subscription payloads/credentials/cache; service-health checks use route-only section/condition/source fields and are parity-tested against full Store targets; unclassified configuration-dependent and mutation commands keep the safe full-Store fallback.
 
 ## Remaining improvement candidates
@@ -202,8 +204,9 @@ The integrated `product` source separates three read costs rather than replacing
 1. Store-independent LiveTelemetry/filesystem/AppState commands dispatch before allocating a Store snapshot.
 2. Server status and probe commands read individual settings scalars or use `RouterStoreData::server_fleet_projection()`, which copies only sections, outbound sources, outbound groups and balancers—the exact inputs consumed by server-fleet construction and section ownership lookup.
 3. Subscription update commands use `subscription_cli_projection()`, retaining section/group/balancer reference edges and source identity fields while omitting subscription payloads, cached nodes, credentials and unrelated settings. `service_health_check` uses `service_health_projection()` with route-selection inputs only; resolver and full-vs-projected target parity tests protect behavior.
-4. Other configuration-dependent and mutation commands retain the full Store snapshot fallback.
+4. The config-plan API uses `startup_projection()` and runs CPU-heavy analysis/compilation in `spawn_blocking` after releasing the Store read guard.
+5. Other configuration-dependent and mutation commands retain the full Store snapshot fallback.
 
 The server-fleet projection deliberately excludes settings, conditions, inbounds, parental profiles/schedules, Telegram state, device metadata and migration markers. Methods that need a scalar setting must copy that scalar from the real Store separately; do not read it from `empty_base()`. Release owned projections and generated outbound maps before any network await. The `stability_status` path should not perform report-only DNSMasq/daemon probes.
 
-The previous stacked candidate sequence (#220 → #230 → #261 → #263 → #271) is historical. The active branch inventory is now `main` + `product`, with zero open PRs. Keep the explicit full-Store fallback for all unclassified methods.
+The previous stacked candidate sequence (#220 → #230 → #261 → #263 → #271) is historical. The active branch inventory is `main` + `product` plus one workflow-managed qualification staging ref, with zero open PRs. Keep the explicit full-Store fallback for all unclassified methods.

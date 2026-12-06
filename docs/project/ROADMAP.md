@@ -5,8 +5,8 @@ Last updated: 2026-12-06
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active fork branch: `product`.
-- Integrated source baseline: `1d4a2ff4952866b5be17229274547b9520c87fe8`.
-- Remote branch inventory: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. The qualification branch carries candidate `f74412d` for the config-plan projection and has workflow `47699079930` in progress; keep until tested and integrated.
+- Integrated source baseline: `b4a0ecaf048dd3888f014f1ce86c2c25da84c7aa`.
+- Remote branch inventory: `main`, `product`, and the workflow-managed `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. Its config-plan projection is integrated into `product` at `70a7edf`; qualification run `47699377570` is still active, so retain the staging ref until it finishes.
 - `main` remains the default branch and is retained because its history is separate from `product`.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains in `product` history.
 - The old qualification/stacked-PR queue is consolidated. Do not recreate it or delete `main`.
@@ -31,16 +31,16 @@ Last updated: 2026-12-06
 - [x] Migrate REST `/api/store`, `/api/wizard/apply` and `/api/restore` to capture and pass the expected revision.
 - [x] Register replacement section seeds under the mirror gate as part of the successful transaction; serialize/persist from a compact committed-store projection after releasing the Store read guard.
 - [x] Use `mirror_sync_projection` for JSON/UCI and section-cache publication; release the Store read guard before serialization, persistence and cache generation.
-- [ ] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
+- [x] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
 - [x] Capture the Store snapshot and JSON/UCI extension seed under one mirror gate for snapshot/profile/ticket import and UCI synchronization.
 - [x] Keep UCI rollback baselines revision-bound; do not rebase a pre-UCI snapshot across an intervening Store commit.
 - [x] Remove redundant mirror-seed return values and duplicate post-commit seed registration from REST, UBUS and Telegram callers.
-- [ ] Add a regression for a staged UCI JSON edit racing with profile-merge import; verify changed imported fields win while unrelated concurrent extension fields survive.
+- [x] Add a regression for a staged UCI JSON edit racing with profile-merge import; verify changed imported fields win while unrelated concurrent extension fields survive.
 - [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
-- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47697983136](https://github.com/Joka-kun/tachyon/actions/runs/47697983136).
+- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47700059391](https://github.com/Joka-kun/tachyon/actions/runs/47700059391).
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
@@ -66,9 +66,9 @@ Last updated: 2026-12-06
 
 ## P2 — Repository hygiene and branch consolidation
 
-- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,788,176 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
+- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,797,987 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
 - [x] Check duplicate blobs, temporary/backup names and tracked build-output directories; no safe file deletion candidate was identified.
-- [ ] Qualify and integrate `f74412d` (config-plan `startup_projection`) into `product`; only then remove the qualification ref and retain `main` plus `product`.
+- [x] Integrate the config-plan `startup_projection` and full/projected output parity tests into `product` (`70a7edf`). Retain the single workflow-managed qualification ref while its active run completes; remove it only if the frontend/package workflow no longer references it.
 - [x] Verify PR #286 merged and PR #273's head is preserved in `product` history despite being closed unmerged.
 - [ ] Remove a file only after proving it is not referenced by source, generators, scripts, packaging, CI, docs, tests or downstream consumers.
 

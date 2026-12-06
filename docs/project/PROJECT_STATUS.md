@@ -5,11 +5,11 @@ Last updated: 2026-12-06 (UTC)
 ## Git and PR state
 
 - Repository: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
-- Active fork source of truth: `product` at `1d4a2ff4952866b5be17229274547b9520c87fe8`.
+- Active fork source of truth: `product` at `b4a0ecaf048dd3888f014f1ce86c2c25da84c7aa`.
 - Remote branch inventory: **3 branches** — `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`.
-- The qualification branch contains candidate commit `f74412d` (`perf(api): use narrow snapshot for config-plan`), is unprotected and has no PR. Its workflow [47699079930](https://github.com/Joka-kun/tachyon/actions/runs/47699079930) is in progress; keep the branch until qualification passes and the change is integrated.
+- The workflow-managed qualification branch has no PR and contains the same config-plan projection now integrated into `product` at `70a7edf`. Its validation run [47699377570](https://github.com/Joka-kun/tachyon/actions/runs/47699377570) remains active; keep the staging ref until it completes.
 - `main` remains the default branch. Keep it: it has a separate history from `product` and no merge base was found for a direct branch consolidation.
-- Open pull requests: **0**. No stacked-PR queue remains; the only outstanding branch cleanup is the redundant qualification ref above.
+- Open pull requests: **0**. The old stacked-PR queue is gone; retain only the single workflow-managed qualification staging ref alongside `main` and `product` while the pipeline uses it.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains an ancestor of `product`; its code history is preserved.
 - Closed PR records are historical audit data; there is no open PR backlog to close.
 
@@ -27,13 +27,15 @@ Last updated: 2026-12-06 (UTC)
 - WARP registration now builds a compact transport snapshot instead of cloning the full Store. Fallback ordering and duplicate-port behavior are covered by tests.
 - Subscription CLI and service-health commands now use field-level Store projections; tests verify selector resolution parity and identical service-health target output compared with the full Store.
 - Smart Detect compiles the probe plan and resolves live leaf outbounds once per tick, then reuses that plan across candidate domains.
-- LKG persistence runs on the blocking pool and keeps the Store snapshot revision-stable during promotion.
+- Automatic and manual LKG promotion share an async helper that moves file persistence to the blocking pool while preserving revision-stable promotion semantics.
+- The config-plan API uses `startup_projection()` and `spawn_blocking`; parity tests compare the full/projected report, compiled Core JSON and nftables output.
+- Profile import propagates transaction failures; a UCI merge regression covers staged JSON edits racing with concurrent extension-field changes.
 - Telegram snapshot file reads use Tokio filesystem I/O rather than synchronous reads on runtime workers.
 - These changes reduce copying, repeated API work and blocking I/O. No matched-device benchmark has been run; no CPU/RAM percentage improvement is claimed.
 
 ## Exact-tree hygiene audit
 
-- Recursive tree: **745 entries**, **647 tracked files**, **28,788,176 bytes**.
+- Recursive tree: **745 entries**, **647 tracked files**, **28,797,987 bytes**.
 - Source inventory: 42 Rust files, 373 TypeScript/TSX files and 82 JavaScript files.
 - Cargo manifest: 10 direct dependencies; Cargo.lock: 58 package records.
 - Duplicate blob groups: 0. No suspicious temporary/backup paths or tracked `node_modules`, `target`, `dist` or `coverage` directories were found.
@@ -41,6 +43,6 @@ Last updated: 2026-12-06 (UTC)
 
 ## Verification and release boundary
 
-- Exact source-head workflow: [run 47697983136](https://github.com/Joka-kun/tachyon/actions/runs/47697983136), for `1d4a2ff`. Frontend, ShellCheck/packager, formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic compatibility and musl cross-target checks have passed; ARMv6/ARMv7 package build is in progress.
+- Exact source-head workflow: [run 47700059391](https://github.com/Joka-kun/tachyon/actions/runs/47700059391), for `b4a0eca`. Frontend and ShellCheck/packager have passed; formatting and Clippy have passed; unit tests are running.
 - The prior `f6ba629` run exposed a compile error in the WARP compact-snapshot failure hint; commit `74efa1d` fixes the stale field access.
 - No release, package promotion, installation or deployment was performed.

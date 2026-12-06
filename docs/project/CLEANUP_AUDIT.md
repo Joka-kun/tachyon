@@ -6,8 +6,8 @@ Last audited: 2026-12-06 (UTC)
 
 - Repository: `Joka-kun/tachyon`
 - Branch: `product`
-- Source commit: `1d4a2ff4952866b5be17229274547b9520c87fe8`
-- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,788,176 bytes**
+- Source commit: `b4a0ecaf048dd3888f014f1ce86c2c25da84c7aa`
+- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,797,987 bytes**
 - Source inventory: **42 Rust**, **373 TypeScript/TSX**, **82 JavaScript**
 - Cargo manifest: **10 direct dependencies**
 - Cargo.lock: **58 package records**
@@ -18,7 +18,7 @@ Last audited: 2026-12-06 (UTC)
 - Temporary/backup/scratch/old/unused/deprecated/log/archive path matches: **0**
 - Tracked `node_modules/`, `target/`, `dist/` or `coverage/` directories: **0**
 - Remote branches: **3** (`main`, `product`, `qualification/product-upstream-config-plan-projection-20261206`).
-- The qualification branch is unprotected, has no PR, and contains unique candidate commit `f74412d` for the config-plan `startup_projection`. Workflow `47699079930` is in progress; retain until it passes and the code is integrated.
+- The workflow-managed qualification branch has no PR; its config-plan `startup_projection` change is integrated into `product` at `70a7edf`. Validation run `47699377570` remains active; retain the staging ref until completion and confirm the frontend/package workflow no longer references it before removal.
 - Open pull requests: **0**
 - Default branch: `main`; retained because its history is separate from the integrated `product` line.
 - No safe tracked-file deletion candidate was established. **No tracked file was deleted.**
@@ -47,6 +47,6 @@ The old candidate paths `tachyon.ru.lmo`, `divider_stream.svg`, `fe-app-tachyon/
 
 ## Verification and safety boundary
 
-- Exact-head CI for source commit `1d4a2ff`: [workflow run 47697983136](https://github.com/Joka-kun/tachyon/actions/runs/47697983136). Frontend, ShellCheck/packager, formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic compatibility and musl cross-target checks passed; ARMv6/ARMv7 package build is in progress.
+- Exact-head CI for source commit `b4a0eca`: [workflow run 47700059391](https://github.com/Joka-kun/tachyon/actions/runs/47700059391). Frontend and ShellCheck/packager passed; formatting and Clippy passed; unit tests are running.
 - No matched-device benchmark was run; no CPU/RAM percentage improvement is claimed.
 - This is a repository-only audit. It does not touch Tachyon Core, the live router, running services, the mini-PC or deployed packages.
