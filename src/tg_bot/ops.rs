@@ -2977,7 +2977,16 @@ async fn set_quiet_hours_window_reply(state: &Arc<AppState>, raw: &str) -> BotRe
                 escape_html(&start),
                 escape_html(&end)
             ),
-          fn notify_menu_flags(tg: &TgBotConfig) -> [bool; 14] {
+            inline_kb(vec![vec![
+                cb_btn(tr(ru, "Настройки бота", "Bot Settings"), "bot_cfg"),
+                cb_btn(tr(ru, "Главное меню", "Main Menu"), "menu"),
+            ]]),
+        ),
+        Err(e) => BotReply::text(format!("[ERR] {}", escape_html(&e.to_string()))),
+    }
+}
+
+fn notify_menu_flags(tg: &TgBotConfig) -> [bool; 14] {
     [
         tg.notify_smart_detect,
         tg.notify_crash,
@@ -3017,17 +3026,6 @@ async fn render_notify_menu(state: &Arc<AppState>) -> BotReply {
         ("cert", "Сертификаты", "Certificates", flags[11]),
         ("route_alert", "Проблемы маршрута", "Route Alerts", flags[12]),
         ("honeypot", "Honeypot", "Honeypot", flags[13]),
-    ];
-
-ntal),
-        ("cert", "Сертификаты", "Certificates", tg.notify_cert),
-        (
-            "route_alert",
-            "Проблемы маршрута",
-            "Route Alerts",
-            tg.notify_route_alert,
-        ),
-        ("honeypot", "Honeypot", "Honeypot", tg.notify_honeypot),
     ];
 
     let mut lines = vec![format!(
