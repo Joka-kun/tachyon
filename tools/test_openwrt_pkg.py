@@ -240,6 +240,117 @@ class OpenWrtPackageTest(unittest.TestCase):
             with self.subTest(raw=raw.hex()), self.assertRaises(ValueError):
                 validate_binary_arch(raw, "aarch64")
 
+    def test_installer_verified_transport(self):
+        source = (ROOT / "install.sh").read_text(encoding="utf-8")
+        match = re.search(r"^download_file_once\(\) \{\n.*?^\}", source,
+                          re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(match)
+        script = match.group() + r'''
+_wget_supports_ipv4() { [ "$IPV4" = 1 ]; }
+_resolve_effective_proxy() { :; }
+_curl_is_network_retryable_rc() { return 1; }
+wget() {
+    printf '%s\n' "$*" >> "$TRACE"
+    # Simulate certificate failure; no traffic or real downloads.
+    return 1
+}
+curl() {
+    printf '%s\n' "$*" >> "$TRACE"
+    return 60
+}
+download_file_once "$URL" "$DEST" "$POLICY"
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            trace, dest = directory / "trace", directory / "dest"
+            cases = (
+                ("wget", "strict", "1", "https://example.invalid/a", 2),
+                ("wget", "strict", "0", "https://example.invalid/a", 2),
+                ("wget", "legacy", "1", "https://example.invalid/a", 2),
+                ("wget", "legacy", "0", "https://example.invalid/a", 2),
+                ("wget", "strict", "1", "http://example.invalid/a", 0),
+                ("curl", "strict", "0", "https://example.invalid/a", 1),
+                ("curl", "legacy", "0", "https://example.invalid/a", 1),
+                ("curl", "strict", "0", "http://example.invalid/a", 0),
+            )
+            for fetcher, policy, ipv4, url, count in cases:
+                with self.subTest(fetcher=fetcher, policy=policy, ipv4=ipv4, url=url):
+                    trace.write_text("")
+                    env = dict(os.environ, FETCHER=fetcher, POLICY=policy,
+                               IPV4=ipv4, URL=url, DEST=str(dest), TRACE=str(trace),
+                               INSTALLER_USER_AGENT="test", CONNECT_TIMEOUT="15",
+                               DOWNLOAD_TIMEOUT="60")
+                    result = subprocess.run(["sh", "-c", script], env=env,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0)
+                    calls = trace.read_text().splitlines()
+                    self.assertEqual(len(calls), count, result.stderr)
+                    if fetcher == "wget" and count:
+                        self.assertEqual("--no-check-certificate" in calls[-1],
+                                         policy == "legacy")
+                        self.assertEqual("-4" in calls[-1].split(), ipv4 == "1")
+                    if fetcher == "curl" and count:
+                        self.assertEqual("--proto =https --proto-redir =https" in calls[0],
+                                         policy == "strict")
+                    self.assertFalse(dest.exists())
+
+    def test_installer_requires_orchestrator_checksum(self):
+        # Source only the exact installer functions; no router or network access.
+        import hashlib
+        import shutil
+
+        source = (ROOT / "install.sh").read_text(encoding="utf-8")
+        functions = []
+        for name in ("verify_sha256_file", "verify_bundle_checksum",
+                     "download_tachyon_package"):
+            match = re.search(r"^" + name + r"\(\) \{\n.*?^\}", source,
+                              re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(match, name)
+            functions.append(match.group())
+        self.assertIsNotNone(shutil.which("sha256sum"))
+        script = "\n".join(functions) + r'''
+command_exists() {
+    [ "$MISSING_TOOL" != 1 ] && command -v "$1" >/dev/null 2>&1
+}
+warn() { printf '%s\n' "$*" >&2; }
+err() { printf '%s\n' "$*" >&2; }
+ok() { :; }
+download_file() {
+    case "$1" in
+        package)
+            [ "$4:$5" = pkg:strict ] && cp "$FIXTURE" "$2" ;;
+        sums)
+            [ "$4:$5" = sha256:strict ] && [ "$MISSING_SUMS" != 1 ] && cp "$MANIFEST" "$2" ;;
+        *) return 1 ;;
+    esac
+}
+download_tachyon_package tachyon-test.apk package sums v2.0.0 apk
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            fixture = directory / "fixture"
+            fixture.write_bytes(b"synthetic package, never installed")
+            manifest = directory / "manifest"
+            digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
+            cases = (
+                ("valid", digest + "  tachyon-test.apk\n", "0", "0", True),
+                ("missing manifest", "", "1", "0", False),
+                ("missing tool", digest + "  tachyon-test.apk\n", "0", "1", False),
+                ("wrong digest", "0" * 64 + "  tachyon-test.apk\n", "0", "0", False),
+                ("missing entry", digest + "  other.apk\n", "0", "0", False),
+            )
+            for index, (name, content, no_sums, no_tool, expected) in enumerate(cases):
+                with self.subTest(case=name):
+                    scratch = directory / str(index)
+                    scratch.mkdir()
+                    manifest.write_text(content, encoding="utf-8")
+                    env = dict(os.environ, TMP_DIR=str(scratch), FIXTURE=str(fixture),
+                               MANIFEST=str(manifest), MISSING_TOOL=no_tool,
+                               MISSING_SUMS=no_sums)
+                    result = subprocess.run(["sh", "-c", script], env=env,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode == 0, expected, result.stderr)
+
     def test_package_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
