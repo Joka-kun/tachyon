@@ -7992,14 +7992,16 @@ pub(crate) fn build_all_source_outbounds_from_sources(
     let mut global_taken: HashSet<String> = HashSet::new();
     let mut out: HashMap<String, Vec<(String, Value, bool)>> =
         HashMap::with_capacity(sources.len());
-    let src_map: HashMap<&str, &OutboundSource> =
-        sources.iter().map(|s| (s.id.as_str(), s)).collect();
+    let mut src_map: Option<HashMap<&str, &OutboundSource>> = None;
 
     for src in sources {
         let mut pairs =
             if src.source_type == "subscription" && !src.merged_subscription_ids.is_empty() {
+                let src_map = src_map.get_or_insert_with(|| {
+                    sources.iter().map(|s| (s.id.as_str(), s)).collect()
+                });
                 let mut merged = src.clone();
-                let mut seen_ids: HashSet<String> = HashSet::from([src.id.clone()]);
+                let mut seen_ids = HashSet::from([src.id.as_str()]);
                 let mut seen_node_keys: HashSet<String> = merged
                     .cached_nodes
                     .iter()
@@ -8009,7 +8011,7 @@ pub(crate) fn build_all_source_outbounds_from_sources(
                 for dep_id in &src.merged_subscription_ids {
                     let mut stack = vec![dep_id.as_str()];
                     while let Some(cur_id) = stack.pop() {
-                        if !seen_ids.insert(cur_id.to_string()) {
+                        if !seen_ids.insert(cur_id) {
                             continue;
                         }
                         let Some(dep_src) = src_map.get(cur_id) else {
