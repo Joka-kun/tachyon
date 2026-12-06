@@ -573,7 +573,7 @@ async fn run_trace_reply(
     core: &Arc<CoreManager>,
     raw_input: &str,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
+    let d = diagnostics::route_explain_snapshot_from_state(state).await;
     let ru = is_ru(&d);
     let nft_active = state.live.read().await.nft_table_active;
 
