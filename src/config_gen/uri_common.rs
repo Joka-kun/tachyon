@@ -132,11 +132,13 @@ pub(crate) fn parse_query_params(query: &str) -> HashMap<String, String> {
         let (raw_key, raw_value) = pair.split_once('=').unwrap_or((pair, ""));
         let original_key = url_decode_percent(raw_key);
         let value = url_decode_percent(raw_value);
-        let normalized_key = original_key.to_ascii_lowercase();
-        if !original_key.is_empty() && original_key != normalized_key {
+        if original_key.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            let normalized_key = original_key.to_ascii_lowercase();
             params.insert(original_key, value.clone());
+            params.insert(normalized_key, value);
+        } else {
+            params.insert(original_key, value);
         }
-        params.insert(normalized_key, value);
     }
     params
 }
@@ -173,6 +175,16 @@ mod tests {
         assert_eq!(params.get("host").map(String::as_str), Some("example.org"));
         assert_eq!(params.get("password").map(String::as_str), Some("a+b"));
         assert_eq!(params.get("path").map(String::as_str), Some("/etc"));
+    }
+
+    #[test]
+    fn query_parser_preserves_duplicate_and_case_sensitive_keys() {
+        let params = parse_query_params("Host=first&host=last&%C3%84=unicode&=empty");
+        assert_eq!(params.get("Host").map(String::as_str), Some("first"));
+        assert_eq!(params.get("host").map(String::as_str), Some("last"));
+        assert_eq!(params.get("Ä").map(String::as_str), Some("unicode"));
+        assert_eq!(params.get("").map(String::as_str), Some("empty"));
+        assert_eq!(params.len(), 4);
     }
 
     #[test]
