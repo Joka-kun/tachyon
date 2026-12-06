@@ -6329,9 +6329,6 @@ impl WarpRegistrationSnapshot {
             {
                 if !default_mixed_proxy_ports.contains(&section.mixed_proxy_port) {
                     default_mixed_proxy_ports.push(section.mixed_proxy_port);
-                    if default_mixed_proxy_ports.len() == 2 {
-                        break;
-                    }
                 }
             }
         } else {
@@ -6430,11 +6427,16 @@ fn resolve_warp_registration_transports(
             WarpRegTransport::Proxy(format!("http://127.0.0.1:{port}")),
         );
     }
+    let mut section_proxy_count = 0usize;
     for port in &snapshot.default_mixed_proxy_ports {
-        push_unique_warp_transport(
-            &mut transports,
-            WarpRegTransport::Proxy(format!("http://127.0.0.1:{port}")),
-        );
+        let candidate = WarpRegTransport::Proxy(format!("http://127.0.0.1:{port}"));
+        if !transports.contains(&candidate) {
+            transports.push(candidate);
+            section_proxy_count += 1;
+            if section_proxy_count >= 2 {
+                break;
+            }
+        }
     }
     push_unique_warp_transport(&mut transports, WarpRegTransport::Direct);
     (true, transports)
@@ -12150,7 +12152,10 @@ mod core_mgr_tests {
 
         let default_snapshot = WarpRegistrationSnapshot::from_store(&store);
         assert!(default_snapshot.configured_section.is_none());
-        assert_eq!(default_snapshot.default_mixed_proxy_ports, vec![10808, 10809]);
+        assert_eq!(
+            default_snapshot.default_mixed_proxy_ports,
+            vec![10808, 10809, 10810]
+        );
 
         store.settings.warp_proxy_section = "VPN".to_string();
         store.sections[0].label = "VPN".to_string();
@@ -12209,7 +12214,10 @@ mod core_mgr_tests {
 
         // 1. Section with warp-reg-in and mixed_proxy_port
         store.settings.warp_proxy_section = "sec_vpn".to_string();
-        let (try_direct, transports) = resolve_warp_registration_transports(&WarpRegistrationSnapshot::from_store(&store), &cfg_path);
+        let (try_direct, transports) = resolve_warp_registration_transports(
+            &WarpRegistrationSnapshot::from_store(&store),
+            &cfg_path,
+        );
         assert!(!try_direct);
         assert_eq!(
             transports,
@@ -12233,7 +12241,10 @@ mod core_mgr_tests {
         )
         .expect("write cfg2");
         let (try_direct2, transports2) =
-            resolve_warp_registration_transports(&WarpRegistrationSnapshot::from_store(&store), &cfg_no_warp_in);
+            resolve_warp_registration_transports(
+                &WarpRegistrationSnapshot::from_store(&store),
+                &cfg_no_warp_in,
+            );
         assert!(!try_direct2);
         assert_eq!(
             transports2,
@@ -12246,7 +12257,10 @@ mod core_mgr_tests {
         // 3. Explicit OS network interface (netif:awg0)
         store.settings.warp_proxy_section = "netif:awg0".to_string();
         let (try_direct3, transports3) =
-            resolve_warp_registration_transports(&WarpRegistrationSnapshot::from_store(&store), &cfg_no_warp_in);
+            resolve_warp_registration_transports(
+                &WarpRegistrationSnapshot::from_store(&store),
+                &cfg_no_warp_in,
+            );
         assert!(!try_direct3);
         assert_eq!(
             transports3,
@@ -12256,7 +12270,10 @@ mod core_mgr_tests {
         // 4. Empty setting -> direct core API + service-mixed-in + up to 2 section proxies + Direct
         store.settings.warp_proxy_section.clear();
         let (try_direct4, transports4) =
-            resolve_warp_registration_transports(&WarpRegistrationSnapshot::from_store(&store), &cfg_no_warp_in);
+            resolve_warp_registration_transports(
+                &WarpRegistrationSnapshot::from_store(&store),
+                &cfg_no_warp_in,
+            );
         assert!(try_direct4);
         assert_eq!(
             transports4,
@@ -12271,7 +12288,10 @@ mod core_mgr_tests {
         // 5. Explicit direct
         store.settings.warp_proxy_section = "direct".to_string();
         let (try_direct5, transports5) =
-            resolve_warp_registration_transports(&WarpRegistrationSnapshot::from_store(&store), &cfg_no_warp_in);
+            resolve_warp_registration_transports(
+                &WarpRegistrationSnapshot::from_store(&store),
+                &cfg_no_warp_in,
+            );
         assert!(try_direct5);
         assert_eq!(transports5, vec![WarpRegTransport::Direct]);
 
