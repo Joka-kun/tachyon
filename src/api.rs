@@ -769,27 +769,22 @@ async fn commit_and_sync(
 
 async fn commit_and_sync_replacement(
     state: &Arc<AppState>,
-    candidate: RouterStoreData,
+    mut candidate: Box<RouterStoreData>,
     expected_revision: u64,
     source: &str,
     replacement_sections: Option<crate::store::MirrorSectionsSeed>,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
-    let plan = match replacement_sections {
-        Some(seed) => {
-            transaction::commit_transaction_replacement_with_mirror_seed(
-                state,
-                candidate,
-                expected_revision,
-                source,
-                seed,
-            )
-            .await?
-        }
-        None => {
-            transaction::commit_transaction_replacement(state, candidate, expected_revision, source)
-                .await?
-        }
-    };
+    // Keep the full replacement on the heap across awaits. Both replacement
+    // variants use the same checked transaction and atomic mirror-seed boundary.
+    candidate.base_revision = expected_revision;
+    let plan = transaction::commit_transaction_boxed_in_history_dir_with_mirror_seed(
+        state,
+        candidate,
+        source,
+        None,
+        replacement_sections,
+    )
+    .await?;
     sync_committed_store_to_json(state).await;
     Ok(plan)
 }
@@ -801,7 +796,7 @@ enum StoreReplacementPrepareError {
 }
 
 struct PreparedStoreReplacement {
-    candidate: RouterStoreData,
+    candidate: Box<RouterStoreData>,
     expected_revision: u64,
     subs_to_refresh: Vec<String>,
 }
@@ -814,7 +809,7 @@ async fn prepare_store_replacement(
     // Capture the optimistic precondition before deserialization and any awaited
     // subscription parsing. A concurrent writer must invalidate this replacement.
     let expected_revision = state.data.revision();
-    let mut candidate = serde_json::from_slice::<RouterStoreData>(body)
+    let mut candidate = serde_json::from_slice::<Box<RouterStoreData>>(body)
         .map_err(|_| StoreReplacementPrepareError::InvalidSchema)?;
 
     let mut subs_to_refresh = Vec::new();
@@ -918,7 +913,7 @@ async fn handle_restore(
         && prof.format == snapshots::PROFILE_FORMAT
     {
         let config_sections = prof.config_sections;
-        let mut candidate = prof.store_data;
+        let mut candidate = Box::new(prof.store_data);
         if !config_sections.is_empty() {
             candidate.import_from_json_sections(&config_sections);
         }
@@ -947,7 +942,7 @@ async fn handle_restore(
         };
     }
 
-    let Ok(candidate) = serde_json::from_slice::<RouterStoreData>(body) else {
+    let Ok(candidate) = serde_json::from_slice::<Box<RouterStoreData>>(body) else {
         return send_json(stream, 400, &json!({"error": "invalid backup JSON"})).await;
     };
     match commit_and_sync_replacement(state, candidate, base_revision, "restore", None).await {
