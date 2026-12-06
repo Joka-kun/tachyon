@@ -37,10 +37,10 @@
 Этот блок актуальнее исторических SHA/CI snapshots ниже; перед каждым действием роли всё равно обязаны проверить live GitHub HEAD/base и CI.
 
 **Канонические кандидаты / активная квалификация**
-- #253 — HEAD `0f1ade25abe44b36cd353a7476e80458f4fe4ba0`: UCI/mirror serialization, canonical lite-mode mirror publication, Clash selector persistence и четыре новых lock-order regression tests; CI повторно запущен.
-- #273 — HEAD `29b442be2e426cc2c508669be7d6ecebd5756f19`: narrow network snapshots, feature-matrix tests и `fix_dnsmasq` snapshot; Rust, Frontend и ShellCheck PASS, ARM64 qualification выполняется.
-- #257 — HEAD `1c3f5bb695725f604622e6ff1ef6a4986c0081c1`: publisher test baseline изолирован, CLI test future pinned; новый Rust CI выполняется.
-- #286 — HEAD `b298a83927990643863d076d5d20611afc99e872`: единственный оставленный кандидат Store writer gate; Rust CI всё ещё падает на inherited snapshot stack overflow и subscription due test. Не интегрировать до исправления parent stack.
+- #253 — HEAD `c4eeb8c4e32089da397be8c42fba0ee52004d09c`: UCI/mirror serialization, canonical lite-mode mirror publication, Clash selector persistence и четыре новых lock-order regression tests; CI повторно запущен.
+- #273 — HEAD `29b442be2e426cc2c508669be7d6ecebd5756f19`: narrow network snapshots, feature-matrix tests и `fix_dnsmasq` snapshot; 4/4 checks PASS, включая Qualified ARM64 package.
+- #257 — HEAD `2f982958349834fee9c5da59544d2a8e5c82521d`: publisher baseline изолирован, CLI regression test разделён на два теста и futures pinned, subscription due fixture исправлен; Rust CI выполняется.
+- #286 — HEAD `b36c771a39507e5cb2cec64cf64af2c02922d974`: единственный оставленный кандидат Store writer gate; форматирование и snapshot test futures исправлены, subscription due fixture уточнён; новая Rust qualification ещё не завершена. Не интегрировать до полного PASS.
 - #279 — HEAD `f4957b6cfe35afc604c3d0bde362131ac02cde6c`: 4/4 checks PASS.
 
 **Закрытые как перенесённые / дублирующие**
