@@ -3990,21 +3990,6 @@ async fn try_fast_ui_and_settings(
                 d.settings.lite_mode = en;
                 prev
             };
-            if let Ok(mut store) = json_sections_store().write() {
-                let next_idx = next_section_index(&store);
-                let sec = store.entry("settings".to_string()).or_insert_with(|| {
-                    json!({
-                        ".anonymous": false,
-                        ".type": "settings",
-                        ".name": "settings",
-                        ".index": next_idx
-                    })
-                });
-                if let Some(sec_obj) = sec.as_object_mut() {
-                    sec_obj.insert("lite_mode".to_string(), json!(if en { "1" } else { "0" }));
-                }
-                persist_json_sections(&store);
-            }
             if let Err(e) = state.save().await {
                 let s =
                     serde_json::to_string(&json!({ "success": false, "error": format!("{e:#}") }))
