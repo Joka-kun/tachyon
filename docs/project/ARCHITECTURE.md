@@ -1,24 +1,24 @@
 # Tachyon Fork — Architecture
 
-Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `08c28afbc09436b6bf616b96281a3c4460180cae`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
+Canonical source-derived architecture map for Joka-kun/tachyon. Current integrated source baseline audited 2026-12-06: branch `product` at commit `4ab8ce53c5e62b714057c1ed134456c99c8aac84`. Use `docs/project/PROJECT_STATUS.md` and `docs/project/ROADMAP.md` for current Git, CI and work status. Historical extraction notes are labeled where they predate this baseline.
 
 ## Source-of-truth boundary
 
 - Derive the target architecture from this fork's actual repository, locked dependencies, tests, build/package metadata, official upstream Tachyon source/documentation and verified behavior of this fork.
 - The installed HomeLab deployment is not the architectural baseline or target source of truth; it is being replaced by our own system. Do not copy its topology, configuration or assumptions into Tachyon. Use it only as a migration/compatibility reference when explicitly required.
-- Use the integrated `product` branch as the current fork source of truth. Closed PRs are historical provenance; do not reconstruct the product from stale PR heads. `main` remains the default branch. The single `qualification/product-upstream-config-plan-projection-20261206` ref is workflow-managed staging and must remain while its qualification run is active.
+- Use the integrated `product` branch as the current fork source of truth. Closed PRs are historical provenance; do not reconstruct the product from stale PR heads. `main` remains the default branch. The single `qualification/product-upstream-config-plan-projection-20261206` ref is workflow-managed staging for generated frontend commits and ARM64 package qualification; keep it while the CI workflow references that prefix.
 
 
 ## Evidence inspected
 
-Exact source baseline: `08c28afbc09436b6bf616b96281a3c4460180cae`.
+Exact source baseline: `4ab8ce53c5e62b714057c1ed134456c99c8aac84`.
 
 - Cargo.toml — `1afb91411c170e5ff4e9de15c4157ca05f79313a`
 - Cargo.lock — `b954d8b1a8bcdc47de44c5e254dc256a837815a0`
 - src/main.rs — `7599293d6d9add4321935045b6e239908808b803`
 - src/store.rs — `8f04f0aa6476c3911a6d7203af6ef151e317517a`
 - src/config_gen.rs — `01f55e4b1001173c5b5bff1777d0ef502f63274e`
-- src/core_mgr.rs — `93d93494cf8a7c75b1c8c52b9b38019080abba09`
+- src/core_mgr.rs — `89e33ba807218f33618172d355e85f72785033fd`
 - src/api.rs — `e8193d9675fd92c66292ae5bc1118ee5b0056483`
 - src/ubus_bridge.rs — `51d32eae0a48b79e0f52c2e42f5a3aa77390581a`
 - src/snapshots.rs — `56b2e1eed0524726bd19903d8b3631a32f22c595`
@@ -116,7 +116,7 @@ This is a target boundary model, not a claim that the current source already has
 
 ## Source concentration
 
-Current line counts from the exact product source baseline `08c28afbc09436b6bf616b96281a3c4460180cae`:
+Current line counts from the exact product source baseline `4ab8ce53c5e62b714057c1ed134456c99c8aac84`:
 
 | File | Lines |
 |---|---:|
@@ -124,7 +124,7 @@ Current line counts from the exact product source baseline `08c28afbc09436b6bf61
 | src/ubus_bridge.rs | 27,214 |
 | src/store.rs | 17,592 |
 | src/diagnostics.rs | 14,347 |
-| src/core_mgr.rs | 13,155 |
+| src/core_mgr.rs | 13,237 |
 | src/net_stack.rs | 10,928 |
 | src/api.rs | 7,115 |
 | src/tg_bot/menus.rs | 6,674 |
@@ -151,6 +151,7 @@ The following changes are present in the audited `product` baseline:
 - **Telegram snapshots:** file downloads use `tokio::fs::read` rather than synchronous reads on Tokio workers.
 - **Config-plan API:** uses `startup_projection()` rather than cloning the full Store; report, compiled Core JSON and nftables output are regression-tested against the full Store.
 - **Profile import and UCI serialization:** propagates transaction errors; REST mutations keep the UCI gate through commit and mirror publication; profile/snapshot/reset replacements hold it across capture-to-commit, with a competing-writer regression.
+- **CoreManager lifecycle:** component actions propagate transaction, apply/reload and stop failures; persisted-but-not-applied states are distinguished from full success.
 - **CLI Store-read boundaries:** Store-independent commands dispatch before a full snapshot; server-fleet operations use the dedicated fleet projection; subscription selector resolution uses a graph-only projection without subscription payloads/credentials/cache; service-health checks use route-only section/condition/source fields and are parity-tested against full Store targets; unclassified configuration-dependent and mutation commands keep the safe full-Store fallback.
 
 ## Remaining improvement candidates

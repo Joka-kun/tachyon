@@ -5,9 +5,9 @@ Last updated: 2026-12-06 (UTC)
 ## Git and PR state
 
 - Repository: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
-- Active fork source of truth: `product` at `08c28afbc09436b6bf616b96281a3c4460180cae`.
+- Active fork source of truth: `product` at `4ab8ce53c5e62b714057c1ed134456c99c8aac84`.
 - Remote branch inventory: **3 branches** — `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`.
-- The workflow-managed qualification branch has no PR and contains the same config-plan projection now integrated into `product` at `70a7edf`. Its validation run [47699377570](https://github.com/Joka-kun/tachyon/actions/runs/47699377570) remains active; keep the staging ref until it completes.
+- The workflow-managed qualification branch has no PR and contains the same config-plan projection now integrated into `product` at `70a7edf`. Its validation run [47699377570](https://github.com/Joka-kun/tachyon/actions/runs/47699377570) completed successfully; the CI workflow still uses this staging ref for generated frontend commits and ARM64 package qualification.
 - `main` remains the default branch. Keep it: it has a separate history from `product` and no merge base was found for a direct branch consolidation.
 - Open pull requests: **0**. The old stacked-PR queue is gone; retain only the single workflow-managed qualification staging ref alongside `main` and `product` while the pipeline uses it.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains an ancestor of `product`; its code history is preserved.
@@ -31,12 +31,13 @@ Last updated: 2026-12-06 (UTC)
 - Automatic and manual LKG promotion share an async helper that moves file persistence to the blocking pool while preserving revision-stable promotion semantics.
 - The config-plan API uses `startup_projection()` and `spawn_blocking`; parity tests compare the full/projected report, compiled Core JSON and nftables output.
 - Profile import propagates transaction failures; staged UCI extension edits are covered by merge regression, and a competing-writer test verifies the shared UCI transaction gate.
+- CoreManager component actions propagate transaction, apply/reload and stop failures; persisted-but-not-applied outcomes are reported distinctly.
 - Telegram snapshot file reads use Tokio filesystem I/O rather than synchronous reads on runtime workers.
 - These changes reduce copying, repeated API work and blocking I/O. No matched-device benchmark has been run; no CPU/RAM percentage improvement is claimed.
 
 ## Exact-tree hygiene audit
 
-- Recursive tree: **745 entries**, **647 tracked files**, **28,803,260 bytes**.
+- Recursive tree: **745 entries**, **647 tracked files**, **28,806,674 bytes**.
 - Source inventory: 42 Rust files, 373 TypeScript/TSX files and 82 JavaScript files.
 - Cargo manifest: 10 direct dependencies; Cargo.lock: 58 package records.
 - Duplicate blob groups: 0. No suspicious temporary/backup paths or tracked `node_modules`, `target`, `dist` or `coverage` directories were found.
@@ -44,6 +45,6 @@ Last updated: 2026-12-06 (UTC)
 
 ## Verification and release boundary
 
-- Exact-head workflow: [run 47701732394](https://github.com/Joka-kun/tachyon/actions/runs/47701732394), for source baseline `03caec5`. ShellCheck/packager passed; frontend CI is running and Rust qualification is pending.
+- Exact-head workflow: [run 47702331033](https://github.com/Joka-kun/tachyon/actions/runs/47702331033), for source baseline `4ab8ce5`. ShellCheck/packager passed; frontend CI is running and Rust qualification is pending.
 - The prior `f6ba629` run exposed a compile error in the WARP compact-snapshot failure hint; commit `74efa1d` fixes the stale field access.
 - No release, package promotion, installation or deployment was performed.
