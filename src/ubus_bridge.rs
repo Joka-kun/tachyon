@@ -16036,7 +16036,12 @@ mod uci_rollback_revision_tests {
         let core = CoreManager::new(Arc::clone(&state));
         let original_sections = get_json_sections_snapshot();
         let original_store = state.data.read().await.clone();
-        let expected_port = original_store.settings.listen_port.saturating_add(1);
+        // The UCI importer owns tun_mtu, not the web listener port.
+        let expected_mtu = if original_store.settings.tun_mtu == 1380 {
+            1420
+        } else {
+            1380
+        };
         let mut edited_sections =
             match crate::store::sync_store_to_json_sections(&original_store, None) {
                 Value::Object(map) => map,
@@ -16046,7 +16051,7 @@ mod uci_rollback_revision_tests {
             .get_mut("settings")
             .and_then(Value::as_object_mut)
             .expect("settings section")
-            .insert("listen_port".to_string(), json!(expected_port.to_string()));
+            .insert("tun_mtu".to_string(), json!(expected_mtu.to_string()));
 
         let uci_guard = uci_mutex().lock().await;
         set_json_sections_snapshot(edited_sections);
@@ -16069,10 +16074,10 @@ mod uci_rollback_revision_tests {
             .expect("publisher should proceed after the UCI import")
             .expect("publisher task should complete");
 
-        assert_eq!(state.data.read().await.settings.listen_port, expected_port);
+        assert_eq!(state.data.read().await.settings.tun_mtu, expected_mtu);
         assert_eq!(
-            get_json_sections_snapshot()["settings"]["listen_port"],
-            json!(expected_port.to_string())
+            get_json_sections_snapshot()["settings"]["tun_mtu"],
+            json!(expected_mtu.to_string())
         );
         set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&dir);
@@ -26168,7 +26173,7 @@ mod json_mirror_merge_tests {
 
         assert_eq!(
             get_json_sections_snapshot()["settings"]["listen_port"],
-            json!(next_port),
+            json!(next_port.to_string()),
             "the queued publisher must publish the Store revision committed after the first revision check"
         );
         set_json_sections_snapshot(original_sections);
