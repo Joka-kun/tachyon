@@ -4183,6 +4183,41 @@ async fn try_fast_ui_and_settings(
     }
 }
 
+fn collect_lan_client_bypass_ips(
+    store: &crate::store::RouterStoreData,
+) -> std::collections::HashSet<String> {
+    store
+        .conditions
+        .iter()
+        .flat_map(|condition| condition.exclude_client_ips.iter().cloned())
+        .collect()
+}
+
+fn build_lan_clients_payload(
+    clients: Vec<crate::sys_info::LanDevice>,
+    bypassed_ips: &std::collections::HashSet<String>,
+) -> Value {
+    let clients: Vec<Value> = clients
+        .into_iter()
+        .map(|client| {
+            let bypassed = bypassed_ips.contains(&client.ip);
+            json!({
+                "ip": client.ip,
+                "mac": client.mac,
+                "hostname": client.hostname,
+                "is_online": client.reachable,
+                "mode": if bypassed { "direct" } else { "proxied" }
+            })
+        })
+        .collect();
+    let total = clients.len();
+    json!({
+        "success": true,
+        "clients": clients,
+        "total": total,
+    })
+}
+
 async fn try_fast_core_and_crypto(
     method: &str,
     rest: &[String],
@@ -4306,29 +4341,13 @@ async fn try_fast_core_and_crypto(
         }
         "lan_clients" => {
             state.touch_telemetry_access();
-            let d = state.data.read().await;
-            let clients: Vec<Value> = sys_info::discover_lan_devices()
-                .into_iter()
-                .map(|c| {
-                    let bypassed = d
-                        .conditions
-                        .iter()
-                        .any(|cond| cond.exclude_client_ips.iter().any(|ip| ip == &c.ip));
-                    json!({
-                        "ip": c.ip,
-                        "mac": c.mac,
-                        "hostname": c.hostname,
-                        "is_online": c.reachable,
-                        "mode": if bypassed { "direct" } else { "proxied" }
-                    })
-                })
-                .collect();
-            let total = clients.len();
-            let val = json!({
-                "success": true,
-                "clients": clients,
-                "total": total,
-            });
+            // Copy only the bypass IP set; release the Store guard before reading
+            // DHCP leases / ARP and building the response.
+            let bypassed_ips = {
+                let store = state.data.read().await;
+                collect_lan_client_bypass_ips(&store)
+            };
+            let val = build_lan_clients_payload(sys_info::discover_lan_devices(), &bypassed_ips);
             let s = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
             Some((0, format!("{s}\n"), String::new()))
         }
@@ -24053,5 +24072,62 @@ tls=TLSv1.3
         assert_eq!(sn_meta["nodeCount"], json!(2));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod lan_client_projection_tests {
+    use super::*;
+
+    #[test]
+    fn lan_client_payload_preserves_bypass_semantics_without_store_guard() {
+        let store = crate::store::RouterStoreData {
+            conditions: vec![
+                crate::store::TrafficCondition {
+                    exclude_client_ips: vec![
+                        "192.168.1.20".to_string(),
+                        "192.168.1.20".to_string(),
+                    ],
+                    ..Default::default()
+                },
+                crate::store::TrafficCondition {
+                    exclude_client_ips: vec!["192.168.1.30".to_string()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let bypassed_ips = collect_lan_client_bypass_ips(&store);
+        assert_eq!(bypassed_ips.len(), 2);
+
+        let clients = vec![
+            crate::sys_info::LanDevice {
+                ip: "192.168.1.20".to_string(),
+                mac: "AA:BB:CC:DD:EE:20".to_string(),
+                hostname: "direct-client".to_string(),
+                reachable: true,
+                ..Default::default()
+            },
+            crate::sys_info::LanDevice {
+                ip: "192.168.1.40".to_string(),
+                mac: "AA:BB:CC:DD:EE:40".to_string(),
+                hostname: "proxied-client".to_string(),
+                reachable: false,
+                ..Default::default()
+            },
+        ];
+
+        let payload = build_lan_clients_payload(clients, &bypassed_ips);
+        assert_eq!(payload["success"], true);
+        assert_eq!(payload["total"], 2);
+        assert_eq!(payload["clients"][0]["ip"], "192.168.1.20");
+        assert_eq!(payload["clients"][0]["mac"], "AA:BB:CC:DD:EE:20");
+        assert_eq!(payload["clients"][0]["hostname"], "direct-client");
+        assert_eq!(payload["clients"][0]["is_online"], true);
+        assert_eq!(payload["clients"][0]["mode"], "direct");
+        assert_eq!(payload["clients"][1]["ip"], "192.168.1.40");
+        assert_eq!(payload["clients"][1]["is_online"], false);
+        assert_eq!(payload["clients"][1]["mode"], "proxied");
     }
 }
