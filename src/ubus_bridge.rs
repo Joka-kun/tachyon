@@ -24794,7 +24794,6 @@ mod mirror_sync_snapshot_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-
     #[tokio::test]
     async fn store_and_json_seed_capture_share_the_mirror_gate() {
         let _test_uci_guard = test_uci_snapshot_lock().lock().await;
