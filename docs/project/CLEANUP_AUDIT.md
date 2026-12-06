@@ -1,13 +1,14 @@
 # Cleanup Audit — Tachyon Fork
 
-Last audited: 2026-12-06 (UTC)
+Last audited: 2026-12-07 (UTC)
 
-## Exact integrated baseline
+## Last full inventory and current branch state
 
 - Repository: `Joka-kun/tachyon`
 - Branch: `product`
-- Source commit: `35b3516a573c467b9f9554e549c19669a16cba2c`
-- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,808,977 bytes**
+- Current branch HEAD at audit update: `6e7c795e7e52fa8cca82312b35a942412fdd5e37`
+- Last full tree inventory was measured at source commit `35b3516a573c467b9f9554e549c19669a16cba2c`; current `product` is 8 commits ahead and changes five existing files (one Rust formatting correction plus documentation). The inventory figures below are the last measured counts, not a fresh byte-level recount.
+- Last measured recursive Git tree: **745 entries**, **647 tracked blobs**, **28,808,977 bytes**
 - Source inventory: **42 Rust**, **373 TypeScript/TSX**, **82 JavaScript**
 - Cargo manifest: **10 direct dependencies**
 - Cargo.lock: **58 package records**
@@ -47,6 +48,6 @@ The old candidate paths `tachyon.ru.lmo`, `divider_stream.svg`, `fe-app-tachyon/
 
 ## Verification and safety boundary
 
-- Latest exact-source CI: [workflow run 47702856137](https://github.com/Joka-kun/tachyon/actions/runs/47702856137), source baseline `35b3516`. ShellCheck/packager passed; frontend/locale checks are running; Rust checks and ARM64 qualification are pending.
+- Latest exact-source CI: [workflow run 47702856137](https://github.com/Joka-kun/tachyon/actions/runs/47702856137), source baseline `35b3516`. ShellCheck/packager and frontend/locale passed. Rust qualification failed only at `cargo fmt --all --check` for the multiline `uci_import_comparison_value` signature in `src/ubus_bridge.rs:16733`; Clippy, tests, portability checks and ARMv6/ARMv7 package build were skipped, and the separate ARM64 job was skipped. The signature is corrected in current `product`; a fresh full exact-head run remains required.
 - No matched-device benchmark was run; no CPU/RAM percentage improvement is claimed.
 - This is a repository-only audit. It does not touch Tachyon Core, the live router, running services, the mini-PC or deployed packages.
