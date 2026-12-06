@@ -22,6 +22,10 @@ Last updated: 2026-12-06
 
 ## P0 — Correctness and qualification
 
+- [ ] Separate Google AI from ordinary Google Services in migration and wizard. `AI_PRESET_KEYS` currently includes `google_services`; the AI wizard preset sends it to the connection/proxy section; `apply_ai_lists_1_8` also inserts it into proxy-only conditions; and `DIRECT_BYPASS_PRESETS` omits it. The upstream `tachyon-lists` catalog marks `google_services` as DIRECT and keeps Gemini/Antigravity in `google_ai`. Remove automatic mixing, add a Google Services direct option/default, preserve explicit existing user choices, and add migration, wizard and compiled-route tests.
+- [ ] Wire the existing `android_ads_block` list into the wizard's AdBlock policy. Its upstream source already includes Yandex ad domains (`yandex@ads`); reuse the current ruleset pipeline rather than adding an engine or another daemon.
+- [ ] Audit the 97 upstream-only commits through `Dushnilin/tachyon` v2.0.1-rc.11. Prioritize routing, DNS, Entware, subscription and Core-contract correctness fixes; assess YAML persistence and protocol changes separately; defer WARP Auto and the independent `tachyon-stream` service until their complexity and router resource costs are justified.
+
 - [x] Move country/flag detection into pure `geo.rs`; retain compatibility re-exports.
 - [x] Move portable atomic primitives into `sync_primitives.rs`; retain the old public type path.
 - [x] Add versioned Store writes and reject stale transaction candidates before validation and again under the publication write lock.

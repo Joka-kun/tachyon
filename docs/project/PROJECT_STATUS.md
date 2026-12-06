@@ -33,6 +33,18 @@ Last updated: 2026-12-06 (UTC)
 - Profile import propagates transaction failures; staged UCI extension edits are covered by merge regression, and a competing-writer test verifies the shared UCI transaction gate.
 - UCI import no-op detection serializes only importer-mutated fields, excluding the unrelated device registry from the comparison.
 - CoreManager component actions propagate transaction, apply/reload and stop failures; persisted-but-not-applied outcomes are reported distinctly.
+
+## P0 source-to-runtime findings
+
+- `google_services` is a DIRECT list in upstream `tachyon-lists`; `google_ai` is the separate AI/Proxy list and already includes Gemini/Antigravity domains.
+- Current fork mismatch: `AI_PRESET_KEYS` in `communityListPicker.ts` includes `google_services`; `TRAFFIC_PRESETS.ai` reuses it and the wizard writes those lists into the connection section. Store migration `apply_ai_lists_1_8` independently adds `google_services` to proxy-only conditions. The wizard's `DIRECT_BYPASS_PRESETS` does not offer Google Services.
+- The upstream `android_ads_block` list already includes Yandex advertising domains, but the wizard's `AdBlock_Tachyon` section currently selects only `ads_hagezi_pro`, `win_spy` and `xiaomi_smarttv_ads`.
+- Next code change: keep `google_ai` in the proxy preset, route `google_services` directly by default, stop auto-inserting it into AI proxy conditions, expose the direct option in the wizard, and include `android_ads_block` in the AdBlock policy. Add Full/Light and compiled-route regression tests. Do not silently rewrite an existing explicit user route.
+
+## Upstream compatibility
+
+- Upstream release baseline: `v2.0.1-rc.11` at `7cc924b9`; the fork has **97 upstream-only commits** not yet integrated. Do not merge the full divergent history wholesale. Triage correctness fixes first; treat YAML persistence, new protocol modules, WARP Auto and the separate `tachyon-stream` runtime as separate compatibility decisions.
+
 - Telegram snapshot file reads use Tokio filesystem I/O rather than synchronous reads on runtime workers.
 - These changes reduce copying, repeated API work and blocking I/O. No matched-device benchmark has been run; no CPU/RAM percentage improvement is claimed.
 
