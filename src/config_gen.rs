@@ -24,6 +24,7 @@ use crate::store::{
 use crate::store::{InboundClient, InboundServer};
 
 mod masque;
+mod uri_common;
 mod proxy_uri;
 pub use self::proxy_uri::parse_proxy_uri;
 use self::masque::{
@@ -32,6 +33,10 @@ use self::masque::{
 };
 #[cfg(test)]
 use self::masque::{is_valid_masque_private_key_b64, is_valid_masque_public_key_b64};
+pub(crate) use self::uri_common::url_decode_percent;
+pub(super) use self::uri_common::{
+    decode_b64_flex, parse_query_params, split_host_port, url_decode,
+};
 
 const DIRECT_DOWNLOAD_HTTP_CLIENT_TAG: &str = "tachyon-download-direct";
 pub(crate) const SOURCE_DNS_INBOUND_PORT: u16 = 1603;
@@ -117,48 +122,6 @@ pub(crate) fn parse_fptn_token_nodes(uri: &str) -> Vec<ParsedProxyNode> {
         }
     }
     out
-}
-
-pub(crate) fn url_decode_percent(s: &str) -> String {
-    let mut bytes = Vec::with_capacity(s.len());
-    let raw = s.as_bytes();
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i] == b'%'
-            && i + 2 < raw.len()
-            && let (Some(hi), Some(lo)) = (
-                (raw[i + 1] as char).to_digit(16),
-                (raw[i + 2] as char).to_digit(16),
-            )
-        {
-            bytes.push(((hi << 4) | lo) as u8);
-            i += 3;
-            continue;
-        }
-        bytes.push(raw[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
-fn decode_b64_flex(s: &str) -> Option<Vec<u8>> {
-    let clean: String = s
-        .trim()
-        .trim_end_matches('/')
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    if clean.is_empty() {
-        return None;
-    }
-    let mut padded = clean.replace('-', "+").replace('_', "/");
-    while !padded.len().is_multiple_of(4) {
-        padded.push('=');
-    }
-    B64_STD
-        .decode(&padded)
-        .or_else(|_| B64_URL.decode(clean.trim_end_matches('=')))
-        .ok()
 }
 
 fn parse_wdtt_port_val(raw: &str) -> Option<u16> {
@@ -4069,89 +4032,6 @@ fn build_transport_object(params: &HashMap<String, String>) -> Option<Value> {
         }
         _ => None,
     }
-}
-
-fn parse_first_port_str(raw: &str) -> Option<u16> {
-    raw.split([',', '-'])
-        .next()
-        .map(str::trim)
-        .and_then(|s| s.parse::<u16>().ok())
-        .filter(|&p| p >= 1)
-}
-
-fn split_host_port(hp: &str, default_port: u16) -> Option<(String, u16)> {
-    if let Some(rest) = hp.strip_prefix('[') {
-        let (ipv6, after) = rest.split_once(']')?;
-        if ipv6.is_empty() {
-            return None;
-        }
-        let port = if after.is_empty() {
-            default_port
-        } else {
-            let p = after.strip_prefix(':')?;
-            parse_first_port_str(p)?
-        };
-        return Some((ipv6.to_string(), port));
-    }
-    if let Some((h, p)) = hp.rsplit_once(':')
-        && !h.contains(':')
-    {
-        if h.is_empty() {
-            return None;
-        }
-        return Some((h.to_string(), parse_first_port_str(p)?));
-    }
-    if hp.is_empty() {
-        return None;
-    }
-    Some((hp.to_string(), default_port))
-}
-
-fn parse_query_params(q: &str) -> HashMap<String, String> {
-    let normalized = if q.contains("&amp;") {
-        std::borrow::Cow::Owned(q.replace("&amp;", "&"))
-    } else {
-        std::borrow::Cow::Borrowed(q)
-    };
-    let mut map = HashMap::new();
-    for pair in normalized.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        let key_orig = url_decode_percent(k);
-        let val = url_decode_percent(v);
-        let key_lc = key_orig.to_ascii_lowercase();
-        if !key_orig.is_empty() && key_orig != key_lc {
-            map.insert(key_orig, val.clone());
-        }
-        map.insert(key_lc, val);
-    }
-    map
-}
-
-fn url_decode(s: &str) -> String {
-    let mut bytes = Vec::with_capacity(s.len());
-    let raw = s.as_bytes();
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i] == b'%' && i + 2 < raw.len() {
-            if let Ok(hex_str) = std::str::from_utf8(&raw[i + 1..i + 3])
-                && let Ok(b) = u8::from_str_radix(hex_str, 16)
-            {
-                bytes.push(b);
-                i += 3;
-                continue;
-            }
-        } else if raw[i] == b'+' {
-            bytes.push(b' ');
-            i += 1;
-            continue;
-        }
-        bytes.push(raw[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 pub use crate::geo::detect_country_code;
