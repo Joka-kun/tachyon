@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 15:11+0000\n"
-"PO-Revision-Date: 2026-12-04 15:11+0000\n"
+"POT-Creation-Date: 2026-12-06 22:22+0000\n"
+"PO-Revision-Date: 2026-12-06 22:22+0000\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
 "Language: ru\n"
@@ -1547,8 +1547,8 @@ msgstr "Секции Block / Bypass подняты выше маршрутных
 msgid "Block / Disable in scheduled hours (Standard)"
 msgstr "Блокировать / Отключать в указанные часы (Стандарт)"
 
-msgid "Block Ads, Trackers & Windows Telemetry (Hagezi PRO + WinSpy)"
-msgstr "Блокировать рекламу, трекеры и телеметрию Windows (Hagezi PRO + WinSpy)"
+msgid "Block Ads, Trackers & Telemetry (HaGeZi PRO + Android / Yandex + WinSpy + Xiaomi)"
+msgstr "Блокировать рекламу, трекеры и телеметрию (HaGeZi PRO + Android / Яндекс + WinSpy + Xiaomi)"
 
 msgid "Block BitTorrent Traffic"
 msgstr "Блокировать трафик BitTorrent"
@@ -2729,8 +2729,8 @@ msgstr "Новое условие трафика"
 msgid "Create a new configuration entry and open its settings modal"
 msgstr "Создать новую запись и перейти к её детальной настройке"
 
-msgid "Creates a router-level Block section using ads_hagezi_pro and win_spy lists from tachyon-lists"
-msgstr "Создаёт секцию блокировки (Block) со списками ads_hagezi_pro и win_spy из каталога tachyon-lists на уровне роутера"
+msgid "Creates a router-level Block section using ads_hagezi_pro, android_ads_block (Yandex Ads and Android SDKs), win_spy and xiaomi_smarttv_ads from tachyon-lists"
+msgstr "Создаёт секцию Block со списками ads_hagezi_pro, android_ads_block (Яндекс Реклама и Android SDK), win_spy и xiaomi_smarttv_ads из tachyon-lists"
 
 msgid "Creates a top-priority direct bypass section with Russian DNS resolution (Yandex 77.88.8.8) so games and local services get minimal latency and connect to the nearest ISP CDN servers."
 msgstr "Создаёт приоритетную секцию прямого выхода (WAN Direct) с разрешением доменов через российский DNS (Яндекс 77.88.8.8). Игры (Steam, Valorant/Riot, CS2, Epic, Tarkov) и сервисы РФ (Госуслуги, банки, Ozon, WB) работают без лишнего пинга VPN и скачивают обновления с ближайших российских серверов провайдера на максимальной скорости."
@@ -13780,6 +13780,12 @@ msgstr "🇱🇻 Латвия (lv)"
 
 msgid "🇵🇱 Poland (pl)"
 msgstr "🇵🇱 Польша (pl)"
+
+msgid "Block Ads, Trackers & Windows Telemetry (Hagezi PRO + WinSpy)"
+msgstr "Блокировать рекламу, трекеры и телеметрию Windows (Hagezi PRO + WinSpy)"
+
+msgid "Creates a router-level Block section using ads_hagezi_pro and win_spy lists from tachyon-lists"
+msgstr "Создаёт секцию блокировки (Block) со списками ads_hagezi_pro и win_spy из каталога tachyon-lists на уровне роутера"
 
 msgid "Pre-configured packet desynchronization profile for tachyon-core native desync."
 msgstr "Преднастроенный профиль десинхронизации пакетов для нативного движка tachyon-core."
