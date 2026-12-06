@@ -107,9 +107,12 @@ pub(super) fn exit_country_cache_insert(
 }
 
 fn normalize_iso_country_code(raw: &str) -> Option<String> {
-    let trimmed = raw.trim().to_ascii_uppercase();
-    if trimmed.len() == 2 && trimmed.bytes().all(|b| b.is_ascii_uppercase()) && trimmed != "XX" {
-        Some(trimmed)
+    let trimmed = raw.trim();
+    if trimmed.len() == 2
+        && trimmed.bytes().all(|b| b.is_ascii_alphabetic())
+        && !trimmed.eq_ignore_ascii_case("XX")
+    {
+        Some(trimmed.to_ascii_uppercase())
     } else {
         None
     }
@@ -647,5 +650,40 @@ pub(crate) async fn get_exit_country(
             "cached": false,
             "error": last_err,
         })
+    }
+}
+
+#[cfg(test)]
+mod normalization_tests {
+    use super::{EXIT_COUNTRY_DEFAULT_CACHE_KEY, exit_country_cache_key, normalize_iso_country_code};
+
+    #[test]
+    fn country_code_normalization_preserves_ascii_contract() {
+        for (input, expected) in [
+            (" nl ", Some("NL")),
+            ("gB", Some("GB")),
+            ("ZZ", Some("ZZ")),
+            ("xx", None),
+            ("Xx", None),
+            ("é", None),
+            ("A1", None),
+            ("USA", None),
+            ("", None),
+        ] {
+            assert_eq!(
+                normalize_iso_country_code(input).as_deref(),
+                expected,
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cache_key_preserves_whitespace_and_default_normalization() {
+        assert_eq!(exit_country_cache_key("  node-a  "), "node-a");
+        assert_eq!(
+            exit_country_cache_key(" \t\n"),
+            EXIT_COUNTRY_DEFAULT_CACHE_KEY
+        );
     }
 }
