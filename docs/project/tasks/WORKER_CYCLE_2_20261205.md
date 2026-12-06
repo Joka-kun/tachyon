@@ -32,6 +32,27 @@
 - Workers по-прежнему не удаляют ветки, не закрывают PR, не выполняют merge/rebase/force-push/release/deployment.
 - Это исключение не разрешает интеграцию кода или изменение работающего роутера.
 
+### Coordinator status update — 2026-12-06
+
+Этот блок актуальнее исторических SHA/CI snapshots ниже; перед каждым действием роли всё равно обязаны проверить live GitHub HEAD/base и CI.
+
+**Канонические кандидаты / активная квалификация**
+- #253 — HEAD `0f1ade25abe44b36cd353a7476e80458f4fe4ba0`: UCI/mirror serialization, canonical lite-mode mirror publication, Clash selector persistence и четыре новых lock-order regression tests; CI повторно запущен.
+- #273 — HEAD `29b442be2e426cc2c508669be7d6ecebd5756f19`: narrow network snapshots, feature-matrix tests и `fix_dnsmasq` snapshot; Rust, Frontend и ShellCheck PASS, ARM64 qualification выполняется.
+- #257 — HEAD `1c3f5bb695725f604622e6ff1ef6a4986c0081c1`: publisher test baseline изолирован, CLI test future pinned; новый Rust CI выполняется.
+- #286 — HEAD `b298a83927990643863d076d5d20611afc99e872`: единственный оставленный кандидат Store writer gate; Rust CI всё ещё падает на inherited snapshot stack overflow и subscription due test. Не интегрировать до исправления parent stack.
+- #279 — HEAD `f4957b6cfe35afc604c3d0bde362131ac02cde6c`: 4/4 checks PASS.
+
+**Закрытые как перенесённые / дублирующие**
+- #284 → #253: selector persistence helper и четыре UCI/mirror gate tests перенесены.
+- #290 → #286: `src/store.rs` и `src/transaction.rs` совпадали по blob SHA; #286 оставлен как кандидат с более широкими tests.
+- #291 → #273: network projection test, `fix_dnsmasq` projection и engineering note перенесены.
+
+**Остальные действия**
+- #208 остаётся открытым до завершения CI #253; полезное упрощение `set_lite_mode` уже перенесено, legacy `language` alias synchronization сохранён намеренно.
+- #293 — отдельный Draft cleanup PR для удаления неиспользуемого `tmp_msg.txt` и точного ignore-паттерна.
+- Tachyon Core, router runtime и deployment не затрагивались.
+
 ---
 
 ## ROLE 02 — PRODUCT ANALYST
