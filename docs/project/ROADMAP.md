@@ -66,7 +66,7 @@ Last updated: 2026-12-06
 
 ## P2 — Repository hygiene and branch consolidation
 
-- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,797,987 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
+- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,800,078 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
 - [x] Check duplicate blobs, temporary/backup names and tracked build-output directories; no safe file deletion candidate was identified.
 - [x] Integrate the config-plan `startup_projection` and full/projected output parity tests into `product` (`70a7edf`). Retain the single workflow-managed qualification ref while its active run completes; remove it only if the frontend/package workflow no longer references it.
 - [x] Verify PR #286 merged and PR #273's head is preserved in `product` history despite being closed unmerged.
