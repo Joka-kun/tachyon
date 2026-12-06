@@ -13256,14 +13256,26 @@ mod tests {
         let (full_plan, full_core) = crate::transaction::analyze_config_plan_with_compiled(&store);
         let (projected_plan, projected_core) =
             crate::transaction::analyze_config_plan_with_compiled(&projection);
+        let validation_projection = store.config_validation_projection();
+        let (validation_plan, validation_core) =
+            crate::transaction::analyze_config_plan_with_compiled(&validation_projection);
         assert_eq!(
-            serde_json::to_value(full_plan).unwrap(),
-            serde_json::to_value(projected_plan).unwrap(),
+            serde_json::to_value(&full_plan).unwrap(),
+            serde_json::to_value(&projected_plan).unwrap(),
             "startup projection must preserve the complete config-plan report"
+        );
+        assert_eq!(
+            serde_json::to_value(&full_plan).unwrap(),
+            serde_json::to_value(validation_plan).unwrap(),
+            "config-validation projection must preserve the complete config-plan report"
         );
         assert_eq!(
             full_core, projected_core,
             "startup projection must preserve compiled Core config"
+        );
+        assert_eq!(
+            full_core, validation_core,
+            "config-validation projection must preserve compiled Core config"
         );
         assert_eq!(
             crate::net_stack::compile_nftables_ruleset(&store),

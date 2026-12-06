@@ -9592,15 +9592,45 @@ pub async fn build_diag_report(
     core: &Arc<CoreManager>,
     redacted: bool,
 ) -> Value {
-    let (raw_store, config_plan, platform_info, outbound_sources) = {
+    let (raw_store, config_snapshot) = {
         let d = state.data.read().await;
         (
             serde_json::to_value(&*d).unwrap_or_else(|_| json!({})),
-            crate::transaction::analyze_config_plan(&d),
-            crate::ubus_bridge::build_platform_info_json(&d),
-            d.outbound_sources.clone(),
+            Box::new(d.config_validation_projection()),
         )
     };
+    // Config planning performs synchronous validation, file probes and Core compilation.
+    // Keep that work off the Tokio worker and outside the Store read lock.
+    let (config_plan, platform_info, outbound_sources) =
+        match tokio::task::spawn_blocking(move || {
+            let mut snapshot = *config_snapshot;
+            let plan = crate::transaction::analyze_config_plan(&snapshot);
+            let platform_info = crate::ubus_bridge::build_platform_info_json(&snapshot);
+            let outbound_sources = std::mem::take(&mut snapshot.outbound_sources);
+            (
+                serde_json::to_value(plan).unwrap_or_else(|_| json!({})),
+                platform_info,
+                outbound_sources,
+            )
+        })
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => {
+                let outbound_sources = state.data.read().await.outbound_sources.clone();
+                (
+                    json!({
+                        "valid": false,
+                        "restart_impact": "unknown",
+                        "errors": [format!("config-plan analysis task failed: {error}")],
+                        "warnings": [],
+                        "summary": {}
+                    }),
+                    json!({}),
+                    outbound_sources,
+                )
+            }
+        };
     let doctor = run_local_doctor_with_core(state, core).await;
     let (
         core_running,
