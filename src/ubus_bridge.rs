@@ -15906,8 +15906,7 @@ async fn capture_uci_rollback_baseline(state: &Arc<AppState>) {
     if already_pending {
         return;
     }
-    let (store_snap, sections) =
-        capture_store_and_rebased_json_sections_seed_uci_locked(state).await;
+    let (store_snap, sections) = capture_store_and_seed_uci_locked(state, true).await;
     let token = crypto_gen::generate_hex(16);
     if let Ok(mut guard) = uci_rollback_slot().lock()
         && guard.is_none()
@@ -16583,8 +16582,7 @@ async fn sync_uci_to_rust_store_inner_uci_locked(
     log_on_err: bool,
 ) -> Result<(), String> {
     Box::pin(async move {
-        let (mut candidate, sections_seed) =
-            capture_store_and_json_sections_seed_uci_locked(state).await;
+        let (mut candidate, sections_seed) = capture_store_and_seed_uci_locked(state, false).await;
         // MirrorSectionsSeed shares its map through Arc; borrow it instead of cloning
         // the complete JSON/UCI section map into a second owned allocation.
         let current_val = serde_json::to_value(&candidate).ok();
@@ -19407,12 +19405,13 @@ pub(crate) async fn capture_store_and_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let _uci_guard = uci_mutex().lock().await;
-    capture_store_and_json_sections_seed_uci_locked(state).await
+    capture_store_and_seed_uci_locked(state, false).await
 }
 
 /// Variant for UCI handlers that already hold the global UCI transaction gate.
-async fn capture_store_and_json_sections_seed_uci_locked(
+async fn capture_store_and_seed_uci_locked(
     state: &AppState,
+    rebase_store_managed_fields: bool,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
     let store_guard = state.data.read().await;
@@ -19420,8 +19419,14 @@ async fn capture_store_and_json_sections_seed_uci_locked(
     let store = store_guard.clone();
     let snapshot = store_guard.mirror_sync_projection();
     drop(store_guard);
-    let sections =
-        capture_json_sections_seed_locked(state, mirror_guard, &snapshot, revision, false).await;
+    let sections = capture_json_sections_seed_locked(
+        state,
+        mirror_guard,
+        &snapshot,
+        revision,
+        rebase_store_managed_fields,
+    )
+    .await;
     (store, sections)
 }
 
@@ -19431,22 +19436,7 @@ pub(crate) async fn capture_store_and_rebased_json_sections_seed(
     state: &AppState,
 ) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
     let _uci_guard = uci_mutex().lock().await;
-    capture_store_and_rebased_json_sections_seed_uci_locked(state).await
-}
-
-/// Variant for UCI handlers that already hold the global UCI transaction gate.
-async fn capture_store_and_rebased_json_sections_seed_uci_locked(
-    state: &AppState,
-) -> (crate::store::RouterStoreData, MirrorSectionsSeed) {
-    let mirror_guard = Arc::clone(&state.mirror_sync_lock).lock_owned().await;
-    let store_guard = state.data.read().await;
-    let revision = store_guard.base_revision;
-    let store = store_guard.clone();
-    let snapshot = store_guard.mirror_sync_projection();
-    drop(store_guard);
-    let sections =
-        capture_json_sections_seed_locked(state, mirror_guard, &snapshot, revision, true).await;
-    (store, sections)
+    capture_store_and_seed_uci_locked(state, true).await
 }
 
 async fn capture_mirror_sync_snapshot(
