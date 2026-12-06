@@ -7455,20 +7455,53 @@ impl CoreManager {
                     .await
                     {
                         Ok(Ok(meta)) => {
-                            if norm == "tachyon-core" {
-                                let _ = self.stop().await;
-                                let _ = self.start().await;
-                                self.refresh_core_version().await;
+                            let restart_result = if norm == "tachyon-core" {
+                                match self.stop().await {
+                                    Ok(()) => self.start().await,
+                                    Err(err) => Err(err),
+                                }
+                            } else {
+                                Ok(())
+                            };
+                            match restart_result {
+                                Ok(()) => {
+                                    if norm == "tachyon-core" {
+                                        self.refresh_core_version().await;
+                                    }
+                                    json!({
+                                        "ok": true,
+                                        "component": component,
+                                        "action": "rollback",
+                                        "changed": true,
+                                        "binary_restored": true,
+                                        "service_restarted": norm == "tachyon-core",
+                                        "restart_required": norm == "tachyon",
+                                        "current_version": meta.version,
+                                        "sha256": meta.sha256,
+                                        "message": if norm == "tachyon-core" {
+                                            format!("Бинарная версия '{}' восстановлена, ядро перезапущено", norm)
+                                        } else {
+                                            format!("Бинарная версия '{}' восстановлена; для её активации требуется перезапуск службы", norm)
+                                        }
+                                    })
+                                }
+                                Err(err) => {
+                                    let message = format!(
+                                        "Бинарник '{}' восстановлен, но перезапуск ядра не удался: {err:#}",
+                                        norm
+                                    );
+                                    json!({
+                                        "ok": false,
+                                        "component": component,
+                                        "action": "rollback",
+                                        "changed": true,
+                                        "binary_restored": true,
+                                        "service_restarted": false,
+                                        "message": message,
+                                        "error": message
+                                    })
+                                }
                             }
-                            json!({
-                                "ok": true,
-                                "component": component,
-                                "action": "rollback",
-                                "changed": true,
-                                "current_version": meta.version,
-                                "sha256": meta.sha256,
-                                "message": format!("Выполнен откат бинарной версии '{}' к {}", norm, meta.version)
-                            })
                         }
                         Ok(Err(e)) => json!({
                             "ok": false,
