@@ -61,21 +61,36 @@ fn decode_component(value: &str, plus_as_space: bool) -> String {
 }
 
 pub(crate) fn decode_b64_flex(s: &str) -> Option<Vec<u8>> {
-    let clean: String = s
-        .trim()
-        .trim_end_matches('/')
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
+    let trimmed = s.trim().trim_end_matches('/');
+    let clean = if trimmed.chars().any(char::is_whitespace) {
+        let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+        Cow::Owned(compact)
+    } else {
+        Cow::Borrowed(trimmed)
+    };
     if clean.is_empty() {
         return None;
     }
-    let mut padded = clean.replace('-', "+").replace('_', "/");
-    while !padded.len().is_multiple_of(4) {
-        padded.push('=');
-    }
+    let padded = if clean.len().is_multiple_of(4)
+        && !clean.bytes().any(|b| matches!(b, b'-' | b'_'))
+    {
+        Cow::Borrowed(clean.as_ref())
+    } else {
+        let mut normalized = String::with_capacity(clean.len().next_multiple_of(4));
+        for ch in clean.chars() {
+            normalized.push(match ch {
+                '-' => '+',
+                '_' => '/',
+                _ => ch,
+            });
+        }
+        while !normalized.len().is_multiple_of(4) {
+            normalized.push('=');
+        }
+        Cow::Owned(normalized)
+    };
     B64_STD
-        .decode(&padded)
+        .decode(padded.as_bytes())
         .or_else(|_| B64_URL.decode(clean.trim_end_matches('=')))
         .ok()
 }
@@ -154,6 +169,41 @@ pub(crate) fn parse_query_params(query: &str) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{parse_query_params, split_host_port, url_decode, url_decode_percent};
+
+    #[test]
+    fn flexible_base64_preserves_legacy_normalization() {
+        fn legacy(s: &str) -> Option<Vec<u8>> {
+            use super::{B64_STD, B64_URL};
+            use base64::Engine as _;
+
+            let clean: String = s
+                .trim()
+                .trim_end_matches('/')
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            if clean.is_empty() {
+                return None;
+            }
+            let mut padded = clean.replace('-', "+").replace('_', "/");
+            while !padded.len().is_multiple_of(4) {
+                padded.push('=');
+            }
+            B64_STD
+                .decode(&padded)
+                .or_else(|_| B64_URL.decode(clean.trim_end_matches('=')))
+                .ok()
+        }
+
+        let groups: &[&[&str]] = &[
+            &["", "  ", "/", "TQ==", "TQ", "TWE=", "TWFu"],
+            &["+w==", "-w", "AA_/", "YW Jj", "YW\nJj", "YW\u{2003}Jj"],
+            &["TQ==///", "TQ==/ ", "TQ== /", "Z", "!!!!", "é", "TQ==="],
+        ];
+        for input in groups.iter().flat_map(|group| group.iter()) {
+            assert_eq!(super::decode_b64_flex(input), legacy(input), "{input:?}");
+        }
+    }
 
     #[test]
     fn percent_decoder_preserves_plus_and_plain_utf8() {
