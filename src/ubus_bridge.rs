@@ -3007,7 +3007,7 @@ async fn resolve_and_extract_ruleset(raw_ref: &str, core: &CoreManager) -> Resul
     let (eff_rulesets_dir, github_mirror, primary_proxy, fallback_proxy) = {
         let d = core.state.data.read().await;
         (
-            crate::diagnostics::effective_rulesets_dir(&d.settings),
+            crate::updater::effective_rulesets_dir(&d.settings),
             d.settings.github_mirror.clone(),
             CoreManager::resolve_lists_download_proxy_url(&core.state, &d),
             CoreManager::resolve_fallback_local_proxy_url(&core.state, &d),

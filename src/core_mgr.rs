@@ -7185,7 +7185,7 @@ impl CoreManager {
                         }
                     };
                     (
-                        crate::diagnostics::effective_rulesets_dir(&d.settings),
+                        crate::updater::effective_rulesets_dir(&d.settings),
                         d.settings.github_mirror.clone(),
                         names,
                         subnets,
@@ -7638,7 +7638,7 @@ impl CoreManager {
                 if tick_count == 8 || tick_count.is_multiple_of(100) {
                     let list_mgr = Arc::clone(&mgr);
                     tokio::spawn(async move {
-                        let _ = crate::diagnostics::tick_list_updates_if_due(&list_mgr).await;
+                        let _ = crate::updater::run_list_updates_if_due(&list_mgr).await;
                     });
                 }
                 if tick_count == 10 || tick_count.is_multiple_of(200) {

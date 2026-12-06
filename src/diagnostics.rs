@@ -10154,25 +10154,6 @@ pub(crate) fn format_fakeip_probe_payload(input: FakeIpProbePayloadInput<'_>) ->
     }
 }
 
-/// Resolve effective directory for `.trs`/`.srs` rule lists without wearing NAND flash in `lite_mode`.
-pub fn effective_rulesets_dir(settings: &crate::store::GlobalSettings) -> std::path::PathBuf {
-    let raw = settings.rulesets_dir.trim();
-    if settings.lite_mode && (raw.is_empty() || raw.starts_with("/etc/tachyon")) {
-        return crate::store::runtime_state_dir().join("rulesets");
-    }
-    if raw.is_empty() {
-        std::path::PathBuf::from("/etc/tachyon/rulesets")
-    } else {
-        std::path::PathBuf::from(raw)
-    }
-}
-
-/// Periodic background tick for scheduled `.trs`/`.srs` rule-list updates.
-/// Checks `list_update_enabled` and `update_interval`, downloading into `effective_rulesets_dir`.
-pub async fn tick_list_updates_if_due(core: &Arc<CoreManager>) -> bool {
-    crate::updater::run_list_updates_if_due(core).await
-}
-
 /// Keep only settings and section flags used by FakeIP Probe and selective-TProxy detection.
 fn build_fakeip_probe_store_snapshot(store: &RouterStoreData) -> RouterStoreData {
     let settings = crate::store::GlobalSettings {
@@ -12450,12 +12431,12 @@ IP address       HW type     Flags       HW address            Mask     Device
             ..Default::default()
         };
         assert_eq!(
-            effective_rulesets_dir(&settings),
+            crate::updater::effective_rulesets_dir(&settings),
             std::path::PathBuf::from("/etc/tachyon/rulesets")
         );
         settings.lite_mode = true;
         assert_eq!(
-            effective_rulesets_dir(&settings),
+            crate::updater::effective_rulesets_dir(&settings),
             crate::store::runtime_state_dir().join("rulesets")
         );
 
