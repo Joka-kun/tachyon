@@ -97,6 +97,17 @@ fn sanitize_job_id(raw: &str) -> String {
         .collect()
 }
 
+// Preserve the job file naming alphabet and length limit while preventing
+// same-second requests from sharing a status file or staging directory.
+fn new_component_job_id(prefix: &str, action: &str, now: i64) -> String {
+    let mut safe_action = sanitize_job_id(action);
+    safe_action.truncate(safe_action.len().min(24));
+    format!(
+        "{prefix}-{safe_action}-{now}-{}",
+        crypto_gen::generate_hex(8)
+    )
+}
+
 pub fn split_version_parts(raw: &str) -> (Vec<u64>, Option<&str>) {
     let trimmed = raw.trim().trim_start_matches(['v', 'V']);
     let trimmed = trimmed.split('+').next().unwrap_or(trimmed);
@@ -4149,13 +4160,12 @@ pub async fn start_component_action(
     let disp = component_display_name(canon);
     let act = raw_action.trim();
     let now = store::unix_now_secs();
-    let safe_act = sanitize_job_id(act);
     let job_slug = if canon == "sing_box" {
         "tachyon-core"
     } else {
         canon
     };
-    let job_id = format!("comp-{job_slug}-{safe_act}-{now}");
+    let job_id = new_component_job_id(&format!("comp-{job_slug}"), act, now);
     let cur = current_component_version(core, canon).await;
     let initial = json!({
         "success": true,
@@ -4333,7 +4343,7 @@ pub async fn switch_edition(
     apply_edition_preferences(&core.state, target, with_core).await?;
 
     let now = store::unix_now_secs();
-    let job_id = format!("comp-edition-{target}-{now}");
+    let job_id = new_component_job_id("comp-edition", target, now);
     let current_ver = store::TACHYON_VERSION.to_string();
     let initial = json!({
         "success": true,
@@ -4441,7 +4451,7 @@ pub async fn switch_edition_cli(
     apply_edition_preferences(state, target, with_core).await?;
 
     let now = store::unix_now_secs();
-    let job_id = format!("cli-edition-{target}-{now}");
+    let job_id = new_component_job_id("cli-edition", target, now);
     let mut core_result = Value::Null;
     let mut core_switched = false;
     if with_core {
@@ -5714,6 +5724,18 @@ impl Drop for ResetBoolOnDrop<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn component_job_ids_are_unique_and_safe_for_status_paths() {
+        let action = "x".repeat(100);
+        let first = new_component_job_id("comp-tachyon-core", &action, i64::MAX);
+        let second = new_component_job_id("comp-tachyon-core", &action, i64::MAX);
+        assert_ne!(first, second);
+        assert_eq!(sanitize_job_id(&first), first);
+        assert_eq!(sanitize_job_id(&second), second);
+        let escaped = new_component_job_id("comp-edition", "../light", 42);
+        assert_eq!(sanitize_job_id(&escaped), escaped);
+    }
 
     #[test]
     fn test_version_comparison_and_status() {
