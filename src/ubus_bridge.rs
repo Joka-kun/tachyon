@@ -25176,11 +25176,18 @@ mod cli_component_projection_tests {
         assert_eq!(subscription.outbound_sources.len(), 1);
         assert_eq!(subscription.outbound_groups.len(), 1);
         assert!(subscription.conditions.is_empty());
-        assert!(subscription.outbound_sources[0].subscription_urls.is_empty());
+        assert!(
+            subscription.outbound_sources[0]
+                .subscription_urls
+                .is_empty()
+        );
         assert!(subscription.outbound_sources[0].password.is_empty());
         assert!(subscription.outbound_sources[0].cached_nodes.is_empty());
         assert!(subscription.outbound_groups[0].include_regex.is_empty());
-        assert_eq!(subscription.settings.fakeip_enabled, projection_default_fakeip);
+        assert_eq!(
+            subscription.settings.fakeip_enabled,
+            projection_default_fakeip
+        );
         assert_ne!(
             subscription.settings.fakeip_enabled,
             store.settings.fakeip_enabled,
@@ -25195,8 +25202,14 @@ mod cli_component_projection_tests {
         assert!(health.outbound_groups.is_empty());
         assert!(health.outbound_sources[0].password.is_empty());
         assert!(health.outbound_sources[0].cached_nodes.is_empty());
-        assert_eq!(health.settings.fakeip_enabled, projection_default_fakeip);
-        assert_ne!(health.settings.fakeip_enabled, store.settings.fakeip_enabled);
+        assert_eq!(
+            health.settings.fakeip_enabled,
+            projection_default_fakeip
+        );
+        assert_ne!(
+            health.settings.fakeip_enabled,
+            store.settings.fakeip_enabled
+        );
 
         assert!(
             cli_component_store_projection("component_action", &store).is_none(),

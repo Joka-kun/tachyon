@@ -12998,7 +12998,10 @@ mod tests {
         let projection = store.service_health_projection();
 
         assert_eq!(projection.settings.proxy_mode, "socks");
-        assert_eq!(projection.settings.fakeip_enabled, projection_default_fakeip);
+        assert_eq!(
+            projection.settings.fakeip_enabled,
+            projection_default_fakeip
+        );
         assert_ne!(
             projection.settings.fakeip_enabled,
             store.settings.fakeip_enabled,
