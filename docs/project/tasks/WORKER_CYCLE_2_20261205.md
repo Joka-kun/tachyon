@@ -40,9 +40,9 @@
 - #253 — HEAD `c3a1c3320e9dd0fa0aec3022025aca3db9e617db`: UCI/mirror serialization, canonical lite-mode mirror publication, Clash selector persistence и четыре новых lock-order regression tests; Frontend/ShellCheck PASS, Rust qualification выполняется.
 - #273 — HEAD `29b442be2e426cc2c508669be7d6ecebd5756f19`: narrow network snapshots, feature-matrix tests и `fix_dnsmasq` snapshot; 4/4 checks PASS, включая Qualified ARM64 package.
 - #257 — HEAD `0a9001c601d528e36d5e89113b9b4dc6bab91b0d`: publisher test получил изолированный mirror baseline, CLI regression разделён на version/unknown-method и futures pinned; Frontend/ShellCheck выполняются, Rust qualification ещё не завершена.
-- #286 — HEAD `f254e220d5bc7e08590508ebc1ee503e37391480`: единственный оставленный кандидат Store writer gate; formatting, snapshot future pinning и subscription due fixture исправлены; Frontend/ShellCheck PASS, Rust qualification выполняется. Не интегрировать до полного PASS.
+- #286 — HEAD `88f4793743e6474957dc41ec95d74a73319c02e4`: единственный оставленный кандидат Store writer gate; formatting, snapshot future pinning и subscription due fixture исправлены; Frontend/ShellCheck PASS, Rust qualification выполняется. Не интегрировать до полного PASS.
 - #279 — HEAD `f4957b6cfe35afc604c3d0bde362131ac02cde6c`: 4/4 checks PASS.
-- #289 — HEAD `549920dd4315636a90de739699d833b63c81cb4e`: detached selector mirror publisher; Frontend/ShellCheck PASS, Rust qualification выполняется.
+- #289 — HEAD `c8f872ef7142979c596181c4188aa7e77b8c1801`: detached selector mirror publisher; Frontend/ShellCheck PASS, Rust qualification выполняется.
 
 **Закрытые как перенесённые / дублирующие**
 - #284 → #253: selector persistence helper и четыре UCI/mirror gate tests перенесены.
