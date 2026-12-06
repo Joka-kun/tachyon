@@ -9263,8 +9263,8 @@ mod core_mgr_tests {
         assert!(node_plan.core_reload_needed);
     }
 
-    #[test]
-    fn subscription_memory_only_updates_merge_unrelated_changes_and_skip_stale_sources() {
+    #[tokio::test]
+    async fn subscription_memory_only_updates_merge_unrelated_changes_and_skip_stale_sources() {
         let node = ParsedProxyNode {
             tag: "cached-node".to_string(),
             ..Default::default()
@@ -9308,32 +9308,36 @@ mod core_mgr_tests {
         concurrent_store.outbound_sources[0].sub_upload_bytes = 500;
         concurrent_store.outbound_sources[0].sub_download_bytes = 600;
         concurrent_store.outbound_sources[0].sub_last_error = "newer concurrent status".to_string();
+        let concurrent_lock = crate::store::StoreDataLock::new(concurrent_store);
+        let mut concurrent_guard = concurrent_lock.write().await;
 
         let (attempted, store_changed) =
-            apply_subscription_memory_only_updates(&mut concurrent_store, &snapshot, &plan.updates);
+            apply_subscription_memory_only_updates(&mut concurrent_guard, &snapshot, &plan.updates);
         assert_eq!(attempted, vec!["sub-main".to_string()]);
         assert!(store_changed);
-        assert_eq!(concurrent_store.settings.listen_port, 1081);
-        assert_eq!(concurrent_store.outbound_sources[0].sub_upload_bytes, 500);
-        assert_eq!(concurrent_store.outbound_sources[0].sub_download_bytes, 600);
+        assert_eq!(concurrent_guard.settings.listen_port, 1081);
+        assert_eq!(concurrent_guard.outbound_sources[0].sub_upload_bytes, 500);
+        assert_eq!(concurrent_guard.outbound_sources[0].sub_download_bytes, 600);
         assert_eq!(
-            concurrent_store.outbound_sources[0].sub_last_error,
+            concurrent_guard.outbound_sources[0].sub_last_error,
             "newer concurrent status"
         );
         assert_eq!(
-            concurrent_store.outbound_sources[0].last_updated_unix,
+            concurrent_guard.outbound_sources[0].last_updated_unix,
             9_999
         );
 
         let mut edited_store = store.clone();
         edited_store.outbound_sources[0].subscription_urls =
             vec!["https://example.net/edited".to_string()];
+        let edited_lock = crate::store::StoreDataLock::new(edited_store);
+        let mut edited_guard = edited_lock.write().await;
         let (skipped, store_changed) =
-            apply_subscription_memory_only_updates(&mut edited_store, &snapshot, &plan.updates);
+            apply_subscription_memory_only_updates(&mut edited_guard, &snapshot, &plan.updates);
         assert!(skipped.is_empty());
         assert!(!store_changed);
         assert_eq!(
-            edited_store.outbound_sources[0].sub_upload_bytes,
+            edited_guard.outbound_sources[0].sub_upload_bytes,
             source.sub_upload_bytes
         );
 
@@ -9351,7 +9355,7 @@ mod core_mgr_tests {
         );
         assert!(removed_plan.updates.is_empty());
         let (removed_attempts, store_changed) = apply_subscription_memory_only_updates(
-            &mut concurrent_store,
+            &mut concurrent_guard,
             &removed_snapshot,
             &removed_plan.updates,
         );
