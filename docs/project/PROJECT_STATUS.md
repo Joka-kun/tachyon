@@ -278,3 +278,89 @@ No numerical speedup is claimed. No merge, package promotion, install, service r
 #253's UCI lock-order implementation has been ported into #257; do not merge #253 independently. #237 still targets the older #180 parent and must be rebased onto the final #257 stack. #273 and #274 overlap in the Store projection and diagnostics/UBUS call sites; reconcile them into one projection before integration rather than merging both independently.
 
 The latest #257 review also identified two CoreManager selector writes that need a lock-order-safe post-reload publication design. #257 remains Draft and is not qualified for merge.
+
+---
+
+Historical evidence consolidated from PR #207 (2026-12-05; not current CI or release status). The original checkpoint is retained once here; later source and exact-head evidence supersede it.
+
+## Latest continuation — 2026-12-05 09:12 UTC (snapshot projection and exact-head CI)
+
+### Exact-head CI
+
+| PR | Head | Run | Result |
+|---|---|---|---|
+| #180 mirror publication | `a36063fcea12627366df3932f1f93a584b39b939` | `47499619665` | Frontend, ShellCheck, Rust tests/Clippy/Pure-Rust audit and ARM64 package all passed |
+| #220 LiveTelemetry projection | `8a4278121077b029c626a5fa14f5c80c9f7a69ff` | `47497199540` | All four qualification jobs passed |
+| #230 Store-independent CLI commands | `657e3cf44ba0f2d12efab54f9b7e9680b169c3ab` | `47500757550` | All four qualification jobs passed |
+| #216 fixed Huffman cache | `56a9fb99661b05ba963e4d89dadad2ad7b9dd011` | `47501208287` | All four qualification jobs passed |
+| #214 bounded DEFLATE | `2ed66c988967d89e7d799a2414b78b202365cafb` | `47501203203` | Rust/Clippy/Pure-Rust checks passed; ARM package qualification still running |
+| #267 snapshot export projections | `856cd368487ba33561758972739121377c296e07` | `47502763905` | ShellCheck passed; Frontend/Locale job still running; Rust qualification not yet started |
+
+Do not treat a completed child PR as merge-ready while its parent stack remains unmerged. PRs remain drafts and no deployment or package promotion is authorized by CI success alone.
+
+### Snapshot/export optimization — PR #267
+
+- Routes-only profile export now constructs its output from only route-related Store collections; it no longer clones the complete Store before filtering.
+- The routes-only projection uses `RouterStoreData::empty_base()`, avoiding the runtime `Default` constructor, generated credentials, platform path probing and legacy import/default seeding.
+- FPTN/Tailscale component-presence booleans are captured under the Store read lock; filesystem version checks run after releasing it.
+- Client transfer-ticket export copies only the source, section, condition and settings fields used by the ticket, rather than cloning all Store data and cached subscription nodes.
+- Ordered output vectors plus HashSet membership preserve first-seen ordering while reducing repeated domain/list deduplication from quadratic scans to expected linear work.
+- Regression tests cover inert route projections, disabled sources and ordered list/domain deduplication.
+
+### Cleanup audit
+
+The tracked tree at the architecture-stack base contains 637 files. No obvious tracked build outputs, cache directories, temporary files, backups, logs, or editor swap files were found. Some locale/catalog files have identical blob contents in separate frontend and LuCI packaging trees; they are retained because their independent packaging consumers have not been proven removable. No tracked files or dependencies were deleted.
+
+### Next work
+
+1. Finish exact-head qualification for #267 and #214.
+2. Keep #180, #220 and #230 stacked until their common architecture parent is reviewed and integrated; do not merge around stale bases.
+3. Continue auditing full Store clones, prioritizing read-only operations with bounded projections. Mutation candidates retain revision checks and full data required for safe commits.
+4. Benchmark same hardware/configuration for latency, CPU, peak RSS and allocations before publishing numeric performance claims.
+5. Keep cleanup evidence-based; remove only files proven unused by build, package, migration and runtime consumers.
+
+
+## Continuation — 2026-12-05 09:24 UTC (network-stack projection)
+
+### Current exact-head qualification
+
+| PR | Head | Run | Status |
+|---|---|---|---|
+| #180 mirror publication | `a36063fcea12627366df3932f1f93a584b39b939` | `47499619665` | All four jobs passed |
+| #220 LiveTelemetry projection | `8a4278121077b029c626a5fa14f5c80c9f7a69ff` | `47497199540` | All four jobs passed |
+| #230 Store-independent CLI | `657e3cf44ba0f2d12efab54f9b7e9680b169c3ab` | `47500757550` | All four jobs passed |
+| #214 bounded DEFLATE | `2ed66c988967d89e7d799a2414b78b202365cafb` | `47501203203` | All four jobs passed, including ARM package |
+| #216 fixed Huffman cache | `56a9fb99661b05ba963e4d89dadad2ad7b9dd011` | `47501208287` | All four jobs passed, including ARM package |
+| #267 snapshot export projections | `4c0adc42b4ef3ddbd9bb203f9770a8678d5f730c` | `47503447292` | Frontend, ShellCheck, formatting, Clippy, unit tests, service-probe, Pure-Rust musl audit and MIPS32 atomic check passed; musl cross-compilation is running |
+| #273 network-stack projection | `fd0ad8e4a3ccb773a416685656bd1db46359cea5` | `47503837347` | Frontend, ShellCheck and formatting passed; Clippy is running |
+
+### Network-stack projection — PR #273
+
+A static field-use audit of `net_stack.rs` and `net_stack_iptables.rs` identified the required Store inputs: settings, sections, conditions, outbound sources, profiles, servers and guest-mode rules. Added `RouterStoreData::network_stack_projection()` with exactly those inputs.
+
+Migrated the read-only snapshots used by:
+- CLI network reconciliation and startup attach;
+- Core shutdown kill-switch decision and watchdog kill-switch guard;
+- watchdog periodic firewall reconciliation;
+- diagnostics firewall repair and WAN reconciliation.
+
+Mutation candidates and Core config compilation keep their full snapshots. Regression tests compare nftables and iptables compiler output from the full Store and its projection.
+
+### Snapshot/export projection — PR #267
+
+Routes-only profiles avoid cloning the full Store before filtering, and use `empty_base()` rather than the runtime `Default` constructor. Client transfer-ticket export copies only the fields needed by the ticket and uses ordered vectors with HashSet membership for stable, expected-linear deduplication.
+
+### Cleanup status
+
+A recursive tracked-tree audit found 637 files and no obvious tracked build outputs, caches, temporary files, backups, logs or editor swap files. Two identical locale/catalog blob pairs exist in the separate frontend and LuCI packaging trees; they are retained because removing or linking them has not been proven safe for both consumers. No tracked files or dependencies were deleted.
+
+No PR was merged, no package was promoted, and no installation, service restart, router change or deployment was performed. Keep all new PRs Draft until exact-head CI and parent-stack review are complete.
+
+
+## Follow-up — 2026-12-05 09:31 UTC (projection qualification rerun)
+
+- PR #267 remains on `4c0adc42b4ef3ddbd9bb203f9770a8678d5f730c`. Formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl audit, MIPS32 atomic compatibility and musl cross-compilation have passed. Real ARMv6/ARMv7 release packaging is still running.
+- PR #273 advanced to `40ec7f38e8fe49b7f328126a07ee8994bb251d4f`. ShellCheck passed; Frontend/Locale CI is running, and Rust qualification will follow.
+- The previous #273 test attempt exposed a pre-existing concurrency flaw in `test_metadata_cache_hits_and_invalidates_on_store_generation_bump`: it asserted an exact delta of a process-global atomic counter, which other parallel tests could increment. The test now verifies `Arc` pointer reuse for cache hits and pointer replacement after Store generation changes. The test-only counter and its hot-path atomic increment were removed.
+- Keep #273 Draft until the exact new head passes Full/Light tests, Clippy, cross-compilation and ARM packaging. Do not waive the failed earlier run; qualify only the new exact head.
+

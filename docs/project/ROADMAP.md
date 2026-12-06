@@ -306,3 +306,7 @@ The CLI stack still requires exact JSON/exit-code/side-effect parity, Full/Light
 6. Re-run cleanup against the exact integrated tree. Current active #119 tree evidence establishes no safe deletion candidate; do not delete a file because an older cleanup branch proposed it.
 
 No merge, package promotion, install, Core/router/service change or deployment is implied by these CI results.
+
+## Historical checkpoint index
+
+The duplicated 2026-12-05 09:12–09:31 UTC checkpoint from PR #207 is retained once in [PROJECT_STATUS.md](PROJECT_STATUS.md). Consult current exact-head evidence rather than treating historical qualification states as current.
