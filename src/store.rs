@@ -12469,6 +12469,92 @@ mod tests {
     }
 
     #[test]
+    fn network_stack_projection_keeps_firewall_inputs_without_ui_state() {
+        let mut store = RouterStoreData::default();
+        store.settings.proxy_mode = "tproxy".to_owned();
+        store.sections.push(RoutingSection {
+            id: "network-section".to_owned(),
+            ..Default::default()
+        });
+        store.conditions.push(TrafficCondition {
+            id: "network-condition".to_owned(),
+            ..Default::default()
+        });
+        store.outbound_sources.push(OutboundSource {
+            id: "network-source".to_owned(),
+            ..Default::default()
+        });
+        #[cfg(feature = "server-inbounds")]
+        store.servers.push(InboundServer {
+            id: "network-server".to_owned(),
+            ..Default::default()
+        });
+        #[cfg(not(feature = "server-inbounds"))]
+        store.servers.push(json!({"id": "network-server"}));
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.profiles.push(ParentalProfile {
+                id: "network-profile".to_owned(),
+                ..Default::default()
+            });
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            store.guest_mode = json!({"enabled": true});
+            store.profiles.push(json!({"id": "network-profile"}));
+        }
+        store.device_registry.insert(
+            "192.0.2.10".to_owned(),
+            DeviceMeta {
+                custom_name: "UI-only device".to_owned(),
+                ..Default::default()
+            },
+        );
+        store.applied_migrations.push("ui-only-marker".to_owned());
+
+        let projection = store.network_stack_projection();
+
+        for (projected, original) in [
+            (
+                serde_json::to_value(&projection.settings).unwrap(),
+                serde_json::to_value(&store.settings).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.sections).unwrap(),
+                serde_json::to_value(&store.sections).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.conditions).unwrap(),
+                serde_json::to_value(&store.conditions).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.outbound_sources).unwrap(),
+                serde_json::to_value(&store.outbound_sources).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.servers).unwrap(),
+                serde_json::to_value(&store.servers).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.profiles).unwrap(),
+                serde_json::to_value(&store.profiles).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.guest_mode).unwrap(),
+                serde_json::to_value(&store.guest_mode).unwrap(),
+            ),
+        ] {
+            assert_eq!(projected, original);
+        }
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert!(projection.balancers.is_empty());
+        assert!(projection.outbound_groups.is_empty());
+        assert!(projection.schedules.is_empty());
+    }
+
+    #[test]
     fn startup_projection_preserves_core_config_outputs_and_omits_ui_state() {
         let mut store = RouterStoreData::factory_defaults();
         store.settings.proxy_mode = "tproxy".to_string();
