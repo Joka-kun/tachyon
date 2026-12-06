@@ -3509,19 +3509,26 @@ async fn stage_release_binary(
     }
 
     let archive_path = stage_dir.join(&asset_name);
-    if let Err(e) = std::fs::write(&archive_path, &archive_bytes) {
-        let _ = std::fs::remove_dir_all(&stage_dir);
-        return Err(component_error_payload(
-            canon,
-            action,
-            job_id,
-            &current,
-            format!("Не удалось записать архив во временный каталог: {e}"),
-        ));
-    }
-
-    let archive_sha = sha256_hex_bytes(&archive_bytes);
-    drop(archive_bytes);
+    let archive_dst = archive_path.clone();
+    let staged_archive = tokio::task::spawn_blocking(move || -> std::io::Result<String> {
+        std::fs::write(archive_dst, &archive_bytes)?;
+        Ok(sha256_hex_bytes(&archive_bytes))
+    })
+    .await
+    .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+    let archive_sha = match staged_archive {
+        Ok(sha) => sha,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            return Err(component_error_payload(
+                canon,
+                action,
+                job_id,
+                &current,
+                format!("Не удалось записать архив во временный каталог: {e}"),
+            ));
+        }
+    };
 
     append_job_log(
         job_id,
