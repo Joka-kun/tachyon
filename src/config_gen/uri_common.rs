@@ -48,7 +48,8 @@ fn decode_component(value: &str, plus_as_space: bool) -> String {
         bytes.push(raw[index]);
         index += 1;
     }
-    String::from_utf8_lossy(&bytes).into_owned()
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 pub(crate) fn decode_b64_flex(s: &str) -> Option<Vec<u8>> {
@@ -160,6 +161,9 @@ mod tests {
     fn decoders_preserve_invalid_escape_and_lossy_utf8_behavior() {
         assert_eq!(url_decode_percent("bad%2G%"), "bad%2G%");
         assert_eq!(url_decode_percent("%FF"), "�");
+        assert_eq!(url_decode_percent("%E4%BE%8B%E3%81%88"), "例え");
+        assert_eq!(url_decode_percent("%F0%9F%87%B3%F0%9F%87%B1"), "🇳🇱");
+        assert_eq!(url_decode_percent("%FF%41"), "�A");
     }
 
     #[test]
