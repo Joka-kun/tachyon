@@ -6,9 +6,10 @@ Last updated: 2026-12-06 (UTC)
 
 - Repository: `Joka-kun/tachyon`; upstream: `Dushnilin/tachyon`.
 - Active fork source of truth: `product` at `1d4a2ff4952866b5be17229274547b9520c87fe8`.
-- Remote branch inventory: exactly **2 branches** — `main` and `product`.
+- Remote branch inventory: **3 branches** — `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`.
+- The qualification ref is unprotected, has no PRs or workflow runs, and points to the exact same SHA as `product`; it is a safe deletion candidate, pending remote ref removal.
 - `main` remains the default branch. Keep it: it has a separate history from `product` and no merge base was found for a direct branch consolidation.
-- Open pull requests: **0**. No active qualification branch or stacked-PR queue remains.
+- Open pull requests: **0**. No stacked-PR queue remains; the only outstanding branch cleanup is the redundant qualification ref above.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains an ancestor of `product`; its code history is preserved.
 - Closed PR records are historical audit data; there is no open PR backlog to close.
 
