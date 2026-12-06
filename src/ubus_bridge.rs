@@ -2800,6 +2800,7 @@ pub fn cli_help_text() -> &'static str {
 
 /// Execute `/usr/bin/tachyon <method> [args...]` with sub-millisecond Pure-Rust handlers
 /// for all hot paths (`get_ui_state`, `get_system_info`, `get_outbound_metadata`, `clash_api`, etc.).
+#[inline(never)]
 pub async fn execute_tachyon_cli(
     params: &[String],
     state: &Arc<AppState>,
@@ -11384,6 +11385,7 @@ async fn execute_cli_lightweight_methods(
     }
 }
 
+#[inline(never)]
 async fn execute_pure_rust_tachyon_cli(
     method: &str,
     rest: &[String],
@@ -11608,6 +11610,7 @@ async fn read_syslog_tachyon_lines() -> String {
     }
 }
 
+#[inline(never)]
 async fn execute_cli_part_early(
     method: &str,
     rest: &[String],
@@ -12668,6 +12671,7 @@ async fn execute_cli_engine_commands(
     Some((0, format!("{s}\n"), String::new()))
 }
 
+#[inline(never)]
 async fn execute_cli_part_components(
     method: &str,
     rest: &[String],
@@ -13312,6 +13316,7 @@ pub(crate) fn normalize_fuzzer_start_args<'a>(arg0: &'a str, arg1: &'a str) -> (
     }
 }
 
+#[inline(never)]
 async fn execute_cli_part_dns_fuzzer(
     method: &str,
     rest: &[String],
@@ -14408,6 +14413,7 @@ fn parse_route_explain_cli_args(method: &str, rest: &[String]) -> (String, Strin
     (client_ip, target, port, protocol)
 }
 
+#[inline(never)]
 async fn execute_cli_part_routes_state(
     method: &str,
     rest: &[String],
