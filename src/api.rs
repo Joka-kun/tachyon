@@ -3533,7 +3533,7 @@ async fn handle_logout(
     Ok(())
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct PanelAuthFields {
     enabled: bool,
     mode: String,
