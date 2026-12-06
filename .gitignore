@@ -20,13 +20,12 @@ dist/
 build-out/
 scratch/
 tmp_*/
-tmp_msg.txt
+/tmp_msg.txt
 tmp_test*.uc
 test_out.txt
 uc.out
 filtered-bin/
 build-*.log
-build-out/
 *.lmo
 
 # Локальные отчёты аудита, не для репозитория
