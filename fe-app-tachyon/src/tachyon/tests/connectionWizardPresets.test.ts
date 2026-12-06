@@ -38,7 +38,7 @@ describe('connectionWizard Quick Start Presets', () => {
     expect(
       DIRECT_BYPASS_PRESETS.some((preset) => preset.key === 'google_services'),
     ).toBe(true);
-    expect(GOOGLE_AI_DIRECT_EXCLUSIONS).toHaveLength(58);
+    expect(GOOGLE_AI_DIRECT_EXCLUSIONS).toHaveLength(21);
     expect(GOOGLE_AI_DIRECT_EXCLUSIONS).toEqual(
       expect.arrayContaining([
         'gemini.google.com',
