@@ -4995,7 +4995,6 @@ pub(crate) fn effective_rulesets_dir(settings: &crate::store::GlobalSettings) ->
     }
 }
 
-
 pub(crate) async fn sync_remote_plain_lists(
     core: &CoreManager,
     rulesets_dir: &Path,
