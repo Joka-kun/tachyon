@@ -23,23 +23,23 @@ use crate::store::{
 use crate::store::{InboundClient, InboundServer};
 
 mod masque;
-mod uri_common;
 mod proxy_uri;
+mod uri_common;
 mod wdtt;
-use self::wdtt::{
-    WdttParams, WdttUriOverrides, apply_wdtt_uri_overrides, build_wdtt_outbound_value,
-    parse_json_u16, parse_wdtt_uri, strip_ipv6_brackets,
-};
-pub use self::proxy_uri::parse_proxy_uri;
 use self::masque::{
     build_masque_config_entry_outbound, convert_usque_config_to_masque_outbound,
     normalize_masque_key_b64, normalize_masque_vhttp,
 };
 #[cfg(test)]
 use self::masque::{is_valid_masque_private_key_b64, is_valid_masque_public_key_b64};
+pub use self::proxy_uri::parse_proxy_uri;
 pub(crate) use self::uri_common::url_decode_percent;
 pub(super) use self::uri_common::{
     decode_b64_flex, parse_query_params, split_host_port, url_decode,
+};
+use self::wdtt::{
+    WdttParams, WdttUriOverrides, apply_wdtt_uri_overrides, build_wdtt_outbound_value,
+    parse_json_u16, parse_wdtt_uri, strip_ipv6_brackets,
 };
 
 const DIRECT_DOWNLOAD_HTTP_CLIENT_TAG: &str = "tachyon-download-direct";
@@ -23917,7 +23917,6 @@ mod tests {
             "disabled ads section must not emit its block rule"
         );
     }
-
 
     #[test]
     fn test_parse_vless_and_awg_uris() {
