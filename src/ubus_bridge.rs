@@ -16731,6 +16731,53 @@ async fn sync_uci_to_rust_store_inner(
     sync_uci_to_rust_store_inner_uci_locked(state, core, trigger_reload, log_on_err).await
 }
 
+// Compare only fields that the UCI importer and its migration passes can mutate.
+// device_registry is intentionally excluded: import_from_json_sections never touches it.
+fn uci_import_comparison_value(
+    store: &crate::store::RouterStoreData,
+) -> Option<Value> {
+    serde_json::to_value((
+        &store.settings,
+        &store.sections,
+        &store.conditions,
+        &store.outbound_sources,
+        &store.balancers,
+        &store.outbound_groups,
+        &store.servers,
+        &store.profiles,
+        &store.schedules,
+        &store.guest_mode,
+        &store.telegram,
+        &store.applied_migrations,
+    ))
+    .ok()
+}
+
+#[cfg(test)]
+mod uci_import_projection_tests {
+    use super::*;
+
+    #[test]
+    fn comparison_ignores_device_registry_but_tracks_imported_config() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        let baseline = uci_import_comparison_value(&store).expect("serialize UCI import state");
+
+        store
+            .device_registry
+            .insert("192.0.2.1".to_string(), Default::default());
+        assert_eq!(
+            baseline,
+            uci_import_comparison_value(&store).expect("serialize without device registry")
+        );
+
+        store.settings.listen_port = store.settings.listen_port.wrapping_add(1);
+        assert_ne!(
+            baseline,
+            uci_import_comparison_value(&store).expect("serialize changed config")
+        );
+    }
+}
+
 async fn sync_uci_to_rust_store_inner_uci_locked(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
@@ -16741,7 +16788,7 @@ async fn sync_uci_to_rust_store_inner_uci_locked(
         let (mut candidate, sections_seed) = capture_store_and_seed_uci_locked(state, false).await;
         // MirrorSectionsSeed shares its map through Arc; borrow it instead of cloning
         // the complete JSON/UCI section map into a second owned allocation.
-        let current_val = serde_json::to_value(&candidate).ok();
+        let current_val = uci_import_comparison_value(&candidate);
         let prev_active_tags: std::collections::HashMap<String, String> = candidate
             .sections
             .iter()
@@ -16752,11 +16799,12 @@ async fn sync_uci_to_rust_store_inner_uci_locked(
         let imported = candidate.import_from_json_sections(&sections_seed);
         apply_entware_dns_from_json_sections(&sections_seed, &mut candidate);
         if imported > 0 {
+            let next_val = uci_import_comparison_value(&candidate);
             let unchanged = current_val
                 .as_ref()
-                .zip(serde_json::to_value(&candidate).ok())
-                .is_some_and(|(cur, next)| cur == &next);
-            drop(current_val);
+                .zip(next_val.as_ref())
+                .is_some_and(|(cur, next)| cur == next);
+            drop((current_val, next_val));
             if unchanged {
                 if trigger_reload
                     && PENDING_CORE_RELOAD.swap(false, std::sync::atomic::Ordering::AcqRel)
