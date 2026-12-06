@@ -3424,8 +3424,17 @@ async fn render_toggles_menu(
     } else {
         "core"
     };
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, toggles) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            QUICK_TOGGLE_SPECS
+                .iter()
+                .filter(|spec| spec.group == group)
+                .map(|spec| (spec, read_quick_toggle_val(&data.settings, spec.key)))
+                .collect::<Vec<_>>(),
+        )
+    };
 
     let mut lines = vec![format!(
         "<b>{}</b> ({})",
@@ -3441,8 +3450,7 @@ async fn render_toggles_menu(
     }
 
     let mut btns: Vec<Value> = Vec::new();
-    for spec in QUICK_TOGGLE_SPECS.iter().filter(|sp| sp.group == group) {
-        let val = read_quick_toggle_val(&d.settings, spec.key);
+    for (spec, val) in toggles {
         let lbl = if ru { spec.ru } else { spec.en };
         let st = if val { "[ON]" } else { "[OFF]" };
         lines.push(format!("{st} {lbl}"));
@@ -3512,7 +3520,17 @@ async fn toggle_feature_setting_reply(
     .await;
     let notice = match save_res {
         Ok(_report) => {
-            let saved = Box::new(state.data.read().await.clone());
+            let saved = if matches!(apply_kind, ToggleApplyKind::Firewall) {
+                Some(Box::new(state.data.read().await.clone()))
+            } else {
+                None
+            };
+            let new_val = if let Some(saved) = saved.as_deref() {
+                read_quick_toggle_val(&saved.settings, key)
+            } else {
+                let data = state.data.read().await;
+                read_quick_toggle_val(&data.settings, key)
+            };
             sync_tg_store_json_and_cache(state).await;
             let apply_warn = match apply_kind {
                 ToggleApplyKind::Reload => Box::pin(core.apply_or_reload())
@@ -3521,7 +3539,8 @@ async fn toggle_feature_setting_reply(
                     .map(|e| format!("\n[WARN] {}", escape_html(&e.to_string())))
                     .unwrap_or_default(),
                 ToggleApplyKind::Firewall => {
-                    Box::pin(crate::net_stack::apply_network_stack(&saved))
+                    let saved = saved.as_ref().expect("firewall snapshot captured");
+                    Box::pin(crate::net_stack::apply_network_stack(saved))
                         .await
                         .err()
                         .map(|e| format!("\n[WARN] {}", escape_html(&e.to_string())))
@@ -3529,7 +3548,6 @@ async fn toggle_feature_setting_reply(
                 }
                 ToggleApplyKind::None => String::new(),
             };
-            let new_val = read_quick_toggle_val(&saved.settings, key);
             let badge = if new_val { "[ON]" } else { "[OFF]" };
             format!(
                 "[OK] <code>{}</code> -> {badge}{apply_warn}",
@@ -3546,13 +3564,29 @@ async fn toggle_feature_setting_reply(
 }
 
 async fn render_bot_proxy_menu(state: &Arc<AppState>) -> BotReply {
-    let (d, core_running) = {
-        let data = state.data.read().await.clone();
+    let (ru, current, sections) = {
+        let data = state.data.read().await;
         let live = state.live.read().await;
-        (data, live.core_running)
+        let ru = is_ru(&data);
+        let current = describe_bot_proxy(&data, live.core_running, ru);
+        let sections = data
+            .sections
+            .iter()
+            .filter(|section| {
+                section.enabled
+                    && !matches!(section.connection_type.as_str(), "dns" | "block")
+            })
+            .map(|section| {
+                let label = if section.label.trim().is_empty() {
+                    section.id.clone()
+                } else {
+                    section.label.clone()
+                };
+                (section.id.clone(), label)
+            })
+            .collect::<Vec<_>>();
+        (ru, current, sections)
     };
-    let ru = is_ru(&d);
-    let current = describe_bot_proxy(&d, core_running, ru);
 
     let mut rows: Vec<Vec<Value>> = vec![vec![
         cb_btn(
@@ -3567,17 +3601,8 @@ async fn render_bot_proxy_menu(state: &Arc<AppState>) -> BotReply {
     ]];
 
     let mut sec_btns: Vec<Value> = Vec::new();
-    for s in d
-        .sections
-        .iter()
-        .filter(|s| s.enabled && !matches!(s.connection_type.as_str(), "dns" | "block"))
-    {
-        let lbl = if s.label.trim().is_empty() {
-            s.id.as_str()
-        } else {
-            s.label.as_str()
-        };
-        sec_btns.push(cb_btn(lbl, &format!("bot_proxy_set {}", s.id)));
+    for (section_id, label) in &sections {
+        sec_btns.push(cb_btn(label, &format!("bot_proxy_set {section_id}")));
     }
     for chunk in sec_btns.chunks(2) {
         rows.push(chunk.to_vec());
