@@ -1845,7 +1845,8 @@ async fn commit_profile_import(
         "import",
         new_sections,
     )
-    .await
+    .await?;
+    Ok(())
 }
 
 pub enum ImportOutcome {
