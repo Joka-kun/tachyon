@@ -22,22 +22,21 @@ pub(crate) fn sanitize_probe_host(raw: &str) -> Option<String> {
         s = host_part;
     }
     s = s.trim_start_matches("*.").trim_matches('.');
-    let lower = s.to_ascii_lowercase();
-    if lower.is_empty()
-        || lower.len() > 253
-        || lower.starts_with('-')
-        || lower.ends_with('-')
-        || !lower.contains('.')
+    if s.is_empty()
+        || s.len() > 253
+        || s.starts_with('-')
+        || s.ends_with('-')
+        || !s.contains('.')
     {
         return None;
     }
-    if !lower
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    if !s
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-')
     {
         return None;
     }
-    Some(lower)
+    Some(s.to_ascii_lowercase())
 }
 
 fn parse_probe_time(value: Option<&str>) -> f64 {
@@ -72,6 +71,30 @@ fn service_http_outcome(http_code: u16, exit_code: i32) -> (bool, String) {
 #[cfg(test)]
 mod service_http_outcome_tests {
     use super::{parse_probe_time, service_http_outcome};
+
+    #[test]
+    fn probe_host_normalization_rejects_invalid_input() {
+        for (input, expected) in [
+            (" HTTPS://EXAMPLE.COM ", None),
+            (" https://*.EXAMPLE.COM.:443/path ", Some("example.com")),
+            ("domain:Example.COM", Some("example.com")),
+            ("a-b.example", Some("a-b.example")),
+            ("-a.example", None),
+            ("a.example-", None),
+            ("localhost", None),
+            ("a_b.example", None),
+            ("é.example", None),
+            ("", None),
+        ] {
+            assert_eq!(super::sanitize_probe_host(input).as_deref(), expected);
+        }
+        let max_host = format!("{}.com", "a".repeat(249));
+        assert_eq!(
+            super::sanitize_probe_host(&max_host).as_deref(),
+            Some(max_host.as_str())
+        );
+        assert!(super::sanitize_probe_host(&format!("a{max_host}")).is_none());
+    }
 
     #[test]
     fn probe_time_accepts_decimal_formats_and_defaults() {
