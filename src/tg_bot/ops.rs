@@ -3573,8 +3573,7 @@ async fn render_bot_proxy_menu(state: &Arc<AppState>) -> BotReply {
             .sections
             .iter()
             .filter(|section| {
-                section.enabled
-                    && !matches!(section.connection_type.as_str(), "dns" | "block")
+                section.enabled && !matches!(section.connection_type.as_str(), "dns" | "block")
             })
             .map(|section| {
                 let label = if section.label.trim().is_empty() {
