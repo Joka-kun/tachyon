@@ -5272,9 +5272,9 @@ mod tests {
         let before = std::fs::read(&state.path).unwrap();
         {
             let current = state.data.read().await;
-            let error = clone_store_at_revision(&current, expected_revision)
-                .err()
-                .expect("stale source request must not resurrect a deleted source");
+            let Err(error) = clone_store_at_revision(&current, expected_revision) else {
+                panic!("stale source request must not resurrect a deleted source");
+            };
             assert!(error.to_string().contains("Transaction conflict"));
             assert!(
                 !current
