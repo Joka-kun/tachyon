@@ -3562,11 +3562,7 @@ impl PanelAuthFields {
     }
 }
 
-async fn verify_panel_auth_fields(
-    auth: &PanelAuthFields,
-    username: &str,
-    password: &str,
-) -> bool {
+async fn verify_panel_auth_fields(auth: &PanelAuthFields, username: &str, password: &str) -> bool {
     if username.trim().is_empty() {
         return false;
     }
