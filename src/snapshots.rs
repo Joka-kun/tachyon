@@ -2544,7 +2544,7 @@ mod tests {
             json!({ ".type": "section", ".name": "Gaming", "name": "Игровой профиль" }),
         );
 
-        let exp = snapshot_export(&state, &sections, Some("code:routes")).await;
+        let exp = Box::pin(snapshot_export(&state, &sections, Some("code:routes"))).await;
         assert_eq!(exp.get("success").and_then(Value::as_bool), Some(true));
         let code = exp
             .get("code")
@@ -2554,7 +2554,7 @@ mod tests {
 
         // Inspect transfer code
         let inspect =
-            match snapshot_import(&state, None, Some(&format!("code-inspect:{code}"))).await {
+            match Box::pin(snapshot_import(&state, None, Some(&format!("code-inspect:{code}")))).await {
                 ImportOutcome::ResponseOnly(v) => v,
                 ImportOutcome::AppliedState { response, .. } => response,
             };
@@ -2567,11 +2567,11 @@ mod tests {
             "Existing".to_string(),
             json!({ ".type": "section", ".name": "Existing", "name": "Текущий" }),
         );
-        match snapshot_import(
+        match Box::pin(snapshot_import(
             &state,
             Some(state.new_mirror_sections_seed(target_sections)),
             Some(&format!("code-apply:merge:{code}")),
-        )
+        ))
         .await
         {
             ImportOutcome::AppliedState { response } => {
@@ -2586,12 +2586,16 @@ mod tests {
         }
 
         // Chunked export reader preserves UTF-8 / Cyrillic names cleanly
-        let _ = snapshot_export(&state, &sections, Some("current")).await;
+        let _ = Box::pin(snapshot_export(&state, &sections, Some("current"))).await;
         let mut assembled = String::new();
         let mut offset = 0usize;
         loop {
-            let chunk_res =
-                snapshot_export(&state, &sections, Some(&format!("read-chunk:{offset}:512"))).await;
+            let chunk_res = Box::pin(snapshot_export(
+                &state,
+                &sections,
+                Some(&format!("read-chunk:{offset}:512")),
+            ))
+            .await;
             let piece = chunk_res.get("chunk").and_then(Value::as_str).unwrap_or("");
             assembled.push_str(piece);
             offset += piece.encode_utf16().count();
