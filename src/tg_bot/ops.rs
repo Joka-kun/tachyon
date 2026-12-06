@@ -3104,21 +3104,23 @@ mod read_projection_tests {
 
     #[test]
     fn notify_menu_flags_keep_the_configured_order() {
-        let mut tg = TgBotConfig::default();
-        tg.notify_smart_detect = false;
-        tg.notify_crash = true;
-        tg.notify_restart = false;
-        tg.notify_server_switch = true;
-        tg.notify_failover = false;
-        tg.notify_wan = true;
-        tg.notify_dns_leak = false;
-        tg.notify_subscription = true;
-        tg.notify_update_available = false;
-        tg.notify_auto_update = true;
-        tg.notify_parental = false;
-        tg.notify_cert = true;
-        tg.notify_route_alert = false;
-        tg.notify_honeypot = true;
+        let tg = TgBotConfig {
+            notify_smart_detect: false,
+            notify_crash: true,
+            notify_restart: false,
+            notify_server_switch: true,
+            notify_failover: false,
+            notify_wan: true,
+            notify_dns_leak: false,
+            notify_subscription: true,
+            notify_update_available: false,
+            notify_auto_update: true,
+            notify_parental: false,
+            notify_cert: true,
+            notify_route_alert: false,
+            notify_honeypot: true,
+            ..TgBotConfig::default()
+        };
 
         assert_eq!(
             notify_menu_flags(&tg),
