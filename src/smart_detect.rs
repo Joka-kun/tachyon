@@ -702,7 +702,6 @@ async fn resolve_live_leaf_outbounds(
     resolved
 }
 
-
 #[derive(Debug, Clone)]
 struct SmartDetectProbePair {
     section_id: String,
@@ -1620,14 +1619,18 @@ mod tests {
         ]);
         let leaf_map = HashMap::from([("proxy-a".to_string(), "node-a".to_string())]);
 
-        let plan = build_smart_detect_probe_plan(&targets, &tag_map, &leaf_map)
-            .expect("build probe plan");
+        let plan =
+            build_smart_detect_probe_plan(&targets, &tag_map, &leaf_map).expect("build probe plan");
 
         assert_eq!(plan.names, vec!["direct".to_string(), "node-a".to_string()]);
         assert_eq!(plan.probe_pairs.len(), 2);
         assert_eq!(plan.probe_pairs[0].section_id, "main");
         assert_eq!(plan.probe_pairs[1].section_id, "backup");
-        assert!(plan.probe_pairs.iter().all(|pair| pair.probe_tag == "node-a"));
+        assert!(
+            plan.probe_pairs
+                .iter()
+                .all(|pair| pair.probe_tag == "node-a")
+        );
     }
 
     #[tokio::test]

@@ -6320,13 +6320,9 @@ impl WarpRegistrationSnapshot {
         let mut default_mixed_proxy_ports = Vec::new();
 
         if raw_target.is_empty() {
-            for section in store
-                .sections
-                .iter()
-                .filter(|section| {
-                    section.enabled && section.mixed_proxy_enabled && section.mixed_proxy_port > 0
-                })
-            {
+            for section in store.sections.iter().filter(|section| {
+                section.enabled && section.mixed_proxy_enabled && section.mixed_proxy_port > 0
+            }) {
                 if !default_mixed_proxy_ports.contains(&section.mixed_proxy_port) {
                     default_mixed_proxy_ports.push(section.mixed_proxy_port);
                 }
@@ -6337,10 +6333,9 @@ impl WarpRegistrationSnapshot {
                 .unwrap_or(&raw_target)
                 .trim();
             if !clean.eq_ignore_ascii_case("direct")
-                && let Some(section) = store
-                    .sections
-                    .iter()
-                    .find(|section| section.id == clean || section.label.eq_ignore_ascii_case(clean))
+                && let Some(section) = store.sections.iter().find(|section| {
+                    section.id == clean || section.label.eq_ignore_ascii_case(clean)
+                })
             {
                 configured_section = Some(WarpRegistrationSection {
                     id: section.id.clone(),
@@ -12240,11 +12235,10 @@ mod core_mgr_tests {
             .to_string(),
         )
         .expect("write cfg2");
-        let (try_direct2, transports2) =
-            resolve_warp_registration_transports(
-                &WarpRegistrationSnapshot::from_store(&store),
-                &cfg_no_warp_in,
-            );
+        let (try_direct2, transports2) = resolve_warp_registration_transports(
+            &WarpRegistrationSnapshot::from_store(&store),
+            &cfg_no_warp_in,
+        );
         assert!(!try_direct2);
         assert_eq!(
             transports2,
@@ -12256,11 +12250,10 @@ mod core_mgr_tests {
 
         // 3. Explicit OS network interface (netif:awg0)
         store.settings.warp_proxy_section = "netif:awg0".to_string();
-        let (try_direct3, transports3) =
-            resolve_warp_registration_transports(
-                &WarpRegistrationSnapshot::from_store(&store),
-                &cfg_no_warp_in,
-            );
+        let (try_direct3, transports3) = resolve_warp_registration_transports(
+            &WarpRegistrationSnapshot::from_store(&store),
+            &cfg_no_warp_in,
+        );
         assert!(!try_direct3);
         assert_eq!(
             transports3,
@@ -12269,11 +12262,10 @@ mod core_mgr_tests {
 
         // 4. Empty setting -> direct core API + service-mixed-in + up to 2 section proxies + Direct
         store.settings.warp_proxy_section.clear();
-        let (try_direct4, transports4) =
-            resolve_warp_registration_transports(
-                &WarpRegistrationSnapshot::from_store(&store),
-                &cfg_no_warp_in,
-            );
+        let (try_direct4, transports4) = resolve_warp_registration_transports(
+            &WarpRegistrationSnapshot::from_store(&store),
+            &cfg_no_warp_in,
+        );
         assert!(try_direct4);
         assert_eq!(
             transports4,
@@ -12287,11 +12279,10 @@ mod core_mgr_tests {
 
         // 5. Explicit direct
         store.settings.warp_proxy_section = "direct".to_string();
-        let (try_direct5, transports5) =
-            resolve_warp_registration_transports(
-                &WarpRegistrationSnapshot::from_store(&store),
-                &cfg_no_warp_in,
-            );
+        let (try_direct5, transports5) = resolve_warp_registration_transports(
+            &WarpRegistrationSnapshot::from_store(&store),
+            &cfg_no_warp_in,
+        );
         assert!(try_direct5);
         assert_eq!(transports5, vec![WarpRegTransport::Direct]);
 
