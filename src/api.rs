@@ -741,7 +741,7 @@ async fn handle_conn(
         return send_bytes(&mut stream, status, mime, &out_bytes).await;
     }
 
-    Box::pin(dispatch_api(
+    dispatch_api(
         &mut stream,
         state,
         core,
@@ -750,7 +750,7 @@ async fn handle_conn(
         query,
         body,
         host_hdr,
-    ))
+    )
     .await
 }
 
@@ -1018,9 +1018,51 @@ async fn run_route_trace(state: &Arc<AppState>, core: &Arc<CoreManager>, body: &
     res
 }
 
+// Keep replacement routes out of the large dispatcher future. Construct the
+// remaining routes' future in a separate frame, only when one is requested.
+type ApiResponseFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + 'a>>;
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_api<'a>(
+    stream: &'a mut TcpStream,
+    state: &'a Arc<AppState>,
+    core: &'a Arc<CoreManager>,
+    method: &'a str,
+    path: &'a str,
+    query: &'a str,
+    body: &'a [u8],
+    host_hdr: Option<&'a str>,
+) -> ApiResponseFuture<'a> {
+    match (method, path) {
+        ("PUT", "/api/store") | ("POST", "/api/wizard/apply") => {
+            Box::pin(handle_store_replacement(stream, state, core, body))
+        }
+        ("POST", "/api/restore") => Box::pin(handle_restore(stream, state, core, body)),
+        _ => dispatch_other_api_boxed(stream, state, core, method, path, query, body, host_hdr),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-async fn dispatch_api(
+fn dispatch_other_api_boxed<'a>(
+    stream: &'a mut TcpStream,
+    state: &'a Arc<AppState>,
+    core: &'a Arc<CoreManager>,
+    method: &'a str,
+    path: &'a str,
+    query: &'a str,
+    body: &'a [u8],
+    host_hdr: Option<&'a str>,
+) -> ApiResponseFuture<'a> {
+    Box::pin(dispatch_other_api(
+        stream, state, core, method, path, query, body, host_hdr,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+async fn dispatch_other_api(
     stream: &mut TcpStream,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
@@ -1261,9 +1303,6 @@ async fn dispatch_api(
                     send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
                 }
             }
-        }
-        ("PUT", "/api/store") | ("POST", "/api/wizard/apply") => {
-            Box::pin(handle_store_replacement(stream, state, core, body)).await
         }
         ("POST", "/api/settings/save") | ("POST", "/api/agent/v1/config/set") => {
             let Ok(val) = serde_json::from_slice::<Value>(body) else {
@@ -2638,7 +2677,6 @@ async fn dispatch_api(
             let prof = snapshots::build_active_profile(state, &cur_secs, "backup", scope).await;
             send_json(stream, 200, &json!(prof)).await
         }
-        ("POST", "/api/restore") => Box::pin(handle_restore(stream, state, core, body)).await,
         ("GET", "/api/snapshots") => {
             let res = snapshots::snapshot_list(state);
             send_json(stream, 200, &res).await
@@ -5945,8 +5983,7 @@ mod tests {
         let (mut server_stream, _) = server_result.unwrap();
         let mut client_stream = client_result.unwrap();
 
-        // Pin the dispatcher itself, rather than a wrapper future that embeds it.
-        Box::pin(dispatch_api(
+        dispatch_api(
             &mut server_stream,
             state,
             core,
@@ -5955,7 +5992,7 @@ mod tests {
             "",
             body,
             None,
-        ))
+        )
         .await
         .expect("dispatch test API request");
         server_stream.shutdown().await.unwrap();
