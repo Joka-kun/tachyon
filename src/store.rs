@@ -13253,8 +13253,7 @@ mod tests {
             crate::config_gen::compile_safe_minimal_core_config_with_wan6(&store, false)
         );
 
-        let (full_plan, full_core) =
-            crate::transaction::analyze_config_plan_with_compiled(&store);
+        let (full_plan, full_core) = crate::transaction::analyze_config_plan_with_compiled(&store);
         let (projected_plan, projected_core) =
             crate::transaction::analyze_config_plan_with_compiled(&projection);
         assert_eq!(
