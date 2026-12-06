@@ -705,7 +705,15 @@ async fn run_trace_reply(
 }
 
 async fn render_dns_menu(state: &Arc<AppState>) -> BotReply {
-    let (ru, dns_type, dns_servers, bootstrap_dns_servers, fakeip_enabled, block_doh, webrtc_leak_protect) = {
+    let (
+        ru,
+        dns_type,
+        dns_servers,
+        bootstrap_dns_servers,
+        fakeip_enabled,
+        block_doh,
+        webrtc_leak_protect,
+    ) = {
         let data = state.data.read().await;
         (
             is_ru(&data),
@@ -3020,11 +3028,21 @@ async fn render_notify_menu(state: &Arc<AppState>) -> BotReply {
         ("wan", "Статус WAN", "WAN Status", flags[5]),
         ("dns_leak", "DNS / Утечки", "DNS Leak", flags[6]),
         ("subscription", "Подписки", "Subscriptions", flags[7]),
-        ("update_available", "Новые версии", "Updates Available", flags[8]),
+        (
+            "update_available",
+            "Новые версии",
+            "Updates Available",
+            flags[8],
+        ),
         ("auto_update", "Автообновление", "Auto Update", flags[9]),
         ("parental", "Семейный режим", "Parental", flags[10]),
         ("cert", "Сертификаты", "Certificates", flags[11]),
-        ("route_alert", "Проблемы маршрута", "Route Alerts", flags[12]),
+        (
+            "route_alert",
+            "Проблемы маршрута",
+            "Route Alerts",
+            flags[12],
+        ),
         ("honeypot", "Honeypot", "Honeypot", flags[13]),
     ];
 
@@ -3081,8 +3099,8 @@ mod read_projection_tests {
         assert_eq!(
             notify_menu_flags(&tg),
             [
-                false, true, false, true, false, true, false,
-                true, false, true, false, true, false, true,
+                false, true, false, true, false, true, false, true, false, true, false, true,
+                false, true,
             ]
         );
     }
