@@ -12958,7 +12958,8 @@ mod tests {
     fn service_health_projection_keeps_route_inputs_and_omits_unrelated_state() {
         let mut store = RouterStoreData::empty_base();
         store.settings.proxy_mode = "socks".to_string();
-        store.settings.fakeip_enabled = true;
+        let projection_default_fakeip = GlobalSettings::projection_base().fakeip_enabled;
+        store.settings.fakeip_enabled = !projection_default_fakeip;
         store.settings.admin_pass_hash = "not-copied".to_string();
         store.sections.push(RoutingSection {
             id: "health-main".to_string(),
@@ -12997,7 +12998,11 @@ mod tests {
         let projection = store.service_health_projection();
 
         assert_eq!(projection.settings.proxy_mode, "socks");
-        assert!(!projection.settings.fakeip_enabled);
+        assert_eq!(projection.settings.fakeip_enabled, projection_default_fakeip);
+        assert_ne!(
+            projection.settings.fakeip_enabled,
+            store.settings.fakeip_enabled,
+        );
         assert!(projection.settings.admin_pass_hash.is_empty());
         assert_eq!(projection.sections.len(), 1);
         assert_eq!(projection.sections[0].id, "health-main");

@@ -25143,7 +25143,9 @@ mod cli_component_projection_tests {
     fn component_commands_capture_only_their_required_store_inputs() {
         let mut store = crate::store::RouterStoreData::empty_base();
         store.settings.proxy_mode = "socks".to_string();
-        store.settings.fakeip_enabled = true;
+        let projection_default_fakeip =
+            crate::store::GlobalSettings::projection_base().fakeip_enabled;
+        store.settings.fakeip_enabled = !projection_default_fakeip;
         store.sections.push(crate::store::RoutingSection {
             id: "main".to_string(),
             ..Default::default()
@@ -25178,7 +25180,11 @@ mod cli_component_projection_tests {
         assert!(subscription.outbound_sources[0].password.is_empty());
         assert!(subscription.outbound_sources[0].cached_nodes.is_empty());
         assert!(subscription.outbound_groups[0].include_regex.is_empty());
-        assert!(!subscription.settings.fakeip_enabled);
+        assert_eq!(subscription.settings.fakeip_enabled, projection_default_fakeip);
+        assert_ne!(
+            subscription.settings.fakeip_enabled,
+            store.settings.fakeip_enabled,
+        );
 
         let health = cli_component_store_projection("service_health_check", &store)
             .expect("service-health projection");
@@ -25189,7 +25195,8 @@ mod cli_component_projection_tests {
         assert!(health.outbound_groups.is_empty());
         assert!(health.outbound_sources[0].password.is_empty());
         assert!(health.outbound_sources[0].cached_nodes.is_empty());
-        assert!(!health.settings.fakeip_enabled);
+        assert_eq!(health.settings.fakeip_enabled, projection_default_fakeip);
+        assert_ne!(health.settings.fakeip_enabled, store.settings.fakeip_enabled);
 
         assert!(
             cli_component_store_projection("component_action", &store).is_none(),
