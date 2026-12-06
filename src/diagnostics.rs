@@ -14345,3 +14345,66 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert!(snapshot.device_registry.is_empty());
     }
 }
+
+#[cfg(test)]
+mod route_trace_projection_tests {
+    use super::*;
+
+    #[test]
+    fn core_config_projection_preserves_engine_route_source_metadata() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.settings.lang = "en".to_string();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.fakeip_enabled = true;
+        store.sections.push(crate::store::RoutingSection {
+            id: "sec_proxy".to_string(),
+            enabled: true,
+            label: "Proxy".to_string(),
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            outbound_source_refs: vec!["src_proxy".to_string()],
+            ..Default::default()
+        });
+        store.outbound_sources.push(crate::store::OutboundSource {
+            id: "src_proxy".to_string(),
+            enabled: true,
+            name: "Proxy source".to_string(),
+            source_type: "vless".to_string(),
+            server: "203.0.113.10".to_string(),
+            server_port: 8443,
+            ..Default::default()
+        });
+
+        let projection = store.core_config_projection();
+        let mut trace = serde_json::json!({
+            "target": "example.com",
+            "port": 443,
+            "query": { "target_type": "domain" },
+            "matched_section_id": "unknown",
+            "matched_section": "unknown",
+            "selected_outbound": "direct",
+            "verdict": "unknown",
+            "action": "unknown",
+            "stages": {
+                "4_dns_decision": {},
+                "5_nftables_interception": { "action": "tproxy" },
+                "7_engine_outbound": {}
+            }
+        });
+
+        reconcile_route_trace_with_engine_check(
+            &mut trace,
+            &projection,
+            &serde_json::json!({ "outbound": "sel-sec_proxy" }),
+            true,
+        );
+
+        assert_eq!(trace["matched_section_id"], "sec_proxy");
+        assert_eq!(
+            trace["stages"]["7_engine_outbound"]["server_address"],
+            "203.0.113.10"
+        );
+        assert_eq!(trace["stages"]["7_engine_outbound"]["server_port"], 8443);
+        assert_eq!(trace["stages"]["7_engine_outbound"]["node_type"], "vless");
+    }
+}
