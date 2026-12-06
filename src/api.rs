@@ -90,8 +90,12 @@ fn extract_luci_shell_subview(path: &str) -> Option<Option<&str>> {
     None
 }
 
-fn percent_decode_query_val(raw: &str) -> String {
+fn percent_decode_query_val(raw: &str) -> std::borrow::Cow<'_, str> {
     let bytes = raw.as_bytes();
+    if !bytes.iter().any(|byte| matches!(*byte, b'+' | b'%')) {
+        return std::borrow::Cow::Borrowed(raw);
+    }
+
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
@@ -101,27 +105,28 @@ fn percent_decode_query_val(raw: &str) -> String {
                 i += 1;
             }
             b'%' if i + 2 < bytes.len() => {
-                if let (Ok(s), Some(Ok(v))) = (
-                    std::str::from_utf8(&bytes[i + 1..i + 3]),
-                    std::str::from_utf8(&bytes[i + 1..i + 3])
-                        .ok()
-                        .map(|h| u8::from_str_radix(h, 16)),
-                ) {
-                    let _ = s;
-                    out.push(v);
+                let decoded = std::str::from_utf8(&bytes[i + 1..i + 3])
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+                if let Some(value) = decoded {
+                    out.push(value);
                     i += 3;
                 } else {
                     out.push(bytes[i]);
                     i += 1;
                 }
             }
-            b => {
-                out.push(b);
+            byte => {
+                out.push(byte);
                 i += 1;
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    let decoded = match String::from_utf8(out) {
+        Ok(decoded) => decoded,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    };
+    std::borrow::Cow::Owned(decoded)
 }
 
 fn parse_exit_country_query(query: &str) -> (bool, Option<String>) {
@@ -131,17 +136,24 @@ fn parse_exit_country_query(query: &str) -> (bool, Option<String>) {
         if pair.is_empty() {
             continue;
         }
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        match k {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        match key {
             "refresh" => {
-                let lv = v.trim().to_ascii_lowercase();
-                refresh = matches!(lv.as_str(), "1" | "true" | "yes" | "on");
+                let value = value.trim();
+                refresh = value == "1"
+                    || value.eq_ignore_ascii_case("true")
+                    || value.eq_ignore_ascii_case("yes")
+                    || value.eq_ignore_ascii_case("on");
             }
             "node" | "active_node" => {
-                let decoded = percent_decode_query_val(v);
-                let trimmed = decoded.trim();
-                if !trimmed.is_empty() {
-                    node = Some(trimmed.to_string());
+                let decoded = percent_decode_query_val(value);
+                let trimmed_len = decoded.trim().len();
+                if trimmed_len > 0 {
+                    node = Some(if trimmed_len == decoded.len() {
+                        decoded.into_owned()
+                    } else {
+                        decoded.trim().to_owned()
+                    });
                 }
             }
             _ => {}
@@ -1334,6 +1346,9 @@ async fn dispatch_api(
             let Ok(mut src) = serde_json::from_slice::<OutboundSource>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid source"})).await;
             };
+            // Capture before asynchronous Core parsing so a concurrent Store edit
+            // cannot be silently included in a stale source-save candidate.
+            let base_revision = state.data.revision();
             if !src.proxy_links.is_empty() {
                 if let Err(err) = validate_source_proxy_links(&src.proxy_links) {
                     return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
@@ -1354,6 +1369,7 @@ async fn dispatch_api(
             let src_id = src.id.clone();
             let is_sub = src.source_type == "subscription" && src.cached_nodes.is_empty();
             let mut candidate = state.data.read().await.clone();
+            candidate.base_revision = base_revision;
             if let Some(existing) = candidate
                 .outbound_sources
                 .iter_mut()
@@ -3450,18 +3466,18 @@ async fn verify_luci_ubus_session(username: &str, password: &str) -> Result<bool
 }
 
 async fn verify_panel_credentials(state: &Arc<AppState>, username: &str, password: &str) -> bool {
+    let auth = {
+        let d = state.data.read().await;
+        PanelAuthFields::capture(&d.settings)
+    };
+    verify_panel_auth_fields(&auth, username, password).await
+}
+
+async fn verify_panel_auth_fields(auth: &PanelAuthFields, username: &str, password: &str) -> bool {
     if username.trim().is_empty() {
         return false;
     }
-    let (mode, expected_user, pass_hash, pass_salt) = {
-        let d = state.data.read().await;
-        (
-            crate::store::normalize_panel_auth_mode(&d.settings.panel_auth_mode),
-            d.settings.admin_user.clone(),
-            d.settings.admin_pass_hash.clone(),
-            d.settings.admin_pass_salt.clone(),
-        )
-    };
+    let mode = crate::store::normalize_panel_auth_mode(&auth.mode);
     if mode == "luci" && !crate::platform::is_entware() {
         match verify_luci_ubus_session(username.trim(), password).await {
             Ok(matched) => return matched,
@@ -3471,8 +3487,8 @@ async fn verify_panel_credentials(state: &Arc<AppState>, username: &str, passwor
             Err(_) => return false,
         }
     }
-    crypto_gen::constant_time_eq(username.trim(), &expected_user)
-        && crypto_gen::verify_password(password, &pass_salt, &pass_hash)
+    crypto_gen::constant_time_eq(username.trim(), &auth.user)
+        && crypto_gen::verify_password(password, &auth.salt, &auth.hash)
 }
 
 async fn handle_auth_status(
@@ -3542,6 +3558,64 @@ async fn handle_logout(
     Ok(())
 }
 
+// Authentication settings do not affect the generated Core configuration.
+// Check and persist only this small set of fields; never clone the whole store.
+#[derive(Clone, PartialEq, Eq)]
+struct PanelAuthFields {
+    enabled: bool,
+    mode: String,
+    user: String,
+    hash: String,
+    salt: String,
+}
+
+impl PanelAuthFields {
+    fn capture(settings: &crate::store::GlobalSettings) -> Self {
+        Self {
+            enabled: settings.panel_auth_enabled,
+            mode: settings.panel_auth_mode.clone(),
+            user: settings.admin_user.clone(),
+            hash: settings.admin_pass_hash.clone(),
+            salt: settings.admin_pass_salt.clone(),
+        }
+    }
+
+    fn apply(self, settings: &mut crate::store::GlobalSettings) {
+        settings.panel_auth_enabled = self.enabled;
+        settings.panel_auth_mode = self.mode;
+        settings.admin_user = self.user;
+        settings.admin_pass_hash = self.hash;
+        settings.admin_pass_salt = self.salt;
+    }
+}
+
+async fn persist_panel_auth_edit(
+    state: &AppState,
+    expected: PanelAuthFields,
+    updated: PanelAuthFields,
+) -> anyhow::Result<bool> {
+    let mut current = state.data.write().await;
+    if PanelAuthFields::capture(&current.settings) != expected {
+        return Ok(false);
+    }
+    if updated == expected {
+        return Ok(true);
+    }
+    updated.apply(&mut current.settings);
+    match state.save_locked(&current) {
+        Ok(written) => {
+            if !written {
+                state.bump_generation();
+            }
+            Ok(true)
+        }
+        Err(e) => {
+            expected.apply(&mut current.settings);
+            Err(e)
+        }
+    }
+}
+
 async fn handle_update_credentials(
     stream: &mut TcpStream,
     state: &Arc<AppState>,
@@ -3567,16 +3641,16 @@ async fn handle_update_credentials(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
 
-    let (cur_enabled, cur_mode, stored_user) = {
+    // Verify and later compare against one coherent authentication snapshot.
+    let current_auth = {
         let d = state.data.read().await;
-        (
-            d.settings.panel_auth_enabled,
-            crate::store::normalize_panel_auth_mode(&d.settings.panel_auth_mode),
-            d.settings.admin_user.clone(),
-        )
+        PanelAuthFields::capture(&d.settings)
     };
+    let cur_enabled = current_auth.enabled;
+    let cur_mode = crate::store::normalize_panel_auth_mode(&current_auth.mode);
+    let stored_user = current_auth.user.clone();
     let cur_login_user = if cur_mode == "custom" {
-        stored_user.clone()
+        stored_user
     } else {
         state
             .session_users
@@ -3600,7 +3674,7 @@ async fn handle_update_credentials(
             )
             .await;
         };
-        if !verify_panel_credentials(state, &cur_login_user, cur_pw).await {
+        if !verify_panel_auth_fields(&current_auth, &cur_login_user, cur_pw).await {
             return send_json(
                 stream,
                 403,
@@ -3642,34 +3716,38 @@ async fn handle_update_credentials(
         }
     }
 
-    let (eff_enabled, eff_mode, eff_user) = {
-        let mut d = state.data.write().await;
-        if target_mode == "custom" {
-            if let Some(u) = requested_user {
-                d.settings.admin_user = u;
-            }
-            if let Some(pw) = requested_new_pass {
-                let salt = crypto_gen::generate_hex(8);
-                let hash = crypto_gen::hash_password(pw, &salt);
-                d.settings.admin_pass_salt = salt;
-                d.settings.admin_pass_hash = hash;
-            }
+    let mut updated_auth = current_auth.clone();
+    if target_mode == "custom" {
+        if let Some(user) = requested_user.as_ref() {
+            updated_auth.user = user.clone();
         }
-        d.settings.panel_auth_mode = target_mode.clone();
-        if let Some(en) = requested_enabled {
-            d.settings.panel_auth_enabled = en;
+        if let Some(password) = requested_new_pass {
+            let salt = crypto_gen::generate_hex(8);
+            let hash = crypto_gen::hash_password(password, &salt);
+            updated_auth.salt = salt;
+            updated_auth.hash = hash;
         }
-        (
-            d.settings.panel_auth_enabled,
-            d.settings.panel_auth_mode.clone(),
-            if d.settings.panel_auth_mode == "custom" {
-                d.settings.admin_user.clone()
-            } else {
-                cur_login_user.clone()
-            },
-        )
+    }
+    updated_auth.mode = target_mode;
+    if let Some(enabled) = requested_enabled {
+        updated_auth.enabled = enabled;
+    }
+
+    let eff_enabled = updated_auth.enabled;
+    let eff_mode = updated_auth.mode.clone();
+    let eff_user = if eff_mode == "custom" {
+        updated_auth.user.clone()
+    } else {
+        cur_login_user
     };
-    state.save().await?;
+    if !persist_panel_auth_edit(state, current_auth, updated_auth).await? {
+        return send_json(
+            stream,
+            409,
+            &json!({"ok": false, "error": "Authentication settings changed concurrently; reload and retry"}),
+        )
+        .await;
+    }
 
     {
         let mut sessions = state.sessions.write().await;
@@ -5084,6 +5162,116 @@ mod p5_api_contract_tests {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn source_save_rejects_store_change_during_async_proxy_parsing() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-source-save-revision-{}-{}",
+            std::process::id(),
+            crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+
+        // The endpoint captures this before awaiting Core proxy-link parsing.
+        let expected_revision = state.data.revision();
+        tokio::task::yield_now().await;
+
+        // Simulate an unrelated request committing while parsing is in flight.
+        {
+            let mut current = state.data.write().await;
+            current.settings.admin_user = "concurrent-admin".into();
+        }
+
+        // The handler clones the latest Store after parsing, but binds the candidate
+        // to the pre-parse revision. The transaction must reject that stale candidate.
+        let mut candidate = state.data.read().await.clone();
+        candidate.base_revision = expected_revision;
+        let error =
+            transaction::commit_transaction_boxed(&state, Box::new(candidate), "api_source_save")
+                .await
+                .expect_err("stale source-save candidate must conflict");
+        assert!(error.to_string().contains("Transaction conflict"));
+        assert_eq!(
+            state.data.read().await.settings.admin_user,
+            "concurrent-admin"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_panel_auth_edit_conflict_and_save_failure() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-auth-edit-{}-{}",
+            std::process::id(),
+            crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let expected = {
+            let d = state.data.read().await;
+            PanelAuthFields::capture(&d.settings)
+        };
+        let mut updated = expected.clone();
+        updated.user = "updated-admin".into();
+        {
+            let mut d = state.data.write().await;
+            d.settings.admin_user = "concurrent-admin".into();
+            state.save_locked(&d).unwrap();
+        }
+        let before = std::fs::read(&state.path).unwrap();
+        assert!(
+            !persist_panel_auth_edit(&state, expected, updated)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            state.data.read().await.settings.admin_user,
+            "concurrent-admin"
+        );
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+
+        let expected = {
+            let d = state.data.read().await;
+            PanelAuthFields::capture(&d.settings)
+        };
+        let mut updated = expected.clone();
+        updated.user = "should-not-persist".into();
+        let generation = state.store_generation();
+        let saved = dir.join("original.json");
+        std::fs::rename(&state.path, &saved).unwrap();
+        std::fs::create_dir(&state.path).unwrap();
+        assert!(
+            persist_panel_auth_edit(&state, expected.clone(), updated)
+                .await
+                .is_err()
+        );
+        {
+            let d = state.data.read().await;
+            assert!(PanelAuthFields::capture(&d.settings) == expected);
+        }
+        assert_eq!(state.store_generation(), generation);
+        assert!(state.path.is_dir());
+        std::fs::remove_dir(&state.path).unwrap();
+        std::fs::rename(saved, &state.path).unwrap();
+
+        // Unrelated edits do not make a scoped authentication snapshot stale.
+        let mut updated = expected.clone();
+        updated.user = "accepted-admin".into();
+        {
+            let mut d = state.data.write().await;
+            d.sections[0].label = "independent edit".into();
+            state.save_locked(&d).unwrap();
+        }
+        assert!(
+            persist_panel_auth_edit(&state, expected, updated)
+                .await
+                .unwrap()
+        );
+        let persisted: RouterStoreData =
+            serde_json::from_slice(&std::fs::read(&state.path).unwrap()).unwrap();
+        assert_eq!(persisted.settings.admin_user, "accepted-admin");
+        assert_eq!(persisted.sections[0].label, "independent edit");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     fn set_telegram_router_name(store: &mut RouterStoreData, name: &str) {
         #[cfg(feature = "tg-bot")]
         {
@@ -6189,13 +6377,28 @@ mod tests {
         assert_eq!(parse_exit_country_query(""), (false, None));
         assert_eq!(parse_exit_country_query("refresh=1"), (true, None));
         assert_eq!(
-            parse_exit_country_query("refresh=true&node=NL%20Fast%2B1"),
+            parse_exit_country_query("refresh=TRUE&node=NL%20Fast%2B1"),
             (true, Some("NL Fast+1".to_string()))
         );
         assert_eq!(
-            parse_exit_country_query("node=DE-01&refresh=0"),
-            (false, Some("DE-01".to_string()))
+            parse_exit_country_query("node=DE-01&refresh=YeS"),
+            (true, Some("DE-01".to_string()))
         );
+        assert_eq!(
+            parse_exit_country_query("node=%20NL%20&refresh=0"),
+            (false, Some("NL".to_string()))
+        );
+    }
+
+    #[test]
+    fn percent_decode_query_val_preserves_malformed_escapes_and_lossy_utf8() {
+        assert_eq!(
+            percent_decode_query_val("A+B%2BC%GG%2").as_ref(),
+            "A B+C%GG%2"
+        );
+        assert_eq!(percent_decode_query_val("%FF").as_ref(), "�");
+        assert_eq!(percent_decode_query_val("%E2%9C%93").as_ref(), "✓");
+        assert_eq!(percent_decode_query_val("plain").as_ref(), "plain");
     }
 
     #[test]
