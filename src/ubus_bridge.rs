@@ -19952,8 +19952,6 @@ mod tests {
     use super::*;
     use crate::store::{OutboundSource, RoutingSection};
 
-
-
     #[tokio::test]
     async fn lightweight_cli_log_handler_uses_only_recent_log_snapshot() {
         let dir = std::env::temp_dir().join(format!(
