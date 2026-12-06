@@ -43,6 +43,6 @@ Last updated: 2026-12-06 (UTC)
 
 ## Verification and release boundary
 
-- Exact source-head workflow: [run 47700059391](https://github.com/Joka-kun/tachyon/actions/runs/47700059391), for `b4a0eca`. Frontend and ShellCheck/packager have passed; formatting and Clippy have passed; unit tests are running.
+- Exact source-head workflow: [run 47700059391](https://github.com/Joka-kun/tachyon/actions/runs/47700059391), for `b4a0eca`. Frontend, ShellCheck/packager, formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic compatibility and musl cross-compilation have passed; ARMv6/ARMv7 package build is in progress.
 - The prior `f6ba629` run exposed a compile error in the WARP compact-snapshot failure hint; commit `74efa1d` fixes the stale field access.
 - No release, package promotion, installation or deployment was performed.
