@@ -23165,6 +23165,9 @@ tls=TLSv1.3
         let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
         {
             let mut d = state.data.write().await;
+            // Keep the fixture isolated: factory defaults include nested condition
+            // groups unrelated to this section-inline trace dispatch test.
+            d.conditions.clear();
             d.sections = vec![crate::store::RoutingSection {
                 id: "bypass_sec".to_string(),
                 enabled: true,
