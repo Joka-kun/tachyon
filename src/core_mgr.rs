@@ -7392,7 +7392,10 @@ impl CoreManager {
                     any_changed = true;
                 }
                 let apply_error = if any_changed {
-                    self.apply_or_reload().await.err().map(|error| error.to_string())
+                    self.apply_or_reload()
+                        .await
+                        .err()
+                        .map(|error| error.to_string())
                 } else {
                     None
                 };
