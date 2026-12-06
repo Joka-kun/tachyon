@@ -2154,7 +2154,7 @@ pub fn resolve_tachyon_daemon_bin_path() -> PathBuf {
     PathBuf::from("/tmp/tachyon-rs/tachyon")
 }
 
-fn sha256_file_streaming(path: &Path) -> anyhow::Result<(String, u64)> {
+pub(crate) fn sha256_file_streaming(path: &Path) -> anyhow::Result<(String, u64)> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 65_536];
@@ -2170,33 +2170,49 @@ fn sha256_file_streaming(path: &Path) -> anyhow::Result<(String, u64)> {
     Ok((crypto_gen::bytes_to_hex(&hasher.finalize()), total))
 }
 
-fn stream_copy_executable(src: &Path, dst: &Path) -> anyhow::Result<()> {
-    if let Some(parent) = dst.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = dst.with_extension(format!("tmp.{}", std::process::id()));
-    {
-        let mut reader = std::fs::File::open(src)?;
-        let mut writer = std::fs::File::create(&tmp)?;
+pub(crate) fn binary_matches(
+    path: &Path,
+    expected_sha: &str,
+    expected_size: u64,
+) -> anyhow::Result<bool> {
+    let (actual_sha, actual_size) = sha256_file_streaming(path)?;
+    Ok(actual_size == expected_size && actual_sha == expected_sha)
+}
+
+pub(crate) fn stream_copy_executable(
+    src: &Path,
+    dst: &Path,
+    expected_sha: &str,
+    expected_size: u64,
+) -> anyhow::Result<()> {
+    let mut reader = std::fs::File::open(src)?;
+    crate::platform::write_file_durable_with(dst, |writer| {
+        let mut hasher = Sha256::new();
         let mut buf = [0u8; 65_536];
+        let mut total = 0u64;
         loop {
             let n = reader.read(&mut buf)?;
             if n == 0 {
                 break;
             }
             writer.write_all(&buf[..n])?;
+            hasher.update(&buf[..n]);
+            total += n as u64;
         }
-        writer.sync_all()?;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
-    }
-    if std::fs::rename(&tmp, dst).is_err() {
-        std::fs::copy(&tmp, dst)?;
-        let _ = std::fs::remove_file(&tmp);
-    }
+        // Validate the bytes actually staged, not just an earlier read of src.
+        if total != expected_size || crypto_gen::bytes_to_hex(&hasher.finalize()) != expected_sha {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "binary changed during copy",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            writer.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -2234,11 +2250,13 @@ pub fn backup_binary(
     let dst_bin = comp_dir.join("binary");
     let meta_path = comp_dir.join("meta.json");
 
+    // Metadata alone cannot prove that a previously saved binary is intact.
     let existing_matches = read_backup_meta(data_dir, norm)
-        .is_some_and(|m| m.sha256 == sha256 && m.size == size && dst_bin.is_file());
+        .is_some_and(|m| m.sha256 == sha256 && m.size == size)
+        && binary_matches(&dst_bin, &sha256, size).unwrap_or(false);
 
     if !existing_matches {
-        stream_copy_executable(src_bin_path, &dst_bin)?;
+        stream_copy_executable(src_bin_path, &dst_bin, &sha256, size)?;
     }
 
     let meta = BinaryBackupMeta {
@@ -2265,13 +2283,25 @@ pub fn rollback_binary(
         .ok_or_else(|| anyhow::anyhow!("Компонент '{component}' не поддерживает откат версии"))?;
     let meta = read_backup_meta(data_dir, norm)
         .ok_or_else(|| anyhow::anyhow!("Резервная копия для '{norm}' не найдена"))?;
+    rollback_binary_from_meta(data_dir, norm, target_bin_path, &meta)?;
+    Ok(meta)
+}
+
+/// Restore only the binary matching the supplied backup identity. Automatic
+/// rollback passes the receipt captured before this update, not mutable metadata.
+pub(crate) fn rollback_binary_from_meta(
+    data_dir: &Path,
+    component: &str,
+    target_bin_path: &Path,
+    meta: &BinaryBackupMeta,
+) -> anyhow::Result<()> {
+    let norm = normalize_backup_component(component)
+        .ok_or_else(|| anyhow::anyhow!("Компонент '{component}' не поддерживает откат версии"))?;
     let src_bin = backups_dir(data_dir).join(norm).join("binary");
-    let (actual_sha, actual_size) = sha256_file_streaming(&src_bin)?;
-    if actual_sha != meta.sha256 || actual_size != meta.size {
+    if !binary_matches(&src_bin, &meta.sha256, meta.size)? {
         anyhow::bail!("Контрольная сумма резервной копии '{norm}' повреждена");
     }
-    stream_copy_executable(&src_bin, target_bin_path)?;
-    Ok(meta)
+    stream_copy_executable(&src_bin, target_bin_path, &meta.sha256, meta.size)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -3217,6 +3247,66 @@ mod tests {
     }
 
     #[test]
+    fn test_stream_copy_rejects_changed_source_without_replacing_destination() {
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon_stream_copy_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let src = tmp.join("source");
+        let dst = tmp.join("destination");
+        std::fs::write(&src, b"expected").unwrap();
+        std::fs::write(&dst, b"previous").unwrap();
+        let (sha, size) = sha256_file_streaming(&src).unwrap();
+
+        // Same length, different contents after computing the expected hash.
+        std::fs::write(&src, b"modified").unwrap();
+        assert!(stream_copy_executable(&src, &dst, &sha, size).is_err());
+        assert_eq!(std::fs::read(&dst).unwrap(), b"previous");
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 2);
+
+        std::fs::write(&src, b"expected").unwrap();
+        stream_copy_executable(&src, &dst, &sha, size).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"expected");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
+        }
+
+        // A failed rename must not fall back to overwriting the destination.
+        let blocked = tmp.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(stream_copy_executable(&src, &blocked, &sha, size).is_err());
+        assert!(blocked.is_dir());
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 3);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_rollback_receipt_rejects_replaced_backup() {
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon-rollback-receipt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let source = tmp.join("source");
+        let target = tmp.join("target");
+        std::fs::write(&source, b"version1").unwrap();
+        std::fs::write(&target, b"installed").unwrap();
+        let first = backup_binary(&tmp, "tachyon-core", &source, "1.0.0").unwrap();
+        std::fs::write(&source, b"version2").unwrap();
+        let second = backup_binary(&tmp, "tachyon-core", &source, "2.0.0").unwrap();
+
+        assert!(rollback_binary_from_meta(&tmp, "tachyon-core", &target, &first).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"installed");
+        rollback_binary_from_meta(&tmp, "tachyon-core", &target, &second).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"version2");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn test_binary_backup_and_rollback_streaming() {
         let tmp = std::env::temp_dir().join(format!("tachyon_binbak_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
@@ -3231,6 +3321,18 @@ mod tests {
             read_backup_meta(&tmp, "tachyon").unwrap().sha256,
             meta.sha256
         );
+
+        // Matching metadata and size must not hide a corrupted backup.
+        let saved_bin = backups_dir(&tmp).join("tachyon").join("binary");
+        let original = std::fs::read(&bin_path).expect("read source");
+        let mut corrupted = original.clone();
+        corrupted[0] ^= 1;
+        std::fs::write(&saved_bin, &corrupted).expect("corrupt backup");
+        assert!(rollback_binary(&tmp, "tachyon", &bin_path).is_err());
+        assert_eq!(std::fs::read(&bin_path).unwrap(), original);
+        let repaired = backup_binary(&tmp, "tachyon", &bin_path, "2.0.0").expect("repair");
+        assert_eq!(repaired.sha256, meta.sha256);
+        assert_eq!(std::fs::read(&saved_bin).unwrap(), original);
 
         // Simulate upgrade to broken v2.0.1 and rollback to v2.0.0
         std::fs::write(&bin_path, b"ELF-tachyon-v2.0.1-broken").expect("write v2");
