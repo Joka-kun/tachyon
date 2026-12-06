@@ -894,7 +894,7 @@ async fn finish_store_replacement(
     for sid in &subs_to_refresh {
         let _ = core.refresh_subscription_source(sid).await;
     }
-    let _ = core.apply_or_reload().await;
+    let _ = apply_reload_boxed(core).await;
     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
 }
 
@@ -930,7 +930,7 @@ async fn handle_restore(
         {
             Ok(plan) => {
                 let _ = snapshots::restore_certs(state, &prof.certs);
-                let _ = core.apply_or_reload().await;
+                let _ = apply_reload_boxed(core).await;
                 send_json(
                     stream,
                     200,
@@ -947,7 +947,7 @@ async fn handle_restore(
     };
     match commit_and_sync_replacement(state, candidate, base_revision, "restore", None).await {
         Ok(plan) => {
-            let _ = core.apply_or_reload().await;
+            let _ = apply_reload_boxed(core).await;
             send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
         }
         Err(e) => send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await,
@@ -1099,7 +1099,7 @@ async fn dispatch_api(
         ("POST", "/api/core/reload")
         | ("POST", "/api/core/restart")
         | ("POST", "/api/agent/v1/reload")
-        | ("POST", "/api/agent/v1/restart") => match core.apply_or_reload().await {
+        | ("POST", "/api/agent/v1/restart") => match apply_reload_boxed(core).await {
             Ok(()) => send_json(stream, 200, &json!({"ok": true})).await,
             Err(e) => send_json(stream, 500, &json!({"ok": false, "error": e.to_string()})).await,
         },
@@ -1249,7 +1249,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(
                         stream,
                         200,
@@ -1283,7 +1283,7 @@ async fn dispatch_api(
                     if !crate::platform::is_entware() {
                         ubus_bridge::sync_router_luci_launcher(new_port, &new_base).await;
                     }
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1310,7 +1310,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1327,7 +1327,7 @@ async fn dispatch_api(
             candidate.sections.retain(|s| s.id != id);
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1377,7 +1377,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1399,7 +1399,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1419,7 +1419,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1439,7 +1439,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1488,7 +1488,7 @@ async fn dispatch_api(
                     if is_sub {
                         let _ = core.refresh_subscription_source(&src_id).await;
                     }
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1508,7 +1508,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1550,7 +1550,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1581,7 +1581,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1605,7 +1605,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1628,7 +1628,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -1656,7 +1656,7 @@ async fn dispatch_api(
                 }
                 match commit_and_sync(state, candidate).await {
                     Ok(plan) => {
-                        let _ = core.apply_or_reload().await;
+                        let _ = apply_reload_boxed(core).await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                     }
                     Err(e) => {
@@ -1681,7 +1681,7 @@ async fn dispatch_api(
                 candidate.servers.retain(|s| s.id != id);
                 match commit_and_sync(state, candidate).await {
                     Ok(plan) => {
-                        let _ = core.apply_or_reload().await;
+                        let _ = apply_reload_boxed(core).await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                     }
                     Err(e) => {
@@ -1765,7 +1765,7 @@ async fn dispatch_api(
                 }
                 match commit_and_sync(state, candidate).await {
                     Ok(plan) => {
-                        let _ = core.apply_or_reload().await;
+                        let _ = apply_reload_boxed(core).await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                     }
                     Err(e) => {
@@ -1790,7 +1790,7 @@ async fn dispatch_api(
                 candidate.profiles.retain(|p| p.id != id);
                 match commit_and_sync(state, candidate).await {
                     Ok(plan) => {
-                        let _ = core.apply_or_reload().await;
+                        let _ = apply_reload_boxed(core).await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                     }
                     Err(e) => {
@@ -1818,7 +1818,7 @@ async fn dispatch_api(
                 }
                 match commit_and_sync(state, candidate).await {
                     Ok(plan) => {
-                        let _ = core.apply_or_reload().await;
+                        let _ = apply_reload_boxed(core).await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                     }
                     Err(e) => {
@@ -1843,7 +1843,7 @@ async fn dispatch_api(
                 candidate.schedules.retain(|s| s.id != id);
                 match commit_and_sync(state, candidate).await {
                     Ok(plan) => {
-                        let _ = core.apply_or_reload().await;
+                        let _ = apply_reload_boxed(core).await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                     }
                     Err(e) => {
@@ -1869,7 +1869,7 @@ async fn dispatch_api(
                 }
                 match commit_and_sync(state, candidate).await {
                     Ok(plan) => {
-                        let _ = core.apply_or_reload().await;
+                        let _ = apply_reload_boxed(core).await;
                         send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                     }
                     Err(e) => {
@@ -1935,7 +1935,7 @@ async fn dispatch_api(
                 match commit_and_sync(state, candidate).await {
                     Ok(plan) => {
                         if proxy_changed {
-                            let _ = core.apply_or_reload().await;
+                            let _ = apply_reload_boxed(core).await;
                         }
                         tg_bot::set_runtime_override(None);
                         tg_bot::notify_bot_wakeup();
@@ -2615,7 +2615,7 @@ async fn dispatch_api(
             let count = candidate.import_legacy_router_files();
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(
                         stream,
                         200,
@@ -2667,7 +2667,7 @@ async fn dispatch_api(
             match snapshots::snapshot_restore(state, file_arg).await {
                 Ok(prof) => {
                     ubus_bridge::sync_app_state_to_json_and_cache(state).await;
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(
                         stream,
                         200,
@@ -2718,7 +2718,7 @@ async fn dispatch_api(
                 snapshots::ImportOutcome::ResponseOnly(v) => send_json(stream, 200, &v).await,
                 snapshots::ImportOutcome::AppliedState { response } => {
                     ubus_bridge::sync_app_state_to_json_and_cache(state).await;
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &response).await
                 }
             }
@@ -2738,7 +2738,7 @@ async fn dispatch_api(
                 snapshots::ImportOutcome::ResponseOnly(v) => send_json(stream, 200, &v).await,
                 snapshots::ImportOutcome::AppliedState { response } => {
                     ubus_bridge::sync_app_state_to_json_and_cache(state).await;
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &response).await
                 }
             }
@@ -2793,7 +2793,7 @@ async fn dispatch_api(
             match snapshots::reset_settings_to_defaults(state).await {
                 Ok(resp) => {
                     ubus_bridge::sync_app_state_to_json_and_cache(state).await;
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &resp).await
                 }
                 Err(e) => {
@@ -2986,7 +2986,7 @@ async fn dispatch_api(
             }
             match commit_and_sync(state, candidate).await {
                 Ok(plan) => {
-                    let _ = core.apply_or_reload().await;
+                    let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
                 }
                 Err(e) => {
@@ -4978,8 +4978,9 @@ async fn sync_uci_snapshot_after_rollback(state: &Arc<AppState>) {
     ubus_bridge::sync_app_state_to_json_and_cache(state).await;
 }
 
+// Keep the large Core reload future out of REST handler state and debug stack frames.
 #[inline(never)]
-fn apply_reload_after_rollback_boxed(
+fn apply_reload_boxed(
     core: &Arc<CoreManager>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>> {
     Box::pin(core.apply_or_reload())
@@ -5101,7 +5102,7 @@ fn rollback_config_history_boxed<'a>(
         let reload_ok = if core.is_manually_stopped() {
             true
         } else {
-            apply_reload_after_rollback_boxed(core).await.is_ok()
+            apply_reload_boxed(core).await.is_ok()
         };
 
         if target_was_working && reload_ok {
