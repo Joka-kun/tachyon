@@ -42,6 +42,72 @@ const STALE_JOB_SECS: i64 = 300;
 
 static AUTO_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static LIST_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+// The lock belongs to the installation root, not the configurable data or
+// temporary directory. Never unlink the lock file: another process may hold
+// its inode. Closing the handle releases the OS lock, including on exit.
+pub(crate) fn try_binary_operation() -> Result<std::fs::File, String> {
+    let layout = crate::platform::paths();
+    #[cfg(target_os = "linux")]
+    let dir = layout.root.join("etc/tachyon");
+    #[cfg(not(target_os = "linux"))]
+    let dir = layout.data_dir.clone();
+    try_binary_operation_at(&dir.join(".binary-operation.lock"))
+}
+
+fn try_binary_operation_at(path: &Path) -> Result<std::fs::File, String> {
+    let acquire = || -> std::io::Result<std::fs::File> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        // Installation directory must be administrator-controlled.
+        // Reject non-regular existing paths instead of replacing them.
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if !meta.is_file() => {
+                return Err(std::io::Error::other("lock path is not a regular file"));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        options.open(path)
+    };
+    let file = acquire().map_err(|e| format!("Не удалось открыть блокировку обновления: {e}"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err("Другая операция с бинарными компонентами уже выполняется".to_string())
+        }
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(format!("Не удалось захватить блокировку обновления: {e}"))
+        }
+    }
+}
+
+fn is_binary_install_action(canon: &str, action: &str) -> bool {
+    match canon {
+        "sing_box" => matches!(
+            action,
+            "install"
+                | "reinstall"
+                | "install_version"
+                | "install_tachyon_core"
+                | "install_stable"
+                | "install_extended"
+                | "install_extended_compressed"
+                | "install_tiny"
+                | "install_lx"
+        ),
+        "tachyon" => matches!(action, "install" | "reinstall" | "install_version"),
+        _ => false,
+    }
+}
 
 pub fn resolve_known_component(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -4153,25 +4219,21 @@ async fn run_component_job(
 ) {
     let result = match (canon.as_str(), action.as_str()) {
         (_, "check_update" | "check") => perform_check_update(&core, &canon, Some(&job_id)).await,
-        (
-            "sing_box",
-            "install"
-            | "reinstall"
-            | "install_tachyon_core"
-            | "install_stable"
-            | "install_extended"
-            | "install_extended_compressed"
-            | "install_tiny"
-            | "install_lx",
-        ) => install_core_binary_release(&core, &job_id, &action, None).await,
-        ("sing_box", "install_version") => {
-            install_core_binary_release(&core, &job_id, &action, arg.as_deref()).await
+        ("sing_box", act) if is_binary_install_action("sing_box", act) => {
+            let tag = if act == "install_version" {
+                arg.as_deref()
+            } else {
+                None
+            };
+            install_core_binary_release(&core, &job_id, &action, tag).await
         }
-        ("tachyon", "install" | "reinstall") => {
-            install_tachyon_release(&core, &job_id, &action, None).await
-        }
-        ("tachyon", "install_version") => {
-            install_tachyon_release(&core, &job_id, &action, arg.as_deref()).await
+        ("tachyon", act) if is_binary_install_action("tachyon", act) => {
+            let tag = if act == "install_version" {
+                arg.as_deref()
+            } else {
+                None
+            };
+            install_tachyon_release(&core, &job_id, &action, tag).await
         }
         _ => {
             let sync_res = core.component_action(&canon, &action, arg.as_deref()).await;
@@ -4234,6 +4296,25 @@ pub async fn start_component_action(
     };
     let disp = component_display_name(canon);
     let act = raw_action.trim();
+    let binary_guard = if is_binary_install_action(canon, act) {
+        match try_binary_operation() {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                return json!({
+                    "success": false,
+                    "running": false,
+                    "completed": true,
+                    "kind": "component",
+                    "component": public_component_name(canon),
+                    "action": act,
+                    "exit_code": 1,
+                    "message": error,
+                });
+            }
+        }
+    } else {
+        None
+    };
     let now = store::unix_now_secs();
     let job_slug = if canon == "sing_box" {
         "tachyon-core"
@@ -4276,6 +4357,7 @@ pub async fn start_component_action(
     let act_c = act.to_string();
     let arg_c = arg.map(str::to_string);
     tokio::spawn(async move {
+        let _binary_guard = binary_guard;
         run_component_job(core_c, jid_c, canon_c, act_c, arg_c).await;
     });
     initial
@@ -4413,6 +4495,7 @@ pub async fn switch_edition(
     if trimmed != "full" && trimmed != "light" {
         return Err("Укажите редакцию 'full' или 'light'".to_string());
     }
+    let binary_guard = try_binary_operation()?;
     let target = normalize_edition(&trimmed);
     let (prev_edition, prev_core_edition) = snapshot_edition_preferences(&core.state).await;
     apply_edition_preferences(&core.state, target, with_core).await?;
@@ -4457,6 +4540,7 @@ pub async fn switch_edition(
     let jid_c = job_id.clone();
     let target_s = target.to_string();
     tokio::spawn(async move {
+        let _binary_guard = binary_guard;
         let mut core_switched = false;
         if with_core {
             append_job_log(
@@ -4521,6 +4605,7 @@ pub async fn switch_edition_cli(
     if trimmed != "full" && trimmed != "light" {
         return Err("Expected edition 'full' or 'light'".to_string());
     }
+    let _binary_guard = try_binary_operation()?;
     let target = normalize_edition(&trimmed);
     let (prev_edition, prev_core_edition) = snapshot_edition_preferences(state).await;
     apply_edition_preferences(state, target, with_core).await?;
@@ -5810,6 +5895,53 @@ mod tests {
         assert_eq!(sanitize_job_id(&second), second);
         let escaped = new_component_job_id("comp-edition", "../light", 42);
         assert_eq!(sanitize_job_id(&escaped), escaped);
+    }
+
+    #[test]
+    fn test_binary_operation_guard_and_job_identity() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-binary-operation-{}",
+            crypto_gen::generate_hex(8)
+        ));
+        let path = dir.join("operation.lock");
+        let guard = try_binary_operation_at(&path).unwrap();
+        assert!(try_binary_operation_at(&path).is_err());
+        drop(guard);
+        let next = try_binary_operation_at(&path).unwrap();
+        assert!(path.is_file());
+        drop(next);
+        let blocked = dir.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(try_binary_operation_at(&blocked).is_err());
+        assert!(blocked.is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        for action in [
+            "install",
+            "reinstall",
+            "install_version",
+            "install_tachyon_core",
+            "install_stable",
+            "install_extended",
+            "install_extended_compressed",
+            "install_tiny",
+            "install_lx",
+        ] {
+            assert!(is_binary_install_action("sing_box", action));
+        }
+        for action in ["install", "reinstall", "install_version"] {
+            assert!(is_binary_install_action("tachyon", action));
+        }
+        assert!(!is_binary_install_action("sing_box", "backup"));
+        assert!(!is_binary_install_action("sing_box", "check"));
+        assert!(!is_binary_install_action("lists", "install"));
+
+        let action = "x".repeat(100);
+        let first = new_component_job_id("comp-tachyon-core", &action, i64::MAX);
+        let second = new_component_job_id("comp-tachyon-core", &action, i64::MAX);
+        assert_ne!(first, second);
+        assert_eq!(sanitize_job_id(&first), first);
+        assert_eq!(sanitize_job_id(&second), second);
     }
 
     #[tokio::test]
