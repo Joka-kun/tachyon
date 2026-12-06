@@ -48,9 +48,10 @@ describe('connectionWizard Quick Start Presets', () => {
         'firebaseinstallations.googleapis.com',
       ]),
     );
-    expect(
-      getDirectBypassExcludedDomains(['google_services']),
-    ).toEqual([...GOOGLE_AI_DIRECT_EXCLUSIONS]);
+    const googleAiExclusions = getDirectBypassExcludedDomains([
+      'google_services',
+    ]);
+    expect(googleAiExclusions).toEqual([...GOOGLE_AI_DIRECT_EXCLUSIONS]);
     expect(getDirectBypassExcludedDomains(['steam'])).toEqual([]);
 
     for (const id of ['ru_all_in_one', 'ru_max_adblock', 'gaming_stream']) {
