@@ -9164,6 +9164,7 @@ mod core_mgr_tests {
             source_type: "subscription".to_string(),
             subscription_urls: vec!["https://example.org/sub".to_string()],
             subscription_update_interval: "1h".to_string(),
+            subscription_update_enabled: true,
             last_updated_unix: 1_000,
             ..Default::default()
         };
