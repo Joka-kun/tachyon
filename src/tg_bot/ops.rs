@@ -2531,22 +2531,35 @@ async fn import_snapshot_payload_reply(
 }
 
 async fn render_lkg_view(state: &Arc<AppState>) -> BotReply {
-    let (ru, observing, rem_secs, lkg_exists, lkg_info) = {
-        let d = state.data.read().await;
-        let live = state.live.read().await;
-        let exists = state.lkg_path.exists();
-        let loaded = if exists {
-            transaction::load_known_good(&state.lkg_path).ok()
+    let lkg_path = state.lkg_path.clone();
+    let lkg_status = tokio::task::spawn_blocking(move || {
+        let exists = lkg_path.exists();
+        let info = if exists {
+            transaction::load_known_good(&lkg_path).ok().map(|loaded| {
+                (
+                    loaded.sections.len(),
+                    loaded.outbound_sources.len(),
+                    loaded.servers.len(),
+                )
+            })
         } else {
             None
         };
-        (
-            is_ru(&d),
-            live.lkg_observing,
-            live.lkg_remaining_secs,
-            exists,
-            loaded.map(|l| (l.sections.len(), l.outbound_sources.len(), l.servers.len())),
-        )
+        (exists, info)
+    })
+    .await;
+    let (lkg_exists, lkg_info) = match lkg_status {
+        Ok(status) => status,
+        Err(_) => (state.lkg_path.exists(), None),
+    };
+
+    let ru = {
+        let d = state.data.read().await;
+        is_ru(&d)
+    };
+    let (observing, rem_secs) = {
+        let live = state.live.read().await;
+        (live.lkg_observing, live.lkg_remaining_secs)
     };
 
     let lkg_summary = match lkg_info {
