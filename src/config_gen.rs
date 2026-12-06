@@ -35723,11 +35723,13 @@ proxies:
         let rules_contain_all_dc = |cfg: &Value| -> bool {
             cfg["route"]["rules"].as_array().is_some_and(|rules| {
                 rules.iter().any(|r| {
-                    r.get("ip_cidr").and_then(Value::as_array).is_some_and(|arr| {
-                        dc_cidrs
-                            .iter()
-                            .all(|cidr| arr.iter().any(|v| v.as_str() == Some(*cidr)))
-                    })
+                    r.get("ip_cidr")
+                        .and_then(Value::as_array)
+                        .is_some_and(|arr| {
+                            dc_cidrs
+                                .iter()
+                                .all(|cidr| arr.iter().any(|v| v.as_str() == Some(*cidr)))
+                        })
                 })
             })
         };
@@ -35753,8 +35755,7 @@ proxies:
             ..Default::default()
         });
 
-        let cfg_off =
-            compile_core_config(&store).expect("compile telegram section (subnets off)");
+        let cfg_off = compile_core_config(&store).expect("compile telegram section (subnets off)");
         assert!(
             !rules_contain_all_dc(&cfg_off),
             "Telegram DC IP CIDRs must NOT be emitted when community_subnets is false"
@@ -35762,8 +35763,7 @@ proxies:
 
         store.conditions[0].community_subnets = true;
         store.sections[0].community_subnets = true;
-        let cfg_on =
-            compile_core_config(&store).expect("compile telegram section (subnets on)");
+        let cfg_on = compile_core_config(&store).expect("compile telegram section (subnets on)");
         assert!(
             rules_contain_all_dc(&cfg_on),
             "Telegram DC IP CIDRs must be emitted when community_subnets is true"
