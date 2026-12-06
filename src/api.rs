@@ -2596,7 +2596,8 @@ async fn dispatch_other_api(
             // Snapshot quickly, then run CPU-heavy compilation outside the async runtime
             // and without holding the Store read lock. Config-plan requests must not stall
             // unrelated API work or keep writers waiting for the compiler.
-            let snapshot = state.data.read().await.clone();
+            // Planning and both compilers consume startup inputs, not UI/runtime metadata.
+            let snapshot = Box::new(state.data.read().await.startup_projection());
             let compiled = tokio::task::spawn_blocking(move || {
                 let (plan, compiled_core) =
                     transaction::analyze_config_plan_with_compiled(&snapshot);
