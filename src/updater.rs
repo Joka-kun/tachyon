@@ -42,6 +42,72 @@ const STALE_JOB_SECS: i64 = 300;
 
 static AUTO_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static LIST_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+// The lock belongs to the installation root, not the configurable data or
+// temporary directory. Never unlink the lock file: another process may hold
+// its inode. Closing the handle releases the OS lock, including on exit.
+pub(crate) fn try_binary_operation() -> Result<std::fs::File, String> {
+    let layout = crate::platform::paths();
+    #[cfg(target_os = "linux")]
+    let dir = layout.root.join("etc/tachyon");
+    #[cfg(not(target_os = "linux"))]
+    let dir = layout.data_dir.clone();
+    try_binary_operation_at(&dir.join(".binary-operation.lock"))
+}
+
+fn try_binary_operation_at(path: &Path) -> Result<std::fs::File, String> {
+    let acquire = || -> std::io::Result<std::fs::File> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        // Installation directory must be administrator-controlled.
+        // Reject non-regular existing paths instead of replacing them.
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if !meta.is_file() => {
+                return Err(std::io::Error::other("lock path is not a regular file"));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        options.open(path)
+    };
+    let file = acquire().map_err(|e| format!("Не удалось открыть блокировку обновления: {e}"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err("Другая операция с бинарными компонентами уже выполняется".to_string())
+        }
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(format!("Не удалось захватить блокировку обновления: {e}"))
+        }
+    }
+}
+
+fn is_binary_install_action(canon: &str, action: &str) -> bool {
+    match canon {
+        "sing_box" => matches!(
+            action,
+            "install"
+                | "reinstall"
+                | "install_version"
+                | "install_tachyon_core"
+                | "install_stable"
+                | "install_extended"
+                | "install_extended_compressed"
+                | "install_tiny"
+                | "install_lx"
+        ),
+        "tachyon" => matches!(action, "install" | "reinstall" | "install_version"),
+        _ => false,
+    }
+}
 
 pub fn resolve_known_component(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -95,6 +161,17 @@ fn sanitize_job_id(raw: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .take(80)
         .collect()
+}
+
+// Preserve the job file naming alphabet and length limit while preventing
+// same-second requests from sharing a status file or staging directory.
+fn new_component_job_id(prefix: &str, action: &str, now: i64) -> String {
+    let mut safe_action = sanitize_job_id(action);
+    safe_action.truncate(safe_action.len().min(24));
+    format!(
+        "{prefix}-{safe_action}-{now}-{}",
+        crypto_gen::generate_hex(8)
+    )
 }
 
 pub fn split_version_parts(raw: &str) -> (Vec<u64>, Option<&str>) {
@@ -3029,11 +3106,26 @@ pub fn sync_staged_entware_assets(
     updated
 }
 
-fn install_binary_durable(extracted_bin: &Path, target_bin: &Path) -> std::io::Result<()> {
-    let bytes = std::fs::read(extracted_bin)?;
-    let _ = crate::platform::write_file_if_changed_durable(target_bin, &bytes)?;
-    set_unix_mode(target_bin, 0o755);
-    Ok(())
+// Share the verified streaming replacement used by backup/rollback. Entware
+// retains its no-op shortcut for an identical executable to limit flash wear.
+fn install_binary_durable(
+    extracted_bin: &Path,
+    target_bin: &Path,
+    skip_identical: bool,
+) -> anyhow::Result<()> {
+    let (sha, size) = snapshots::sha256_file_streaming(extracted_bin)?;
+    if skip_identical && snapshots::binary_matches(target_bin, &sha, size).unwrap_or(false) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(target_bin)?.permissions().mode();
+            if mode & 0o7777 != 0o755 {
+                std::fs::set_permissions(target_bin, std::fs::Permissions::from_mode(0o755))?;
+            }
+        }
+        return Ok(());
+    }
+    snapshots::stream_copy_executable(extracted_bin, target_bin, &sha, size)
 }
 
 pub fn resolve_tachyon_self_bin_path() -> PathBuf {
@@ -3109,34 +3201,6 @@ fn component_error_payload(
         "exit_code": 1,
         "updated_at": store::unix_now_secs(),
     })
-}
-
-fn atomic_swap_binary(extracted_bin: &Path, target_bin: &Path) -> std::io::Result<()> {
-    let tmp_swap = target_bin.with_extension("new");
-    let res = (|| -> std::io::Result<()> {
-        if let Some(parent) = target_bin.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(extracted_bin, &tmp_swap)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tmp_swap, std::fs::Permissions::from_mode(0o755));
-        }
-        // Windows FlushFileBuffers needs a writable handle, not a read-only one.
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&tmp_swap)?
-            .sync_all()?;
-        std::fs::rename(&tmp_swap, target_bin)?;
-        #[cfg(unix)]
-        crate::platform::sync_parent_dir(target_bin);
-        Ok(())
-    })();
-    if res.is_err() {
-        let _ = std::fs::remove_file(&tmp_swap);
-    }
-    res
 }
 
 struct StageReleaseSpec<'a> {
@@ -3568,6 +3632,20 @@ async fn stage_release_binary(
     })
 }
 
+// A configured backup must succeed before the installed binary is replaced.
+async fn create_required_backup(
+    data_dir: &Path,
+    component: &'static str,
+    binary: &Path,
+    current: &str,
+) -> anyhow::Result<snapshots::BinaryBackupMeta> {
+    let dir = data_dir.to_path_buf();
+    let src = binary.to_path_buf();
+    let version = current.to_owned();
+    tokio::task::spawn_blocking(move || snapshots::backup_binary(&dir, component, &src, &version))
+        .await?
+}
+
 async fn install_core_binary_release(
     core: &Arc<CoreManager>,
     job_id: &str,
@@ -3640,20 +3718,28 @@ async fn install_core_binary_release(
     }
 
     let data_dir = snapshots::data_dir_for_state(&core.state);
-    if staged.backup_enabled && core_bin_path.is_file() {
+    let backup = if staged.backup_enabled && core_bin_path.is_file() {
         append_job_log(
             job_id,
             Some("backup"),
             &format!("[INFO] Создание резервной копии текущей версии ({current})..."),
         );
-        let dd = data_dir.clone();
-        let src = core_bin_path.clone();
-        let cv = current.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            snapshots::backup_binary(&dd, "tachyon-core", &src, &cv)
-        })
-        .await;
-    }
+        match create_required_backup(&data_dir, "tachyon-core", &core_bin_path, &current).await {
+            Ok(meta) => Some(meta),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&stage_dir);
+                return component_error_payload(
+                    canon,
+                    action,
+                    job_id,
+                    &current,
+                    format!("Не удалось создать резервную копию; обновление отменено: {e}"),
+                );
+            }
+        }
+    } else {
+        None
+    };
 
     append_job_log(
         job_id,
@@ -3664,11 +3750,11 @@ async fn install_core_binary_release(
         ),
     );
     let _ = core.stop().await;
-    let install_res = if crate::platform::is_entware() {
-        install_binary_durable(&extracted_bin, &core_bin_path)
-    } else {
-        atomic_swap_binary(&extracted_bin, &core_bin_path)
-    };
+    let install_res = install_binary_durable(
+        &extracted_bin,
+        &core_bin_path,
+        crate::platform::is_entware(),
+    );
 
     if let Err(e) = install_res {
         let _ = std::fs::remove_dir_all(&stage_dir);
@@ -3708,28 +3794,77 @@ async fn install_core_binary_release(
         "[INFO] Запуск обновлённого ядра...",
     );
     if let Err(e) = core.start().await {
-        append_job_log(
-            job_id,
-            Some("rollback"),
-            &format!("[WARN] Ошибка запуска нового ядра ({e}), выполняю откат..."),
-        );
-        let dd = data_dir.clone();
-        let dst = core_bin_path.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            snapshots::rollback_binary(&dd, "tachyon-core", &dst)
-        })
-        .await;
-        let _ =
-            crypto_gen::write_file_if_changed(&core_ver_path, format!("{current}\n").as_bytes());
-        let _ = core.start().await;
-        core.refresh_core_version().await;
-        return component_error_payload(
-            canon,
-            action,
-            job_id,
-            &current,
-            format!("Новое ядро не запустилось ({e}); выполнен откат на {current}"),
-        );
+        let (installed_version, changed, rollback_status, message) = if let Some(backup) = backup {
+            append_job_log(
+                job_id,
+                Some("rollback"),
+                &format!("[WARN] Ошибка запуска нового ядра ({e}), выполняю откат..."),
+            );
+            let dd = data_dir.clone();
+            let dst = core_bin_path.clone();
+            let restored_version = backup.version.clone();
+            let rollback = tokio::task::spawn_blocking(move || {
+                snapshots::rollback_binary_from_meta(&dd, "tachyon-core", &dst, &backup)
+            })
+            .await
+            .unwrap_or_else(|err| Err(err.into()));
+
+            match rollback {
+                Err(err) => (
+                    target_ver.clone(),
+                    true,
+                    "failed",
+                    format!("Новое ядро не запустилось ({e}); ошибка отката: {err}"),
+                ),
+                Ok(()) => {
+                    if let Err(err) = crypto_gen::write_file_if_changed(
+                        &core_ver_path,
+                        format!("{restored_version}\n").as_bytes(),
+                    ) {
+                        append_job_log(
+                            job_id,
+                            Some("rollback"),
+                            &format!("[WARN] Не удалось записать версию: {err}"),
+                        );
+                    }
+                    let restart = core.start().await;
+                    core.refresh_core_version().await;
+                    match restart {
+                        Ok(()) => (
+                            restored_version.clone(),
+                            false,
+                            "binary_restored_started",
+                            format!(
+                                "Новое ядро не запустилось ({e}); резервный бинарник {restored_version} восстановлен, запуск выполнен"
+                            ),
+                        ),
+                        Err(err) => (
+                            restored_version.clone(),
+                            false,
+                            "binary_restored_restart_failed",
+                            format!(
+                                "Новое ядро не запустилось ({e}); бинарник восстановлен, повторный запуск не удался: {err}"
+                            ),
+                        ),
+                    }
+                }
+            }
+        } else {
+            (
+                target_ver.clone(),
+                true,
+                "not_attempted",
+                format!(
+                    "Новое ядро не запустилось ({e}); резервная копия для этого обновления отсутствует, откат не выполнялся"
+                ),
+            )
+        };
+        let mut result =
+            component_error_payload(canon, action, job_id, &installed_version, message);
+        result["changed"] = json!(changed);
+        result["latest_version"] = json!(target_ver);
+        result["rollback_status"] = json!(rollback_status);
+        return result;
     }
 
     write_installed_build_entry(
@@ -3935,13 +4070,17 @@ async fn install_tachyon_release(
             Some("backup"),
             &format!("[INFO] Создание резервной копии текущей версии ({current})..."),
         );
-        let dd = data_dir.clone();
-        let src = self_bin_path.clone();
-        let cv = current.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            snapshots::backup_binary(&dd, "tachyon", &src, &cv)
-        })
-        .await;
+        if let Err(e) = create_required_backup(&data_dir, "tachyon", &self_bin_path, &current).await
+        {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            return component_error_payload(
+                canon,
+                action,
+                job_id,
+                &current,
+                format!("Не удалось создать резервную копию; обновление отменено: {e}"),
+            );
+        }
     }
 
     append_job_log(
@@ -3957,14 +4096,10 @@ async fn install_tachyon_release(
     let extracted_swap = extracted_bin.clone();
     let target_swap = self_bin_path.clone();
     let swap_res = tokio::task::spawn_blocking(move || {
-        if is_entware {
-            install_binary_durable(&extracted_swap, &target_swap)
-        } else {
-            atomic_swap_binary(&extracted_swap, &target_swap)
-        }
+        install_binary_durable(&extracted_swap, &target_swap, is_entware)
     })
     .await
-    .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+    .unwrap_or_else(|e| Err(e.into()));
     if let Err(e) = swap_res {
         let _ = std::fs::remove_dir_all(&stage_dir);
         return component_error_payload(
@@ -4081,25 +4216,21 @@ async fn run_component_job(
 ) {
     let result = match (canon.as_str(), action.as_str()) {
         (_, "check_update" | "check") => perform_check_update(&core, &canon, Some(&job_id)).await,
-        (
-            "sing_box",
-            "install"
-            | "reinstall"
-            | "install_tachyon_core"
-            | "install_stable"
-            | "install_extended"
-            | "install_extended_compressed"
-            | "install_tiny"
-            | "install_lx",
-        ) => install_core_binary_release(&core, &job_id, &action, None).await,
-        ("sing_box", "install_version") => {
-            install_core_binary_release(&core, &job_id, &action, arg.as_deref()).await
+        ("sing_box", act) if is_binary_install_action("sing_box", act) => {
+            let tag = if act == "install_version" {
+                arg.as_deref()
+            } else {
+                None
+            };
+            install_core_binary_release(&core, &job_id, &action, tag).await
         }
-        ("tachyon", "install" | "reinstall") => {
-            install_tachyon_release(&core, &job_id, &action, None).await
-        }
-        ("tachyon", "install_version") => {
-            install_tachyon_release(&core, &job_id, &action, arg.as_deref()).await
+        ("tachyon", act) if is_binary_install_action("tachyon", act) => {
+            let tag = if act == "install_version" {
+                arg.as_deref()
+            } else {
+                None
+            };
+            install_tachyon_release(&core, &job_id, &action, tag).await
         }
         _ => {
             let sync_res = core.component_action(&canon, &action, arg.as_deref()).await;
@@ -4162,14 +4293,32 @@ pub async fn start_component_action(
     };
     let disp = component_display_name(canon);
     let act = raw_action.trim();
+    let binary_guard = if is_binary_install_action(canon, act) {
+        match try_binary_operation() {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                return json!({
+                    "success": false,
+                    "running": false,
+                    "completed": true,
+                    "kind": "component",
+                    "component": public_component_name(canon),
+                    "action": act,
+                    "exit_code": 1,
+                    "message": error,
+                });
+            }
+        }
+    } else {
+        None
+    };
     let now = store::unix_now_secs();
-    let safe_act = sanitize_job_id(act);
     let job_slug = if canon == "sing_box" {
         "tachyon-core"
     } else {
         canon
     };
-    let job_id = format!("comp-{job_slug}-{safe_act}-{now}");
+    let job_id = new_component_job_id(&format!("comp-{job_slug}"), act, now);
     let cur = current_component_version(core, canon).await;
     let initial = json!({
         "success": true,
@@ -4205,6 +4354,7 @@ pub async fn start_component_action(
     let act_c = act.to_string();
     let arg_c = arg.map(str::to_string);
     tokio::spawn(async move {
+        let _binary_guard = binary_guard;
         run_component_job(core_c, jid_c, canon_c, act_c, arg_c).await;
     });
     initial
@@ -4342,12 +4492,13 @@ pub async fn switch_edition(
     if trimmed != "full" && trimmed != "light" {
         return Err("Укажите редакцию 'full' или 'light'".to_string());
     }
+    let binary_guard = try_binary_operation()?;
     let target = normalize_edition(&trimmed);
     let (prev_edition, prev_core_edition) = snapshot_edition_preferences(&core.state).await;
     apply_edition_preferences(&core.state, target, with_core).await?;
 
     let now = store::unix_now_secs();
-    let job_id = format!("comp-edition-{target}-{now}");
+    let job_id = new_component_job_id("comp-edition", target, now);
     let current_ver = store::TACHYON_VERSION.to_string();
     let initial = json!({
         "success": true,
@@ -4386,6 +4537,7 @@ pub async fn switch_edition(
     let jid_c = job_id.clone();
     let target_s = target.to_string();
     tokio::spawn(async move {
+        let _binary_guard = binary_guard;
         let mut core_switched = false;
         if with_core {
             append_job_log(
@@ -4450,12 +4602,13 @@ pub async fn switch_edition_cli(
     if trimmed != "full" && trimmed != "light" {
         return Err("Expected edition 'full' or 'light'".to_string());
     }
+    let _binary_guard = try_binary_operation()?;
     let target = normalize_edition(&trimmed);
     let (prev_edition, prev_core_edition) = snapshot_edition_preferences(state).await;
     apply_edition_preferences(state, target, with_core).await?;
 
     let now = store::unix_now_secs();
-    let job_id = format!("cli-edition-{target}-{now}");
+    let job_id = new_component_job_id("cli-edition", target, now);
     let mut core_result = Value::Null;
     let mut core_switched = false;
     if with_core {
@@ -5731,6 +5884,83 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_binary_operation_guard_and_job_identity() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-binary-operation-{}",
+            crypto_gen::generate_hex(8)
+        ));
+        let path = dir.join("operation.lock");
+        let guard = try_binary_operation_at(&path).unwrap();
+        assert!(try_binary_operation_at(&path).is_err());
+        drop(guard);
+        let next = try_binary_operation_at(&path).unwrap();
+        assert!(path.is_file());
+        drop(next);
+        let blocked = dir.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(try_binary_operation_at(&blocked).is_err());
+        assert!(blocked.is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        for action in [
+            "install",
+            "reinstall",
+            "install_version",
+            "install_tachyon_core",
+            "install_stable",
+            "install_extended",
+            "install_extended_compressed",
+            "install_tiny",
+            "install_lx",
+        ] {
+            assert!(is_binary_install_action("sing_box", action));
+        }
+        for action in ["install", "reinstall", "install_version"] {
+            assert!(is_binary_install_action("tachyon", action));
+        }
+        assert!(!is_binary_install_action("sing_box", "backup"));
+        assert!(!is_binary_install_action("sing_box", "check"));
+        assert!(!is_binary_install_action("lists", "install"));
+
+        let action = "x".repeat(100);
+        let first = new_component_job_id("comp-tachyon-core", &action, i64::MAX);
+        let second = new_component_job_id("comp-tachyon-core", &action, i64::MAX);
+        assert_ne!(first, second);
+        assert_eq!(sanitize_job_id(&first), first);
+        assert_eq!(sanitize_job_id(&second), second);
+    }
+
+    #[tokio::test]
+    async fn test_required_backup_propagates_storage_failure() {
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon-required-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let binary = tmp.join("binary");
+        let data_dir = tmp.join("data");
+        std::fs::write(&binary, b"installed").unwrap();
+        std::fs::write(&data_dir, b"not a directory").unwrap();
+
+        for component in ["tachyon", "tachyon-core"] {
+            assert!(
+                create_required_backup(&data_dir, component, &binary, "2.0.0")
+                    .await
+                    .is_err()
+            );
+            assert_eq!(std::fs::read(&binary).unwrap(), b"installed");
+        }
+
+        std::fs::remove_file(&data_dir).unwrap();
+        for component in ["tachyon", "tachyon-core"] {
+            create_required_backup(&data_dir, component, &binary, "2.0.0")
+                .await
+                .unwrap();
+            assert!(snapshots::read_backup_meta(&data_dir, component).is_some());
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn test_version_comparison_and_status() {
         assert_eq!(
             compare_versions("0.4.8", "v0.5.1"),
@@ -6935,9 +7165,27 @@ arch mipsel-3.4_kn 20
         let target = dir.join("tachyon-core");
         std::fs::write(&staged, b"new-elf-binary").unwrap();
         std::fs::write(&target, b"old-elf-binary").unwrap();
-        atomic_swap_binary(&staged, &target).expect("atomic swap succeeds");
+        install_binary_durable(&staged, &target, false).expect("atomic swap succeeds");
         assert_eq!(std::fs::read(&target).unwrap(), b"new-elf-binary");
-        assert!(!dir.join("tachyon-core.new").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let before = std::fs::metadata(&target).unwrap();
+            assert_eq!(before.permissions().mode() & 0o7777, 0o755);
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+            install_binary_durable(&staged, &target, true).expect("identical install");
+            let after = std::fs::metadata(&target).unwrap();
+            assert_eq!(before.ino(), after.ino());
+            assert_eq!(after.permissions().mode() & 0o7777, 0o755);
+        }
+
+        let blocked = dir.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(install_binary_durable(&staged, &blocked, false).is_err());
+        assert!(blocked.is_dir());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

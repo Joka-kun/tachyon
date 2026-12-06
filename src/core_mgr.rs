@@ -7116,6 +7116,74 @@ impl CoreManager {
         })
     }
 
+    fn lkg_rollback_response(
+        component: &str,
+        commit_result: anyhow::Result<()>,
+        apply_result: Option<anyhow::Result<()>>,
+    ) -> Value {
+        match commit_result {
+            Err(err) => {
+                // A failed persistence rollback means disk and in-memory state may diverge.
+                // Never report "unchanged" unless the transaction confirms restoration.
+                let rollback_confirmed = !format!("{err:#}").contains("store rollback failed");
+                let message = format!("Не удалось сохранить конфигурацию Last Known Good: {err:#}");
+                json!({
+                    "ok": false,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": if rollback_confirmed { Value::Bool(false) } else { Value::Null },
+                    "commit_succeeded": false,
+                    "rollback_confirmed": rollback_confirmed,
+                    "stage": if rollback_confirmed { "commit" } else { "commit_rollback" },
+                    "message": message,
+                    "error": message
+                })
+            }
+            Ok(()) => match apply_result {
+                Some(Ok(())) => json!({
+                    "ok": true,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": true,
+                    "commit_succeeded": true,
+                    "applied": true,
+                    "message": "Выполнен откат к проверенной конфигурации (Last Known Good)"
+                }),
+                Some(Err(err)) => {
+                    let message = format!(
+                        "Конфигурация Last Known Good записана, но её применение не подтверждено: {err:#}"
+                    );
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": "rollback",
+                        "commit_succeeded": true,
+                        "changed": true,
+                        "applied": false,
+                        "stage": "apply",
+                        "message": message,
+                        "error": message
+                    })
+                }
+                None => {
+                    let message =
+                        "Конфигурация Last Known Good записана, но применение не запускалось";
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": "rollback",
+                        "commit_succeeded": true,
+                        "changed": true,
+                        "applied": false,
+                        "stage": "apply",
+                        "message": message,
+                        "error": message
+                    })
+                }
+            },
+        }
+    }
+
     /// Run a background component/lists update or lifecycle action and record progress in `LiveTelemetry.jobs`.
     pub async fn run_update_job(&self, target: &str) -> Value {
         self.component_action(target, "update", None).await
@@ -7128,7 +7196,7 @@ impl CoreManager {
         action: &str,
         variant: Option<&str>,
     ) -> Value {
-        let Some(_canon) = crate::updater::resolve_known_component(component) else {
+        let Some(canon) = crate::updater::resolve_known_component(component) else {
             return json!({
                 "ok": false,
                 "job_id": "",
@@ -7140,19 +7208,38 @@ impl CoreManager {
                 }
             });
         };
+        // The background install dispatcher acquires the same owner only for
+        // real install actions. Its fallback enters here without holding it.
+        // Legacy update/install/reinstall are rejected by the dispatcher below.
+        // They must not acquire an operation lock or overwrite a useful backup.
+        let _binary_guard = if matches!(canon, "tachyon" | "sing_box")
+            && !matches!(action, "check" | "update" | "install" | "reinstall")
+        {
+            match crate::updater::try_binary_operation() {
+                Ok(guard) => Some(guard),
+                Err(error) => {
+                    return json!({
+                        "ok": false,
+                        "job_id": "",
+                        "result": {
+                            "ok": false,
+                            "component": component,
+                            "action": action,
+                            "error": error
+                        }
+                    });
+                }
+            }
+        } else {
+            None
+        };
         let job_id = self.state.live.write().await.start_job(
             component,
             &format!("Выполнение действия '{action}' для компонента '{component}'"),
         );
 
         let data_dir = crate::snapshots::data_dir_for_state(&self.state);
-        let (backup_enabled, core_bin_cfg) = {
-            let d = self.state.data.read().await;
-            (
-                d.settings.component_backup_enabled,
-                d.settings.core_bin_path.clone(),
-            )
-        };
+        let core_bin_cfg = self.state.data.read().await.settings.core_bin_path.clone();
         let platform_core_bin = crate::platform::paths().bin_dir.join("tachyon-core");
         let core_bin_path =
             if !core_bin_cfg.trim().is_empty() && Path::new(core_bin_cfg.trim()).is_file() {
@@ -7170,32 +7257,6 @@ impl CoreManager {
                 live.core_version.clone()
             }
         };
-
-        if matches!(action, "update" | "install" | "reinstall") && backup_enabled {
-            if component == "tachyon" {
-                let src = crate::snapshots::resolve_tachyon_daemon_bin_path();
-                let dd = data_dir.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::snapshots::backup_binary(
-                        &dd,
-                        "tachyon",
-                        &src,
-                        crate::store::TACHYON_VERSION,
-                    )
-                })
-                .await;
-            } else if crate::snapshots::normalize_backup_component(component)
-                == Some("tachyon-core")
-            {
-                let src = core_bin_path.clone();
-                let dd = data_dir.clone();
-                let cv = core_ver.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::snapshots::backup_binary(&dd, "tachyon-core", &src, &cv)
-                })
-                .await;
-            }
-        }
 
         let res = match (component, action) {
             ("subscriptions", _) => {
@@ -7404,20 +7465,53 @@ impl CoreManager {
                     .await
                     {
                         Ok(Ok(meta)) => {
-                            if norm == "tachyon-core" {
-                                let _ = self.stop().await;
-                                let _ = self.start().await;
-                                self.refresh_core_version().await;
+                            let restart_result = if norm == "tachyon-core" {
+                                match self.stop().await {
+                                    Ok(()) => self.start().await,
+                                    Err(err) => Err(err),
+                                }
+                            } else {
+                                Ok(())
+                            };
+                            match restart_result {
+                                Ok(()) => {
+                                    if norm == "tachyon-core" {
+                                        self.refresh_core_version().await;
+                                    }
+                                    json!({
+                                        "ok": true,
+                                        "component": component,
+                                        "action": "rollback",
+                                        "changed": true,
+                                        "binary_restored": true,
+                                        "service_restarted": norm == "tachyon-core",
+                                        "restart_required": norm == "tachyon",
+                                        "current_version": meta.version,
+                                        "sha256": meta.sha256,
+                                        "message": if norm == "tachyon-core" {
+                                            format!("Бинарная версия '{}' восстановлена, ядро перезапущено", norm)
+                                        } else {
+                                            format!("Бинарная версия '{}' восстановлена; для её активации требуется перезапуск службы", norm)
+                                        }
+                                    })
+                                }
+                                Err(err) => {
+                                    let message = format!(
+                                        "Бинарник '{}' восстановлен, но перезапуск ядра не удался: {err:#}",
+                                        norm
+                                    );
+                                    json!({
+                                        "ok": false,
+                                        "component": component,
+                                        "action": "rollback",
+                                        "changed": true,
+                                        "binary_restored": true,
+                                        "service_restarted": false,
+                                        "message": message,
+                                        "error": message
+                                    })
+                                }
                             }
-                            json!({
-                                "ok": true,
-                                "component": component,
-                                "action": "rollback",
-                                "changed": true,
-                                "current_version": meta.version,
-                                "sha256": meta.sha256,
-                                "message": format!("Выполнен откат бинарной версии '{}' к {}", norm, meta.version)
-                            })
                         }
                         Ok(Err(e)) => json!({
                             "ok": false,
@@ -7432,17 +7526,37 @@ impl CoreManager {
                             "error": format!("{e}")
                         }),
                     }
-                } else if let Ok(restored) = transaction::load_known_good(&self.state.lkg_path) {
-                    let _ = transaction::commit_transaction_with_source(
-                        &self.state,
-                        restored,
-                        "rollback",
-                    )
-                    .await;
-                    let _ = self.apply_or_reload().await;
-                    json!({ "ok": true, "component": component, "action": "rollback", "changed": true, "message": "Выполнен откат к проверенной конфигурации (Last Known Good)" })
                 } else {
-                    json!({ "ok": false, "component": component, "error": "Резервная копия или снимок Last Known Good не найдены" })
+                    match transaction::load_known_good(&self.state.lkg_path) {
+                        Ok(restored) => {
+                            let commit_result = transaction::commit_transaction_with_source(
+                                &self.state,
+                                restored,
+                                "rollback",
+                            )
+                            .await
+                            .map(|_| ());
+                            let apply_result = if commit_result.is_ok() {
+                                Some(self.apply_or_reload().await)
+                            } else {
+                                None
+                            };
+                            Self::lkg_rollback_response(component, commit_result, apply_result)
+                        }
+                        Err(err) => {
+                            let message = format!(
+                                "Не удалось загрузить конфигурацию Last Known Good: {err:#}"
+                            );
+                            json!({
+                                "ok": false,
+                                "component": component,
+                                "action": "rollback",
+                                "changed": false,
+                                "message": message,
+                                "error": message
+                            })
+                        }
+                    }
                 }
             }
             (_, "check") => {
@@ -8974,6 +9088,129 @@ mod core_mgr_tests {
         assert!(subscription_info_for_source(&listing, "missing").is_none());
         assert!(subscription_info_for_source(&listing, "no_info").is_none());
         assert!(subscription_info_for_source(&json!({"providers": []}), "0").is_none());
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_commit_failure() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Err(anyhow::anyhow!("validation failed")),
+            None,
+        );
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], false);
+        assert_eq!(response["commit_succeeded"], false);
+        assert_eq!(response["rollback_confirmed"], true);
+        assert_eq!(response["stage"], "commit");
+        assert!(
+            response["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("validation failed"))
+        );
+    }
+
+    #[test]
+    fn lkg_rollback_response_reports_unknown_state_when_persistence_rollback_fails() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Err(anyhow::anyhow!(
+                "Transaction commit failed writing core config: disk error; store rollback failed: read-only filesystem"
+            )),
+            None,
+        );
+        assert_eq!(response["ok"], false);
+        assert!(response["changed"].is_null());
+        assert_eq!(response["commit_succeeded"], false);
+        assert_eq!(response["rollback_confirmed"], false);
+        assert_eq!(response["stage"], "commit_rollback");
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_apply_failure_after_commit() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Ok(()),
+            Some(Err(anyhow::anyhow!("core binary missing"))),
+        );
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], false);
+        assert_eq!(response["stage"], "apply");
+        assert!(
+            response["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("core binary missing"))
+        );
+    }
+
+    #[test]
+    fn lkg_rollback_response_succeeds_only_after_commit_and_apply() {
+        let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), Some(Ok(())));
+        assert_eq!(response["ok"], true);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], true);
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_missing_apply_receipt() {
+        let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), None);
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], false);
+    }
+
+    #[tokio::test]
+    async fn rejected_legacy_binary_actions_preserve_existing_backups() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-rejected-binary-action-{}",
+            crate::crypto_gen::generate_hex(8)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let binary = dir.join("core");
+        std::fs::write(&binary, b"previous").unwrap();
+        for component in ["tachyon", "tachyon-core"] {
+            crate::snapshots::backup_binary(&dir, component, &binary, "1.0.0").unwrap();
+        }
+        let backups = crate::snapshots::backups_dir(&dir);
+        let before: Vec<_> = ["tachyon", "tachyon-core"]
+            .into_iter()
+            .map(|component| {
+                let folder = backups.join(component);
+                (
+                    folder.clone(),
+                    std::fs::read(folder.join("binary")).unwrap(),
+                    std::fs::read(folder.join("meta.json")).unwrap(),
+                )
+            })
+            .collect();
+
+        std::fs::write(&binary, b"installed").unwrap();
+        {
+            let mut data = state.data.write().await;
+            data.settings.core_bin_path = binary.to_string_lossy().into_owned();
+            data.settings.component_backup_enabled = true;
+        }
+        let core = CoreManager::new(Arc::clone(&state));
+        for component in ["tachyon", "tachyon-core", "sing_box", "sing-box"] {
+            for action in ["update", "install", "reinstall"] {
+                let result = boxed_fut(|| core.component_action(component, action, None)).await;
+                assert_eq!(result["ok"], false);
+                assert!(
+                    result["result"]["message"]
+                        .as_str()
+                        .is_some_and(|msg| msg.contains("updater"))
+                );
+            }
+        }
+        for (folder, binary_bytes, meta_bytes) in before {
+            assert_eq!(std::fs::read(folder.join("binary")).unwrap(), binary_bytes);
+            assert_eq!(std::fs::read(folder.join("meta.json")).unwrap(), meta_bytes);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]
