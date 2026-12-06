@@ -121,9 +121,14 @@ struct SmartDetectRuntimeState {
 }
 
 static RUNTIME_STATE: OnceLock<RwLock<SmartDetectRuntimeState>> = OnceLock::new();
+static COOLDOWN_LOAD_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
 fn runtime_state() -> &'static RwLock<SmartDetectRuntimeState> {
     RUNTIME_STATE.get_or_init(|| RwLock::new(SmartDetectRuntimeState::default()))
+}
+
+fn cooldown_load_lock() -> &'static tokio::sync::Mutex<()> {
+    COOLDOWN_LOAD_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
 /// Returns `true` strictly for active tunnel/proxy sections eligible as Smart Detect targets.
@@ -819,20 +824,42 @@ async fn apply_detected_domain_to_section(
     .map(|n| n > 0)
 }
 
-async fn load_cooldowns_once(st: &mut SmartDetectRuntimeState) {
-    if st.cooldowns_loaded {
-        return;
-    }
-    st.cooldowns_loaded = true;
-    if let Ok(raw) = tokio::fs::read_to_string(TMPFS_COOLDOWN_PATH).await
-        && let Ok(map) = serde_json::from_str::<HashMap<String, i64>>(&raw)
-    {
-        let now = unix_now_secs();
-        st.cooldowns = map
-            .into_iter()
+async fn read_cooldowns_from_path(path: &Path, now: i64) -> Option<HashMap<String, i64>> {
+    let raw = tokio::fs::read_to_string(path).await.ok()?;
+    let map = serde_json::from_str::<HashMap<String, i64>>(&raw).ok()?;
+    Some(
+        map.into_iter()
             .filter(|(_, ts)| now.saturating_sub(*ts) < COOLDOWN_SECS)
             .take(MAX_COOLDOWNS)
-            .collect();
+            .collect(),
+    )
+}
+
+async fn load_cooldowns_once() {
+    let already_loaded = {
+        let runtime = runtime_state().read().await;
+        runtime.cooldowns_loaded
+    };
+    if already_loaded {
+        return;
+    }
+
+    let _load_guard = cooldown_load_lock().lock().await;
+    let already_loaded = {
+        let runtime = runtime_state().read().await;
+        runtime.cooldowns_loaded
+    };
+    if already_loaded {
+        return;
+    }
+
+    let cooldowns = read_cooldowns_from_path(Path::new(TMPFS_COOLDOWN_PATH), unix_now_secs()).await;
+    let mut runtime = runtime_state().write().await;
+    if !runtime.cooldowns_loaded {
+        runtime.cooldowns_loaded = true;
+        if let Some(cooldowns) = cooldowns {
+            runtime.cooldowns = cooldowns;
+        }
     }
 }
 
@@ -1323,9 +1350,9 @@ pub async fn run_smart_detect_tick(state: &Arc<AppState>, core: &Arc<CoreManager
 
     let is_plus = smart_detect_mode.eq_ignore_ascii_case("plus");
     let mut ready_to_probe: Vec<String> = Vec::new();
+    load_cooldowns_once().await;
     {
         let mut rt = runtime_state().write().await;
-        load_cooldowns_once(&mut rt).await;
         rt.last_tick_unix = now;
         rt.paused_reason.clear();
         rt.cooldowns
@@ -1504,6 +1531,34 @@ mod tests {
             outbound_source_refs: source_refs.iter().map(|s| s.to_string()).collect(),
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn cooldown_file_loader_discards_expired_entries() {
+        let now = unix_now_secs();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default();
+        let path = std::env::temp_dir().join(format!(
+            "tachyon-smart-detect-cooldowns-{}-{unique}.json",
+            std::process::id()
+        ));
+        let raw = json!({
+            "fresh.example": now,
+            "expired.example": now.saturating_sub(COOLDOWN_SECS + 1),
+        });
+        tokio::fs::write(&path, raw.to_string())
+            .await
+            .expect("write cooldown fixture");
+
+        let loaded = read_cooldowns_from_path(&path, now)
+            .await
+            .expect("read cooldown fixture");
+        let _ = tokio::fs::remove_file(&path).await;
+
+        assert_eq!(loaded.get("fresh.example"), Some(&now));
+        assert!(!loaded.contains_key("expired.example"));
     }
 
     #[test]
