@@ -2624,13 +2624,15 @@ async fn render_lkg_view(state: &Arc<AppState>) -> BotReply {
 }
 
 async fn promote_lkg_reply(state: &Arc<AppState>) -> BotReply {
-    let snapshot = state.data.read().await.clone();
+    let store = state.data.read().await;
+    let snapshot = store.clone();
+    let ru = is_ru(&store);
     let lkg_path = state.lkg_path.clone();
-    let ru = is_ru(&snapshot);
     let promote_result = tokio::task::spawn_blocking(move || {
         transaction::promote_to_known_good(&lkg_path, &snapshot)
     })
     .await;
+    drop(store);
     let text = match promote_result {
         Ok(Ok(true)) => format!(
             "[OK] {}",
