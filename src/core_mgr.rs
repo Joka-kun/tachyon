@@ -9121,6 +9121,7 @@ mod core_mgr_tests {
         let mut src = crate::store::OutboundSource {
             id: "sub_due".to_string(),
             enabled: true,
+            subscription_update_enabled: true,
             source_type: "subscription".to_string(),
             subscription_urls: vec!["https://example.org/sub".to_string()],
             subscription_update_interval: "1h".to_string(),
