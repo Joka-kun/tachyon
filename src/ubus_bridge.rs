@@ -19942,9 +19942,9 @@ mod tests {
     use super::*;
     use crate::store::{OutboundSource, RoutingSection};
 
-    // Tokio's current-thread test macro runs on the harness's small 2 MiB
-    // stack. The production current-thread runtime uses the process main
-    // thread stack, so exercise the UBUS integration path on an 8 MiB thread.
+    // CI sets RUST_MIN_STACK=512 KiB for the test harness. The production
+    // current-thread runtime runs on the process main thread stack, so exercise
+    // this UBUS integration path on an 8 MiB thread to match that environment.
     fn run_on_large_test_stack<F, Fut>(make_future: F)
     where
         F: FnOnce() -> Fut + Send + 'static,
