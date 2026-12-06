@@ -5976,9 +5976,14 @@ mod tests {
         let (mut server_stream, _) = server_result.unwrap();
         let mut client_stream = client_result.unwrap();
 
-        Box::pin(finish_store_replacement(&mut server_stream, state, core, prepared))
-            .await
-            .expect("finish prepared replacement");
+        Box::pin(finish_store_replacement(
+            &mut server_stream,
+            state,
+            core,
+            prepared,
+        ))
+        .await
+        .expect("finish prepared replacement");
         server_stream.shutdown().await.unwrap();
 
         let mut response = Vec::new();
