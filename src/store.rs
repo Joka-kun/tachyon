@@ -4275,11 +4275,113 @@ impl RouterStoreData {
             .settings
             .proxy_mode
             .clone_from(&self.settings.proxy_mode);
-        projection.sections.clone_from(&self.sections);
-        projection.conditions.clone_from(&self.conditions);
-        projection
+        projection.sections = self
+            .sections
+            .iter()
+            .map(|section| RoutingSection {
+                id: section.id.clone(),
+                enabled: section.enabled,
+                label: section.label.clone(),
+                connection_type: section.connection_type.clone(),
+                action: section.action.clone(),
+                condition_refs: section.condition_refs.clone(),
+                match_all: section.match_all,
+                outbound_source_refs: section.outbound_source_refs.clone(),
+                community_lists: section.community_lists.clone(),
+                geosite_codes: section.geosite_codes.clone(),
+                domain_ip_lists: section.domain_ip_lists.clone(),
+                domains: section.domains.clone(),
+                user_domains: section.user_domains.clone(),
+                ..Default::default()
+            })
+            .collect();
+        projection.conditions = self
+            .conditions
+            .iter()
+            .map(|condition| TrafficCondition {
+                id: condition.id.clone(),
+                enabled: condition.enabled,
+                community_lists: condition.community_lists.clone(),
+                domains: condition.domains.clone(),
+                user_domains: condition.user_domains.clone(),
+                geosite_codes: condition.geosite_codes.clone(),
+                domain_ip_lists: condition.domain_ip_lists.clone(),
+                ..Default::default()
+            })
+            .collect();
+        projection.outbound_sources = self
             .outbound_sources
-            .clone_from(&self.outbound_sources);
+            .iter()
+            .map(|source| OutboundSource {
+                id: source.id.clone(),
+                enabled: source.enabled,
+                source_type: source.source_type.clone(),
+                ..Default::default()
+            })
+            .collect();
+        projection
+    }
+
+    /// Detached lookup snapshot for subscription CLI selector resolution.
+    ///
+    /// The resolver follows section, group and balancer references, but it does not
+    /// inspect cached nodes, subscription payloads, credentials or proxy settings.
+    /// Keep only those graph edges and source identity fields in this copy.
+    pub(crate) fn subscription_cli_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.sections = self
+            .sections
+            .iter()
+            .map(|section| RoutingSection {
+                id: section.id.clone(),
+                enabled: section.enabled,
+                label: section.label.clone(),
+                hidden: section.hidden,
+                connection_type: section.connection_type.clone(),
+                outbound_source_refs: section.outbound_source_refs.clone(),
+                outbound_group_ref: section.outbound_group_ref.clone(),
+                outbound_group_refs: section.outbound_group_refs.clone(),
+                outbound_group_levels: section.outbound_group_levels.clone(),
+                balancer_refs: section.balancer_refs.clone(),
+                section_refs: section.section_refs.clone(),
+                ..Default::default()
+            })
+            .collect();
+        projection.outbound_sources = self
+            .outbound_sources
+            .iter()
+            .map(|source| OutboundSource {
+                id: source.id.clone(),
+                enabled: source.enabled,
+                name: source.name.clone(),
+                source_type: source.source_type.clone(),
+                hidden: source.hidden,
+                ..Default::default()
+            })
+            .collect();
+        projection.outbound_groups = self
+            .outbound_groups
+            .iter()
+            .map(|group| OutboundGroup {
+                id: group.id.clone(),
+                enabled: group.enabled,
+                source_refs: group.source_refs.clone(),
+                primary_refs: group.primary_refs.clone(),
+                backup_refs: group.backup_refs.clone(),
+                ..Default::default()
+            })
+            .collect();
+        projection.balancers = self
+            .balancers
+            .iter()
+            .map(|balancer| BalancerConfig {
+                id: balancer.id.clone(),
+                enabled: balancer.enabled,
+                outbound_group_levels: balancer.outbound_group_levels.clone(),
+                balancer_pool: balancer.balancer_pool.clone(),
+                ..Default::default()
+            })
+            .collect();
         projection
     }
 
@@ -12861,16 +12963,23 @@ mod tests {
         store.sections.push(RoutingSection {
             id: "health-main".to_string(),
             connection_type: "proxy".to_string(),
+            server_domain_rules: vec!["unused.example".to_string()],
             ..Default::default()
         });
         store.conditions.push(TrafficCondition {
             id: "health-condition".to_string(),
             domains: vec!["api.openai.com".to_string()],
+            user_subnets: vec!["192.0.2.0/24".to_string()],
             ..Default::default()
         });
         store.outbound_sources.push(OutboundSource {
             id: "health-source".to_string(),
             source_type: "desync".to_string(),
+            password: "not-copied".to_string(),
+            cached_nodes: vec![ParsedProxyNode {
+                tag: "not-copied".to_string(),
+                ..Default::default()
+            }],
             ..Default::default()
         });
         store.outbound_groups.push(OutboundGroup {
@@ -12896,6 +13005,10 @@ mod tests {
         assert_eq!(projection.conditions[0].id, "health-condition");
         assert_eq!(projection.outbound_sources.len(), 1);
         assert_eq!(projection.outbound_sources[0].id, "health-source");
+        assert!(projection.outbound_sources[0].password.is_empty());
+        assert!(projection.outbound_sources[0].cached_nodes.is_empty());
+        assert!(projection.sections[0].server_domain_rules.is_empty());
+        assert!(projection.conditions[0].user_subnets.is_empty());
         assert!(projection.outbound_groups.is_empty());
         assert!(projection.balancers.is_empty());
         assert!(projection.servers.is_empty());
@@ -12903,6 +13016,64 @@ mod tests {
         assert!(projection.schedules.is_empty());
         assert!(projection.device_registry.is_empty());
         assert!(projection.applied_migrations.is_empty());
+    }
+
+    #[test]
+    fn subscription_cli_projection_keeps_reference_graph_and_omits_heavy_source_data() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.admin_pass_hash = "not-copied".to_string();
+        store.sections.push(RoutingSection {
+            id: "Main".to_string(),
+            label: "Main".to_string(),
+            outbound_source_refs: vec!["src-a".to_string()],
+            domains: vec!["unused.example".to_string()],
+            ..Default::default()
+        });
+        store.outbound_sources.push(OutboundSource {
+            id: "src-a".to_string(),
+            enabled: true,
+            name: "Provider A".to_string(),
+            source_type: "subscription".to_string(),
+            subscription_urls: vec!["https://example.invalid/sub".to_string()],
+            password: "not-copied".to_string(),
+            cached_nodes: vec![ParsedProxyNode {
+                tag: "not-copied".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        store.outbound_groups.push(OutboundGroup {
+            id: "group-a".to_string(),
+            enabled: true,
+            source_refs: vec!["src-a".to_string()],
+            include_regex: vec!["not-copied".to_string()],
+            ..Default::default()
+        });
+        store.balancers.push(BalancerConfig {
+            id: "balancer-a".to_string(),
+            enabled: true,
+            outbound_group_levels: vec!["group-a".to_string()],
+            health_urls: vec!["not-copied".to_string()],
+            ..Default::default()
+        });
+
+        let projection = store.subscription_cli_projection();
+
+        assert_eq!(projection.sections[0].outbound_source_refs, vec!["src-a"]);
+        assert!(projection.sections[0].domains.is_empty());
+        assert_eq!(projection.outbound_sources[0].name, "Provider A");
+        assert!(projection.outbound_sources[0].subscription_urls.is_empty());
+        assert!(projection.outbound_sources[0].password.is_empty());
+        assert!(projection.outbound_sources[0].cached_nodes.is_empty());
+        assert_eq!(projection.outbound_groups[0].source_refs, vec!["src-a"]);
+        assert!(projection.outbound_groups[0].include_regex.is_empty());
+        assert_eq!(
+            projection.balancers[0].outbound_group_levels,
+            vec!["group-a"]
+        );
+        assert!(projection.balancers[0].health_urls.is_empty());
+        assert!(projection.settings.admin_pass_hash.is_empty());
+        assert!(projection.conditions.is_empty());
     }
 
     #[test]

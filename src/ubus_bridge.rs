@@ -13934,7 +13934,7 @@ fn cli_component_store_projection(
 ) -> Option<crate::store::RouterStoreData> {
     match method {
         "subscription_update" | "subscription_update_async" | "subscription_update_if_due" => {
-            Some(store.section_cache_projection())
+            Some(store.subscription_cli_projection())
         }
         "service_health_check" => Some(store.service_health_projection()),
         _ => None,
@@ -21997,7 +21997,7 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
             ..Default::default()
         });
 
-        let projection = store.section_cache_projection();
+        let projection = store.subscription_cli_projection();
         for (section, selector, expected) in [
             ("Main", "", "Main"),
             ("Main", "src_b", "src_b"),
@@ -25154,10 +25154,17 @@ mod cli_component_projection_tests {
         });
         store.outbound_sources.push(crate::store::OutboundSource {
             id: "source".to_string(),
+            subscription_urls: vec!["https://example.invalid/sub".to_string()],
+            password: "not-copied".to_string(),
+            cached_nodes: vec![crate::store::ParsedProxyNode {
+                tag: "not-copied".to_string(),
+                ..Default::default()
+            }],
             ..Default::default()
         });
         store.outbound_groups.push(crate::store::OutboundGroup {
             id: "group".to_string(),
+            include_regex: vec!["not-copied".to_string()],
             ..Default::default()
         });
 
@@ -25167,6 +25174,10 @@ mod cli_component_projection_tests {
         assert_eq!(subscription.outbound_sources.len(), 1);
         assert_eq!(subscription.outbound_groups.len(), 1);
         assert!(subscription.conditions.is_empty());
+        assert!(subscription.outbound_sources[0].subscription_urls.is_empty());
+        assert!(subscription.outbound_sources[0].password.is_empty());
+        assert!(subscription.outbound_sources[0].cached_nodes.is_empty());
+        assert!(subscription.outbound_groups[0].include_regex.is_empty());
         assert!(!subscription.settings.fakeip_enabled);
 
         let health = cli_component_store_projection("service_health_check", &store)
@@ -25176,6 +25187,8 @@ mod cli_component_projection_tests {
         assert_eq!(health.outbound_sources.len(), 1);
         assert_eq!(health.conditions.len(), 1);
         assert!(health.outbound_groups.is_empty());
+        assert!(health.outbound_sources[0].password.is_empty());
+        assert!(health.outbound_sources[0].cached_nodes.is_empty());
         assert!(!health.settings.fakeip_enabled);
 
         assert!(
