@@ -22000,10 +22000,7 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
 
     #[tokio::test]
     async fn execute_tachyon_cli_normalizes_hyphens() {
-        let dir = std::env::temp_dir().join(format!(
-            "tachyon_cli_version_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tachyon_cli_version_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create dir");
         let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
@@ -22022,10 +22019,7 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
 
     #[tokio::test]
     async fn execute_tachyon_cli_returns_json_for_unknown_methods() {
-        let dir = std::env::temp_dir().join(format!(
-            "tachyon_cli_unknown_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tachyon_cli_unknown_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create dir");
         let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
