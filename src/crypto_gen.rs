@@ -1154,9 +1154,10 @@ mod tests {
 
     #[test]
     fn redact_uri_userinfo_does_not_cross_whitespace_boundaries() {
-        let public = "https://example.org/path ".repeat(128);
-        let input = format!("{public}https://example.org/path\u{2003}contact@example.org https://user:pass@example.org/path");
-        let expected = format!("{public}https://example.org/path\u{2003}contact@example.org https://[REDACTED]@example.org/path");
+        let mut public = "https://example.org/path ".repeat(128);
+        public.push_str("https://example.org/path\u{2003}contact@example.org ");
+        let input = format!("{public}https://user:pass@example.org/path");
+        let expected = format!("{public}https://[REDACTED]@example.org/path");
         assert_eq!(redact_string(&input), expected);
     }
 
