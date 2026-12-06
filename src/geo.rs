@@ -22,6 +22,7 @@ fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
     let haystack = haystack.as_bytes();
     let needle = needle.as_bytes();
     !needle.is_empty()
+        && needle.is_ascii()
         && haystack
             .windows(needle.len())
             .any(|candidate| candidate.eq_ignore_ascii_case(needle))
@@ -85,14 +86,17 @@ fn standalone_iso_country_code(token: &str) -> Option<&'static str> {
 /// or a standalone ISO token.
 pub fn detect_country_code(label: &str) -> String {
     // 1. Decode any Unicode regional indicator symbol pair (U+1F1E6..=U+1F1FF).
-    let flag_cc = extract_flag_emoji_country_code(label);
-    if !flag_cc.is_empty() {
-        return flag_cc;
+    let ascii = label.is_ascii();
+    if !ascii {
+        let flag_cc = extract_flag_emoji_country_code(label);
+        if !flag_cc.is_empty() {
+            return flag_cc;
+        }
     }
 
     // 2. Check Russian and English country names and common city aliases.
     // ASCII labels can be searched case-insensitively without allocating a lowercase copy.
-    let lower = (!label.is_ascii()).then(|| label.to_lowercase());
+    let lower = (!ascii).then(|| label.to_lowercase());
     for (kw, cc) in [
         ("нидерланды", "NL"),
         ("netherlands", "NL"),
@@ -214,6 +218,16 @@ mod tests {
         assert_eq!(detect_country_code("nL Edge"), "NL");
         assert_eq!(detect_country_code("uK"), "GB");
         assert_eq!(detect_country_code("uK London"), "GB");
+    }
+
+    #[test]
+    fn ascii_fast_path_preserves_alias_precedence_and_unicode_fallback() {
+        assert_eq!(detect_country_code("germany NL"), "DE");
+        assert_eq!(detect_country_code("Netherlands Germany"), "NL");
+        assert_eq!(detect_country_code("Node Германия"), "DE");
+        assert_eq!(detect_country_code("DE 🇳🇱"), "NL");
+        assert_eq!(detect_country_code(""), "");
+        assert_eq!(detect_country_code("unknown endpoint"), "");
     }
 
     #[test]
