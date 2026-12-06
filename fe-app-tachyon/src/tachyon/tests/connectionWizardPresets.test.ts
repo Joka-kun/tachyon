@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DIRECT_BYPASS_PRESETS,
+  WIZARD_ADBLOCK_LISTS,
   WIZARD_QUICK_PRESETS,
   detectQuickConnectionInput,
   shouldAutoCreateWizardBalancer,
@@ -28,6 +30,34 @@ describe('connectionWizard Quick Start Presets', () => {
       (p) => p.id === 'dpi_desync_no_vpn',
     );
     expect(desync?.requiresConnection).toBe(false);
+  });
+
+  it('routes regular Google Services direct while keeping Google AI in the proxy preset', () => {
+    expect(
+      DIRECT_BYPASS_PRESETS.some((preset) => preset.key === 'google_services'),
+    ).toBe(true);
+
+    for (const id of ['ru_all_in_one', 'ru_max_adblock', 'gaming_stream']) {
+      const preset = WIZARD_QUICK_PRESETS.find((item) => item.id === id);
+      expect(preset?.directBypassLists).toContain('google_services');
+    }
+
+    const essential = WIZARD_QUICK_PRESETS.find((item) => item.id === 'ru_essential');
+    expect(essential?.presetIds).toContain('ai');
+    expect(essential?.enableDirectGamesBypass).toBe(false);
+  });
+
+  it('includes Android/Yandex advertising in the generated AdBlock policy', () => {
+    expect([...WIZARD_ADBLOCK_LISTS]).toEqual([
+      'ads_hagezi_pro',
+      'android_ads_block',
+      'win_spy',
+      'xiaomi_smarttv_ads',
+    ]);
+    expect(
+      WIZARD_QUICK_PRESETS.find((item) => item.id === 'ru_max_adblock')
+        ?.enableAdBlockSection,
+    ).toBe(true);
   });
 
   it('auto-detects subscription URLs, proxy share links, AmneziaWG configs, and FPTN tokens', () => {

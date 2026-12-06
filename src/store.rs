@@ -5041,8 +5041,10 @@ impl RouterStoreData {
     /// Apply one-shot migration for AI rule-sets (`ai_lists_1_8`):
     /// - Add `qwen` and `kimi` when a proxy section or proxy-only condition has >=2
     ///   per-provider AI lists and no `ai_all`.
-    /// - Add `google_services` when absent everywhere and `google_ai` + (`ai_all` or
-    ///   >=2 AI lists) are present (including split across proxy-only conditions).
+    ///
+    /// Google AI and regular Google services intentionally stay separate:
+    /// `google_ai` is proxy-oriented; `google_services` is a direct-route choice.
+    /// Existing explicit `google_services` selections are never rewritten here.
     pub fn apply_ai_lists_1_8(&mut self) -> bool {
         const MIGRATION_ID: &str = "ai_lists_1_8";
         if self.applied_migrations.iter().any(|m| m == MIGRATION_ID) {
@@ -5089,12 +5091,11 @@ impl RouterStoreData {
             }
         }
 
-        fn update_target_lists(lists: &mut Vec<String>, has_google_services_anywhere: &mut bool) {
+        fn update_target_lists(lists: &mut Vec<String>) {
             let has_ai_all = lists.iter().any(|x| x == "ai_all");
-            let has_google_ai = lists.iter().any(|x| x == "google_ai");
             let provider_count = PER_PROVIDER_AI_LISTS
                 .iter()
-                .filter(|&&k| lists.iter().any(|x| x == k))
+                .filter(|&&key| lists.iter().any(|item| item == key))
                 .count();
 
             if !has_ai_all && provider_count >= 2 {
@@ -5105,59 +5106,41 @@ impl RouterStoreData {
                     lists.push("kimi".to_string());
                 }
             }
-
-            if !*has_google_services_anywhere
-                && has_google_ai
-                && (has_ai_all || provider_count >= 2)
-                && !lists.iter().any(|x| x == "google_services")
-            {
-                lists.push("google_services".to_string());
-                *has_google_services_anywhere = true;
-            }
         }
-
-        let mut has_google_services_anywhere = self
-            .conditions
-            .iter()
-            .any(|c| c.community_lists.iter().any(|x| x == "google_services"))
-            || self
-                .sections
-                .iter()
-                .any(|s| s.community_lists.iter().any(|x| x == "google_services"));
 
         let cond_idx_by_id: HashMap<&str, usize> = self
             .conditions
             .iter()
             .enumerate()
-            .filter_map(|(idx, c)| {
-                let id = c.id.trim();
+            .filter_map(|(idx, cond)| {
+                let id = cond.id.trim();
                 (!id.is_empty()).then_some((id, idx))
             })
             .collect();
 
-        let mut cond_in_proxy: HashSet<String> = HashSet::new();
-        let mut cond_in_non_proxy: HashSet<String> = HashSet::new();
-        let mut proxy_sec_indices: Vec<usize> = Vec::new();
+        let mut cond_in_proxy = HashSet::new();
+        let mut cond_in_non_proxy = HashSet::new();
+        let mut proxy_sec_indices = Vec::new();
 
-        for (sec_idx, sec) in self.sections.iter().enumerate() {
-            let act_raw = if !sec.action.trim().is_empty() {
-                sec.action.trim().to_ascii_lowercase()
+        for (sec_idx, section) in self.sections.iter().enumerate() {
+            let action = if !section.action.trim().is_empty() {
+                section.action.trim().to_ascii_lowercase()
             } else {
-                sec.connection_type.trim().to_ascii_lowercase()
+                section.connection_type.trim().to_ascii_lowercase()
             };
-            let is_non_proxy = NON_PROXY_ACTIONS.contains(&act_raw.as_str());
-            let mut refs_map = HashSet::new();
+            let is_non_proxy = NON_PROXY_ACTIONS.contains(&action.as_str());
+            let mut refs = HashSet::new();
             collect_cond_refs_recursive(
                 &self.conditions,
                 &cond_idx_by_id,
-                &sec.condition_refs,
-                &mut refs_map,
+                &section.condition_refs,
+                &mut refs,
             );
-            for cname in refs_map {
+            for condition_id in refs {
                 if is_non_proxy {
-                    cond_in_non_proxy.insert(cname);
+                    cond_in_non_proxy.insert(condition_id);
                 } else {
-                    cond_in_proxy.insert(cname);
+                    cond_in_proxy.insert(condition_id);
                 }
             }
             if !is_non_proxy {
@@ -5167,89 +5150,17 @@ impl RouterStoreData {
 
         for &sec_idx in &proxy_sec_indices {
             if !self.sections[sec_idx].community_lists.is_empty() {
-                update_target_lists(
-                    &mut self.sections[sec_idx].community_lists,
-                    &mut has_google_services_anywhere,
-                );
+                update_target_lists(&mut self.sections[sec_idx].community_lists);
             }
         }
-        for cond in &mut self.conditions {
-            let cname = cond.id.trim();
-            if !cname.is_empty()
-                && cond_in_proxy.contains(cname)
-                && !cond_in_non_proxy.contains(cname)
-                && !cond.community_lists.is_empty()
+        for condition in &mut self.conditions {
+            let id = condition.id.trim();
+            if !id.is_empty()
+                && cond_in_proxy.contains(id)
+                && !cond_in_non_proxy.contains(id)
+                && !condition.community_lists.is_empty()
             {
-                update_target_lists(&mut cond.community_lists, &mut has_google_services_anywhere);
-            }
-        }
-
-        // Handle proxy sections whose `ai_all` and `google_ai` live in separate proxy-only conditions.
-        if !has_google_services_anywhere {
-            let cond_idx_by_id_owned: HashMap<String, usize> = self
-                .conditions
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, c)| {
-                    let id = c.id.trim().to_string();
-                    (!id.is_empty()).then_some((id, idx))
-                })
-                .collect();
-            for &sec_idx in &proxy_sec_indices {
-                if has_google_services_anywhere {
-                    break;
-                }
-                let mut refs_map = HashSet::new();
-                collect_cond_refs_recursive(
-                    &self.conditions,
-                    &cond_idx_by_id_owned
-                        .iter()
-                        .map(|(k, &v)| (k.as_str(), v))
-                        .collect(),
-                    &self.sections[sec_idx].condition_refs,
-                    &mut refs_map,
-                );
-                let mut combined: Vec<String> = self.sections[sec_idx].community_lists.clone();
-                enum GoogleTarget {
-                    Section(usize),
-                    Condition(usize),
-                }
-                let mut google_target = self.sections[sec_idx]
-                    .community_lists
-                    .iter()
-                    .any(|x| x == "google_ai")
-                    .then_some(GoogleTarget::Section(sec_idx));
-
-                let mut sorted_refs: Vec<String> = refs_map.into_iter().collect();
-                sorted_refs.sort();
-                for cname in sorted_refs {
-                    if let Some(&c_idx) = cond_idx_by_id_owned.get(&cname) {
-                        combined.extend(self.conditions[c_idx].community_lists.iter().cloned());
-                        if google_target.is_none()
-                            && cond_in_proxy.contains(&cname)
-                            && !cond_in_non_proxy.contains(&cname)
-                            && self.conditions[c_idx]
-                                .community_lists
-                                .iter()
-                                .any(|x| x == "google_ai")
-                        {
-                            google_target = Some(GoogleTarget::Condition(c_idx));
-                        }
-                    }
-                }
-                if combined.iter().any(|x| x == "ai_all")
-                    && combined.iter().any(|x| x == "google_ai")
-                    && let Some(target) = google_target
-                {
-                    let lists = match target {
-                        GoogleTarget::Section(idx) => &mut self.sections[idx].community_lists,
-                        GoogleTarget::Condition(idx) => &mut self.conditions[idx].community_lists,
-                    };
-                    if !lists.iter().any(|x| x == "google_services") {
-                        lists.push("google_services".to_string());
-                        has_google_services_anywhere = true;
-                    }
-                }
+                update_target_lists(&mut condition.community_lists);
             }
         }
 
@@ -14233,10 +14144,11 @@ config guest_mode 'guest'
 
         let cond_b = store.conditions.iter().find(|c| c.id == "cond_b").unwrap();
         assert!(
-            cond_b
+            !cond_b
                 .community_lists
                 .iter()
-                .any(|x| x == "google_services")
+                .any(|x| x == "google_services"),
+            "Google Services must not be injected into the Google AI proxy route"
         );
 
         // Non-proxy condition must remain untouched
@@ -14286,10 +14198,31 @@ config guest_mode 'guest'
             .find(|c| c.id == "c_google")
             .unwrap();
         assert!(
-            c_google
+            !c_google
                 .community_lists
                 .iter()
-                .any(|x| x == "google_services")
+                .any(|x| x == "google_services"),
+            "split AI proxy conditions must not acquire regular Google Services"
+        );
+
+        let mut explicit_google = RouterStoreData {
+            sections: vec![RoutingSection {
+                id: "sec_proxy".to_string(),
+                enabled: true,
+                action: "proxy".to_string(),
+                community_lists: vec!["google_services".to_string()],
+                ..Default::default()
+            }],
+            applied_migrations: Vec::new(),
+            ..Default::default()
+        };
+        assert!(explicit_google.apply_ai_lists_1_8());
+        assert!(
+            explicit_google.sections[0]
+                .community_lists
+                .iter()
+                .any(|x| x == "google_services"),
+            "an existing explicit Google Services choice must be preserved"
         );
     }
 

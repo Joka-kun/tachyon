@@ -57,12 +57,8 @@ describe('getSubsumedCommunityLists', () => {
     ).toEqual(['ru_blocked_all']);
   });
 
-  it('includes google_services alongside ai_all and google_ai in AI preset and covers kimi/qwen under ai_all', () => {
-    expect([...AI_PRESET_KEYS]).toEqual([
-      'ai_all',
-      'google_ai',
-      'google_services',
-    ]);
+  it('keeps regular Google Services out of the AI proxy preset', () => {
+    expect([...AI_PRESET_KEYS]).toEqual(['ai_all', 'google_ai']);
     const result = getSubsumedCommunityLists([...AI_PRESET_KEYS]);
     expect(result.get('kimi')).toEqual(['ai_all']);
     expect(result.get('qwen')).toEqual(['ai_all']);

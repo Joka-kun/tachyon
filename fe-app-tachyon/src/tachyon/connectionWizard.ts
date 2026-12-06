@@ -360,8 +360,8 @@ const TRAFFIC_PRESETS: Array<{
   },
   {
     id: 'ai',
-    labelRu: 'Нейросети и ИИ (ChatGPT, Claude, Gemini, Google, Grok, Cursor)',
-    labelEn: 'AI Services (ChatGPT, Claude, Gemini, Google, Grok, Cursor)',
+    labelRu: 'Нейросети и ИИ (ChatGPT, Claude, Gemini, Grok, Cursor)',
+    labelEn: 'AI Services (ChatGPT, Claude, Gemini, Grok, Cursor)',
     domains: [...AI_PRESET_KEYS],
   },
   {
@@ -612,7 +612,7 @@ const TACHYON_LIST_CATEGORIES: Array<{
   },
 ];
 
-const DIRECT_BYPASS_PRESETS: Array<{
+export const DIRECT_BYPASS_PRESETS: Array<{
   key: keyof typeof DOMAIN_LIST_OPTIONS;
   labelRu: string;
   labelEn: string;
@@ -680,6 +680,11 @@ const DIRECT_BYPASS_PRESETS: Array<{
     labelEn: 'Google Play (Android APK downloads)',
   },
   {
+    key: 'google_services',
+    labelRu: 'Google (Поиск, Gmail, Drive, Docs, Maps — напрямую)',
+    labelEn: 'Google Services (Search, Gmail, Drive, Docs, Maps — direct)',
+  },
+  {
     key: 'ru_whitelist',
     labelRu:
       'Белый список РФ (Госуслуги, Сбер, Т-Банк, Альфа, Ozon, WB, Яндекс, VK, РЖД)',
@@ -711,6 +716,13 @@ const DIRECT_BYPASS_PRESETS: Array<{
     labelEn: 'Captive Portal, NTP & STUN (Wi-Fi check & time sync)',
   },
 ];
+
+export const WIZARD_ADBLOCK_LISTS = [
+  'ads_hagezi_pro',
+  'android_ads_block',
+  'win_spy',
+  'xiaomi_smarttv_ads',
+] as const;
 
 const WIZARD_GLOBAL_DNS_PRESETS: Array<{
   id: string;
@@ -934,9 +946,9 @@ export const WIZARD_QUICK_PRESETS: WizardQuickPreset[] = [
     badgeRu: 'РЕКОМЕНДУЕТСЯ',
     badgeEn: 'RECOMMENDED',
     descRu:
-      'YouTube, Discord, Telegram, все ИИ (ChatGPT, Claude, Gemini), соцсети, Spotify и базовый список РФ — через подписку с автовыбором узла (URLTest). Банки РФ, Госуслуги и игры (Steam, Riot, Epic) идут напрямую.',
+      'YouTube, Discord, Telegram, ИИ (ChatGPT, Claude, Gemini) и базовый список РФ — через подписку с автовыбором узла. Обычные сервисы Google (Поиск, Gmail, Drive), банки РФ и игры идут напрямую.',
     descEn:
-      'YouTube, Discord, Telegram, AI services (ChatGPT, Claude, Gemini), Meta, X, Spotify & Russia list via subscription with URLTest. RU banks, Gov portals & games (Steam, Riot, Epic) go direct.',
+      'YouTube, Discord, Telegram, AI services (ChatGPT, Claude, Gemini) and the base RU list use the subscription. Regular Google Services (Search, Gmail, Drive), RU banks and games go direct.',
     requiresConnection: true,
     defaultSectionName: 'Main',
     presetIds: ['youtube', 'discord', 'telegram', 'rkn_geoblock', 'ai'],
@@ -948,6 +960,7 @@ export const WIZARD_QUICK_PRESETS: WizardQuickPreset[] = [
       'steam',
       'riot',
       'epicgames',
+      'google_services',
     ],
     directBypassDnsPreset: 'yandex_udp',
     enableAdBlockSection: false,
@@ -956,13 +969,13 @@ export const WIZARD_QUICK_PRESETS: WizardQuickPreset[] = [
     tagsRu: [
       'YouTube + Discord + TG',
       'ChatGPT / Gemini / Claude',
-      'Банки РФ и Steam — напрямую',
+      'Google, банки РФ и Steam — напрямую',
       'Авто-выбор узла (URLTest)',
     ],
     tagsEn: [
       'YouTube + Discord + TG',
       'ChatGPT / Gemini / Claude',
-      'RU Banks & Steam Direct',
+      'Google, RU Banks & Steam Direct',
       'Auto URLTest',
     ],
   },
@@ -1000,9 +1013,9 @@ export const WIZARD_QUICK_PRESETS: WizardQuickPreset[] = [
     badgeRu: 'ПОЛНЫЙ + ADBLOCK',
     badgeEn: 'FULL + ADBLOCK',
     descRu:
-      'Полный реестр ограничений РФ, Antifilter и Re:filter, YouTube, Discord, Telegram, ИИ, соцсети, стриминги + фильтрация рекламы HaGeZi Pro и прямой маршрут для банков РФ и игр.',
+      'Полный реестр РФ, Antifilter и Re:filter, YouTube, Discord, Telegram, ИИ, соцсети и стриминги; блокировка рекламы HaGeZi и Android/Yandex Ads; Google Services, банки и игры напрямую.',
     descEn:
-      'Full RU/Antifilter/Re:filter registries, YouTube, Discord, Telegram, AI, social & streaming, GitHub/Docker + HaGeZi Pro AdBlock and direct routing for RU banks & games.',
+      'Full RU/Antifilter/Re:filter registries, YouTube, Discord, Telegram, AI, social & streaming; HaGeZi and Android/Yandex AdBlock; Google Services, RU banks and games direct.',
     requiresConnection: true,
     defaultSectionName: 'Main',
     presetIds: [
@@ -1023,6 +1036,7 @@ export const WIZARD_QUICK_PRESETS: WizardQuickPreset[] = [
       'steam',
       'riot',
       'epicgames',
+      'google_services',
     ],
     directBypassDnsPreset: 'yandex_udp',
     enableAdBlockSection: true,
@@ -1031,13 +1045,13 @@ export const WIZARD_QUICK_PRESETS: WizardQuickPreset[] = [
     tagsRu: [
       'Полные базы РФ + Re:filter',
       'ИИ + Соцсети + Стримы',
-      'Блокировка рекламы HaGeZi',
+      'HaGeZi + Android/Yandex Ads',
       'Банки РФ и Игры напрямую',
     ],
     tagsEn: [
       'Full RU + Re:filter',
       'AI + Social + Streaming',
-      'HaGeZi Pro AdBlock',
+      'HaGeZi + Android/Yandex Ads',
       'RU Banks & Games Direct',
     ],
   },
@@ -1048,9 +1062,9 @@ export const WIZARD_QUICK_PRESETS: WizardQuickPreset[] = [
     badgeRu: 'ИГРЫ И СТРИМЫ',
     badgeEn: 'GAMING',
     descRu:
-      'Discord (голос и CDN), YouTube, Twitch (без рекламы), Roblox, Supercell, EA/Origin и FACEIT через прокси, а Steam, Riot, Epic Games и Tarkov — строго напрямую с минимальным пингом.',
+      'Discord (голос и CDN), YouTube, Twitch, Roblox, Supercell, EA/Origin и FACEIT через прокси; Google Services, Steam, Riot, Epic Games и Tarkov — напрямую.',
     descEn:
-      'Discord voice/CDN, YouTube, Twitch, Roblox, Supercell, EA & FACEIT via proxy; Steam, Riot, Epic Games & Tarkov direct for lowest ping.',
+      'Discord voice/CDN, YouTube, Twitch, Roblox, Supercell, EA & FACEIT via proxy; Google Services, Steam, Riot, Epic Games & Tarkov direct.',
     requiresConnection: true,
     defaultSectionName: 'Main',
     presetIds: ['youtube', 'discord', 'gaming', 'rkn_geoblock', 'ai'],
@@ -1063,6 +1077,7 @@ export const WIZARD_QUICK_PRESETS: WizardQuickPreset[] = [
       'escapefromtarkov',
       'ru_whitelist',
       'ru_only_inside',
+      'google_services',
     ],
     directBypassDnsPreset: 'yandex_udp',
     enableAdBlockSection: false,
@@ -7874,7 +7889,7 @@ export function openConnectionWizardModal(
 
     // Create AdBlock section BEFORE main proxy section so it has higher priority in UCI order
     if (enableAdBlockSection) {
-      const adLists = ['ads_hagezi_pro', 'win_spy', 'xiaomi_smarttv_ads'];
+      const adLists = [...WIZARD_ADBLOCK_LISTS];
       const adSecId = 'AdBlock_Tachyon';
       const adCondId = 'cond_AdBlock_Tachyon';
       if (!uciObj.get(TACHYON_UCI_PACKAGE, adCondId)) {
