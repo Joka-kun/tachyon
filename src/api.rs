@@ -922,8 +922,8 @@ async fn handle_restore(
         if !config_sections.is_empty() {
             candidate.import_from_json_sections(&config_sections);
         }
-        let replacement_sections = (!config_sections.is_empty())
-            .then(|| restore_seed.with_sections(config_sections));
+        let replacement_sections =
+            (!config_sections.is_empty()).then(|| restore_seed.with_sections(config_sections));
         return match commit_and_sync_replacement(
             state,
             candidate,
@@ -943,9 +943,7 @@ async fn handle_restore(
                 )
                 .await
             }
-            Err(e) => {
-                send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
-            }
+            Err(e) => send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await,
         };
     }
 
@@ -957,9 +955,7 @@ async fn handle_restore(
             let _ = core.apply_or_reload().await;
             send_json(stream, 200, &json!({"ok": true, "plan": plan})).await
         }
-        Err(e) => {
-            send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
-        }
+        Err(e) => send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await,
     }
 }
 
@@ -2647,9 +2643,7 @@ async fn dispatch_api(
             let prof = snapshots::build_active_profile(state, &cur_secs, "backup", scope).await;
             send_json(stream, 200, &json!(prof)).await
         }
-        ("POST", "/api/restore") => {
-            Box::pin(handle_restore(stream, state, core, body)).await
-        }
+        ("POST", "/api/restore") => Box::pin(handle_restore(stream, state, core, body)).await,
         ("GET", "/api/snapshots") => {
             let res = snapshots::snapshot_list(state);
             send_json(stream, 200, &res).await
