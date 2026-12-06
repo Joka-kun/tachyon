@@ -8,11 +8,11 @@
 
 - `ui/`: исходники TorrServer/OpenWrt карточек, launcher, system overview и LuCI menu link.
 - `catalog/`: board-keyed каталог сборок OpenWrt. Он содержит только подтверждённую запись для текущего board/target; отсутствие другой записи не означает совместимость.
-- `reference/`: точные router-side snapshots legacy APK hook, router settings/menu assets, TorrServer CGI/backend и init script. Это доказательства текущей реализации, а не пакетные источники.
+- Архив `reference/` сохранён в [исходном снимке Git](https://github.com/Joka-kun/tachyon/tree/8902bb3e51350f11107d47da24e9086e2fe02248/openwrt/router-local/reference). Legacy APK hook, сгенерированные settings/menu assets, TorrServer CGI/backend и init script удалены из рабочего дерева: это исторические доказательства, а не пакетные исходники. SHA256 в манифесте относятся к исходному снимку.
 
 В текущем upstream `main.js` сохраняется version anchor и контейнер Updates, но legacy dashboard projection и notification-counter anchors из hook v9 отсутствуют. Hook может добавить extension и обновить Updates cards, однако dashboard projection и quickbar notification integration требуют отдельного port. Hook v9 также содержит дополнительный UI-патч native Core version picker; этот код не включать в новый installer.
 
-Backend `tachyon-torrserver-manager` содержит firmware update actions и жёстко заданный адрес `192.168.2.1`; `torrserver.init` также содержит router-specific адрес. Поэтому backend/init/hook оставлены reference-only и не добавляются в APK/IPK. Сначала требуется отделить TorrServer manager от firmware lifecycle, убрать адресные/архитектурные предположения и протестировать firmware gates на mock fixtures.
+Backend `tachyon-torrserver-manager` содержит firmware update actions и жёстко заданный адрес `192.168.2.1`; `torrserver.init` также содержит router-specific адрес. Поэтому backend/init/hook сохранены только в историческом снимке Git и не добавляются в APK/IPK. Сначала требуется отделить TorrServer manager от firmware lifecycle, убрать адресные/архитектурные предположения и протестировать firmware gates на mock fixtures.
 
 ## Настройки видимости
 
