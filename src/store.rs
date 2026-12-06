@@ -13252,6 +13252,25 @@ mod tests {
             crate::config_gen::compile_safe_minimal_core_config_with_wan6(&projection, false),
             crate::config_gen::compile_safe_minimal_core_config_with_wan6(&store, false)
         );
+
+        let (full_plan, full_core) =
+            crate::transaction::analyze_config_plan_with_compiled(&store);
+        let (projected_plan, projected_core) =
+            crate::transaction::analyze_config_plan_with_compiled(&projection);
+        assert_eq!(
+            serde_json::to_value(full_plan).unwrap(),
+            serde_json::to_value(projected_plan).unwrap(),
+            "startup projection must preserve the complete config-plan report"
+        );
+        assert_eq!(
+            full_core, projected_core,
+            "startup projection must preserve compiled Core config"
+        );
+        assert_eq!(
+            crate::net_stack::compile_nftables_ruleset(&store),
+            crate::net_stack::compile_nftables_ruleset(&projection),
+            "startup projection must preserve nftables output"
+        );
     }
 
     #[test]

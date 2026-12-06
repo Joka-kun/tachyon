@@ -31,7 +31,7 @@ Last updated: 2026-12-06
 - [x] Migrate REST `/api/store`, `/api/wizard/apply` and `/api/restore` to capture and pass the expected revision.
 - [x] Register replacement section seeds under the mirror gate as part of the successful transaction; serialize/persist from a compact committed-store projection after releasing the Store read guard.
 - [x] Use `mirror_sync_projection` for JSON/UCI and section-cache publication; release the Store read guard before serialization, persistence and cache generation.
-- [ ] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
+- [x] Add REST-level regression coverage for successful full replacement and a concurrent write during preparation; verify conflict response and unchanged JSON/UCI mirror on failure.
 - [x] Capture the Store snapshot and JSON/UCI extension seed under one mirror gate for snapshot/profile/ticket import and UCI synchronization.
 - [x] Keep UCI rollback baselines revision-bound; do not rebase a pre-UCI snapshot across an intervening Store commit.
 - [x] Remove redundant mirror-seed return values and duplicate post-commit seed registration from REST, UBUS and Telegram callers.
@@ -53,6 +53,7 @@ Last updated: 2026-12-06
 - [x] Narrow Telegram DNS, notification, fuzzer-apply, bot-settings, quick-toggle and proxy-menu read snapshots.
 - [x] Remove the redundant post-commit full Store clone from Telegram settings updates.
 - [x] Use `network_stack_projection` for firewall quick-toggle application instead of a full Store clone.
+- [x] Use `startup_projection` for the REST config-plan endpoint; verify planner report, compiled Core JSON and nftables parity against the full Store.
 - [x] Avoid nested Store/runtime read-lock acquisition in Telegram settings and proxy menus.
 - [x] Retain the full Store in Telegram route-trace reconciliation after confirming that the Core route-check consumer needs fields outside the route-matching projection.
 - [x] Replace the full WARP registration Store clone with a compact transport snapshot; preserve service-mixed and section-proxy fallback order.
