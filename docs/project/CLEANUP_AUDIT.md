@@ -18,7 +18,7 @@ Last audited: 2026-12-06 (UTC)
 - Temporary/backup/scratch/old/unused/deprecated/log/archive path matches: **0**
 - Tracked `node_modules/`, `target/`, `dist/` or `coverage/` directories: **0**
 - Remote branches: **3** (`main`, `product`, `qualification/product-upstream-config-plan-projection-20261206`).
-- The qualification ref is unprotected, has no PR/workflow references, and points to the same SHA as `product`; safe to delete, pending remote ref removal.
+- The qualification branch is unprotected, has no PR, and contains unique candidate commit `f74412d` for the config-plan `startup_projection`. Workflow `47699079930` is in progress; retain until it passes and the code is integrated.
 - Open pull requests: **0**
 - Default branch: `main`; retained because its history is separate from the integrated `product` line.
 - No safe tracked-file deletion candidate was established. **No tracked file was deleted.**
