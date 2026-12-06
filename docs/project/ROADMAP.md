@@ -5,8 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active fork branch: `product`.
-- Current `product` HEAD: `6e7c795e7e52fa8cca82312b35a942412fdd5e37`.
-- Previously CI-checked source baseline: `35b3516a573c467b9f9554e549c19669a16cba2c`; the current branch is 8 commits ahead, with one source-only formatting correction in `src/ubus_bridge.rs` and documentation updates.
+- Verified source/generated baseline: `d8113bbb7bbbf83b644caa26d52142a11ba1e1b9` (generated frontend assets are synchronized; this status update is documentation-only).
 - Remote branch inventory: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. The qualification ref has two unique commits and is 44 commits behind `product`; its config-plan projection and parity test are content-equivalent to the change integrated into `product` at `70a7edf`. Qualification run `47699377570` passed 4/4 jobs, and no active run depends on this ref. It is stale and safe to delete, but the current GitHub connection exposes no delete-ref operation; leave it untouched until a supported deletion path is available. Do not create a replacement branch.
 - `main` remains the default branch and is retained because its history is separate from `product`.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains in `product` history.
@@ -23,8 +22,8 @@ Last updated: 2026-12-07
 
 ## P0 — Correctness and qualification
 
-- [ ] Separate Google AI from ordinary Google Services in migration and wizard. `AI_PRESET_KEYS` currently includes `google_services`; the AI wizard preset sends it to the connection/proxy section; `apply_ai_lists_1_8` also inserts it into proxy-only conditions; and `DIRECT_BYPASS_PRESETS` omits it. The upstream `tachyon-lists` catalog marks `google_services` as DIRECT and keeps Gemini/Antigravity in `google_ai`. Remove automatic mixing, add a Google Services direct option/default, preserve explicit existing user choices, and add migration, wizard and compiled-route tests.
-- [ ] Wire the existing `android_ads_block` list into the wizard's AdBlock policy. Its upstream source already includes Yandex ad domains (`yandex@ads`); reuse the current ruleset pipeline rather than adding an engine or another daemon.
+- [x] Separate Google AI from ordinary Google Services in migration and wizard. `AI_PRESET_KEYS` now contains only `ai_all` and `google_ai`; Google Services is exposed as a direct-bypass choice and included in direct quick presets. The legacy migration still fills `qwen`/`kimi` but no longer infers `google_services`; explicit existing selections are preserved. Regression tests cover combined/split AI conditions and explicit route preservation.
+- [x] Wire the existing `android_ads_block` list into the wizard's AdBlock policy. It now reuses the existing ruleset pipeline alongside HaGeZi Pro and telemetry/privacy lists; no new engine, daemon or dependency was added.
 - [ ] Audit the 97 upstream-only commits through `Dushnilin/tachyon` v2.0.1-rc.11. Prioritize routing, DNS, Entware, subscription and Core-contract correctness fixes; assess YAML persistence and protocol changes separately; defer WARP Auto and the independent `tachyon-stream` service until their complexity and router resource costs are justified.
 
 - [x] Move country/flag detection into pure `geo.rs`; retain compatibility re-exports.
@@ -47,7 +46,7 @@ Last updated: 2026-12-07
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
-- [ ] Re-run exact-head qualification after the `product` rustfmt correction. Workflow [47702856137](https://github.com/Joka-kun/tachyon/actions/runs/47702856137) checked out `35b3516a`: ShellCheck/packager and frontend/locale passed; Rust stopped at `cargo fmt --all --check` (`src/ubus_bridge.rs:16733`), so Clippy, tests, portability checks and ARM package build were skipped; the separate ARM64 job was skipped. The offending signature is now rustfmt-correct on current `product`, but the corrected HEAD has not yet received a full run.
+- [x] Re-run exact-head CI after the rustfmt correction and routing changes: [run 47707661691](https://github.com/Joka-kun/tachyon/actions/runs/47707661691) passed Frontend CI/locale sync, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency checks, MIPS32 atomic checks and all six musl cross-compilation targets. The ARMv6/ARMv7 package step is still running; the separate ARM64 package job is not triggered by a push.
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
@@ -67,7 +66,7 @@ Last updated: 2026-12-07
 - [x] Build the Smart Detect probe plan once per tick and reuse the outbound-name set; resolve live leaf outbounds with one `/proxies` request per cycle.
 - [x] Move LKG file persistence off Tokio workers while preserving revision-stable promotion semantics.
 - [x] Use Tokio filesystem reads for Telegram snapshot downloads.
-- [ ] Continue auditing remaining full-Store clones in API, UBUS, diagnostics and Telegram paths; distinguish required mutation candidates, full-config exports and read-only projections. Subscription CLI selector and service-health reads now use compact projections.
+- [x] Complete the remaining full-Store clone audit across API, UBUS, diagnostics and Telegram. API/menu clones are versioned mutation candidates; diagnostics retains config-change rollback snapshots; UBUS retains full-config export and revision-stable mirror-sync snapshots; Telegram route trace still needs fields outside the route-matching projection and LKG promotion serializes the full config. No safe read-only clone removal was found; keep transaction checks intact.
 - [x] Replace full-Store subscription-selector and service-health CLI snapshots with field-level projections; cover resolver parity and full-vs-projected service-health target parity.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.

@@ -6,9 +6,9 @@ Last audited: 2026-12-07 (UTC)
 
 - Repository: `Joka-kun/tachyon`
 - Branch: `product`
-- Current branch HEAD at audit update: `6e7c795e7e52fa8cca82312b35a942412fdd5e37`
-- Last full tree inventory was measured at source commit `35b3516a573c467b9f9554e549c19669a16cba2c`; current `product` is 8 commits ahead and changes five existing files (one Rust formatting correction plus documentation). The inventory figures below are the last measured counts, not a fresh byte-level recount.
-- Last measured recursive Git tree: **745 entries**, **647 tracked blobs**, **28,808,977 bytes**
+- Verified source/generated baseline: `d8113bbb7bbbf83b644caa26d52142a11ba1e1b9`; this status refresh changes documentation only.
+- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,811,862 bytes**.
+- No tracked paths were added or removed; the changes are limited to existing source, tests, workflow, generated frontend outputs and project documentation.
 - Source inventory: **42 Rust**, **373 TypeScript/TSX**, **82 JavaScript**
 - Cargo manifest: **10 direct dependencies**
 - Cargo.lock: **58 package records**
@@ -48,6 +48,6 @@ The old candidate paths `tachyon.ru.lmo`, `divider_stream.svg`, `fe-app-tachyon/
 
 ## Verification and safety boundary
 
-- Latest exact-source CI: [workflow run 47702856137](https://github.com/Joka-kun/tachyon/actions/runs/47702856137), source baseline `35b3516`. ShellCheck/packager and frontend/locale passed. Rust qualification failed only at `cargo fmt --all --check` for the multiline `uci_import_comparison_value` signature in `src/ubus_bridge.rs:16733`; Clippy, tests, portability checks and ARMv6/ARMv7 package build were skipped, and the separate ARM64 job was skipped. The signature is corrected in current `product`; a fresh full exact-head run remains required.
+- Exact-source CI: [workflow run 47707661691](https://github.com/Joka-kun/tachyon/actions/runs/47707661691). Frontend/locale, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe, Pure-Rust dependency audit, MIPS32 atomics and six musl cross-target checks passed. ARMv6/ARMv7 packaging is in progress; the separate ARM64 job is skipped on push. The workflow now commits generated frontend assets directly on `product`.
 - No matched-device benchmark was run; no CPU/RAM percentage improvement is claimed.
 - This is a repository-only audit. It does not touch Tachyon Core, the live router, running services, the mini-PC or deployed packages.
