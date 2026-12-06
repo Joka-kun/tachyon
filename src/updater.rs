@@ -3520,6 +3520,9 @@ async fn stage_release_binary(
         ));
     }
 
+    let archive_sha = sha256_hex_bytes(&archive_bytes);
+    drop(archive_bytes);
+
     append_job_log(
         job_id,
         Some("extracting"),
@@ -3559,9 +3562,12 @@ async fn stage_release_binary(
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or(&asset_name);
-        let mut candidates = vec![(asset_name.as_str(), sha256_hex_bytes(&archive_bytes))];
+        let mut candidates = vec![(asset_name.as_str(), archive_sha)];
         if bin_name != asset_name {
-            let Ok(bin_bytes) = std::fs::read(&extracted_bin) else {
+            let path = extracted_bin.clone();
+            let digest = tokio::task::spawn_blocking(move || snapshots::sha256_file_streaming(&path))
+                .await;
+            let Ok(Ok((bin_sha, _))) = digest else {
                 let _ = std::fs::remove_dir_all(&stage_dir);
                 return Err(component_error_payload(
                     canon,
@@ -3572,7 +3578,7 @@ async fn stage_release_binary(
                         .to_string(),
                 ));
             };
-            candidates.push((bin_name, sha256_hex_bytes(&bin_bytes)));
+            candidates.push((bin_name, bin_sha));
         }
         match verify_sha256_for_candidates(&sums_manifest, &candidates) {
             Ok(matched_hash) => append_job_log(
