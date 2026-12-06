@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   DIRECT_BYPASS_PRESETS,
+  GOOGLE_AI_DIRECT_EXCLUSIONS,
   WIZARD_ADBLOCK_LISTS,
+  getDirectBypassExcludedDomains,
   WIZARD_QUICK_PRESETS,
   detectQuickConnectionInput,
   shouldAutoCreateWizardBalancer,
@@ -36,6 +38,20 @@ describe('connectionWizard Quick Start Presets', () => {
     expect(
       DIRECT_BYPASS_PRESETS.some((preset) => preset.key === 'google_services'),
     ).toBe(true);
+    expect(GOOGLE_AI_DIRECT_EXCLUSIONS).toHaveLength(58);
+    expect(GOOGLE_AI_DIRECT_EXCLUSIONS).toEqual(
+      expect.arrayContaining([
+        'gemini.google.com',
+        'aistudio.google.com',
+        'antigravity.googleapis.com',
+        'notebooklm.google.com',
+        'firebaseinstallations.googleapis.com',
+      ]),
+    );
+    expect(
+      getDirectBypassExcludedDomains(['google_services']),
+    ).toEqual([...GOOGLE_AI_DIRECT_EXCLUSIONS]);
+    expect(getDirectBypassExcludedDomains(['steam'])).toEqual([]);
 
     for (const id of ['ru_all_in_one', 'ru_max_adblock', 'gaming_stream']) {
       const preset = WIZARD_QUICK_PRESETS.find((item) => item.id === id);

@@ -717,6 +717,78 @@ export const DIRECT_BYPASS_PRESETS: Array<{
   },
 ];
 
+// Keep synchronized with tachyon-lists/release/domains/google_ai.lst.
+// google_services contains broad parent suffixes that overlap Google AI hosts;
+// these exclusions protect both the Direct route and its paired DNS rule.
+export const GOOGLE_AI_DIRECT_EXCLUSIONS = [
+  'ai.google.dev',
+  'ai.studio',
+  'aicode.googleapis.com',
+  'aida.googleapis.com',
+  'aisandbox-pa.googleapis.com',
+  'aistudio.google.com',
+  'aitestkitchen.withgoogle.com',
+  'alkali-pa.googleapis.com',
+  'alkalimakersuite-pa.googleapis.com',
+  'antigravity-pa.googleapis.com',
+  'antigravity-unleash.goog',
+  'antigravity.google',
+  'antigravity.googleapis.com',
+  'apis.google.com',
+  'appsgenaiserver-pa.clients.google.com',
+  'appsgenaiserver-pa.googleapis.com',
+  'assistant-s3-pa.googleapis.com',
+  'bard.google.com',
+  'clients6.google.com',
+  'cloudaicompanion.googleapis.com',
+  'cloudcode-pa.googleapis.com',
+  'codeassist.google.com',
+  'daily-cloudcode-pa.googleapis.com',
+  'deepmind.com',
+  'deepmind.google',
+  'developerprofiles-pa.googleapis.com',
+  'firebaseinstallations.googleapis.com',
+  'flow.google',
+  'flow.google.com',
+  'geller-pa.googleapis.com',
+  'gemini.google',
+  'gemini.google.com',
+  'gemini.gstatic.com',
+  'geminiweb-pa.clients.google.com',
+  'gemma.ai',
+  'generativeai.google',
+  'generativelanguage.googleapis.com',
+  'idx.google.com',
+  'jules.google',
+  'jules.google.com',
+  'labs.google',
+  'labs.google.com',
+  'labstailwind.pa.googleapis.com',
+  'makersuite.google.com',
+  'notebook.google',
+  'notebook.google.com',
+  'notebooklm-pa.googleapis.com',
+  'notebooklm.google',
+  'notebooklm.google.com',
+  'notebooklm.googleapis.com',
+  'opal.google',
+  'opal.google.com',
+  'proactivebackend-pa.googleapis.com',
+  'robinfrontend-pa.googleapis.com',
+  'speechs3proto2-pa.googleapis.com',
+  'stitch.withgoogle.com',
+  'studio.firebase.google.com',
+  'suggestqueries.google.com',
+] as const;
+
+export function getDirectBypassExcludedDomains(
+  directLists: readonly string[],
+): string[] {
+  return directLists.includes('google_services')
+    ? [...GOOGLE_AI_DIRECT_EXCLUSIONS]
+    : [];
+}
+
 export const WIZARD_ADBLOCK_LISTS = [
   'ads_hagezi_pro',
   'android_ads_block',
@@ -6541,8 +6613,8 @@ export function openConnectionWizardModal(
                 [
                   renderBanIcon(14),
                   tr(
-                    'Блокировать рекламу, трекеры и телеметрию Windows (Hagezi PRO + WinSpy)',
-                    'Block Ads, Trackers & Windows Telemetry (Hagezi PRO + WinSpy)',
+                    'Блокировать рекламу, трекеры и телеметрию (HaGeZi PRO + Android / Яндекс + WinSpy + Xiaomi)',
+                    'Block Ads, Trackers & Telemetry (HaGeZi PRO + Android / Yandex + WinSpy + Xiaomi)',
                   ),
                 ],
               ),
@@ -6550,8 +6622,8 @@ export function openConnectionWizardModal(
                 'div',
                 { class: 'tachyon-wizard__checkbox-desc' },
                 tr(
-                  'Создаёт секцию блокировки (Block) со списками ads_hagezi_pro и win_spy из каталога tachyon-lists на уровне роутера',
-                  'Creates a router-level Block section using ads_hagezi_pro and win_spy lists from tachyon-lists',
+                  'Создаёт секцию Block со списками ads_hagezi_pro, android_ads_block (Яндекс Реклама и Android SDK), win_spy и xiaomi_smarttv_ads из tachyon-lists',
+                  'Creates a router-level Block section using ads_hagezi_pro, android_ads_block (Yandex Ads and Android SDKs), win_spy and xiaomi_smarttv_ads from tachyon-lists',
                 ),
               ),
             ]),
@@ -7944,6 +8016,7 @@ export function openConnectionWizardModal(
         customDirectIps.length > 0)
     ) {
       const directLists = Array.from(selectedDirectBypassLists);
+      const directExcludedDomains = getDirectBypassExcludedDomains(directLists);
       const bypassSecId = 'Direct_Games_RU';
       const bypassCondId = 'cond_Direct_Games_RU';
       if (!uciObj.get(TACHYON_UCI_PACKAGE, bypassCondId)) {
@@ -7958,6 +8031,18 @@ export function openConnectionWizardModal(
       );
       uciObj.set(TACHYON_UCI_PACKAGE, bypassCondId, 'condition_type', 'atomic');
       uciObj.set(TACHYON_UCI_PACKAGE, bypassCondId, 'type', 'atomic');
+      // Both Direct_Games_DNS and Direct_Games_RU reference this condition.
+      // Condition-level exclusions therefore protect routing and DNS together.
+      if (directExcludedDomains.length > 0) {
+        uciObj.set(
+          TACHYON_UCI_PACKAGE,
+          bypassCondId,
+          'exclude_domains',
+          directExcludedDomains,
+        );
+      } else if (typeof uciObj.unset === 'function') {
+        uciObj.unset(TACHYON_UCI_PACKAGE, bypassCondId, 'exclude_domains');
+      }
       if (directLists.length > 0) {
         uciObj.set(
           TACHYON_UCI_PACKAGE,
