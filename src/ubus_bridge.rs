@@ -26158,8 +26158,6 @@ mod ubus_mutation_cancellation_tests {
     use super::*;
     use std::time::Duration;
 
-
-
     struct RestoreSections(Map<String, Value>);
 
     impl Drop for RestoreSections {
