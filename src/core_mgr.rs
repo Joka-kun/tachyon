@@ -6297,12 +6297,78 @@ fn push_unique_warp_transport(list: &mut Vec<WarpRegTransport>, item: WarpRegTra
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct WarpRegistrationSection {
+    id: String,
+    mixed_proxy_enabled: bool,
+    mixed_proxy_port: u16,
+    output_interface: String,
+    action: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct WarpRegistrationSnapshot {
+    raw_target: String,
+    configured_section: Option<WarpRegistrationSection>,
+    default_mixed_proxy_ports: Vec<u16>,
+}
+
+impl WarpRegistrationSnapshot {
+    fn from_store(store: &crate::store::RouterStoreData) -> Self {
+        let raw_target = store.settings.warp_proxy_section.trim().to_string();
+        let mut configured_section = None;
+        let mut default_mixed_proxy_ports = Vec::new();
+
+        if raw_target.is_empty() {
+            for section in store
+                .sections
+                .iter()
+                .filter(|section| {
+                    section.enabled && section.mixed_proxy_enabled && section.mixed_proxy_port > 0
+                })
+            {
+                if !default_mixed_proxy_ports.contains(&section.mixed_proxy_port) {
+                    default_mixed_proxy_ports.push(section.mixed_proxy_port);
+                    if default_mixed_proxy_ports.len() == 2 {
+                        break;
+                    }
+                }
+            }
+        } else {
+            let clean = raw_target
+                .strip_prefix("netif:")
+                .unwrap_or(&raw_target)
+                .trim();
+            if !clean.eq_ignore_ascii_case("direct")
+                && let Some(section) = store
+                    .sections
+                    .iter()
+                    .find(|section| section.id == clean || section.label.eq_ignore_ascii_case(clean))
+            {
+                configured_section = Some(WarpRegistrationSection {
+                    id: section.id.clone(),
+                    mixed_proxy_enabled: section.mixed_proxy_enabled,
+                    mixed_proxy_port: section.mixed_proxy_port,
+                    output_interface: section.output_interface.clone(),
+                    action: section.action.clone(),
+                });
+            }
+        }
+
+        Self {
+            raw_target,
+            configured_section,
+            default_mixed_proxy_ports,
+        }
+    }
+}
+
 fn resolve_warp_registration_transports(
-    snapshot: &crate::store::RouterStoreData,
+    snapshot: &WarpRegistrationSnapshot,
     core_config_path: &Path,
 ) -> (bool, Vec<WarpRegTransport>) {
     let cfg_str = core_config_path.to_string_lossy();
-    let raw_target = snapshot.settings.warp_proxy_section.trim();
+    let raw_target = snapshot.raw_target.trim();
     if !raw_target.is_empty() {
         let clean = raw_target
             .strip_prefix("netif:")
@@ -6312,11 +6378,7 @@ fn resolve_warp_registration_transports(
             return (true, vec![WarpRegTransport::Direct]);
         }
         let mut transports = Vec::new();
-        if let Some(sec) = snapshot
-            .sections
-            .iter()
-            .find(|s| s.id == clean || s.label.eq_ignore_ascii_case(clean))
-        {
+        if let Some(sec) = snapshot.configured_section.as_ref() {
             if let Some(port) = read_inbound_port_from_config(&cfg_str, "warp-reg-in") {
                 push_unique_warp_transport(
                     &mut transports,
@@ -6368,21 +6430,11 @@ fn resolve_warp_registration_transports(
             WarpRegTransport::Proxy(format!("http://127.0.0.1:{port}")),
         );
     }
-    let mut section_proxy_count = 0usize;
-    for sec in snapshot
-        .sections
-        .iter()
-        .filter(|s| s.enabled && s.mixed_proxy_enabled && s.mixed_proxy_port > 0)
-    {
-        let candidate =
-            WarpRegTransport::Proxy(format!("http://127.0.0.1:{}", sec.mixed_proxy_port));
-        if !transports.contains(&candidate) {
-            transports.push(candidate);
-            section_proxy_count += 1;
-            if section_proxy_count >= 2 {
-                break;
-            }
-        }
+    for port in &snapshot.default_mixed_proxy_ports {
+        push_unique_warp_transport(
+            &mut transports,
+            WarpRegTransport::Proxy(format!("http://127.0.0.1:{port}")),
+        );
     }
     push_unique_warp_transport(&mut transports, WarpRegTransport::Direct);
     (true, transports)
@@ -6439,8 +6491,13 @@ impl CoreManager {
         let mut reserved_vec: Vec<u8> = Vec::new();
         let mut masque_outbound = json!(null);
 
-        let snapshot = self.state.data.read().await.clone();
-        let eff_core_cfg = Self::effective_core_config_path_for(&self.state, &snapshot.settings);
+        let (snapshot, eff_core_cfg) = {
+            let store = self.state.data.read().await;
+            (
+                WarpRegistrationSnapshot::from_store(&store),
+                Self::effective_core_config_path_for(&self.state, &store.settings),
+            )
+        };
         let (try_core_direct_api, transports) =
             resolve_warp_registration_transports(&snapshot, &eff_core_cfg);
 
@@ -12051,6 +12108,64 @@ mod core_mgr_tests {
     }
 
     #[test]
+    fn warp_registration_snapshot_keeps_only_relevant_section_data() {
+        let mut store = crate::store::RouterStoreData::default();
+        store.sections = vec![
+            crate::store::RoutingSection {
+                id: "first".to_string(),
+                enabled: true,
+                mixed_proxy_enabled: true,
+                mixed_proxy_port: 10808,
+                ..Default::default()
+            },
+            crate::store::RoutingSection {
+                id: "duplicate".to_string(),
+                enabled: true,
+                mixed_proxy_enabled: true,
+                mixed_proxy_port: 10808,
+                ..Default::default()
+            },
+            crate::store::RoutingSection {
+                id: "disabled".to_string(),
+                enabled: false,
+                mixed_proxy_enabled: true,
+                mixed_proxy_port: 10810,
+                ..Default::default()
+            },
+            crate::store::RoutingSection {
+                id: "second".to_string(),
+                enabled: true,
+                mixed_proxy_enabled: true,
+                mixed_proxy_port: 10809,
+                ..Default::default()
+            },
+            crate::store::RoutingSection {
+                id: "third".to_string(),
+                enabled: true,
+                mixed_proxy_enabled: true,
+                mixed_proxy_port: 10810,
+                ..Default::default()
+            },
+        ];
+
+        let default_snapshot = WarpRegistrationSnapshot::from_store(&store);
+        assert!(default_snapshot.configured_section.is_none());
+        assert_eq!(default_snapshot.default_mixed_proxy_ports, vec![10808, 10809]);
+
+        store.settings.warp_proxy_section = "VPN".to_string();
+        store.sections[0].label = "VPN".to_string();
+        store.sections[0].output_interface = "wg0".to_string();
+        let selected_snapshot = WarpRegistrationSnapshot::from_store(&store);
+        let selected = selected_snapshot
+            .configured_section
+            .expect("configured section is projected");
+        assert_eq!(selected.id, "first");
+        assert_eq!(selected.mixed_proxy_port, 10808);
+        assert_eq!(selected.output_interface, "wg0");
+        assert!(selected_snapshot.default_mixed_proxy_ports.is_empty());
+    }
+
+    #[test]
     fn test_resolve_warp_registration_transports_and_curl_args() {
         let dir = std::env::temp_dir().join(format!(
             "tachyon_warp_transports_test_{}_{:08x}",
@@ -12094,7 +12209,7 @@ mod core_mgr_tests {
 
         // 1. Section with warp-reg-in and mixed_proxy_port
         store.settings.warp_proxy_section = "sec_vpn".to_string();
-        let (try_direct, transports) = resolve_warp_registration_transports(&store, &cfg_path);
+        let (try_direct, transports) = resolve_warp_registration_transports(&WarpRegistrationSnapshot::from_store(&store), &cfg_path);
         assert!(!try_direct);
         assert_eq!(
             transports,
@@ -12118,7 +12233,7 @@ mod core_mgr_tests {
         )
         .expect("write cfg2");
         let (try_direct2, transports2) =
-            resolve_warp_registration_transports(&store, &cfg_no_warp_in);
+            resolve_warp_registration_transports(&WarpRegistrationSnapshot::from_store(&store), &cfg_no_warp_in);
         assert!(!try_direct2);
         assert_eq!(
             transports2,
@@ -12131,7 +12246,7 @@ mod core_mgr_tests {
         // 3. Explicit OS network interface (netif:awg0)
         store.settings.warp_proxy_section = "netif:awg0".to_string();
         let (try_direct3, transports3) =
-            resolve_warp_registration_transports(&store, &cfg_no_warp_in);
+            resolve_warp_registration_transports(&WarpRegistrationSnapshot::from_store(&store), &cfg_no_warp_in);
         assert!(!try_direct3);
         assert_eq!(
             transports3,
@@ -12141,7 +12256,7 @@ mod core_mgr_tests {
         // 4. Empty setting -> direct core API + service-mixed-in + up to 2 section proxies + Direct
         store.settings.warp_proxy_section.clear();
         let (try_direct4, transports4) =
-            resolve_warp_registration_transports(&store, &cfg_no_warp_in);
+            resolve_warp_registration_transports(&WarpRegistrationSnapshot::from_store(&store), &cfg_no_warp_in);
         assert!(try_direct4);
         assert_eq!(
             transports4,
@@ -12156,7 +12271,7 @@ mod core_mgr_tests {
         // 5. Explicit direct
         store.settings.warp_proxy_section = "direct".to_string();
         let (try_direct5, transports5) =
-            resolve_warp_registration_transports(&store, &cfg_no_warp_in);
+            resolve_warp_registration_transports(&WarpRegistrationSnapshot::from_store(&store), &cfg_no_warp_in);
         assert!(try_direct5);
         assert_eq!(transports5, vec![WarpRegTransport::Direct]);
 
