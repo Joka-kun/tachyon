@@ -2193,7 +2193,7 @@ async fn save_snapshot_reply(state: &Arc<AppState>, raw_name: &str, send_doc: bo
 
     if send_doc
         && let Some((fname, path)) = safe_snapshot_file_path(state, file)
-        && let Ok(bytes) = std::fs::read(&path)
+        && let Ok(bytes) = tokio::fs::read(&path).await
     {
         return BotReply::with_doc(
             text,
@@ -2350,7 +2350,7 @@ async fn download_snapshot_doc(state: &Arc<AppState>, file_arg: &str) -> BotRepl
             inline_kb(vec![vec![cb_btn(tr(ru, "Назад", "Back"), "snap_list")]]),
         );
     };
-    match std::fs::read(&path) {
+    match tokio::fs::read(&path).await {
         Ok(bytes) => {
             let sz = format_bytes_human(bytes.len() as u64);
             let kb = inline_kb(vec![vec![
